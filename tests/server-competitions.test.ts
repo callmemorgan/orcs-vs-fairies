@@ -33,7 +33,7 @@ async function ranked(host:Client,guest:Client){const response=await host.reques
 
 describe('durable ranked seasons and hosted daily challenges',()=>{
   it('keeps failed final awards unfinished and restricts opponent inspection until recovery commits the result',async()=>{
-    const {host,guest,server,directory}=await setup();const lobby=await ranked(host,guest),matchId=lobby.matchId!,peer=await guest.peer(matchId);cleanup.push(async()=>peer.ws.terminate());await peer.snapshot();
+    const {host,guest,server,directory,clock}=await setup();const lobby=await ranked(host,guest),matchId=lobby.matchId!,peer=await guest.peer(matchId);cleanup.push(async()=>peer.ws.terminate());await peer.snapshot();
     const db=new DatabaseSync(join(directory,'server.sqlite'));
     db.exec("CREATE TRIGGER reject_hosted_award BEFORE INSERT ON competition_results BEGIN SELECT RAISE(ABORT,'hosted award rejected'); END;");
     peer.ws.send(JSON.stringify({kind:'command',protocolVersion:1,clientSeq:1,observedTick:0,command:{type:'surrender'}}));
@@ -42,7 +42,7 @@ describe('durable ranked seasons and hosted daily challenges',()=>{
     expect((await guest.request(`/api/matches/${matchId}/ticket`,{role:'spectator',perspective:0})).status).toBe(403);
     expect(db.prepare('SELECT finished FROM matches WHERE id=?').get(matchId)!.finished).toBe(0);expect(db.prepare('SELECT COUNT(*) n FROM commands WHERE match_id=?').get(matchId)!.n).toBe(0);expect(db.prepare('SELECT COUNT(*) n FROM competition_results').get()!.n).toBe(0);
     await server.close();db.exec('DROP TRIGGER reject_hosted_award');db.close();
-    const recovered=await createRtsServer({dataDir:directory,port:0});cleanup.push(()=>recovered.close());host.url=guest.url=recovered.url;
+    const recovered=await createRtsServer({dataDir:directory,port:0,competitionNow:clock});cleanup.push(()=>recovered.close());host.url=guest.url=recovered.url;
     const retry=await guest.peer(matchId);cleanup.push(async()=>retry.ws.terminate());expect((await retry.snapshot()).view.result.finished).toBe(false);expect(await retry.command(1,{type:'surrender'})).toMatchObject({accepted:true});
     expect((await guest.request('/api/competitions/results/'+matchId)).data).toMatchObject({finished:true,failed:false});expect((await host.request('/api/ranked/standings')).data.standings.map((row:any)=>row.played)).toEqual([1,1]);
   });
