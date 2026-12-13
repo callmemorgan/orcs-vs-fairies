@@ -10,7 +10,7 @@ const advance = (state: ReturnType<typeof createMatch>, seconds: number) => { fo
 function setup() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvasContextStub());
   const root = document.createElement('div'); document.body.append(root);
-  const shell = mountShell(root, () => {}); shell.showGame();
+  const shell = mountShell(root, () => {}); shell.showGame(); shell.ready();
   const state = createMatch({ map: { seed: 4127, size: 'small' }, rules: { startingAge: 3 }, players: [
     { id: 0, teamId: 0, factionId: 'fairies', controller: 'external', handicap: { startingResources: { wood: 5000, ore: 5000, crystal: 1000 } } },
     { id: 1, teamId: 1, factionId: 'orcs', controller: 'external' }] });
