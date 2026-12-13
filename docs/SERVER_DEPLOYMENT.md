@@ -79,15 +79,17 @@ curl --fail http://127.0.0.1:8787/api/health
 
 The container runs as the `node` user with a read-only root filesystem. `/data` is a writable named volume; `/tmp` is temporary. A new volume takes its initial ownership from the image's `/data` directory. If using an existing volume or bind mount, give the container's `node` user write access before startup. The published port binds to the host's loopback interface. Place the TLS proxy on that host, or adapt the network configuration for a proxy container.
 
-## Komodo on ZimaCube
+## Production on k3s
 
-The existing `orcs-vs-fairies` Komodo stack uses `deploy/compose.komodo.yaml` as its inline Compose definition. Build the release image with `Dockerfile.server` and publish an immutable Git commit tag before setting the non-secret `ORCS_V_FAIRIES_IMAGE` variable. Update the stack's inline Compose contents from this file as well as its image variable, then deploy the same stack.
+The Cloudflare tunnel sends [the public site](https://orcs-v-fairies.morganafaye.dev), including `/api` and `/ws`, to port 8787 of the game Service. Use the public origin for login and WebSockets. Production sets `RTS_ORIGIN` to that origin, enables secure cookies and leaves `RTS_TRUST_PROXY` off because cloudflared is a separate pod. The tailnet name is for diagnostics. Compose instructions here are for independent installations.
 
-The host's existing tunnel continues to forward `https://orcs-v-fairies.morganafaye.dev` to `127.0.0.1:8088`; Compose maps that port to the server's container port 8787. Browser assets, `/api` and `/ws` share that origin. The named volume `orcs-vs-fairies-server-data` stores accounts and match records and must be retained for future releases. The earlier nginx deployment had no server volume. Its `/healthz` check is replaced by `/api/health` for the server image. Verify the running image digest, public browser asset hashes, API health and a WebSocket connection after deployment.
+After the [homelab CI setup](https://github.com/callmemorgan/homelab#cluster-ci), Argo Workflows polls `master` every three minutes on k3s. It processes first-parent commits in order, runs `npm ci`, `npm run check` and `npm run test:server`, then builds `Dockerfile.server` with rootless BuildKit. The image carries its full Git SHA as the Harbor tag and as `RTS_REVISION` from the `REVISION` build argument. CI commits the resulting digest to [the game Application](https://github.com/callmemorgan/homelab/tree/main/apps/orcs-vs-fairies). Argo CD replaces the single pod. CI waits for the public response to report both `ok: true` and the expected `revision`.
 
-The server trusts forwarded client addresses only when its socket peer is loopback. This Docker bridge deployment leaves `RTS_TRUST_PROXY` disabled, so requests share authentication rate limits at the proxy address. Do not enable that setting without verifying the proxy connection path.
+```sh
+curl -fsS https://orcs-v-fairies.morganafaye.dev/api/health
+```
 
-`docker compose down` preserves the named volume. `docker compose down --volumes` removes it and its accounts and records. Build outputs and a container's writable layer are not backups.
+Plan merges around active matches. Recreate disconnects clients and an incompatible build cannot resume pinned matches. Keep one writer on the iSCSI data volume. Before startup the init container takes a WAL-aware SQLite backup to a separate volume and runs the bundled ServerStore migrations and integrity check on a disposable copy. This checks schema compatibility only. Retain the previous digest and matching snapshot for rollback, plus a separate backup of the tournaments directory. Follow the homelab rollback instructions before starting an older image.
 
 ## TLS and the external origin
 
@@ -119,7 +121,7 @@ Use independent browser sessions to register or sign in, exercise the connected 
 
 If the healthcheck fails, inspect the server logs, confirm Node 24, check the configured paths and verify write access to `/data`. If local HTTP works but the public origin fails, check the proxy, certificate, DNS and WebSocket upgrade. If WebSocket connections fail origin validation, compare the browser's external origin with `RTS_ORIGIN`.
 
-## Backup and recovery
+## Compose backup and recovery
 
 The database is `RTS_DATA_DIR/server.sqlite` and uses WAL journaling. Back up the entire data directory, including SQLite journal files and any other service records. The following stopped-service backup avoids copying a live database with an inconsistent journal. It briefly interrupts service. Run from the repository root and store the archive outside the container and volume:
 
@@ -148,6 +150,6 @@ curl --fail http://127.0.0.1:8787/api/health
 
 Record the new volume name in the deployment configuration before future restarts. Check an existing account and persisted records through the service after recovery. The server's recovery records contain a complete `saveGame` checkpoint, commands and ticks, filtered view memory and history. Matches pin the server/simulation build fingerprint and full durable state hash. Recovery rejects a different build or diverging replay. Retain the original image for unfinished matches; source-development and bundled-production fingerprints differ, so do not copy live development match data into a production build. A database backup alone does not prove an interrupted match can resume; verify the resumed match through the service after restoring it.
 
-## Releases
+## Compose releases
 
 Back up data before updating the deployed image. Build the browser and server from the same commit, keep the existing data volume and external-origin settings, then replace the service with `docker compose -f deploy/server-compose.yml up -d --build server`. Repeat the public readiness and persistence checks. Rolling back code may require restoring a matching data backup if its database format has changed; check compatibility before starting an older image against current data.

@@ -233,7 +233,7 @@ export async function createRtsServer(options:ServerOptions){
   async function route(req:IncomingMessage,res:ServerResponse){
     const url=new URL(req.url??'/',`http://${req.headers.host??'localhost'}`),path=url.pathname;
     if(req.method!=='GET'&&!allowedOrigin(req))throw new HttpError(403,'Origin is not allowed.');
-    if(req.method==='GET'&&path==='/api/health'){respond(res,200,{ok:!closing,protocolVersion:PROTOCOL_VERSION,tickRate:TICK_RATE,activeMatches:[...matches.values()].filter(match=>!isGameOver(match.state)&&!match.failed).length});return;}
+    if(req.method==='GET'&&path==='/api/health'){respond(res,200,{ok:!closing,revision:process.env.RTS_REVISION,protocolVersion:PROTOCOL_VERSION,tickRate:TICK_RATE,activeMatches:[...matches.values()].filter(match=>!isGameOver(match.state)&&!match.failed).length});return;}
     if(req.method==='GET'&&path==='/api/session'){respond(res,200,{account:session(req)??null});return;}
     if(req.method==='GET'&&path==='/api/ranked/seasons'){
       const current=store.competitions.season(competitionNow());respond(res,200,{current,seasons:store.competitions.seasons(),rules:RANKED_RULES});return;
