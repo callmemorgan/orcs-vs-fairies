@@ -69,6 +69,7 @@ export function decodeSessionFile(input:unknown):{file:SessionFile;state:GameSta
 
 /** One atomic storage write keeps quota failures from corrupting the old save list. */
 export class SaveRepository {
+  private autosaveCache:AutosaveSettings|undefined;
   constructor(private storage:StoragePort,private now:()=>Date=()=>new Date()){}
   private read():SaveSlot[] {
     const raw=this.storage.getItem(STORAGE_KEY);if(!raw)return [];
@@ -114,12 +115,14 @@ export class SaveRepository {
   }
   delete(id:string){const slots=this.read();if(!slots.some(s=>s.id===id))throw new Error('Save slot no longer exists.');this.write(slots.filter(s=>s.id!==id));}
   getAutosave():AutosaveSettings {
-    try{const data:unknown=JSON.parse(this.storage.getItem(AUTOSAVE_KEY)??'null');if(record(data)&&typeof data.enabled==='boolean'&&Number.isInteger(data.intervalSeconds)&&(data.intervalSeconds as number)>=30&&(data.intervalSeconds as number)<=600)return data as unknown as AutosaveSettings;}catch{}
-    return {enabled:true,intervalSeconds:60};
+    if(this.autosaveCache)return this.autosaveCache;
+    try{const data:unknown=JSON.parse(this.storage.getItem(AUTOSAVE_KEY)??'null');if(record(data)&&typeof data.enabled==='boolean'&&Number.isInteger(data.intervalSeconds)&&(data.intervalSeconds as number)>=30&&(data.intervalSeconds as number)<=600){this.autosaveCache={enabled:data.enabled,intervalSeconds:data.intervalSeconds as number};return this.autosaveCache;}}catch{}
+    this.autosaveCache={enabled:true,intervalSeconds:60};
+    return this.autosaveCache;
   }
   setAutosave(settings:AutosaveSettings){
     if(typeof settings.enabled!=='boolean'||!Number.isInteger(settings.intervalSeconds)||settings.intervalSeconds<30||settings.intervalSeconds>600)throw new Error('Autosave interval must be 30 to 600 seconds.');
-    try{this.storage.setItem(AUTOSAVE_KEY,JSON.stringify(settings));}catch{throw new Error('Autosave preferences could not be saved.');}
+    try{this.storage.setItem(AUTOSAVE_KEY,JSON.stringify(settings));this.autosaveCache={enabled:settings.enabled,intervalSeconds:settings.intervalSeconds};}catch{throw new Error('Autosave preferences could not be saved.');}
   }
 }
 

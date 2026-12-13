@@ -179,9 +179,10 @@ function retireGame(onDestroyed?:()=>void){
  scenarioOverlay?.destroy();scenarioOverlay=undefined;
  objectives.close();
  if(retiring){retiring.events.once(Phaser.Core.Events.DESTROY,()=>onDestroyed?.());return;}
- if(!game){onDestroyed?.();return;}
+ if(!game){updatePackageBadge();syncReplayTimer();onDestroyed?.();return;}
  if(scene){scene.paused=true;scene.input.keyboard?.removeAllListeners('keydown');}
  const previous=game;game=undefined;scene=undefined;retiring=previous;
+ updatePackageBadge();syncReplayTimer();
  previous.events.once(Phaser.Core.Events.DESTROY,()=>{if(retiring===previous)retiring=undefined;onDestroyed?.();});
  previous.destroy(true);
 }
@@ -206,7 +207,7 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  tacticTools.close();factionTools.close();
  recorder?.dispose();replay?.dispose();replay=playback;recorder=playback||remote||inspectionReason?undefined:new MatchRecorder(state,history);
  faction=state.players[0].faction;opponent=state.players[1]?.faction??faction;lastAutosaveTime=state.time;autosaveFailure=false;
- replayPlaying=false;replayAccumulated=0;replayClock=performance.now();
+ replayPlaying=false;replayAccumulated=0;replayClock=performance.now();syncReplayTimer();
  const human=state.controllers.findIndex(c=>c==='human'),external=state.controllers.findIndex(c=>c==='external');
  const side=(remote?remote.render.localSide:playback?replayPerspective:human>=0?human:external>=0?external:0) as Side;
  shell.showGame(state.players[side]?.faction??faction);
@@ -218,29 +219,41 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
   onCommand:(side,command)=>!sessionModal&&dispatchCommand(side,command),
   onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onReady:()=>{shell.ready();if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
   onStep:()=>{campaignHost.step();planning.update({blocked:planningBlocked()});maybeAutosave();},onPhotoMode:enabled=>{root.classList.toggle('photo-mode',enabled);photoControls.hidden=!enabled;campaignHost.update({photo:enabled});planning.update({blocked:planningBlocked()});},
-  onPause:()=>{if(scene){if(replay)replayPlaying=!scene.paused;shell.update(scene.state,scene.selected,callbacks);}},onActionSlot:slot=>{shell.activateActionSlot(slot);},
+  onPause:()=>{if(scene){if(replay){replayPlaying=!scene.paused;syncReplayTimer();}shell.update(scene.state,scene.selected,callbacks);}},onActionSlot:slot=>{shell.activateActionSlot(slot);},
   viewBounds:()=>{const b=shell.battlefieldBounds();return {top:b.top*renderDensity,bottom:b.bottom*renderDensity};}});
  scene.inputBlocked=sessionModal||objectiveOpen;scene.paused=!!playback||!!inspectionReason||sessionModal;
+ updatePackageBadge();
  hostedLoadouts=new Map();applyCosmetics();if(remote)void refreshHostedCosmetics();
  planning.reset(state);if(planningData&&!planning.restore(planningData,state))throw new Error('Saved construction planning could not be restored.');planning.update({blocked:planningBlocked()});
- game=new Phaser.Game({type:Phaser.AUTO,parent:'game-canvas',backgroundColor:'#14201e',antialias:true,roundPixels:false,scale:{mode:Phaser.Scale.FIT,width:Math.round(innerWidth*renderDensity),height:Math.round(innerHeight*renderDensity)},scene:[scene],render:{pixelArt:false,smoothPixelArt:true},fps:{target:60}});
+ game=new Phaser.Game({type:Phaser.AUTO,parent:'game-canvas',backgroundColor:'#14201e',roundPixels:false,transparent:false,scale:{mode:Phaser.Scale.FIT,width:Math.round(innerWidth*renderDensity),height:Math.round(innerHeight*renderDensity)},scene:[scene],render:{antialias:true,antialiasGL:renderDensity===1,pixelArt:false,smoothPixelArt:false,powerPreference:'high-performance'},fps:{target:144,smoothStep:false}});
  const currentGame=game,density=renderDensity;
  const resize=()=>currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
  window.addEventListener('resize',resize);
  currentGame.events.once(Phaser.Core.Events.DESTROY,()=>window.removeEventListener('resize',resize));
- if(benchmark)game.events.on('postrender',function sample(){
-  if(!scene?.cameras?.main||game!==currentGame||scene.state.time<=0)return;
-  if(!benchmarkCentered){scene.centerOn(PERFORMANCE_CENTER.x,PERFORMANCE_CENTER.y);benchmarkCentered=true;return;}
-  const camera=scene.cameras.main,canvas=game.canvas,rect=canvas.getBoundingClientRect();
-  const gl=game.renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer?game.renderer.gl:null;
-  const phase=collector.record(performance.now(),{
-   units:countPerformanceUnits(scene.state,e=>{const p=project(e.x,e.y);return camera.worldView.contains(p.x,p.y);}),
-   viewport:{width:innerWidth,height:innerHeight},canvas:{width:rect.width,height:rect.height},
-   drawingBuffer:{width:gl?.drawingBufferWidth??canvas.width,height:gl?.drawingBufferHeight??canvas.height},
-   devicePixelRatio,renderDensity,documentVisible:document.visibilityState==='visible',artLoaded:scene.artStatus.loaded&&scene.artStatus.renderedUnits===100,paused:scene.paused
+ if(benchmark){
+  let lastSampleTs=-Infinity;
+  const canvas=game.canvas;
+  let canvasRect=canvas.getBoundingClientRect();
+  const refreshRect=()=>{canvasRect=canvas.getBoundingClientRect();};
+  const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(refreshRect):null;
+  ro?.observe(canvas);
+  window.addEventListener('resize',refreshRect);
+  currentGame.events.once(Phaser.Core.Events.DESTROY,()=>{ro?.disconnect();window.removeEventListener('resize',refreshRect);});
+  game.events.on('postrender',function sample(){
+   if(!scene?.cameras?.main||game!==currentGame||scene.state.time<=0)return;
+   if(!benchmarkCentered){scene.centerOn(PERFORMANCE_CENTER.x,PERFORMANCE_CENTER.y);benchmarkCentered=true;refreshRect();return;}
+   const now=performance.now();if(now<=lastSampleTs)return;lastSampleTs=now;
+   const camera=scene.cameras.main,view=camera.worldView;
+   const gl=game.renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer?game.renderer.gl:null;
+   const phase=collector.record(now,{
+    units:countPerformanceUnits(scene.state,e=>view.contains(1600+(e.x-e.y)*32,80+(e.x+e.y)*16)),
+    viewport:{width:innerWidth,height:innerHeight},canvas:{width:canvasRect.width,height:canvasRect.height},
+    drawingBuffer:{width:gl?.drawingBufferWidth??canvas.width,height:gl?.drawingBufferHeight??canvas.height},
+    devicePixelRatio,renderDensity,documentVisible:document.visibilityState==='visible',artLoaded:scene.artStatus.loaded&&scene.artStatus.renderedUnits===100,paused:scene.paused
+   });
+   if(phase==='complete'){currentGame.events.off('postrender',sample);scene.paused=true;}
   });
-  if(phase==='complete'){currentGame.events.off('postrender',sample);scene.paused=true;}
- });
+ }
  shell.update(state,[],callbacks);
 }
 function currentArchive():ReplayArchive {
@@ -308,9 +321,9 @@ const tools=mountSessionTools(root,{
   try {while(candidate.state.tick<tick){candidate.advance(Math.min(100,tick-candidate.state.tick));await new Promise<void>(resolve=>setTimeout(resolve,0));if(request!==replacementGeneration)throw new Error('Replay seek was replaced by another request.');}}
   catch(error){candidate.dispose();throw error;}
   if(!scene||replay!==target){candidate.dispose();throw new Error('Replay is no longer active.');}
-  target.dispose();replay=candidate;scene.restart(candidate.state);scene.paused=true;scene.inputBlocked=sessionModal||objectiveOpen;replayAccumulated=0;
+  target.dispose();replay=candidate;scene.restart(candidate.state);scene.paused=true;scene.inputBlocked=sessionModal||objectiveOpen;replayAccumulated=0;syncReplayTimer();
  },
- setReplayPlaying:playing=>{if(!replay||!scene)throw new Error('Import a replay first.');if(playing&&replay.finished)throw new Error('Seek to an earlier tick before playing.');replayPlaying=playing;scene.paused=sessionModal||!playing;replayClock=performance.now();},
+ setReplayPlaying:playing=>{if(!replay||!scene)throw new Error('Import a replay first.');if(playing&&replay.finished)throw new Error('Seek to an earlier tick before playing.');replayPlaying=playing;scene.paused=sessionModal||!playing;replayClock=performance.now();syncReplayTimer();},
  setReplaySpeed:speed=>{if(![.25,.5,1,2,4].includes(speed))throw new Error('Unsupported playback speed.');replaySpeed=speed;},
  setReplayPerspective:side=>{if(!replay||!scene)throw new Error('Import a replay first.');replayPerspective=side;scene.viewSide=side;},
  getAnalysis:()=>{if(replay)return analysisView(replay.archive.analysis,replayComplete,replay.archive.technologies);if(!scene||!recorder||scene.state.winner===null&&!scene.state.draw)return null;return analysisView(recorder.analysis,true,recorder.technologyTimings);},
@@ -342,17 +355,18 @@ const campaignHost=new ScenarioCampaignHost(root,sessionToolbar,{
  },
 });
 const canSubmitObjectives=()=>!!scene&&!scene.paused&&!scene.readOnly&&!scene.photoMode&&!sessionModal&&!isGameOver(scene.state)&&!scene.state.eliminated[playerSide()];
-const objectives=mountObjectivePanel(root,{toolbar:sessionToolbar,getState:()=>scene?.state,getObservation:()=>scene?.objectiveObservation,getContent:()=>scene?.state.content,side:playerSide,blocked:()=>!!scene?.photoMode||sessionModal,onVisibility:open=>{objectiveOpen=open;if(scene)scene.inputBlocked=sessionModal||objectiveOpen;},canSubmit:canSubmitObjectives,submit:command=>canSubmitObjectives()&&dispatchCommand(playerSide(),command)});
+const objectives=mountObjectivePanel(root,{toolbar:sessionToolbar,getState:()=>scene?.state,getObservation:()=>scene?.objectiveObservation,getClosedSummary:()=>!scene?null:scene.remote?scene.objectiveObservation:{rules:scene.state.rules,draft:scene.state.draft},getContent:()=>scene?.state.content,side:playerSide,blocked:()=>!!scene?.photoMode||sessionModal,onVisibility:open=>{objectiveOpen=open;if(scene)scene.inputBlocked=sessionModal||objectiveOpen;},canSubmit:canSubmitObjectives,submit:command=>canSubmitObjectives()&&dispatchCommand(playerSide(),command)});
 const teamAiTools=mountTeamAITools(root,{toolbar:sessionToolbar,command:command=>!teamAiBlocked()&&dispatchCommand(playerSide(),command),notice:shell.notice,onVisibility:open=>setModal('team-ai',open)});
-function teamAiBlocked(){return !scene||!!replay||scene.readOnly||scene.photoMode||scene.state.eliminated[playerSide()]||isGameOver(scene.state)||Array.from(openModals).some(source=>source!=='team-ai')||(scene.paused&&(!openModals.has('team-ai')||pausedBeforeModal));}
+function hasOtherModal(source:string){return openModals.size>(openModals.has(source)?1:0);}
+function teamAiBlocked(){return !scene||!!replay||scene.readOnly||scene.photoMode||scene.state.eliminated[playerSide()]||isGameOver(scene.state)||hasOtherModal('team-ai')||(scene.paused&&(!openModals.has('team-ai')||pausedBeforeModal));}
 const cosmetics=mountCosmeticTools(root,{api:cosmeticApi,toolbar:sessionToolbar,isBlocked:()=>toolBlocked('cosmetics'),getFaction:()=>scene?.state.players[playerSide()].faction??menuFaction(),onVisibility:open=>setModal('cosmetics',open),onEquipment:(id,loadout,accountId)=>{if(accountId!==cosmeticAccountId)return;accountLoadouts.set(id,loadout);applyCosmetics();},onProfile:async(_profile,account)=>{if(account?.id===cosmeticAccountId)await refreshHostedCosmetics();}});
 const competitions=mountCompetitionTools(root,{toolbar:sessionToolbar,isBlocked:()=>toolBlocked('competition'),onJoinMatch:joinOnline,onVisibility:open=>setModal('competition',open)});
 mountOnlineLobby(root,{api:onlineApi,toolbar:sessionToolbar,onJoinMatch:joinOnline,onVisibility:open=>setModal('online',open),onAccount:accountChanged});
 const tournaments=mountTournamentDashboard(root,{source:createTournamentDashboardSource(),toolbar:sessionToolbar,onReplay:importReplay,onVisibility:open=>setModal('tournament',open)});
 const packageBadge=document.createElement('p');packageBadge.className='editor-package-badge';packageBadge.setAttribute('aria-label','Running community package');packageBadge.hidden=true;root.append(packageBadge);
 function rememberPackage(state:GameState,packageHash:string,worldHash:string,label?:string){editedPackages.set(state,{packageHash,worldHash,label});updatePackageBadge();}
-function updatePackageBadge(){const value=scene&&editedPackages.get(scene.state);packageBadge.textContent=value?.label??'';packageBadge.hidden=!value?.label;}
-function editorBlocked(source:string){return !!scene?.photoMode||Array.from(openModals).some(open=>open!==source);}
+function updatePackageBadge(){const value=scene&&editedPackages.get(scene.state);const label=value?.label??'';if(packageBadge.textContent!==label)packageBadge.textContent=label;if(packageBadge.hidden!==!label)packageBadge.hidden=!label;}
+function editorBlocked(source:string){return !!scene?.photoMode||hasOtherModal(source);}
 const communityLibrary=new CommunityLibrary({validators:communityPackageValidators});
 const editor=mountEditorTools(root,{
  toolbar:sessionToolbar,blocked:()=>editorBlocked('editor'),onOpen:open=>setModal('editor',open),
@@ -370,9 +384,9 @@ mountCommunityBrowser(root,{
   campaignHost.clear();const pkg=record.package as {hash:string;contentHash?:string};rememberPackage(state,pkg.hash,pkg.contentHash??'',label);replacementGeneration++;launch(state);
  }
 });
-setInterval(updatePackageBadge,100);
 
-function alignToolPanels(){root.style.setProperty('--tool-panel-top',`${Math.max(126,Math.ceil(sessionToolbar.getBoundingClientRect().bottom)+8)}px`);}
+let lastToolPanelTop='';
+function alignToolPanels(){const next=`${Math.max(126,Math.ceil(sessionToolbar.getBoundingClientRect().bottom)+8)}px`;if(next!==lastToolPanelTop){lastToolPanelTop=next;root.style.setProperty('--tool-panel-top',next);}}
 new ResizeObserver(alignToolPanels).observe(sessionToolbar);
 new MutationObserver(alignToolPanels).observe(sessionToolbar.parentElement!,{attributes:true,attributeFilter:['class']});
 window.addEventListener('resize',alignToolPanels);alignToolPanels();
@@ -380,11 +394,11 @@ const tacticTools=mountTacticsTools(root,{toolbar:sessionToolbar,state:()=>scene
 const factionTools=mountFactionTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false,coreCommand:c=>scene?.command(c)??false});
 root.querySelector('[data-tactics-launch]')!.addEventListener('click',()=>factionTools.close());
 root.querySelector('[data-faction-launch]')!.addEventListener('click',()=>tacticTools.close());
-function tournamentBlocked(){return !!scene?.photoMode||Array.from(openModals).some(source=>source!=='tournament');}
-function toolBlocked(source:string){return !!scene?.photoMode||Array.from(openModals).some(other=>other!==source);}
+function tournamentBlocked(){return !!scene?.photoMode||hasOtherModal('tournament');}
+function toolBlocked(source:string){return !!scene?.photoMode||hasOtherModal(source);}
 let checkingAccount=false;async function refreshAccount(){if(checkingAccount)return;checkingAccount=true;const epoch=cosmeticAccountEpoch;try{const account=await onlineApi.session();if(epoch===cosmeticAccountEpoch)accountChanged(account);}catch{}finally{checkingAccount=false;}}
-void refreshAccount();setInterval(()=>void refreshAccount(),2000);
-function planningBlocked(){return !!scene?.photoMode||Array.from(openModals).some(source=>source!=='planning');}
+if(!benchmark)void refreshAccount();
+function planningBlocked(){return !!scene?.photoMode||hasOtherModal('planning');}
 function canEditPlanning(side:Side,context:PlanningEditContext){
  if(!scene||replay||onlineConnection||scene.readOnly||scene.photoMode||isGameOver(scene.state)||scene.state.eliminated[side]||side!==playerSide()||planningBlocked())return false;
  return context==='dialog'||!scene.paused&&!sessionModal;
@@ -413,7 +427,7 @@ function updateCoach(){
  if(state.time-coachObservedAt<1)return;
  coachObservedAt=state.time;coach.update(coachView.observe(state));
 }
-function economyBlocked(){return !!scene?.photoMode||Array.from(openModals).some(source=>source!=='economy');}
+function economyBlocked(){return !!scene?.photoMode||hasOtherModal('economy');}
 let economyResourceView=new PlayerView(0);
 const economyTools=mountEconomyTools(root,{
  toolbar:sessionToolbar,
@@ -432,25 +446,48 @@ const photoCapture=document.createElement('button');photoCapture.textContent='Do
 };
 const photoExit=document.createElement('button');photoExit.textContent='Exit photo mode';photoExit.onclick=()=>scene?.setPhotoMode(false);
 photoControls.append(photoHint,photoCapture,photoExit);root.append(photoControls);
-setInterval(()=>{
- const now=performance.now(),elapsed=Math.min(.25,(now-replayClock)/1000);replayClock=now;
- if(!replay||!scene||scene.paused||scene.photoMode||replay.finished)return;
- replayAccumulated+=elapsed*20*replaySpeed;const ticks=Math.floor(replayAccumulated);if(!ticks)return;
- try {const advanced=replay.advance(ticks);replayAccumulated-=advanced;scene.state=replay.state;if(replay.finished){scene.paused=true;replayPlaying=false;}}
- catch(error){scene.paused=true;replayPlaying=false;shell.notice(`Replay stopped: ${error instanceof Error?error.message:'playback failed'}`);}
-},16);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(benchmark)collector.noteHidden(performance.now());maybeAutosave(true);}});
+let replayTimer:ReturnType<typeof setInterval>|null=null;
+function syncReplayTimer(){
+ const want=!!(replay&&replayPlaying&&scene&&!replay.finished);
+ if(want&&replayTimer===null){
+  replayClock=performance.now();
+  replayTimer=setInterval(()=>{
+   const now=performance.now(),elapsed=Math.min(.25,(now-replayClock)/1000);replayClock=now;
+   if(!replay||!scene||scene.paused||scene.photoMode||replay.finished){if(!replay||replay.finished)syncReplayTimer();return;}
+   replayAccumulated+=elapsed*20*replaySpeed;const ticks=Math.floor(replayAccumulated);if(!ticks)return;
+   try {const advanced=replay.advance(ticks);replayAccumulated-=advanced;scene.state=replay.state;if(replay.finished){scene.paused=true;replayPlaying=false;syncReplayTimer();}}
+   catch(error){scene.paused=true;replayPlaying=false;syncReplayTimer();shell.notice(`Replay stopped: ${error instanceof Error?error.message:'playback failed'}`);}
+  },16);
+ }else if(!want&&replayTimer!==null){
+  clearInterval(replayTimer);replayTimer=null;
+ }
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(benchmark)collector.noteHidden(performance.now());maybeAutosave(true);}else if(!benchmark&&!scene){void refreshAccount();}});
 window.addEventListener('pagehide',()=>maybeAutosave(true));
-setInterval(()=>{
- if(!document.hidden&&scene)shell.update(scene.state,scene.selected,callbacks);
- const side=playerSide(),state=scene?.state,view=state?(onlineRender?onlineRender.alliedAi:alliedAiStatus(state,side)):null;
- const destination=state?.entities.find(e=>e.side===side&&e.hp>0&&scene!.selected.includes(e.id))??state?.entities.find(e=>e.side===side&&e.role==='hq'&&e.hp>0);
- teamAiTools.update({side,allies:(view?.allies??[]).map(ally=>({side:ally.side,name:`Player ${ally.side+1} · ${factionFor(state!,ally.side).name}`})),directives:view?.directives??[],width:state?.width??1,height:state?.height??1,levels:state?.world?.levels.map(l=>({id:l.id,name:l.title}))??[{id:0,name:'Surface'}],enabled:!teamAiBlocked(),...(destination?{destination:{x:destination.x,y:destination.y,...(destination.level===undefined?{}:{level:destination.level})}}:{})},{blocked:teamAiBlocked()});
- tools.update(state??null,{side,paused:scene?.paused,replaySpectator:!!replay||!!scene?.readOnly,remoteMatch:!!onlineConnection});objectives.update();planning.update({blocked:planningBlocked()});tournaments.update({blocked:tournamentBlocked()});campaignHost.update({blocked:Array.from(openModals).some(source=>source!=='campaign'),photo:scene?.photoMode});scenarioOverlay?.update(scene?scenarioSessionForState(scene.state):null,!!scene?.photoMode,scene?.viewLevel??0);competitions.update({blocked:toolBlocked('competition')});cosmetics.update({blocked:toolBlocked('cosmetics')});tacticTools.update();factionTools.update();updateCoach();economyTools.update({side:playerSide(),readOnly:!!replay||!!scene?.readOnly,blocked:economyBlocked()});
-},100);
+const SURFACE_LEVELS=Object.freeze([{id:0,name:'Surface'}]);
+const EMPTY_ALLIES=Object.freeze([]);
+const EMPTY_DIRECTIVES=Object.freeze([]);
 // Read-only diagnostics for repeatable performance and state inspection. Player actions stay in the UI.
 const worldTools=mountWorldTools(root,{phase:()=>onlineRender?.worldPhase,state:()=>scene?.state,side:playerSide,level:()=>scene?.viewLevel??0,selected:()=>scene?.selected??[],canCommand:()=>!!scene&&scene.canIssueCommands,command:c=>scene?.command(c)??false,setLevel:level=>scene?.setViewLevel(level),select:ids=>scene?.selectEntities(ids),center:p=>scene?.centerOn(p.x,p.y),notice:shell.notice});
-setInterval(()=>worldTools.update(),100);
+setInterval(()=>{
+ if(document.hidden)return;
+ if(scene)shell.update(scene.state,scene.selected,callbacks);
+ const side=playerSide(),state=scene?.state;
+ const teamBlocked=teamAiBlocked();
+ let hasAlly=false;
+ if(state&&!onlineRender){
+  const myTeam=state.teams[side];
+  for(let i=0;i<state.teams.length;i++)if(i!==side&&state.teams[i]===myTeam){hasAlly=true;break;}
+ }
+ if(state&&(hasAlly||onlineRender)){
+  const view=onlineRender?onlineRender.alliedAi:alliedAiStatus(state,side);
+  const destination=state.entities.find(e=>e.side===side&&e.hp>0&&scene!.selected.includes(e.id))??state.entities.find(e=>e.side===side&&e.role==='hq'&&e.hp>0);
+  teamAiTools.update({side,allies:(view?.allies??[]).map(ally=>({side:ally.side,name:`Player ${ally.side+1} · ${factionFor(state,ally.side).name}`})),directives:view?.directives??[],width:state.width,height:state.height,levels:state.world?.levels.map(l=>({id:l.id,name:l.title}))??SURFACE_LEVELS,enabled:!teamBlocked,...(destination?{destination:{x:destination.x,y:destination.y,...(destination.level===undefined?{}:{level:destination.level})}}:{})},{blocked:teamBlocked});
+ }else{
+  teamAiTools.update({side,allies:EMPTY_ALLIES,directives:EMPTY_DIRECTIVES,width:state?.width??1,height:state?.height??1,levels:SURFACE_LEVELS,enabled:false},{blocked:teamBlocked});
+ }
+ tools.update(state??null,{side,paused:scene?.paused,replaySpectator:!!replay||!!scene?.readOnly,remoteMatch:!!onlineConnection});objectives.update();planning.update({blocked:planningBlocked()});tournaments.update({blocked:tournamentBlocked()});campaignHost.update({blocked:hasOtherModal('campaign'),photo:scene?.photoMode,polling:true});scenarioOverlay?.update(scene?scenarioSessionForState(scene.state):null,!!scene?.photoMode,scene?.viewLevel??0);competitions.update({blocked:toolBlocked('competition')});cosmetics.update({blocked:toolBlocked('cosmetics')});tacticTools.update();factionTools.update();updateCoach();economyTools.update({side,readOnly:!!replay||!!scene?.readOnly,blocked:economyBlocked()});worldTools.update();
+},100);
 Object.defineProperty(window,'rts',{get:()=>scene?.cameras?.main?{state:scene.state,cosmetics:scene.cosmeticStatus,get activeScenario(){const session=scenarioSessionForState(scene!.state);return session?structuredClone({definition:session.definition,runtime:session.runtime,simulationRevision:session.simulationRevision}):null;},viewLevel:scene.viewLevel,viewSide:scene.viewSide,readOnly:scene.readOnly,selected:[...scene.selected],art:scene.artStatus,fps:game?.loop.actualFps,paused:scene.paused,mode:onlineConnection?'online':replay?'replay':'local',simulationEnabled:scene.simulationEnabled,online:onlineConnection?{status:onlineConnection.status,role:onlineRender?.role,side:playerSide(),delayTicks:onlineConnection.connectionInfo?.delayTicks,pendingCommands:onlineConnection.pendingCommands,privateSides:[...(onlineRender?.privateSides??[])]}:null,camera:{x:scene.cameras.main.scrollX,y:scene.cameras.main.scrollY,zoom:scene.cameras.main.zoom,width:scene.cameras.main.width,height:scene.cameras.main.height}}:null});
 Object.defineProperty(window,'editorDiagnostics',{value:()=>{
  if(!scene?.cameras?.main)return null;
@@ -465,7 +502,7 @@ if(location.hostname==='127.0.0.1'&&new URLSearchParams(location.search).has('qa
 },5000);
 if(benchmark){
  const status=document.createElement('div');status.id='benchmark-status';status.style.cssText='position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:9999;background:#101c18;color:#eee;padding:12px;pointer-events:none';document.body.append(status);
- setInterval(()=>{const r=collector.summary();status.textContent=`SYNTHETIC BENCHMARK · 100 units · ${r.phase} · ${r.averageFps?.toFixed(1)??'—'} FPS${r.phase==='complete'?(r.valid?' · valid sample':' · INVALID: '+r.invalidReasons.join('; ')):''}`;},1000);
+ const statusTimer=setInterval(()=>{const r=collector.summary();status.textContent=`SYNTHETIC BENCHMARK · 100 units · ${r.phase} · ${r.averageFps?.toFixed(1)??'—'} FPS${r.phase==='complete'?(r.valid?' · valid sample':' · INVALID: '+r.invalidReasons.join('; ')):''}`;if(r.phase==='complete')clearInterval(statusTimer);},1000);
  start('orcs');
 }
 

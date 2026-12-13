@@ -12,6 +12,9 @@ export function createTooltip(root: HTMLElement) {
   let focused: HTMLElement | null = null;
   let target: HTMLElement | null = null;
   let markup = '';
+  let lastPositionedTarget: HTMLElement | null = null;
+  let lastViewportW = -1;
+  let lastViewportH = -1;
 
   function describe(element: HTMLElement, active: boolean) {
     const ids = new Set(element.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean));
@@ -33,6 +36,7 @@ export function createTooltip(root: HTMLElement) {
       : null;
   }
   function refresh() {
+    if (!hovered && !focused && !target && tip.hidden) return;
     hovered = eligible(hovered);
     focused = eligible(focused);
     const next = hovered ?? focused;
@@ -42,22 +46,31 @@ export function createTooltip(root: HTMLElement) {
       if (target) describe(target, true);
     }
     if (!target) {
+      lastPositionedTarget = null;
       if (!tip.hidden) tip.hidden = true;
       return;
     }
+    let markupChanged = false;
     if (target.dataset.tooltip !== markup) {
       markup = target.dataset.tooltip!;
       tip.innerHTML = markup;
+      markupChanged = true;
     }
-    if (tip.hidden) tip.hidden = false;
-    const r = target.getBoundingClientRect();
-    const width = tip.offsetWidth,
-      height = tip.offsetHeight;
-    const clamp = (n: number, max: number) => Math.max(12, Math.min(n, max - 12));
-    const x = clamp(r.left, window.innerWidth - width);
-    const y = clamp(r.top >= height + 22 ? r.top - height - 10 : r.bottom + 10, window.innerHeight - height);
-    if (tip.style.left !== `${x}px`) tip.style.left = `${x}px`;
-    if (tip.style.top !== `${y}px`) tip.style.top = `${y}px`;
+    const wasHidden = tip.hidden;
+    if (wasHidden) tip.hidden = false;
+    if (wasHidden || markupChanged || target !== lastPositionedTarget || window.innerWidth !== lastViewportW || window.innerHeight !== lastViewportH) {
+      lastPositionedTarget = target;
+      lastViewportW = window.innerWidth;
+      lastViewportH = window.innerHeight;
+      const r = target.getBoundingClientRect();
+      const width = tip.offsetWidth,
+        height = tip.offsetHeight;
+      const clamp = (n: number, max: number) => Math.max(12, Math.min(n, max - 12));
+      const x = clamp(r.left, lastViewportW - width);
+      const y = clamp(r.top >= height + 22 ? r.top - height - 10 : r.bottom + 10, lastViewportH - height);
+      if (tip.style.left !== `${x}px`) tip.style.left = `${x}px`;
+      if (tip.style.top !== `${y}px`) tip.style.top = `${y}px`;
+    }
   }
   function hide() {
     hovered = focused = null;

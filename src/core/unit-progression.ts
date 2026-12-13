@@ -34,11 +34,14 @@ export function recoverArtifact(s:GameState,side:Side,id:number,artifact:number)
 export function equipArtifact(s:GameState,side:Side,id:number,artifact:number):boolean {const e=s.entities.find(e=>e.id===id&&e.side===side&&e.hp>0),item=s.specialists?.artifacts.find(item=>item.id===artifact),def=item?ARTIFACTS[item.definitionId]:undefined;if(!e||!equipmentEligible(s,e)||!item||!def||item.owner!==side||item.holder!==e.id||!def.roles.includes(unitFor(s,e).role))return false;e.equipment??={};e.equipment[def.slot]=artifact;return true;}
 export function unequipArtifact(s:GameState,side:Side,id:number,slot:EquipmentSlot):boolean {const e=s.entities.find(e=>e.id===id&&e.side===side&&e.hp>0);if(!e||!equipmentEligible(s,e)||!e.equipment?.[slot])return false;delete e.equipment[slot];return true;}
 export function dropArtifacts(s:GameState,e:Entity):void {for(const item of s.specialists?.artifacts??[])if(item.holder===e.id){delete item.holder;delete item.owner;item.position={x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})};}delete e.equipment;}
+const BASE_PROGRESSION_STATS=Object.freeze({damageFactor:1,speedFactor:1,armor:0,range:0});
 export function progressionStats(s:GameState,e:Entity):{damageFactor:number;speedFactor:number;armor:number;range:number} {
- let damageFactor=1+(e.veteran?.rank??0)*.05,speedFactor=1,armor=e.veteran?.rank??0,range=0;
- for(const promotion of e.veteran?.promotions??[]){const p=PROMOTIONS[promotion.id];damageFactor*=p.damage??1;speedFactor*=p.speed??1;armor+=p.armor??0;range+=p.range??0;}
- for(const artifact of Object.values(e.equipment??{})){const item=s.specialists?.artifacts.find(item=>item.id===artifact);if(!item||item.holder!==e.id)continue;const d=ARTIFACTS[item.definitionId];damageFactor*=d.damage??1;speedFactor*=d.speed??1;armor+=d.armor??0;range+=d.range??0;}
- for(const buff of e.specialistBuffs??[]){if(buff.until<=s.time)continue;damageFactor*=buff.damageFactor??1;speedFactor*=buff.rooted?0:buff.speedFactor??1;armor+=buff.armor??0;}
+ const vet=e.veteran,equip=e.equipment,buffs=e.specialistBuffs;
+ if(!vet&&!equip&&(!buffs||buffs.length===0))return BASE_PROGRESSION_STATS;
+ let damageFactor=1+(vet?.rank??0)*.05,speedFactor=1,armor=vet?.rank??0,range=0;
+ if(vet&&vet.promotions.length){for(const promotion of vet.promotions){const p=PROMOTIONS[promotion.id];damageFactor*=p.damage??1;speedFactor*=p.speed??1;armor+=p.armor??0;range+=p.range??0;}}
+ if(equip){const artifacts=s.specialists?.artifacts;if(artifacts&&artifacts.length){for(const key in equip){const artifact=equip[key as EquipmentSlot];if(artifact===undefined)continue;const item=artifacts.find(item=>item.id===artifact);if(!item||item.holder!==e.id)continue;const d=ARTIFACTS[item.definitionId];damageFactor*=d.damage??1;speedFactor*=d.speed??1;armor+=d.armor??0;range+=d.range??0;}}}
+ if(buffs&&buffs.length){const now=s.time;for(let i=0;i<buffs.length;i++){const buff=buffs[i];if(buff.until<=now)continue;damageFactor*=buff.damageFactor??1;speedFactor*=buff.rooted?0:buff.speedFactor??1;armor+=buff.armor??0;}}
  return {damageFactor,speedFactor,armor,range};
 }
 /** Deterministic finite drop: one artifact from each hostile commander's death. */

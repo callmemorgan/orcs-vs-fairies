@@ -2,6 +2,7 @@ import { playerAge } from './progression';
 import { definitionAllowed } from './match-rules';
 import { FACTION_STRUCTURE_INFO, factionStructureKind, TROPHY_STANDARD } from './faction-systems-content';
 import type { FactionStructureKind } from './faction-systems-content';
+import { ENCHANTED_GROVE_ID, getActiveIndex, NECROPOLIS_ID } from './step-cache';
 import { canObserveTacticalEntity, initializeTactics, isCrewless, tacticalUnitDef } from './tactics';
 import type { Corpse, Cost, Entity, GameState, Side, TerrainKind, UnitDef, Vec } from './types';
 export { FACTION_STRUCTURE_INFO } from './faction-systems-content';
@@ -65,8 +66,28 @@ export function factionCommandReason(s:GameState,side:Side,c:FactionCommand):str
 export function wagonRecruitmentReason(s:GameState,side:Side,id:number):string|null {
  if(!s.players[side]||s.players[side].faction!=='undead')return 'Corpse wagons require the Ashen Host.';if(s.eliminated[side]||s.winner!==null||s.draw)return 'The match has ended for this player.';const producer=s.entities.find(e=>e.id===id&&e.side===side&&e.hp>0&&e.kind==='building'&&e.role==='barracks'&&e.progress===1);if(!producer)return 'Choose a completed owned barracks.';if(playerAge(s.players[side])<2)return 'Corpse wagons require Town Age.';if(producer.queue.length>=5)return 'The recruitment queue is full.';const reserved=s.entities.filter(e=>e.side===side&&e.hp>0).reduce((n,e)=>n+e.queue.length,0);if(s.players[side].population+reserved>=s.players[side].cap)return 'Build a depot for more supply.';return affordable(s,side,{wood:100,ore:45,crystal:0})?null:'Need 100 wood and 45 ore.';
 }
-export function factionConcealment(s:GameState,e:Entity):boolean {return real(e)&&e.role!=='worker'&&e.role!=='siege'&&s.entities.some(g=>g.hp>0&&g.progress===1&&g.definitionId===FACTION_STRUCTURE_INFO['enchanted-grove'].definition.id&&allied(s,g.side,e.side)&&sameLevel(g,e)&&distance(g,e)<=4)&&s.time-(e.lastDamagedAt??-100)>2&&e.animation!=='attack';}
-export function factionDamageFactor(s:GameState,e:Entity,target?:Entity):number {let factor=1;const f=e.factionState;if(f?.chant?.kind==='assault'&&f.chant.until>s.time)factor*=1.25;if(s.entities.some(b=>b.hp>0&&(!b.expires||b.expires>s.time)&&b.progress===1&&b.definitionId===TROPHY_STANDARD.id&&allied(s,b.side,e.side)&&sameLevel(b,e)&&distance(b,e)<=6))factor*=1.1;if(f?.artillery==='grapeshot'&&target?.kind==='unit')factor*=1.5;if(f?.artillery==='stone'&&target?.kind==='building')factor*=1.25;if(e.kind==='building'&&s.players[e.side].faction==='automata'&&f?.power?.connected&&e.role==='tower')factor*=1.25;return factor;}
+export function factionConcealment(s:GameState,e:Entity):boolean {
+ if(!real(e)||e.role==='worker'||e.role==='siege'||e.animation==='attack'||s.time-(e.lastDamagedAt??-100)<=2)return false;
+ const idx=getActiveIndex(s),list=idx?idx.enchantedGroves:s.entities;
+ for(let i=0;i<list.length;i++){
+  const g=list[i];
+  if(g.hp>0&&g.progress===1&&g.definitionId===ENCHANTED_GROVE_ID&&allied(s,g.side,e.side)&&sameLevel(g,e)&&Math.abs(g.x-e.x)<=4&&Math.abs(g.y-e.y)<=4&&distance(g,e)<=4)return true;
+ }
+ return false;
+}
+export function factionDamageFactor(s:GameState,e:Entity,target?:Entity):number {
+ let factor=1;const f=e.factionState;
+ if(f?.chant?.kind==='assault'&&f.chant.until>s.time)factor*=1.25;
+ const idx=getActiveIndex(s),standards=idx?idx.trophyStandards:s.entities;
+ for(let i=0;i<standards.length;i++){
+  const b=standards[i];
+  if(b.hp>0&&(!b.expires||b.expires>s.time)&&b.progress===1&&b.definitionId===TROPHY_STANDARD.id&&allied(s,b.side,e.side)&&sameLevel(b,e)&&Math.abs(b.x-e.x)<=6&&Math.abs(b.y-e.y)<=6&&distance(b,e)<=6){factor*=1.1;break;}
+ }
+ if(f?.artillery==='grapeshot'&&target?.kind==='unit')factor*=1.5;
+ if(f?.artillery==='stone'&&target?.kind==='building')factor*=1.25;
+ if(e.kind==='building'&&s.players[e.side].faction==='automata'&&f?.power?.connected&&e.role==='tower')factor*=1.25;
+ return factor;
+}
 export function factionArmorBonus(s:GameState,e:Entity):number{return (e.factionState?.chant?.kind==='bulwark'&&e.factionState.chant.until>s.time?3:0)+(e.factionState?.artillery==='reinforced'?3:0);}
 export function factionMovementFactor(e:Entity):number{return e.factionState?.artillery==='reinforced'?.85:1;}
 export function factionSplashRadius(e:Entity):number{return e.factionState?.artillery==='grapeshot'?2.5:1.75;}
@@ -91,7 +112,7 @@ export function recordFactionDeath(s:GameState,victim:Entity,sourceSide?:Side):v
 }
 export function takeDeliveredCorpses(s:GameState,caster:Entity,count:number):Corpse[]{const cargo=caster.factionState?.deliveredCorpses;if(!cargo)return [];const fresh=cargo.filter(body=>body.expires>s.time);caster.factionState!.deliveredCorpses=fresh.slice(count);return fresh.slice(0,count);}
 export function stepFactionActor(s:GameState,e:Entity,dt:number,h:FactionSystemHooks):boolean {
- const f=e.factionState;if(!f)return false;if(f.chant&&f.chant.until<=s.time)delete f.chant;if(f.corpseCargo)f.corpseCargo=f.corpseCargo.filter(body=>body.expires>s.time);if(f.deliveredCorpses)f.deliveredCorpses=f.deliveredCorpses.filter(body=>body.expires>s.time);
+ const f=e.factionState;if(!f)return false;if(f.chant&&f.chant.until<=s.time)delete f.chant;if(f.corpseCargo?.length)f.corpseCargo=f.corpseCargo.filter(body=>body.expires>s.time);if(f.deliveredCorpses?.length)f.deliveredCorpses=f.deliveredCorpses.filter(body=>body.expires>s.time);
  if(f.tunnel){const destination=s.entities.find(t=>t.id===f.tunnel!.target&&t.hp>0&&t.side===e.side&&t.progress===1&&t.definitionId===FACTION_STRUCTURE_INFO.tunnel.definition.id),entrance=s.entities.find(t=>t.id!==destination?.id&&t.hp>0&&t.side===e.side&&t.progress===1&&t.definitionId===FACTION_STRUCTURE_INFO.tunnel.definition.id&&sameLevel(t,e)&&distance(t,e)<=3);if(!destination||!entrance||s.time-(e.lastDamagedAt??-100)<.2){delete f.tunnel;return false;}f.tunnel.progress=Math.min(1,f.tunnel.progress+dt/3);if(f.tunnel.progress>=1){const point=h.openDestination({x:destination.x+1.8,y:destination.y,level:destination.level},destination);if(point){e.x=point.x;e.y=point.y;e.level=point.level;e.path=[];e.order={type:'hold'};delete f.tunnel;note(s,e,'Squad arrived through the tunnel',destination.id);}}return true;}
  if(f.corpseOrder){const order=f.corpseOrder,target=order.type==='collect'?s.corpses.find(body=>body.id===order.target&&body.expires>s.time&&observed(s,e.side,body)):s.entities.find(t=>t.id===order.target&&t.side===e.side&&isFactionCaster(s,t,'raise'));if(!target||!sameLevel(e,target)){delete f.corpseOrder;return false;}if(distance(e,target)>1.4){h.move(e,target,dt,1.3);order.progress=0;return true;}order.progress=Math.min(1,order.progress+dt);if(order.progress<1)return true;
   if(order.type==='collect'){if((f.corpseCargo?.length??0)<6){const index=s.corpses.findIndex(body=>body.id===target.id);if(index>=0)(f.corpseCargo??=[]).push(s.corpses.splice(index,1)[0]);note(s,e,'Body loaded without extending its decay deadline',target.id);}}
@@ -100,22 +121,44 @@ export function stepFactionActor(s:GameState,e:Entity,dt:number,h:FactionSystemH
  return false;
 }
 export function refreshPowerNetworks(s:GameState,dt:number):void {
- for(const side of s.players.map((_,i)=>i as Side)){if(s.players[side].faction!=='automata')continue;const nodes=s.entities.filter(e=>e.side===side&&e.kind==='building'&&e.hp>0&&e.progress===1).sort((a,b)=>a.id-b.id),roots=new Map<number,number|null>(),visited=new Set<number>();
-  for(const first of nodes){if(visited.has(first.id))continue;const component=[first];visited.add(first.id);for(let i=0;i<component.length;i++)for(const e of nodes)if(!visited.has(e.id)&&sameLevel(e,component[i])&&distance(e,component[i])<=8){visited.add(e.id);component.push(e);}const root=component.filter(e=>e.role==='hq').sort((a,b)=>a.id-b.id)[0]?.id??null;for(const e of component)roots.set(e.id,root);}
+ for(let side=0;side<s.players.length;side++){if(s.players[side].faction!=='automata')continue;const idx=getActiveIndex(s),source=idx?idx.buildings:s.entities,nodes=source.filter(e=>e.side===side&&e.kind==='building'&&e.hp>0&&e.progress===1).sort((a,b)=>a.id-b.id),roots=new Map<number,number|null>(),visited=new Set<number>();
+  for(const first of nodes){if(visited.has(first.id))continue;const component=[first];visited.add(first.id);for(let i=0;i<component.length;i++)for(const e of nodes)if(!visited.has(e.id)&&sameLevel(e,component[i])&&Math.abs(e.x-component[i].x)<=8&&Math.abs(e.y-component[i].y)<=8&&distance(e,component[i])<=8){visited.add(e.id);component.push(e);}const root=component.filter(e=>e.role==='hq').sort((a,b)=>a.id-b.id)[0]?.id??null;for(const e of component)roots.set(e.id,root);}
   for(const node of nodes){const root=roots.get(node.id)??null,power=(node.factionState??={}).power={connected:root!==null,root};node.maxShield??=80;node.shield??=80;if(power.connected&&s.time-(node.lastDamagedAt??-100)>6)node.shield=Math.min(node.maxShield,node.shield+dt*2);}
  }
 }
 export function absorbFactionShield(s:GameState,target:Entity,amount:number):number {
- if(target.kind!=='building'||!target.factionState?.power?.connected)return 0;const nodes=s.entities.filter(e=>e.side===target.side&&e.hp>0&&e.kind==='building'&&e.factionState?.power?.connected&&e.factionState.power.root===target.factionState!.power!.root&&sameLevel(e,target)).sort((a,b)=>distance(a,target)-distance(b,target)||a.id-b.id);let remaining=amount;
+ if(target.kind!=='building'||!target.factionState?.power?.connected)return 0;const idx=getActiveIndex(s),source=idx?idx.buildings:s.entities,nodes=source.filter(e=>e.side===target.side&&e.hp>0&&e.kind==='building'&&e.factionState?.power?.connected&&e.factionState.power.root===target.factionState!.power!.root&&sameLevel(e,target)).sort((a,b)=>distance(a,target)-distance(b,target)||a.id-b.id);let remaining=amount;
  for(const node of nodes){const absorbed=Math.min(node.shield??0,remaining);if(absorbed){node.shield!-=absorbed;remaining-=absorbed;node.lastDamagedAt=s.time;}if(remaining<=0)break;}return amount-remaining;
 }
 export function stepFactionSystems(s:GameState,dt:number,h:FactionSystemHooks):void {
- const system=initializeFactionSystems(s),expired=system.terrainEffects.filter(effect=>effect.until<=s.time);for(const effect of expired)for(const tile of effect.tiles)if(h.terrainAt(tile)===tile.after&&!system.terrainEffects.some(other=>other!==effect&&other.until>s.time&&other.tiles.some(p=>sameLevel(p,tile)&&p.x===tile.x&&p.y===tile.y)))h.setTerrain(tile,tile.before);system.terrainEffects=system.terrainEffects.filter(effect=>effect.until>s.time);
- refreshPowerNetworks(s,dt);
- for(const e of s.entities){if(e.hp<=0||e.kind!=='unit'||e.illusion||isCrewless(e))continue;const standard=s.entities.some(b=>b.hp>0&&(!b.expires||b.expires>s.time)&&b.progress===1&&b.definitionId===TROPHY_STANDARD.id&&allied(s,b.side,e.side)&&sameLevel(b,e)&&distance(b,e)<=6);if(standard)initializeTactics(s,e).morale=Math.min(100,initializeTactics(s,e).morale+dt*3);
-  if(e.raised&&s.entities.some(b=>b.hp>0&&b.progress===1&&b.definitionId===FACTION_STRUCTURE_INFO.necropolis.definition.id&&allied(s,b.side,e.side)&&sameLevel(b,e)&&distance(b,e)<=6)){e.expires+=dt;e.hp=Math.min(e.maxHp,e.hp+dt*2);}
+ const system=initializeFactionSystems(s);
+ if(system.terrainEffects.length){
+  let hasExpired=false;
+  for(let i=0;i<system.terrainEffects.length;i++)if(system.terrainEffects[i].until<=s.time){hasExpired=true;break;}
+  if(hasExpired){
+   const expired=system.terrainEffects.filter(effect=>effect.until<=s.time);
+   for(const effect of expired)for(const tile of effect.tiles)if(h.terrainAt(tile)===tile.after&&!system.terrainEffects.some(other=>other!==effect&&other.until>s.time&&other.tiles.some(p=>sameLevel(p,tile)&&p.x===tile.x&&p.y===tile.y)))h.setTerrain(tile,tile.before);
+   system.terrainEffects=system.terrainEffects.filter(effect=>effect.until>s.time);
+  }
  }
- for(const grove of s.entities.filter(e=>e.hp>0&&e.progress===1&&e.definitionId===FACTION_STRUCTURE_INFO['enchanted-grove'].definition.id)){
+ refreshPowerNetworks(s,dt);
+ const idx=getActiveIndex(s);
+ const standards=idx?idx.trophyStandards:s.entities.filter(b=>b.hp>0&&b.definitionId===TROPHY_STANDARD.id);
+ const necropolises=idx?idx.necropolises:s.entities.filter(b=>b.hp>0&&b.definitionId===NECROPOLIS_ID);
+ const groves=idx?idx.enchantedGroves:s.entities.filter(e=>e.hp>0&&e.definitionId===ENCHANTED_GROVE_ID);
+ if(standards.length||necropolises.length){
+  for(let i=0;i<s.entities.length;i++){
+   const e=s.entities[i];if(e.hp<=0||e.kind!=='unit'||e.illusion||isCrewless(e))continue;
+   if(standards.length){
+    for(let j=0;j<standards.length;j++){const b=standards[j];if(b.hp>0&&(!b.expires||b.expires>s.time)&&b.progress===1&&b.definitionId===TROPHY_STANDARD.id&&allied(s,b.side,e.side)&&sameLevel(b,e)&&Math.abs(b.x-e.x)<=6&&Math.abs(b.y-e.y)<=6&&distance(b,e)<=6){const t=initializeTactics(s,e);t.morale=Math.min(100,t.morale+dt*3);break;}}
+   }
+   if(e.raised&&necropolises.length){
+    for(let j=0;j<necropolises.length;j++){const b=necropolises[j];if(b.hp>0&&b.progress===1&&b.definitionId===NECROPOLIS_ID&&allied(s,b.side,e.side)&&sameLevel(b,e)&&Math.abs(b.x-e.x)<=6&&Math.abs(b.y-e.y)<=6&&distance(b,e)<=6){e.expires+=dt;e.hp=Math.min(e.maxHp,e.hp+dt*2);break;}}
+   }
+  }
+ }
+ for(let i=0;i<groves.length;i++){
+  const grove=groves[i];if(grove.hp<=0||grove.progress!==1||grove.definitionId!==ENCHANTED_GROVE_ID)continue;
   const f=grove.factionState??={};if(s.time<(f.nextDecoyAt??0))continue;const scout=s.entities.filter(e=>real(e)&&e.role==='cavalry'&&!allied(s,e.side,grove.side)&&sameLevel(e,grove)&&canObserveTacticalEntity(s,grove.side,e)&&distance(e,grove)<8).sort((a,b)=>distance(a,grove)-distance(b,grove)||a.id-b.id)[0];if(!scout)continue;const template=s.entities.find(e=>real(e)&&military(e)&&e.side===grove.side&&sameLevel(e,grove)&&distance(e,grove)<=4&&definitionAllowed(s,grove.side,tacticalUnitDef(s,e).id));if(!template)continue;
   const point=h.openDestination({x:grove.x+Math.sign(scout.x-grove.x)*2,y:grove.y+Math.sign(scout.y-grove.y)*2,level:grove.level},grove);if(!point)continue;const clone={...structuredClone(template),id:s.nextId++,x:point.x,y:point.y,level:point.level,hp:template.maxHp*.4,maxHp:template.maxHp*.4,illusion:true,expires:s.time+15,cooldown:100,order:{type:'move' as const,x:scout.x,y:scout.y},path:[],tactics:undefined,factionState:undefined};delete clone.orderQueue;s.entities.push(clone);f.nextDecoyAt=s.time+20;note(s,grove,'Grove sent a decoy toward an observed scout',clone.id);
  }

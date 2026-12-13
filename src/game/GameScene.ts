@@ -1,15 +1,16 @@
-import { observeEconomy } from '../core/economy';
 import { canObserveTacticalEntity, isCrewless } from '../core/tactics';
 import { drawTacticsOverlay } from './TacticsOverlay';
 import Phaser from 'phaser';
 import ArtRuntime from './ArtRuntime';
+import { SceneSprites } from './SceneSprites';
 import GameAudio from './GameAudio';
-import type { Side, GameState, BuildingRole, Command, Entity, UnitRole, Vec } from '../core/types';
+import type { Side, GameState, BuildingRole, Command, Entity, Vec } from '../core/types';
 import { canPlace, isHostile, isVisible, issueCommand, stepGame } from '../core/simulation';
 import { PlayerView } from '../core/observation';
 import { publicObjectives } from '../core/objectives';
 import { buildingFor, entityDefinition, factionFor, unitFor } from '../core/content-registry';
-import { elevationAt, fogKey, levelOf } from '../core/world-map';
+import { elevationAt, fogKey, levelOf, terrainRevision } from '../core/world-map';
+import { beginActiveIndex, endActiveIndex, visibilityRevision } from '../core/step-cache';
 import { terrainAt } from '../core/maps';
 import { ruinGeometry } from '../core/ruins';
 import { ControlProfiles, inputIsSuppressed } from './Controls';
@@ -26,9 +27,18 @@ import { drawCosmeticBuilding } from './Cosmetics';
 import type { CosmeticLoadout } from './Cosmetics';
 
 const TILE_W = 64, TILE_H = 32, OX = 1600, OY = 80;
+const CAMERA_TAP_ENTRIES:readonly (readonly [ControlAction, readonly [number, number]])[] = [
+  ['cameraLeft',[-1,0]],['cameraRight',[1,0]],['cameraUp',[0,-1]],['cameraDown',[0,1]],
+];
 const CAMERA_TAP:Partial<Record<ControlAction,readonly [number,number]>> = {
   cameraLeft:[-1,0],cameraRight:[1,0],cameraUp:[0,-1],cameraDown:[0,1],
 };
+const TERRAIN_COLORS:Record<string,number> = {
+  grass:0x536b48,road:0x85805a,mud:0x74634d,shallows:0x5b9b98,water:0x387986,
+  rock:0x697980,bridge:0x95734e,sand:0xc3a568,snow:0xc8d9db,forest:0x2e4931,ice:0x94c9d9,
+};
+const RANK_COLORS = [0xc4bc9f, 0xdca676, 0xc9dbe3, 0xf4d77f] as const;
+const ARTIFACT_COLORS = { weapon: 0xf6a55b, armor: 0xbdcddd, trinket: 0x83e2bc } as const;
 export function project(x:number,y:number) { return {x:OX+(x-y)*TILE_W/2,y:OY+(x+y)*TILE_H/2}; }
 export function unproject(x:number,y:number) { return {x:((x-OX)/32+(y-OY)/16)/2,y:((y-OY)/16-(x-OX)/32)/2}; }
 export interface GameSceneOptions {
@@ -55,12 +65,38 @@ export default class GameScene extends Phaser.Scene {
   public inputBlocked=false;
   private _viewSide:Side=0;
   public viewLevel=0;
-  private groundSignature='';
+  private lastGroundState:GameState|null=null;
+  private lastGroundLevel=-1;
+  private lastGroundRev=-1;
+  private lastGroundWorldRev=-1;
+  private lastGroundTerrain:GameState['terrain']|null=null;
+  private lastGroundTiles:string[]=[];
+  private lastGroundElev:number[]=[];
+  private dirtyTilesBuf:number[]=[];
+  private shallowReeds:Array<{tile:number;wx:number;wy:number}>=[];
+  private prevPos=new Map<number,{x:number;y:number;level:number;animTime:number}>();
+  private renderCoords=new Map<number,{x:number;y:number;wx:number;wy:number}>();
+  private renderAlpha=1;
+  private renderTime=0;
+  private lastFogVisRev=-1;
+  private lastFogVisSize=-1;
+  private lastFogExpSize=-1;
+  private lastFogLevel=-1;
+  private lastFogSide=-1;
+  private selectedSet=new Set<number>();
+  private lastSelectionCheckTick=-1;
+  private lastSelectionCheckCount=-1;
+  private visibleEntities:Entity[]=[];
+  private hasSelectedSiege=false;
+  private lastCursor='';
   public setViewLevel(level:number){if(!Number.isInteger(level)||level<0||level>=(this.state.world?.levels.length??1))throw new Error('Unknown map level.');if(this.viewLevel===level)return;this.viewLevel=level;this.select([]);if(this.ground){this.drawGround();this.drawActors();this.drawFog();}this.events.emit('viewlevel',level);}
   private _photoMode=false;
   private photoPreviousPause=false;
   private art!:ArtRuntime;
+  private sprites?:SceneSprites;
   private economyShapes=new Map<string,Phaser.GameObjects.Graphics>();
+  private economyShapePool:Phaser.GameObjects.Graphics[]=[];
+  private economySeen=new Set<string>();
   private playerView=new PlayerView(0);
   private audio?:GameAudio;
   private resultSoundPlayed=false;
@@ -111,6 +147,7 @@ export default class GameScene extends Phaser.Scene {
     if(!this.remote||frame.localSide!==this.viewSide)throw new Error('Online frame has a different match perspective.');
     const terrainChanged=this.state.terrain.some((tile,i)=>tile!==frame.state.terrain[i]);
     applyOnlineRenderState(this.state,frame);this.remoteFrame=frame;
+    this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=this.state.time;
     const events=frame.observedEvents.filter(event=>event.tick>this.remoteEventTick);
     if(this.actors){if(terrainChanged)this.drawGround();this.processEvents(events.map(event=>({type:event.type as GameEvent['type'],x:event.x,y:event.y,...(event.level===undefined?{}:{level:event.level}),side:event.side??this.viewSide,source:event.source,target:event.target,text:event.text,amount:event.amount,resource:event.resource as GameEvent['resource']})));this.drawFog();}
     this.remoteEventTick=Math.max(this.remoteEventTick,frame.state.tick);
@@ -139,7 +176,17 @@ export default class GameScene extends Phaser.Scene {
   public command(command:Command):boolean {if(!this.canCommand)return false;if(command.type==='stop'||command.type==='hold')this.setBuildRole(null);return this.options.onCommand?.(this.viewSide,command)??issueCommand(this.state,this.viewSide,command);}
   private get canCommand(){return !this.readOnly&&!this.photoMode&&!this.inputBlocked&&!this.paused&&!this.state.eliminated[this.viewSide]&&this.state.winner===null&&!this.state.draw;}
   private get controlContext(){return {selected:!!this.selected.length,playable:!this.photoMode&&(this.readOnly||!this.paused&&this.state.winner===null&&!this.state.draw)};}
-  private inputSuppressed(target:EventTarget|null=document.activeElement){const modal=!!document.querySelector('dialog[open],.session-overlay:not([hidden]) [role="dialog"]')||Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]:not(dialog)')).some(element=>!element.closest('[hidden]'));return this.inputBlocked||inputIsSuppressed(target,modal);}
+  private inputSuppressed(target:EventTarget|null=document.activeElement){
+    if(this.inputBlocked)return true;
+    const modal=!!document.querySelector('dialog[open],.session-overlay:not([hidden]) [role="dialog"],[role="dialog"][aria-modal="true"]:not(dialog):not([hidden])');
+    if(modal&&!document.querySelector('dialog[open],.session-overlay:not([hidden]) [role="dialog"]')){
+      const custom=document.querySelectorAll('[role="dialog"][aria-modal="true"]:not(dialog):not([hidden])');
+      let visibleModal=false;
+      for(let i=0;i<custom.length;i++)if(!custom[i].closest('[hidden]')){visibleModal=true;break;}
+      return inputIsSuppressed(target,visibleModal);
+    }
+    return inputIsSuppressed(target,modal);
+  }
   private queueModifier(event?:{shiftKey?:boolean;ctrlKey?:boolean;metaKey?:boolean;altKey?:boolean}){
     if(!event)return this.controls.isHeld('queueModifier',this.keyboardState,this.controlContext);
     const captured=this.queuedPointerModifiers.get(event as Event);if(captured!==undefined)return captured;
@@ -164,6 +211,7 @@ export default class GameScene extends Phaser.Scene {
     if(this.art.enabled&&!this.art.loaded)this.options.onNotice('Artwork could not load. Check that the local server is running, then restart the match.');
     this.cameras.main.setBackgroundColor('#131f22');
     this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);
+    this.sprites=new SceneSprites(this,OX,OY);
     this.drawGround();
     this.cameras.main.setBounds(OX-this.state.height*32-64,-80,(this.state.width+this.state.height)*32+128,(this.state.width+this.state.height)*16+320).setZoom(this.pixelDensity);
     this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);
@@ -220,7 +268,7 @@ export default class GameScene extends Phaser.Scene {
       if(this.inputSuppressed())return;
       this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom-dy*.001*this.pixelDensity,0.55*this.pixelDensity,1.8*this.pixelDensity));
     });
-    const restoreGround=()=>this.drawGround();
+    const restoreGround=()=>{this.drawGround();this.sprites?.onRestoreWebGL(this.state,this.viewSide,this.viewLevel);};
     this.game.renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL,restoreGround);
     let cleaned=false;
     const cleanup=()=>{
@@ -231,6 +279,9 @@ export default class GameScene extends Phaser.Scene {
       window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);window.removeEventListener('blur',clearPointerDrag);
       for(const type of ['mousedown','mouseup','touchstart','touchend'])canvas.removeEventListener(type,captureQueue,true);
       clearPointerDrag();this.controllerCursor=null;this.gamepadConnected=false;audio.dispose();
+      this.sprites?.dispose();this.sprites=undefined;
+      for(const g of this.economyShapes.values())g.destroy();this.economyShapes.clear();
+      for(const g of this.economyShapePool)g.destroy();this.economyShapePool.length=0;
       this.cancelBlueprintPlacement();this.blueprints=[];
       if(this.photoMode){this._photoMode=false;this.paused=this.photoPreviousPause;this.options.onPhotoMode?.(false);this.options.onPause?.(this.paused);}
     };
@@ -278,9 +329,9 @@ export default class GameScene extends Phaser.Scene {
     if(!specialist)return false;const ok=this.command({type:'recoverArtifact',id:specialist.id,artifact:item.id});this.options.onNotice(ok?`${ARTIFACTS[item.definitionId].name} recovered.`:'Move a selected specialist within 2 tiles to recover this artifact.');if(ok)this.audio?.play('order');return true;
   }
   public centerOn(x:number,y:number){const q=project(x,y),camera=this.cameras.main;camera.centerOn(q.x,q.y);const bounds=this.photoMode?undefined:this.options.viewBounds?.();if(bounds)camera.scrollY+=(camera.height/2-(bounds.top+bounds.bottom)/2)/camera.zoom;}
-  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.accumulated=0;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects=[];this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
+  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.accumulated=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects=[];this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
   public holdPosition(){if(!this.command({type:'hold',ids:this.selected}))return false;this.attackMode=false;this.setBuildRole(null);this.audio?.play('order');this.options.onNotice('Holding position: attack in range without pursuing.');return true;}
-  private select(ids:number[],audible=true){const changed=ids.length!==this.selected.length||ids.some((id,index)=>id!==this.selected[index]);if(changed)this.targetMode=null;this.selected=ids;this.options.onSelection(ids);if(audible&&changed&&ids.length)this.audio?.play('selection');}
+  private select(ids:number[],audible=true){const changed=ids.length!==this.selected.length||ids.some((id,index)=>id!==this.selected[index]);if(changed)this.targetMode=null;this.selected=ids;this.selectedSet.clear();for(let i=0;i<ids.length;i++)this.selectedSet.add(ids[i]);this.options.onSelection(ids);if(audible&&changed&&ids.length)this.audio?.play('selection');}
   private key(e:KeyboardEvent){
     if(this.inputSuppressed(e.target))return;
     this.heldKeys.add(e.code);this.updateModifiers(e);
@@ -316,7 +367,24 @@ export default class GameScene extends Phaser.Scene {
   }
   private zoomBy(delta:number){this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom+delta,.55*this.pixelDensity,1.8*this.pixelDensity));}
   private visible(e:Entity){return levelOf(e)===this.viewLevel&&canObserveTacticalEntity(this.state,this.viewSide,e);}
-  private hit(x:number,y:number){return [...this.state.entities].sort((a,b)=>(b.x+b.y)-(a.x+a.y)||b.id-a.id).find(e=>{if(e.hp<=0||!this.visible(e))return false;const rendered=this.art.contains(`entity:${e.id}`,x,y);if(rendered!==null)return rendered;const q=project(e.x,e.y);const r=e.kind==='building'?35:14;return Math.abs(x-q.x)<r&&y>q.y-(e.kind==='building'?65:35)&&y<q.y+12;});}
+  private hit(x:number,y:number,usePixelAlpha=true){
+    const entities=this.state.entities;
+    let best:Entity|undefined,bestSort=-Infinity,bestId=-Infinity;
+    for(let i=0;i<entities.length;i++){
+      const e=entities[i];
+      if(e.hp<=0||!this.visible(e))continue;
+      const rc=this.renderCoords.get(e.id);
+      const qx=rc?rc.wx:OX+(e.x-e.y)*32,qy=rc?rc.wy:OY+(e.x+e.y)*16;
+      const maxX=e.kind==='building'?130:70,maxTop=e.kind==='building'?170:110;
+      if(Math.abs(x-qx)>maxX||y<qy-maxTop||y>qy+40)continue;
+      const sort=e.x+e.y;
+      if(sort<bestSort||(sort===bestSort&&e.id<=bestId))continue;
+      const rendered=this.art.contains(`entity:${e.id}`,x,y,usePixelAlpha);
+      const matched=rendered!==null?rendered:(Math.abs(x-qx)<(e.kind==='building'?35:14)&&y>qy-(e.kind==='building'?65:35)&&y<qy+12);
+      if(matched){best=e;bestSort=sort;bestId=e.id;}
+    }
+    return best;
+  }
   private order(p:Phaser.Input.Pointer,attack=false){
     this.orderAt(p.x,p.y,attack,this.queueModifier(p.event));
   }
@@ -369,11 +437,15 @@ export default class GameScene extends Phaser.Scene {
     this.selectEntities([next.id]);this.centerOn(next.x,next.y);
     const camera=this.cameras.main,bounds=this.options.viewBounds?.();this.controllerCursor={x:camera.width/2,y:bounds?(bounds.top+bounds.bottom)/2:camera.height/2};
   }
-  private updateController(delta:number,suppressed:boolean){
+  private updateController(delta:number,suppressed:boolean|null){
     let pads:readonly (Gamepad|null)[]=[];try{pads=navigator.getGamepads?.()??[];}catch{/* The browser may disable controller access. */}
-    const frame=this.controller.update(pads,delta,suppressed);this.gamepadConnected=frame.connected;
+    let hasPad=false;
+    for(let i=0;i<pads.length;i++)if(pads[i]){hasPad=true;break;}
+    if(!hasPad&&!this.gamepadConnected)return;
+    const isSuppressed=suppressed??this.inputSuppressed();
+    const frame=this.controller.update(pads,delta,isSuppressed);this.gamepadConnected=frame.connected;
     if(!frame.connected){this.controllerActive=false;this.controllerCursor=null;return;}
-    if(suppressed)return;
+    if(isSuppressed)return;
     const camera=this.cameras.main,bounds=this.photoMode?undefined:this.options.viewBounds?.();
     if(!this.controllerCursor)this.controllerCursor={x:camera.width/2,y:bounds?(bounds.top+bounds.bottom)/2:camera.height/2};
     if(frame.cameraX||frame.cameraY||frame.zoom||frame.cursorX||frame.cursorY||frame.pressed.length)this.controllerActive=true;
@@ -399,27 +471,109 @@ export default class GameScene extends Phaser.Scene {
       }
     }
   }
+  private snapshotPrevPositions(){
+    const entities=this.state.entities,map=this.prevPos;
+    if(map.size>entities.length*2+64)map.clear();
+    for(let i=0;i<entities.length;i++){
+      const e=entities[i];
+      const level=levelOf(e);
+      const existing=map.get(e.id);
+      if(existing){existing.x=e.x;existing.y=e.y;existing.level=level;existing.animTime=e.animTime;}
+      else map.set(e.id,{x:e.x,y:e.y,level,animTime:e.animTime});
+    }
+  }
   update(_time:number,delta:number){
     if(!this.actors)return;
-    if(this.simulationEnabled&&!this.paused&&(this.state.winner===null&&!this.state.draw)){
+    const simulating=this.simulationEnabled&&!this.paused&&(this.state.winner===null&&!this.state.draw);
+    if(simulating){
       this.accumulated+=Math.min(delta/1000,.15);
-      while(this.accumulated>=.05&&this.state.winner===null&&!this.state.draw){stepGame(this.state,.05);this.accumulated-=.05;this.processEvents();this.options.onStep?.(this.state);}
+      while(this.accumulated>=.05&&this.state.winner===null&&!this.state.draw){
+        this.snapshotPrevPositions();
+        stepGame(this.state,.05);
+        this.accumulated-=.05;
+        this.processEvents();
+        this.options.onStep?.(this.state);
+      }
+      const running=this.state.winner===null&&!this.state.draw;
+      this.renderAlpha=running&&this.prevPos.size>0?Math.max(0,Math.min(1,this.accumulated/.05)):1;
+      this.renderTime=this.state.time+(running?this.accumulated:0);
+    }else{
+      if(this.prevPos.size>0)this.prevPos.clear();
+      this.renderAlpha=1;
+      this.renderTime=this.state.time;
     }
-    const living=this.selected.filter(id=>this.state.entities.some(e=>e.id===id&&e.hp>0&&this.visible(e)));if(living.length!==this.selected.length)this.select(living,false);
-    const suppressed=this.inputSuppressed();if(suppressed)this.heldKeys.clear();
-    const c=this.cameras.main,s=(suppressed?0:Math.min(delta,40))*.75*this.pixelDensity/c.zoom;
-    for(const [action,direction] of Object.entries(CAMERA_TAP))if(this.controls.isHeld(action as ControlAction,this.keyboardState,this.controlContext)){c.scrollX+=direction![0]*s;c.scrollY+=direction![1]*s;}
+    if(this.selected.length&&(this.state.tick!==this.lastSelectionCheckTick||this.state.entities.length!==this.lastSelectionCheckCount)){
+      this.lastSelectionCheckTick=this.state.tick;
+      this.lastSelectionCheckCount=this.state.entities.length;
+      const living:number[]=[];
+      const entities=this.state.entities;
+      for(let i=0;i<this.selected.length;i++){
+        const id=this.selected[i];
+        for(let j=0;j<entities.length;j++){const e=entities[j];if(e.id===id&&e.hp>0&&this.visible(e)){living.push(id);break;}}
+      }
+      if(living.length!==this.selected.length)this.select(living,false);
+    }
+    let suppressed:boolean|null=null;
+    if(this.heldKeys.size>0){
+      suppressed=this.inputSuppressed();
+      if(suppressed){this.heldKeys.clear();}
+      else{
+        const c=this.cameras.main,s=Math.min(delta,40)*.75*this.pixelDensity/c.zoom,ctx=this.controlContext;
+        for(let i=0;i<CAMERA_TAP_ENTRIES.length;i++){
+          const [action,direction]=CAMERA_TAP_ENTRIES[i];
+          if(this.controls.isHeld(action,this.keyboardState,ctx)){c.scrollX+=direction[0]*s;c.scrollY+=direction[1]*s;}
+        }
+      }
+    }
     this.updateController(delta,suppressed);
-    const groundSignature=`${this.viewLevel}|${(this.viewLevel===0?this.state.terrain:this.state.world?.levels[this.viewLevel].terrain??[]).join(',')}`;if(groundSignature!==this.groundSignature){this.groundSignature=groundSignature;this.drawGround();}
-    this.drawActors();this.drawOverlay();
-    this.fogClock+=delta;if(this.fogClock>150){this.fogClock=0;this.drawFog();}
+    const levelTerrain=this.viewLevel===0?this.state.terrain:this.state.world?.levels[this.viewLevel]?.terrain??this.state.terrain;
+    const tRev=terrainRevision(this.state),wRev=this.state.world?.revision??0;
+    let fullReset=this.state!==this.lastGroundState||this.viewLevel!==this.lastGroundLevel||levelTerrain!==this.lastGroundTerrain||levelTerrain.length!==this.lastGroundTiles.length;
+    if(!fullReset&&wRev!==this.lastGroundWorldRev){
+      const elev=this.state.world?.levels[this.viewLevel]?.elevation;
+      if(elev){
+        if(elev.length!==this.lastGroundElev.length){fullReset=true;}
+        else{for(let i=0;i<elev.length;i++)if(elev[i]!==this.lastGroundElev[i]){fullReset=true;break;}}
+      }
+    }
+    if(fullReset){
+      this.drawGround();
+    }else{
+      const dirty=this.dirtyTilesBuf;dirty.length=0;
+      const prev=this.lastGroundTiles;
+      for(let i=0;i<levelTerrain.length;i++)if(levelTerrain[i]!==prev[i])dirty.push(i);
+      if(dirty.length>0){
+        if(dirty.length<=256&&typeof this.art.canPatchGround==='function'&&this.art.canPatchGround(this.state,this.viewLevel)){
+          this.drawGround(dirty);
+        }else{
+          this.drawGround();
+        }
+      }else{
+        this.lastGroundRev=tRev;
+        this.lastGroundWorldRev=wRev;
+      }
+    }
+    beginActiveIndex(this.state);
+    try{
+      this.drawActors();this.drawOverlay();
+    }finally{endActiveIndex(this.state);}
+    const vRev=visibilityRevision(this.state),vSize=this.state.visible[this.viewSide].size,eSize=this.state.explored[this.viewSide].size;
+    if(vRev!==this.lastFogVisRev||vSize!==this.lastFogVisSize||eSize!==this.lastFogExpSize||this.viewLevel!==this.lastFogLevel||this.viewSide!==this.lastFogSide){
+      this.fogClock=0;this.drawFog();
+    }
   }
   private processEvents(events:readonly GameEvent[]=this.state.events){
-    const state=this.state, faction=factionFor(state,this.viewSide);
+    const state=this.state;
+    if(!events.length){
+      if((state.winner!==null||state.draw)&&!this.resultSoundPlayed){this.resultSoundPlayed=true;this.audio?.play(state.winningTeam===state.teams[this.viewSide]?'victory':'defeat');}
+      return;
+    }
+    const entityById=new Map<number,Entity>();
+    for(let i=0;i<state.entities.length;i++)entityById.set(state.entities[i].id,state.entities[i]);
     let buildingAlert:Entity|undefined,workerAlert:Entity|undefined;
     for(const event of events){
       if(event.type==='attack'&&levelOf(event)===this.viewLevel&&isVisible(state,this.viewSide,event.x,event.y,levelOf(event))){
-        const source=state.entities.find(e=>e.id===event.source),target=state.entities.find(e=>e.id===event.target);
+        const source=event.source!==undefined?entityById.get(event.source):undefined,target=event.target!==undefined?entityById.get(event.target):undefined;
         if(source&&target&&this.visible(source)&&this.visible(target)){
           const def=source.kind==='unit'?unitFor(state,source):undefined;
           if(source.kind==='building'||(def?.range??0)>3)this.combatEffects.push({from:project(source.x,source.y),to:project(target.x,target.y),born:state.time,color:factionFor(state,source.side).color,heavy:!!def?.buildingDamageMultiplier});
@@ -427,7 +581,7 @@ export default class GameScene extends Phaser.Scene {
       }
       if(event.type==='attack'&&levelOf(event)===this.viewLevel&&state.visible[this.viewSide].has(fogKey(state,event)))this.audio?.play('attack');
       if(event.type==='attack'){
-        const target=state.entities.find(e=>e.id===event.target);
+        const target=event.target!==undefined?entityById.get(event.target):undefined;
         // An own target is known even if its attacker is outside vision. Never reveal the attacker.
         if(!target||target.side!==this.viewSide)continue;
         if(target.kind==='building'&&state.time-(this.attackedNoticeAt.get(target.id)??-Infinity)>=12)buildingAlert??=target;
@@ -456,93 +610,272 @@ export default class GameScene extends Phaser.Scene {
     }
   }
   private diamond(g:Phaser.GameObjects.Graphics,x:number,y:number,w:number,h:number,color:number,alpha=1){g.fillStyle(color,alpha);g.beginPath();g.moveTo(x,y-h/2);g.lineTo(x+w/2,y);g.lineTo(x,y+h/2);g.lineTo(x-w/2,y);g.closePath();g.fillPath();}
-  private drawGround(){
-    this.groundSignature=`${this.viewLevel}|${(this.viewLevel===0?this.state.terrain:this.state.world?.levels[this.viewLevel]?.terrain??[]).join(',')}`;
+  private drawGroundTile(g:Phaser.GameObjects.Graphics,x:number,y:number,sw:number,seed:number){
+    const p=project(x+.5,y+.5);const n=((x*73856093)^(y*19349663)^seed)>>>0;
+    const terrain=terrainAt(this.state,x+.5,y+.5,this.viewLevel);
+    this.diamond(g,p.x,p.y,65,33,TERRAIN_COLORS[terrain]);
+    const elevation=elevationAt(this.state,{x:x+.5,y:y+.5,level:this.viewLevel});
+    if(elevation){g.lineStyle(1+elevation,0xe5d6a3,.5).lineBetween(p.x-18,p.y+8,p.x,p.y+16);g.lineBetween(p.x,p.y+16,p.x+18,p.y+8);}
+    if(terrain==='grass'&&n%4===0){g.lineStyle(1,0x91a262,.35);g.lineBetween(p.x-8,p.y+3,p.x-6,p.y-1);}
+    return {p,terrain};
+  }
+  private drawGround(dirtyTiles?:readonly number[]){
+    const levelTerrain=this.viewLevel===0?this.state.terrain:this.state.world?.levels[this.viewLevel]?.terrain??this.state.terrain;
+    const sw=this.state.width,sh=this.state.height,seed=this.state.seed||7;
+    this.lastGroundState=this.state;
+    this.lastGroundLevel=this.viewLevel;
+    this.lastGroundRev=terrainRevision(this.state);
+    this.lastGroundWorldRev=this.state.world?.revision??0;
+    this.lastGroundTerrain=levelTerrain;
 
     const g=this.ground;g.clear();
-    for(let y=0;y<this.state.height;y++)for(let x=0;x<this.state.width;x++){
-      const p=project(x+.5,y+.5);const n=((x*73856093)^(y*19349663)^(this.state.seed||7))>>>0;
-      const terrain=terrainAt(this.state,x+.5,y+.5,this.viewLevel);
-      const colors={grass:0x536b48,road:0x85805a,mud:0x74634d,shallows:0x5b9b98,water:0x387986,rock:0x697980,bridge:0x95734e,sand:0xc3a568,snow:0xc8d9db,forest:0x2e4931,ice:0x94c9d9};
-      this.diamond(g,p.x,p.y,65,33,colors[terrain]);
-      const elevation=elevationAt(this.state,{x:x+.5,y:y+.5,level:this.viewLevel});if(elevation){g.lineStyle(1+elevation,0xe5d6a3,.5).lineBetween(p.x-18,p.y+8,p.x,p.y+16);g.lineBetween(p.x,p.y+16,p.x+18,p.y+8);}
-      if(terrain==='grass'&&n%4===0){g.lineStyle(1,0x91a262,.35);g.lineBetween(p.x-8,p.y+3,p.x-6,p.y-1);}
+    if(dirtyTiles&&dirtyTiles.length>0&&typeof this.art.canPatchGround==='function'&&this.art.canPatchGround(this.state,this.viewLevel)){
+      const patchSet=new Set<number>();
+      for(let i=0;i<dirtyTiles.length;i++){
+        const idx=dirtyTiles[i];
+        const prevTile=this.lastGroundTiles[idx],nextTile=levelTerrain[idx];
+        this.lastGroundTiles[idx]=nextTile;
+        const tx=idx%sw,ty=(idx-tx)/sw;
+        if(idx%7===0&&prevTile!==nextTile){
+          if(prevTile==='shallows'){
+            const rIdx=this.shallowReeds.findIndex(r=>r.tile===idx);
+            if(rIdx>=0)this.shallowReeds.splice(rIdx,1);
+          }
+          if(nextTile==='shallows'){
+            const p=project(tx+.5,ty+.5);
+            this.shallowReeds.push({tile:idx,wx:p.x,wy:p.y});
+          }
+        }
+        // Repaint the 3x3 isometric neighborhood in painter's order to preserve 64x64 tile overlaps.
+        const y0=Math.max(0,ty-1),y1=Math.min(sh-1,ty+1);
+        const x0=Math.max(0,tx-1),x1=Math.min(sw-1,tx+1);
+        for(let ny=y0;ny<=y1;ny++)for(let nx=x0;nx<=x1;nx++)patchSet.add(ny*sw+nx);
+      }
+      const patchList=[...patchSet].sort((a,b)=>a-b);
+      for(let i=0;i<patchList.length;i++){
+        const idx=patchList[i],tx=idx%sw,ty=(idx-tx)/sw;
+        this.drawGroundTile(g,tx,ty,sw,seed);
+      }
+      if(this.art.ground(this.state,project,g,this.viewLevel,patchList)){g.clear();return;}
+      g.clear();
+    }
 
+    this.lastGroundTiles=levelTerrain.slice();
+    const elev=this.state.world?.levels[this.viewLevel]?.elevation;
+    this.lastGroundElev=elev?elev.slice():[];
+    this.shallowReeds.length=0;
+    for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){
+      const idx=y*sw+x;
+      const {p,terrain}=this.drawGroundTile(g,x,y,sw,seed);
+      if(terrain==='shallows'&&idx%7===0)this.shallowReeds.push({tile:idx,wx:p.x,wy:p.y});
     }
     if(this.art.ground(this.state,project,g,this.viewLevel))g.clear();
   }
+  private cameraBounds(){
+    const view=this.cameras?.main?.worldView;
+    if(!view||!(view.width>0)||!(view.height>0))return null;
+    return {left:view.left-140,right:view.right+140,top:view.top-140,bottom:view.bottom+140};
+  }
   private drawActors(){
     const g=this.actors;g.clear();this.art.begin();
-    const economySeen=new Set<string>(),shape=(id:string,depth:number)=>{economySeen.add(id);let graphic=this.economyShapes.get(id);if(!graphic){graphic=this.add.graphics();this.economyShapes.set(id,graphic);}graphic.clear().setDepth(depth);return graphic;};
-    const appearance=this.appearance.value,teams=(this.state as GameState&{teams?:number[]}).teams;
-    const remembered=this.remoteFrame?.resourceMemory??this.playerView.resourcesFor(this.state);
-    const objects=[...remembered.filter(r=>r.amount>0&&levelOf(r)===this.viewLevel).map(r=>({sort:r.x+r.y,r})),...this.state.entities.filter(e=>this.visible(e)).map(e=>({sort:e.x+e.y,e}))].sort((a,b)=>a.sort-b.sort);
-    for(const obj of objects){
-      if('r' in obj){const r=obj.r,p=project(r.x,r.y);if(!this.state.explored[this.viewSide].has(fogKey(this.state,r)))continue;
-        const environment=r.kind==='crystal'?'crystal':r.kind==='ore'?'ore':r.id%3===0?'tree-oak':'tree-pine';
-        if(this.art.environment(`resource:${r.id}`,environment,p.x,p.y))continue;
-        g.fillStyle(0x142a22,.3).fillEllipse(p.x+4,p.y+4,41,17);
-        if(r.kind==='wood'){g.fillStyle(0x634d34).fillRect(p.x-3,p.y-25,6,28);g.fillStyle(0x274b3b).fillTriangle(p.x-22,p.y-17,p.x,p.y-67,p.x+22,p.y-17);g.fillStyle(0x3d6950).fillTriangle(p.x-18,p.y-28,p.x-2,p.y-68,p.x+12,p.y-28);g.fillStyle(0x71915b).fillTriangle(p.x-13,p.y-44,p.x-2,p.y-68,p.x+7,p.y-44);}
-        else{g.fillStyle(0x53616a).fillTriangle(p.x-19,p.y+1,p.x-9,p.y-22,p.x+13,p.y-2);g.fillStyle(0x92adad).fillTriangle(p.x-9,p.y-22,p.x+3,p.y-25,p.x+13,p.y-2);g.fillStyle(0xb8cfba).fillTriangle(p.x+2,p.y-4,p.x+8,p.y-18,p.x+21,p.y+1);}continue;
+    const useSprites=!!this.sprites?.enabled;
+    if(useSprites)this.sprites!.beginActors();
+    const bounds=this.cameraBounds();
+    const inView=(wx:number,wy:number)=>!bounds||(wx>=bounds.left&&wx<=bounds.right&&wy>=bounds.top&&wy<=bounds.bottom);
+    const economySeen=this.economySeen;economySeen.clear();
+    const shape=(id:string,depth:number)=>{
+      economySeen.add(id);
+      let graphic=this.economyShapes.get(id);
+      if(!graphic){
+        graphic=this.economyShapePool.pop()??this.add.graphics();
+        graphic.setVisible(true);
+        this.economyShapes.set(id,graphic);
+      }else if(!graphic.visible){graphic.setVisible(true);}
+      graphic.clear();
+      if(graphic.depth!==depth)graphic.setDepth(depth);
+      return graphic;
+    };
+    const appearance=this.appearance.current,teams=(this.state as GameState&{teams?:number[]}).teams;
+    const explored=this.state.explored[this.viewSide];
+    const sw=this.state.width,levelOff=this.viewLevel*sw*this.state.height;
+    const drawResource=(r:{id:number;x:number;y:number;kind:string;amount:number;level?:number})=>{
+      if((r.level??0)!==this.viewLevel)return;
+      if(!explored.has(fogKey(this.state,r)))return;
+      const wx=OX+(r.x-r.y)*32,wy=OY+(r.x+r.y)*16;
+      const vis=inView(wx,wy);
+      if(r.amount<=0){
+        if(r.kind==='wood')this.art.environment(`resource:${r.id}`,'stump',wx,wy,vis);
+        return;
       }
-      const e=obj.e,p=project(e.x,e.y);const faction=this.state.players[e.side].faction;const orc=faction==='orcs';const style=ownershipStyle(e.side,this.viewSide,appearance,teams);const color=isCrewless(e)?0xaab4bd:style.color;const selected=!this.photoMode&&this.selected.includes(e.id);const dead=e.hp<=0;const alpha=dead?.35:e.illusion&&e.side===this.playerView.side?.5:1;
-      g.fillStyle(0x14201c,.38).fillEllipse(p.x+4,p.y+4,e.kind==='building'?70:27,e.kind==='building'?30:12);
-      if(selected){const w=e.kind==='building'?86:39,h=e.kind==='building'?43:21;g.lineStyle(5,0x111a20,1).strokeEllipse(p.x,p.y+2,w,h);g.lineStyle(2.5,style.outline,1).strokeEllipse(p.x,p.y+2,w,h);}
-      if(e.definitionId?.startsWith('economy:')){
-        const g=shape(`entity:${e.id}`,p.y);
-        if(e.kind==='building'){
-          this.diamond(g,p.x,p.y,76,38,0x4e5042,alpha);g.fillStyle(0x7c7157,alpha).fillRect(p.x-25,p.y-38,50,36);
-          if(e.definitionId==='economy:warehouse'){g.fillStyle(0x443923,alpha).fillTriangle(p.x-32,p.y-35,p.x,p.y-59,p.x+32,p.y-35);g.fillStyle(0xbf9660,alpha).fillRect(p.x-20,p.y-19,17,16).fillRect(p.x+1,p.y-23,18,20);g.lineStyle(2,0x533f2b,alpha).strokeRect(p.x-20,p.y-19,17,16).strokeRect(p.x+1,p.y-23,18,20);}
-          else if(e.definitionId==='economy:extractor'){g.fillStyle(0x92d7df,alpha).fillTriangle(p.x-12,p.y-29,p.x,p.y-68,p.x+12,p.y-29);g.lineStyle(3,0xd8e8cd,alpha).lineBetween(p.x-23,p.y-5,p.x-15,p.y-42).lineBetween(p.x+23,p.y-5,p.x+15,p.y-42);const over=(this.remoteFrame?.economy??this.state.economy)?.structures.some(item=>item.entityId===e.id&&item.overcharge);if(over)g.lineStyle(3,0xffb75e,.8).strokeCircle(p.x,p.y-36,23);}
-          else{g.fillStyle(0x171d1c,alpha).fillEllipse(p.x,p.y-14,37,18);g.lineStyle(4,0xb19c65,alpha).lineBetween(p.x-23,p.y-4,p.x-15,p.y-49).lineBetween(p.x+23,p.y-4,p.x+15,p.y-49).lineBetween(p.x-15,p.y-49,p.x+15,p.y-49);}
-          g.fillStyle(color,alpha).fillRect(p.x+22,p.y-48,12,10);
+      const environment=r.kind==='crystal'?'crystal':r.kind==='ore'?'ore':r.id%3===0?'tree-oak':'tree-pine';
+      if(this.art.environment(`resource:${r.id}`,environment,wx,wy,vis))return;
+      if(!vis)return;
+      g.fillStyle(0x142a22,.3).fillEllipse(wx+4,wy+4,41,17);
+      if(r.kind==='wood'){g.fillStyle(0x634d34).fillRect(wx-3,wy-25,6,28);g.fillStyle(0x274b3b).fillTriangle(wx-22,wy-17,wx,wy-67,wx+22,wy-17);g.fillStyle(0x3d6950).fillTriangle(wx-18,wy-28,wx-2,wy-68,wx+12,wy-28);g.fillStyle(0x71915b).fillTriangle(wx-13,wy-44,wx-2,wy-68,wx+7,wy-44);}
+      else{g.fillStyle(0x53616a).fillTriangle(wx-19,wy+1,wx-9,wy-22,wx+13,wy-2);g.fillStyle(0x92adad).fillTriangle(wx-9,wy-22,wx+3,wy-25,wx+13,wy-2);g.fillStyle(0xb8cfba).fillTriangle(wx+2,wy-4,wx+8,wy-18,wx+21,wy+1);}
+    };
+    if(this.remoteFrame){
+      const mem=this.remoteFrame.resourceMemory;
+      for(let i=0;i<mem.length;i++)drawResource(mem[i]);
+    }else{
+      this.playerView.forEachResource(this.state,r=>drawResource(r));
+    }
+
+    const visEntities=this.visibleEntities;visEntities.length=0;
+    this.hasSelectedSiege=false;
+    const entities=this.state.entities;
+    for(let i=0;i<entities.length;i++){
+      const e=entities[i];
+      if(!this.visible(e))continue;
+      visEntities.push(e);
+      if(e.hp>0&&e.side===this.viewSide&&e.role==='siege'&&!isCrewless(e)&&this.selectedSet.has(e.id))this.hasSelectedSiege=true;
+    }
+    if(!this.art.loaded)visEntities.sort((a,b)=>(a.x+a.y)-(b.x+b.y));
+
+    if(this.renderCoords.size>visEntities.length*2+64)this.renderCoords.clear();
+    const rAlpha=this.renderAlpha,rTime=this.renderTime;
+    for(let i=0;i<visEntities.length;i++){
+      const e=visEntities[i];
+      let rx=e.x,ry=e.y,rAnim=e.animTime;
+      if(rAlpha<1&&e.kind==='unit'&&e.hp>0){
+        const prev=this.prevPos.get(e.id);
+        if(prev&&prev.level===levelOf(e)){
+          const dx=e.x-prev.x,dy=e.y-prev.y;
+          if(dx*dx+dy*dy<=4){rx=prev.x+dx*rAlpha;ry=prev.y+dy*rAlpha;}
+          if(e.animTime>=prev.animTime&&e.animTime-prev.animTime<=0.1){
+            rAnim=prev.animTime+(e.animTime-prev.animTime)*rAlpha;
+          }
+        }
+      }
+      const wx=OX+(rx-ry)*32,wy=OY+(rx+ry)*16;
+      const rc=this.renderCoords.get(e.id);
+      if(rc){rc.x=rx;rc.y=ry;rc.wx=wx;rc.wy=wy;}
+      else this.renderCoords.set(e.id,{x:rx,y:ry,wx,wy});
+      const vis=inView(wx,wy);
+      const building=e.kind==='building';
+      const style=ownershipStyle(e.side,this.viewSide,appearance,teams);
+      const color=isCrewless(e)?0xaab4bd:style.color;
+      const selected=!this.photoMode&&this.selectedSet.has(e.id);
+      const dead=e.hp<=0;
+      const alpha=dead?.35:e.illusion&&e.side===this.playerView.side?.5:1;
+      if(vis){
+        if(useSprites){
+          this.sprites!.addShadow(wx,wy,building);
+          if(selected)this.sprites!.addSelection(wx,wy,building,style.outline);
         }else{
-          g.fillStyle(0x40352d,alpha).fillCircle(p.x-13,p.y-2,6).fillCircle(p.x+13,p.y-2,6);g.fillStyle(0xb29258,alpha).fillRect(p.x-20,p.y-24,40,21);g.lineStyle(2,0x54422a,alpha).strokeRect(p.x-20,p.y-24,40,21);g.fillStyle(color,alpha).fillRect(p.x-5,p.y-29,11,5);g.fillStyle(0xe0bd7e,alpha).fillRect(p.x-15,p.y-35,13,11).fillRect(p.x+3,p.y-34,13,10);
+          g.fillStyle(0x14201c,.38).fillEllipse(wx+4,wy+4,building?70:27,building?30:12);
+          if(selected){const w=building?86:39,h=building?43:21;g.lineStyle(5,0x111a20,1).strokeEllipse(wx,wy+2,w,h);g.lineStyle(2.5,style.outline,1).strokeEllipse(wx,wy+2,w,h);}
+        }
+      }
+      if(e.definitionId?.startsWith('economy:')){
+        if(!vis)continue;
+        const eg=shape(`entity:${e.id}`,wy);
+        if(building){
+          this.diamond(eg,wx,wy,76,38,0x4e5042,alpha);eg.fillStyle(0x7c7157,alpha).fillRect(wx-25,wy-38,50,36);
+          if(e.definitionId==='economy:warehouse'){eg.fillStyle(0x443923,alpha).fillTriangle(wx-32,wy-35,wx,wy-59,wx+32,wy-35);eg.fillStyle(0xbf9660,alpha).fillRect(wx-20,wy-19,17,16).fillRect(wx+1,wy-23,18,20);eg.lineStyle(2,0x533f2b,alpha).strokeRect(wx-20,wy-19,17,16).strokeRect(wx+1,wy-23,18,20);}
+          else if(e.definitionId==='economy:extractor'){eg.fillStyle(0x92d7df,alpha).fillTriangle(wx-12,wy-29,wx,wy-68,wx+12,wy-29);eg.lineStyle(3,0xd8e8cd,alpha).lineBetween(wx-23,wy-5,wx-15,wy-42).lineBetween(wx+23,wy-5,wx+15,wy-42);const over=(this.remoteFrame?.economy??this.state.economy)?.structures.some(item=>item.entityId===e.id&&item.overcharge);if(over)eg.lineStyle(3,0xffb75e,.8).strokeCircle(wx,wy-36,23);}
+          else{eg.fillStyle(0x171d1c,alpha).fillEllipse(wx,wy-14,37,18);eg.lineStyle(4,0xb19c65,alpha).lineBetween(wx-23,wy-4,wx-15,wy-49).lineBetween(wx+23,wy-4,wx+15,wy-49).lineBetween(wx-15,wy-49,wx+15,wy-49);}
+          eg.fillStyle(color,alpha).fillRect(wx+22,wy-48,12,10);
+        }else{
+          eg.fillStyle(0x40352d,alpha).fillCircle(wx-13,wy-2,6).fillCircle(wx+13,wy-2,6);eg.fillStyle(0xb29258,alpha).fillRect(wx-20,wy-24,40,21);eg.lineStyle(2,0x54422a,alpha).strokeRect(wx-20,wy-24,40,21);eg.fillStyle(color,alpha).fillRect(wx-5,wy-29,11,5);eg.fillStyle(0xe0bd7e,alpha).fillRect(wx-15,wy-35,13,11).fillRect(wx+3,wy-34,13,10);
         }
         continue;
       }
-      if(this.art.entity(e,this.state,p.x,p.y,this.playerView.side))continue;
-      if(e.kind==='building'){
-        const size=e.role==='hq'?1.25:e.role==='tower'?.75:1;const w=48*size,h=(e.role==='tower'?78:43)*size;const y=p.y;
-        this.diamond(g,p.x,y,82*size,40*size,orc?0x4c5148:0x427357,alpha);
-        g.fillStyle(orc?0x64533f:0x837955,alpha).fillRect(p.x-w/2,y-h,w,h-4);
-        if(orc){g.fillStyle(0x353e43,alpha).fillTriangle(p.x-w/2-10,y-h+4,p.x,y-h-23,p.x+w/2+10,y-h+4);g.lineStyle(3,0xb2a57a,alpha).lineBetween(p.x-w/2,y-h+7,p.x-w/2,y-5);g.lineBetween(p.x+w/2,y-h+7,p.x+w/2,y-5);}
-        else{g.fillStyle(0x42765b,alpha).fillEllipse(p.x,y-h,80*size,37);g.fillStyle(0x81aa70,alpha).fillEllipse(p.x-9,y-h-7,50*size,22);g.fillStyle(0xa2dcb1,alpha*.8).fillCircle(p.x,y-h-17,5);}
-        g.fillStyle(0x263638,alpha).fillRect(p.x-8,y-25,16,22);g.fillStyle(color,alpha).fillRect(p.x+w/2-2,y-h-15,15,13);
-        if(e.role==='barracks'){g.lineStyle(3,0xc7c2a0,alpha).lineBetween(p.x-9,y-h+8,p.x+9,y-h+24);g.lineBetween(p.x+9,y-h+8,p.x-9,y-h+24);}
-        if(e.role==='depot'){g.fillStyle(0xa08a59,alpha).fillRect(p.x+18,y-15,15,12);}
-        if(!this.photoMode&&e.progress<1){g.fillStyle(0x182b2a,.6).fillRect(p.x-34,y-12,68,6);g.fillStyle(0xe4c578).fillRect(p.x-34,y-12,68*e.progress,6);}
+      if(this.art.entity(e,this.state,wx,wy,this.playerView.side,vis,rAnim))continue;
+      if(!vis)continue;
+      const faction=this.state.players[e.side].faction,orc=faction==='orcs';
+      if(building){
+        const size=e.role==='hq'?1.25:e.role==='tower'?.75:1;const w=48*size,h=(e.role==='tower'?78:43)*size;const y=wy;
+        this.diamond(g,wx,y,82*size,40*size,orc?0x4c5148:0x427357,alpha);
+        g.fillStyle(orc?0x64533f:0x837955,alpha).fillRect(wx-w/2,y-h,w,h-4);
+        if(orc){g.fillStyle(0x353e43,alpha).fillTriangle(wx-w/2-10,y-h+4,wx,y-h-23,wx+w/2+10,y-h+4);g.lineStyle(3,0xb2a57a,alpha).lineBetween(wx-w/2,y-h+7,wx-w/2,y-5);g.lineBetween(wx+w/2,y-h+7,wx+w/2,y-5);}
+        else{g.fillStyle(0x42765b,alpha).fillEllipse(wx,y-h,80*size,37);g.fillStyle(0x81aa70,alpha).fillEllipse(wx-9,y-h-7,50*size,22);g.fillStyle(0xa2dcb1,alpha*.8).fillCircle(wx,y-h-17,5);}
+        g.fillStyle(0x263638,alpha).fillRect(wx-8,y-25,16,22);g.fillStyle(color,alpha).fillRect(wx+w/2-2,y-h-15,15,13);
+        if(e.role==='barracks'){g.lineStyle(3,0xc7c2a0,alpha).lineBetween(wx-9,y-h+8,wx+9,y-h+24);g.lineBetween(wx+9,y-h+8,wx-9,y-h+24);}
+        if(e.role==='depot'){g.fillStyle(0xa08a59,alpha).fillRect(wx+18,y-15,15,12);}
+        if(!this.photoMode&&e.progress<1){g.fillStyle(0x182b2a,.6).fillRect(wx-34,y-12,68,6);g.fillStyle(0xe4c578).fillRect(wx-34,y-12,68*e.progress,6);}
       }else{
-        const bob=e.animation==='walk'?Math.sin(e.animTime*12)*2:Math.sin(this.state.time*2+e.id)*.5;const y=p.y+bob;
-        if(!orc){g.fillStyle(0xc4e8cb,.55*alpha).fillEllipse(p.x-10,y-21,20,12);g.fillEllipse(p.x+10,y-21,20,12);}
-        g.lineStyle(3,orc?0x473f37:0x526c52,alpha).lineBetween(p.x-4,y-10,p.x-5,y);g.lineBetween(p.x+4,y-10,p.x+5,y);
-        g.fillStyle(orc?0x545c51:0x94ac79,alpha).fillEllipse(p.x,y-17,e.role==='melee'?23:17,20);
-        g.fillStyle(orc?0x87936a:0xc9c4a0,alpha).fillCircle(p.x,y-30,6);
-        g.fillStyle(color,alpha).fillRect(p.x-6,y-22,12,4);
-        const facingAngle=e.facing*Math.PI/4;const dx=Math.cos(facingAngle),dy=Math.sin(facingAngle)*.5;const swing=e.animation==='attack'?Math.sin(e.animTime*15)*7:0;
-        if(e.role==='worker'){g.lineStyle(2,0xc9b78e,alpha).lineBetween(p.x+7,y-9,p.x+14+swing,y-31);g.lineBetween(p.x+8,y-29,p.x+20,y-27);}
-        if(e.role==='melee'){g.lineStyle(4,0xc5c6b3,alpha).lineBetween(p.x+8,y-12,p.x+14+swing,y-35);g.fillStyle(orc?0x744d3c:0x849f6c,alpha).fillEllipse(p.x-10,y-17,9,17);}
-        if(e.role==='ranged'){g.lineStyle(2,0xd2ba7d,alpha).strokeEllipse(p.x+11,y-20,10,23);}
-        if(e.role==='special'){g.lineStyle(2,0xbfb586,alpha).lineBetween(p.x+10,y-4,p.x+10,y-36);g.fillStyle(orc?0xebaf58:0xa5e9cb,alpha).fillCircle(p.x+10,y-38,5);}
-        g.fillStyle(0xf4e7b7,alpha).fillCircle(p.x+dx*4,y-30+dy*2,1.5);
-        if(!this.photoMode&&e.momentum>0){g.lineStyle(2,0xe8a24e,.7).strokeEllipse(p.x,p.y+2,28+e.momentum,13);}
+        const bob=e.animation==='walk'?Math.sin(rAnim*12)*2:Math.sin(rTime*2+e.id)*.5;const y=wy+bob;
+        if(!orc){g.fillStyle(0xc4e8cb,.55*alpha).fillEllipse(wx-10,y-21,20,12);g.fillEllipse(wx+10,y-21,20,12);}
+        g.lineStyle(3,orc?0x473f37:0x526c52,alpha).lineBetween(wx-4,y-10,wx-5,y);g.lineBetween(wx+4,y-10,wx+5,y);
+        g.fillStyle(orc?0x545c51:0x94ac79,alpha).fillEllipse(wx,y-17,e.role==='melee'?23:17,20);
+        g.fillStyle(orc?0x87936a:0xc9c4a0,alpha).fillCircle(wx,y-30,6);
+        g.fillStyle(color,alpha).fillRect(wx-6,y-22,12,4);
+        const facingAngle=e.facing*Math.PI/4;const dx=Math.cos(facingAngle),dy=Math.sin(facingAngle)*.5;const swing=e.animation==='attack'?Math.sin(rAnim*15)*7:0;
+        if(e.role==='worker'){g.lineStyle(2,0xc9b78e,alpha).lineBetween(wx+7,y-9,wx+14+swing,y-31);g.lineBetween(wx+8,y-29,wx+20,y-27);}
+        if(e.role==='melee'){g.lineStyle(4,0xc5c6b3,alpha).lineBetween(wx+8,y-12,wx+14+swing,y-35);g.fillStyle(orc?0x744d3c:0x849f6c,alpha).fillEllipse(wx-10,y-17,9,17);}
+        if(e.role==='ranged'){g.lineStyle(2,0xd2ba7d,alpha).strokeEllipse(wx+11,y-20,10,23);}
+        if(e.role==='special'){g.lineStyle(2,0xbfb586,alpha).lineBetween(wx+10,y-4,wx+10,y-36);g.fillStyle(orc?0xebaf58:0xa5e9cb,alpha).fillCircle(wx+10,y-38,5);}
+        g.fillStyle(0xf4e7b7,alpha).fillCircle(wx+dx*4,y-30+dy*2,1.5);
+        if(!this.photoMode&&e.momentum>0){g.lineStyle(2,0xe8a24e,.7).strokeEllipse(wx,wy+2,28+e.momentum,13);}
       }
       if(!this.photoMode&&!dead&&(selected||e.hp<e.maxHp)){
-        const w=e.kind==='building'?54:30,y=p.y-(e.kind==='building'?95:46);g.fillStyle(0x182426,.9).fillRect(p.x-w/2-1,y-1,w+2,5);g.fillStyle(style.color).fillRect(p.x-w/2,y,w*Math.max(0,e.hp/e.maxHp),3);
+        const w=building?54:30,y=wy-(building?95:46);g.fillStyle(0x182426,.9).fillRect(wx-w/2-1,y-1,w+2,5);g.fillStyle(style.color).fillRect(wx-w/2,y,w*Math.max(0,e.hp/e.maxHp),3);
       }
     }
-    for(let i=0;i<this.state.terrain.length;i++)if(terrainAt(this.state,i%this.state.width+.5,Math.floor(i/this.state.width)+.5,this.viewLevel)==='shallows'&&i%7===0&&this.state.explored[this.viewSide].has(this.viewLevel*this.state.width*this.state.height+i)){const p=project(i%this.state.width+.5,Math.floor(i/this.state.width)+.5);this.art.environment(`reeds:${i}`,'reeds',p.x,p.y);}
-    for(const r of remembered)if(levelOf(r)===this.viewLevel&&r.kind==='wood'&&r.amount<=0&&this.state.explored[this.viewSide].has(fogKey(this.state,r))){const p=project(r.x,r.y);this.art.environment(`resource:${r.id}`,'stump',p.x,p.y);}
-    const economy=this.remoteFrame?.economy??observeEconomy(this.state,this.viewSide,{visible:(state,side,point)=>isVisible(state,side,point.x,point.y,point.level??0)});
-    for(const grove of economy.groves){if(levelOf(grove)!==this.viewLevel||grove.burned||grove.resourceId||grove.plantedAt<0)continue;const p=project(grove.x,grove.y),g=shape(`grove:${grove.id}`,p.y);g.lineStyle(3,0x987141).lineBetween(p.x,p.y,p.x,p.y-15);g.fillStyle(0x92bf65).fillEllipse(p.x-5,p.y-14,13,7).fillEllipse(p.x+5,p.y-20,13,7);}
-    for(const market of economy.markets.filter(m=>levelOf(m)===this.viewLevel)){const p=project(market.x,market.y),g=shape(`market:${market.id}`,p.y);g.fillStyle(0x5e466f,.8).fillRect(p.x-20,p.y-22,40,18);g.fillStyle(0xd8be83).fillTriangle(p.x-25,p.y-21,p.x,p.y-37,p.x+25,p.y-21);g.lineStyle(2,0xb29562).strokeEllipse(p.x,p.y,42,20);}
-    for(const salvage of economy.salvage.filter(item=>levelOf(item)===this.viewLevel)){const p=project(salvage.x,salvage.y),g=shape(`salvage:${salvage.id}`,p.y);g.fillStyle(salvage.kind==='cargo'?0xc4a469:0x8e9995).fillRect(p.x-9,p.y-12,18,12);g.lineStyle(2,0x392d22).strokeRect(p.x-9,p.y-12,18,12).lineBetween(p.x-9,p.y-12,p.x+9,p.y);}
-    for(const [id,graphic] of this.economyShapes)if(!economySeen.has(id)){graphic.destroy();this.economyShapes.delete(id);}
-    this.drawWorldObjects(g);
+    const reeds=this.shallowReeds;
+    for(let i=0;i<reeds.length;i++){
+      const r=reeds[i];
+      if(explored.has(levelOff+r.tile))this.art.environment(`reeds:${r.tile}`,'reeds',r.wx,r.wy,inView(r.wx,r.wy));
+    }
+    const econ=this.remoteFrame?.economy??this.state.economy;
+    if(econ){
+      const checkEconVis=!this.remoteFrame;
+      for(let i=0;i<econ.groves.length;i++){
+        const grove=econ.groves[i];
+        if(levelOf(grove)!==this.viewLevel||grove.burned||grove.resourceId||grove.plantedAt<0)continue;
+        if(checkEconVis&&!isVisible(this.state,this.viewSide,grove.x,grove.y,grove.level??0))continue;
+        const wx=OX+(grove.x-grove.y)*32,wy=OY+(grove.x+grove.y)*16;
+        if(!inView(wx,wy))continue;
+        const eg=shape(`grove:${grove.id}`,wy);
+        eg.lineStyle(3,0x987141).lineBetween(wx,wy,wx,wy-15);eg.fillStyle(0x92bf65).fillEllipse(wx-5,wy-14,13,7).fillEllipse(wx+5,wy-20,13,7);
+      }
+      for(let i=0;i<econ.markets.length;i++){
+        const market=econ.markets[i];
+        if(levelOf(market)!==this.viewLevel)continue;
+        if(checkEconVis&&!isVisible(this.state,this.viewSide,market.x,market.y,market.level??0))continue;
+        const wx=OX+(market.x-market.y)*32,wy=OY+(market.x+market.y)*16;
+        if(!inView(wx,wy))continue;
+        const eg=shape(`market:${market.id}`,wy);
+        eg.fillStyle(0x5e466f,.8).fillRect(wx-20,wy-22,40,18);eg.fillStyle(0xd8be83).fillTriangle(wx-25,wy-21,wx,wy-37,wx+25,wy-21);eg.lineStyle(2,0xb29562).strokeEllipse(wx,wy,42,20);
+      }
+      for(let i=0;i<econ.salvage.length;i++){
+        const salvage=econ.salvage[i];
+        if(levelOf(salvage)!==this.viewLevel)continue;
+        if(checkEconVis&&!isVisible(this.state,this.viewSide,salvage.x,salvage.y,salvage.level??0))continue;
+        const wx=OX+(salvage.x-salvage.y)*32,wy=OY+(salvage.x+salvage.y)*16;
+        if(!inView(wx,wy))continue;
+        const eg=shape(`salvage:${salvage.id}`,wy);
+        eg.fillStyle(salvage.kind==='cargo'?0xc4a469:0x8e9995).fillRect(wx-9,wy-12,18,12);eg.lineStyle(2,0x392d22).strokeRect(wx-9,wy-12,18,12).lineBetween(wx-9,wy-12,wx+9,wy);
+      }
+    }
+    for(const [id,graphic] of this.economyShapes){
+      if(economySeen.has(id))continue;
+      graphic.clear().setVisible(false);
+      this.economyShapes.delete(id);
+      if(this.economyShapePool.length<64)this.economyShapePool.push(graphic);else graphic.destroy();
+    }
+    if(this.state.world)this.drawWorldObjects(g);
     this.art.end();
+    if(useSprites)this.sprites!.endActors();
     this.drawCosmetics();
   }
-  private drawCosmetics(){const g=this.cosmeticLayer;g.clear();this.decoratedBuildings=[];for(const entity of this.state.entities){if(entity.kind!=='building'||entity.hp<=0||entity.progress<1||!this.visible(entity))continue;const loadout=this.getCosmetics(entity.side);if(!loadout.banner&&!loadout.decoration)continue;const point=project(entity.x,entity.y);drawCosmeticBuilding(g,loadout,point,this.art.top(`entity:${entity.id}`)??point.y-89);this.decoratedBuildings.push(entity.id);}}
+  private drawCosmetics(){
+    if(!this.cosmeticLoadouts.size){
+      if(this.decoratedBuildings.length){this.cosmeticLayer.clear();this.decoratedBuildings.length=0;}
+      return;
+    }
+    const g=this.cosmeticLayer;g.clear();this.decoratedBuildings=[];
+    const entities=this.visibleEntities.length?this.visibleEntities:this.state.entities;
+    const checkVis=!this.visibleEntities.length;
+    for(let i=0;i<entities.length;i++){
+      const entity=entities[i];
+      if(entity.kind!=='building'||entity.hp<=0||entity.progress<1)continue;
+      if(checkVis&&!this.visible(entity))continue;
+      const loadout=this.getCosmetics(entity.side);if(!loadout.banner&&!loadout.decoration)continue;
+      const point=project(entity.x,entity.y);drawCosmeticBuilding(g,loadout,point,this.art.top(`entity:${entity.id}`)??point.y-89);this.decoratedBuildings.push(entity.id);
+    }
+  }
   private drawElevation(){
     const g=this.terrainDetails;if(!g)return;g.clear();const heights=this.state.world?.levels[this.viewLevel]?.elevation;if(!heights)return;
     for(let tile=0;tile<heights.length;tile++){const height=heights[tile],key=this.viewLevel*this.state.width*this.state.height+tile;if(!height||!this.state.explored[this.viewSide].has(key))continue;const p=project(tile%this.state.width+.5,Math.floor(tile/this.state.width)+.5);g.lineStyle(1.5,0xe7d29c,.75);for(let tier=0;tier<height;tier++){g.lineBetween(p.x-18,p.y+6-tier*3,p.x,p.y+14-tier*3);g.lineBetween(p.x,p.y+14-tier*3,p.x+18,p.y+6-tier*3);}}
@@ -551,7 +884,7 @@ export default class GameScene extends Phaser.Scene {
     const world=this.state.world;if(!world)return;const visible=(p:{x:number;y:number;level:number})=>p.level===this.viewLevel&&this.state.visible[this.viewSide].has(fogKey(this.state,p));
     for(const transition of world.transitions)for(const entrance of [transition.from,transition.to])if(visible(entrance)){const p=project(entrance.x,entrance.y);g.fillStyle(0x2a2233,.9).fillEllipse(p.x,p.y-4,36,22);g.lineStyle(3,0xb8d7e0).strokeEllipse(p.x,p.y-4,36,22);g.lineBetween(p.x-12,p.y-5,p.x+12,p.y-5);}
     for(const site of world.sites)if(visible(site)){
-      const p=project(site.x,site.y),color=site.owner===null?0xe6d38a:ownershipStyle(site.owner,this.viewSide,this.appearance.value,this.state.teams).color,ruin=ruinGeometry(site);
+      const p=project(site.x,site.y),color=site.owner===null?0xe6d38a:ownershipStyle(site.owner,this.viewSide,this.appearance.current,this.state.teams).color,ruin=ruinGeometry(site);
       if(ruin){
         const stone=project(ruin.x,ruin.y);
         if(!this.art.environment(`ruin:${ruin.site}`,'ruin-pillar',stone.x,stone.y)){
@@ -564,76 +897,166 @@ export default class GameScene extends Phaser.Scene {
       if(site.progress>0){const barY=p.y+(ruin?22:4);g.fillStyle(0x182b2a).fillRect(p.x-24,barY,48,5);g.fillStyle(color).fillRect(p.x-24,barY,48*site.progress,5);}
     }
     for(const creature of world.creatures)if(creature.hp>0&&visible(creature)){const p=project(creature.x,creature.y);g.fillStyle(0x914e42).fillEllipse(p.x,p.y-13,25,24);g.fillStyle(0xd0b78d).fillTriangle(p.x-12,p.y-18,p.x-9,p.y-34,p.x-4,p.y-19);g.fillTriangle(p.x+4,p.y-19,p.x+9,p.y-34,p.x+12,p.y-18);if(!this.photoMode){g.fillStyle(0x182b2a).fillRect(p.x-16,p.y-40,32,4);g.fillStyle(0xd47760).fillRect(p.x-16,p.y-40,32*creature.hp/creature.maxHp,4);}}
-    for(const fire of world.fires)if(visible(fire)){const p=project(fire.x,fire.y),sway=Math.sin(this.state.time*9+fire.x)*3;g.fillStyle(0xd45327,.8).fillTriangle(p.x-14,p.y+5,p.x+sway,p.y-34,p.x+14,p.y+5);g.fillStyle(0xf4cf65).fillTriangle(p.x-7,p.y+4,p.x-sway,p.y-22,p.x+7,p.y+4);}
+    for(const fire of world.fires)if(visible(fire)){const p=project(fire.x,fire.y),sway=Math.sin(this.renderTime*9+fire.x)*3;g.fillStyle(0xd45327,.8).fillTriangle(p.x-14,p.y+5,p.x+sway,p.y-34,p.x+14,p.y+5);g.fillStyle(0xf4cf65).fillTriangle(p.x-7,p.y+4,p.x-sway,p.y-22,p.x+7,p.y+4);}
   }
-  private drawFog(){this.drawElevation();const g=this.fog;g.clear();for(let y=0;y<this.state.height;y++)for(let x=0;x<this.state.width;x++){const i=fogKey(this.state,{x,y,level:this.viewLevel});if(this.state.visible[this.viewSide].has(i))continue;const p=project(x+.5,y+.5);this.diamond(g,p.x,p.y,65,33,0x102022,this.state.explored[this.viewSide].has(i)?.48:.98);}}
-  private drawOverlay(){
-    const g=this.overlay;g.clear();if(this.photoMode){this.game.canvas.style.cursor='default';return;}const p=this.controllerActive&&this.controllerCursor?this.controllerCursor:this.input.activePointer;const world=this.cameras.main.getWorldPoint(p.x,p.y);
-    const objectives=this.remoteFrame?.objectiveView??{rules:this.state.rules,objectives:publicObjectives(this.state,this.viewSide)},mode=objectives.rules?.mode;
-    if(mode==='hill'&&objectives.objectives&&levelOf(objectives.objectives.hill)===this.viewLevel){const hill=objectives.objectives.hill,q=project(hill.x,hill.y),color=hill.contested?0xe68c72:hill.ownerTeam===null?0xe2c987:ownershipStyle(this.state.teams.findIndex(team=>team===hill.ownerTeam) as Side,this.viewSide,this.appearance.value,this.state.teams).color;g.lineStyle(3,color,.9).strokeEllipse(q.x,q.y,objectives.rules.hill.radius*64,objectives.rules.hill.radius*32);g.lineBetween(q.x,q.y,q.x,q.y-50);g.fillStyle(color,.9).fillTriangle(q.x,q.y-50,q.x+27,q.y-43,q.x,q.y-34);}
-    if(mode==='relic')for(const relic of objectives.objectives?.relics??[]){if(relic.x===null||relic.y===null||levelOf(relic)!==this.viewLevel)continue;const q=project(relic.x,relic.y),color=relic.heldTeam===null?0xe2c987:ownershipStyle(this.state.teams.findIndex(team=>team===relic.heldTeam) as Side,this.viewSide,this.appearance.value,this.state.teams).color;g.lineStyle(2,color,.95).strokeEllipse(q.x,q.y,26,13);g.fillStyle(color,.95).fillTriangle(q.x,q.y-32,q.x-8,q.y-19,q.x+8,q.y-19);g.fillTriangle(q.x,q.y-6,q.x-8,q.y-19,q.x+8,q.y-19);}
-    for(const corpse of this.state.corpses){
-      if(levelOf(corpse)!==this.viewLevel||!isVisible(this.state,this.viewSide,corpse.x,corpse.y,levelOf(corpse)))continue;
-      const c=project(corpse.x,corpse.y);g.lineStyle(2,0xbbb79f,.6).lineBetween(c.x-5,c.y-2,c.x+5,c.y+2);g.lineBetween(c.x-5,c.y+2,c.x+5,c.y-2);
+  private drawFog(){
+    this.lastFogVisRev=visibilityRevision(this.state);
+    this.lastFogVisSize=this.state.visible[this.viewSide].size;
+    this.lastFogExpSize=this.state.explored[this.viewSide].size;
+    this.lastFogLevel=this.viewLevel;
+    this.lastFogSide=this.viewSide;
+    this.drawElevation();
+    const g=this.fog;g.clear();
+    if(this.sprites?.updateFog(this.state,this.viewSide,this.viewLevel))return;
+    const vis=this.state.visible[this.viewSide],exp=this.state.explored[this.viewSide];
+    const sw=this.state.width,sh=this.state.height,levelOff=this.viewLevel*sw*sh;
+    for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){
+      const i=levelOff+y*sw+x;
+      if(vis.has(i))continue;
+      const p=project(x+.5,y+.5);
+      this.diamond(g,p.x,p.y,65,33,0x102022,exp.has(i)?.48:.98);
     }
-    if(this.blueprintSide===this.viewSide)for(const blueprint of this.blueprints){
+  }
+  private setCursor(cursor:string){
+    if(cursor!==this.lastCursor){this.lastCursor=cursor;this.game.canvas.style.cursor=cursor;}
+  }
+  private drawOverlay(){
+    const g=this.overlay;g.clear();
+    const useSprites=!!this.sprites?.enabled;
+    if(this.photoMode){
+      if(useSprites){this.sprites!.beginOverlay();this.sprites!.endOverlay();}
+      this.setCursor('default');return;
+    }
+    if(useSprites)this.sprites!.beginOverlay();
+    const bounds=this.cameraBounds();
+    const inView=(wx:number,wy:number)=>!bounds||(wx>=bounds.left&&wx<=bounds.right&&wy>=bounds.top&&wy<=bounds.bottom);
+    const p=this.controllerActive&&this.controllerCursor?this.controllerCursor:this.input.activePointer;
+    const needWorld=!!(this.blueprintPlacement||this.hasSelectedSiege||this.drag||this.buildRole||this.targetMode||(this.controllerActive&&this.controllerCursor));
+    const world=needWorld?this.cameras.main.getWorldPoint(p.x,p.y):null;
+    const mode=this.remoteFrame?.objectiveView?.rules?.mode??this.state.rules?.mode;
+    if(mode==='hill'||mode==='relic'){
+      const objectives=this.remoteFrame?.objectiveView??{rules:this.state.rules,objectives:publicObjectives(this.state,this.viewSide)};
+      if(mode==='hill'&&objectives.objectives&&levelOf(objectives.objectives.hill)===this.viewLevel){const hill=objectives.objectives.hill,q=project(hill.x,hill.y),color=hill.contested?0xe68c72:hill.ownerTeam===null?0xe2c987:ownershipStyle(this.state.teams.findIndex(team=>team===hill.ownerTeam) as Side,this.viewSide,this.appearance.current,this.state.teams).color;g.lineStyle(3,color,.9).strokeEllipse(q.x,q.y,objectives.rules.hill.radius*64,objectives.rules.hill.radius*32);g.lineBetween(q.x,q.y,q.x,q.y-50);g.fillStyle(color,.9).fillTriangle(q.x,q.y-50,q.x+27,q.y-43,q.x,q.y-34);}
+      if(mode==='relic')for(const relic of objectives.objectives?.relics??[]){if(relic.x===null||relic.y===null||levelOf(relic)!==this.viewLevel)continue;const q=project(relic.x,relic.y),color=relic.heldTeam===null?0xe2c987:ownershipStyle(this.state.teams.findIndex(team=>team===relic.heldTeam) as Side,this.viewSide,this.appearance.current,this.state.teams).color;g.lineStyle(2,color,.95).strokeEllipse(q.x,q.y,26,13);g.fillStyle(color,.95).fillTriangle(q.x,q.y-32,q.x-8,q.y-19,q.x+8,q.y-19);g.fillTriangle(q.x,q.y-6,q.x-8,q.y-19,q.x+8,q.y-19);}
+    }
+    const corpses=this.state.corpses;
+    for(let i=0;i<corpses.length;i++){
+      const corpse=corpses[i];
+      if(levelOf(corpse)!==this.viewLevel||!isVisible(this.state,this.viewSide,corpse.x,corpse.y,levelOf(corpse)))continue;
+      const cx=OX+(corpse.x-corpse.y)*32,cy=OY+(corpse.x+corpse.y)*16;
+      if(!inView(cx,cy))continue;
+      g.lineStyle(2,0xbbb79f,.6).lineBetween(cx-5,cy-2,cx+5,cy+2);g.lineBetween(cx-5,cy+2,cx+5,cy-2);
+    }
+    if(this.blueprintSide===this.viewSide&&this.blueprints.length)for(const blueprint of this.blueprints){
       if(blueprint.status!=='planned'||levelOf(blueprint)!==this.viewLevel||!this.state.explored[this.viewSide].has(fogKey(this.state,blueprint)))continue;
       const q=project(blueprint.x,blueprint.y),size=buildingFor(this.state,this.viewSide,blueprint.role).size;
       this.diamond(g,q.x,q.y,size*64,size*32,0xa6d9d4,.18);g.lineStyle(2,blueprint.reason?0xe27964:0xa6d9d4,.8).strokeEllipse(q.x,q.y,size*64,size*32);
     }
-    if(this.blueprintPlacement){const pos=unproject(world.x,world.y),role=this.blueprintPlacement.role,x=role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y),size=buildingFor(this.state,this.viewSide,role).size;this.diamond(g,q.x,q.y,size*64,size*32,0xa6d9d4,.4);}
-    for(const item of observedArtifacts(this.state,this.viewSide)){
-      if(!item.position||!this.visibleArtifact(item.position))continue;
-      const c=project(item.position.x,item.position.y),color=({weapon:0xf6a55b,armor:0xbdcddd,trinket:0x83e2bc})[ARTIFACTS[item.definitionId].slot];
-      this.diamond(g,c.x,c.y-12,22,22,color,.85);g.lineStyle(2,0xfff1ba,.95).strokeCircle(c.x,c.y-12,14);g.fillStyle(0x172720,1).fillCircle(c.x,c.y-12,3);
+    if(this.blueprintPlacement&&world){const pos=unproject(world.x,world.y),role=this.blueprintPlacement.role,x=role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y),size=buildingFor(this.state,this.viewSide,role).size;this.diamond(g,q.x,q.y,size*64,size*32,0xa6d9d4,.4);}
+    if(this.state.specialists?.artifacts.length){
+      for(const item of observedArtifacts(this.state,this.viewSide)){
+        if(!item.position||!this.visibleArtifact(item.position))continue;
+        const c=project(item.position.x,item.position.y),color=ARTIFACT_COLORS[ARTIFACTS[item.definitionId].slot];
+        this.diamond(g,c.x,c.y-12,22,22,color,.85);g.lineStyle(2,0xfff1ba,.95).strokeCircle(c.x,c.y-12,14);g.fillStyle(0x172720,1).fillRect(c.x-2,c.y-14,4,4);
+      }
     }
-    const appearance=this.appearance.value,teams=(this.state as GameState&{teams?:number[]}).teams;
-    for(const unit of this.state.entities){
-      if(unit.hp<=0||!this.visible(unit))continue;
-      const c=project(unit.x,unit.y);
+    const appearance=this.appearance.current,teams=(this.state as GameState&{teams?:number[]}).teams;
+    const visEntities=this.visibleEntities,sel=this.selectedSet;
+    for(let i=0;i<visEntities.length;i++){
+      const unit=visEntities[i];
+      if(unit.hp<=0)continue;
+      const rc=this.renderCoords.get(unit.id);
+      const cx=rc?rc.wx:OX+(unit.x-unit.y)*32,cy=rc?rc.wy:OY+(unit.x+unit.y)*16;
+      if(!inView(cx,cy))continue;
       // Ownership stays readable when both armies have the same faction artwork.
       const style=ownershipStyle(unit.side,this.viewSide,appearance,teams),building=unit.kind==='building';
-      if(appearance.outlines){const w=building?78:32,h=building?36:15;g.lineStyle(4,0x111a20,.95).strokeEllipse(c.x,c.y+2,w,h);g.lineStyle(1.5,style.outline,.95).strokeEllipse(c.x,c.y+2,w,h);}
-      const badge=markerPolygon(appearance.patterns?unit.side:1,c.x,c.y+(building?22:12),building?6:4);
-      g.fillStyle(isCrewless(unit)?0xaab4bd:style.color,1).lineStyle(appearance.outlines?1.5:1,appearance.outlines?style.outline:0x111a20,1);g.beginPath();badge.forEach((point,i)=>i?g.lineTo(point.x,point.y):g.moveTo(point.x,point.y));g.closePath();g.fillPath();g.strokePath();
-      if((unit.shield??0)>0){g.lineStyle(1,0xb59af0,.35+.45*(unit.shield!/unit.maxShield!)).strokeEllipse(c.x,c.y-14,35,39);}
-      if((unit.surgeUntil??0)>this.state.time){g.lineStyle(2,0x83d5cf,.7).strokeEllipse(c.x,c.y+2,36,16);}
+      const fillColor=isCrewless(unit)?0xaab4bd:style.color;
+      const strokeColor=appearance.outlines?style.outline:0x111a20;
+      if(useSprites){
+        if(appearance.outlines)this.sprites!.addOutline(cx,cy,building,style.outline);
+        this.sprites!.addBadge(cx,cy,building,appearance.patterns?unit.side:1,fillColor,strokeColor);
+      }else{
+        if(appearance.outlines){const w=building?78:32,h=building?36:15;g.lineStyle(4,0x111a20,.95).strokeEllipse(cx,cy+2,w,h);g.lineStyle(1.5,style.outline,.95).strokeEllipse(cx,cy+2,w,h);}
+        const badge=markerPolygon(appearance.patterns?unit.side:1,cx,cy+(building?22:12),building?6:4);
+        g.fillStyle(fillColor,1).lineStyle(appearance.outlines?1.5:1,strokeColor,1);g.beginPath();badge.forEach((point,idx)=>idx?g.lineTo(point.x,point.y):g.moveTo(point.x,point.y));g.closePath();g.fillPath();g.strokePath();
+      }
+      if((unit.shield??0)>0){g.lineStyle(1,0xb59af0,.35+.45*(unit.shield!/unit.maxShield!)).strokeEllipse(cx,cy-14,35,39);}
+      if((unit.surgeUntil??0)>this.state.time){g.lineStyle(2,0x83d5cf,.7).strokeEllipse(cx,cy+2,36,16);}
       if(unit.entrenchedAt!==undefined){
-        const ready=this.state.time-unit.entrenchedAt>=3;g.lineStyle(ready?3:1,0xedc675,ready?.85:.4).strokeRect(c.x-16,c.y-8,32,16);
-        if(unit.role==='special'&&this.selected.includes(unit.id)){
+        const ready=this.state.time-unit.entrenchedAt>=3;g.lineStyle(ready?3:1,0xedc675,ready?.85:.4).strokeRect(cx-16,cy-8,32,16);
+        if(unit.role==='special'&&sel.has(unit.id)){
           const range=unitFor(this.state,unit).range+(ready?3:0);
-          g.lineStyle(1,0xedc675,.3).strokeEllipse(c.x,c.y,range*64*Math.SQRT2,range*32*Math.SQRT2);
+          g.lineStyle(1,0xedc675,.3).strokeEllipse(cx,cy,range*64*Math.SQRT2,range*32*Math.SQRT2);
         }
-        if(!ready)g.fillStyle(0xedc675,.8).fillRect(c.x-16,c.y+14,32*Math.min(1,(this.state.time-unit.entrenchedAt)/3),3);
+        if(!ready)g.fillStyle(0xedc675,.8).fillRect(cx-16,cy+14,32*Math.min(1,(this.state.time-unit.entrenchedAt)/3),3);
       }
-      if(unit.raised)g.lineStyle(1,0x82dec8,.7).strokeEllipse(c.x,c.y,28,13);
-      if(unit.kind==='unit'&&!unit.illusion&&!unit.raised&&unit.veteran){
-        const rank=unit.veteran.rank,top=(this.art.top(`entity:${unit.id}`)??c.y-40)-15,color=[0xc4bc9f,0xdca676,0xc9dbe3,0xf4d77f][rank];
-        for(let i=0;i<rank;i++)g.lineStyle(2,color,1).lineBetween(c.x-5,top-i*5,c.x,top-i*5-3).lineBetween(c.x,top-i*5-3,c.x+5,top-i*5);
-        if(this.selected.includes(unit.id)&&unit.side===this.viewSide){const start=RANK_THRESHOLDS[rank],end=RANK_THRESHOLDS[rank+1]??300,progress=Math.max(0,Math.min(1,(unit.veteran.experience-start)/(end-start)));g.fillStyle(0x182426,.9).fillRect(c.x-15,c.y+19,30,3);g.fillStyle(color,1).fillRect(c.x-15,c.y+19,30*progress,3);if(unit.veteran.pendingPromotion)g.lineStyle(2,0xf4d77f,.85).strokeCircle(c.x,c.y+22,6);}
+      if(unit.raised)g.lineStyle(1,0x82dec8,.7).strokeEllipse(cx,cy,28,13);
+      if(!building&&!unit.illusion&&!unit.raised&&unit.veteran){
+        const rank=unit.veteran.rank,color=RANK_COLORS[rank];
+        if(rank>0){
+          const top=(this.art.top(`entity:${unit.id}`)??cy-40)-15;
+          g.lineStyle(2,color,1);
+          for(let r=0;r<rank;r++){g.lineBetween(cx-5,top-r*5,cx,top-r*5-3);g.lineBetween(cx,top-r*5-3,cx+5,top-r*5);}
+        }
+        if(sel.has(unit.id)&&unit.side===this.viewSide){const start=RANK_THRESHOLDS[rank],end=RANK_THRESHOLDS[rank+1]??300,progress=Math.max(0,Math.min(1,(unit.veteran.experience-start)/(end-start)));g.fillStyle(0x182426,.9).fillRect(cx-15,cy+19,30,3);g.fillStyle(color,1).fillRect(cx-15,cy+19,30*progress,3);if(unit.veteran.pendingPromotion)g.lineStyle(2,0xf4d77f,.85).strokeRect(cx-5,cy+17,10,10);}
+      }
+      if(sel.has(unit.id)||unit.hp<unit.maxHp){
+        const w=building?54:30,y=(this.art.top(`entity:${unit.id}`)??(cy-(building?89:40)))-6;
+        if(useSprites){
+          this.sprites!.addHealthBar(cx,y,w,unit.hp/unit.maxHp,style.color);
+          if(building&&unit.progress<1)this.sprites!.addProgressBar(cx-27,y+7,54,4,unit.progress,0x182b2a,.8,0xe4c578);
+        }else{
+          g.fillStyle(0x182426,.9).fillRect(cx-w/2-1,y-1,w+2,5);g.fillStyle(style.color).fillRect(cx-w/2,y,w*Math.max(0,unit.hp/unit.maxHp),3);
+          if(building&&unit.progress<1){g.fillStyle(0x182b2a,.8).fillRect(cx-27,y+7,54,4);g.fillStyle(0xe4c578).fillRect(cx-27,y+7,54*unit.progress,4);}
+        }
+      }
+      if(building&&unit.side===this.viewSide&&unit.rally&&sel.has(unit.id)){
+        const to=project(unit.rally.x,unit.rally.y);
+        g.lineStyle(1,0xe4c578,.55).lineBetween(cx,cy,to.x,to.y);
+        g.lineStyle(2,0xe4c578,1).strokeEllipse(to.x,to.y,22,11).lineBetween(to.x,to.y,to.x,to.y-32);
+        g.fillStyle(0xe4c578,1).fillTriangle(to.x,to.y-32,to.x+18,to.y-26,to.x,to.y-20);
       }
     }
-    drawTacticsOverlay(g,this.state,this.viewSide,this.selected,e=>this.visible(e),project,this.hit(world.x,world.y),this.viewLevel);
-    this.combatEffects=this.combatEffects.filter(f=>this.state.time-f.born<.5);
-    for(const f of this.combatEffects){const t=Math.min(1,(this.state.time-f.born)/.35),x=f.from.x+(f.to.x-f.from.x)*t,y=f.from.y-24+(f.to.y-f.from.y)*t-Math.sin(t*Math.PI)*(f.heavy?25:5);g.fillStyle(f.color,1-t*.6).fillCircle(x,y,f.heavy?4:2);if(t>=1)g.lineStyle(2,f.color,.5).strokeCircle(f.to.x,f.to.y-20,8);}
-    for(const e of this.state.entities){
-      if(e.hp<=0||!this.visible(e)||!(this.selected.includes(e.id)||e.hp<e.maxHp))continue;
-      const q=project(e.x,e.y),w=e.kind==='building'?54:30,y=(this.art.top(`entity:${e.id}`)??(q.y-(e.kind==='building'?89:40)))-6;
-      g.fillStyle(0x182426,.9).fillRect(q.x-w/2-1,y-1,w+2,5);g.fillStyle(ownershipStyle(e.side,this.viewSide,appearance,teams).color).fillRect(q.x-w/2,y,w*Math.max(0,e.hp/e.maxHp),3);
-      if(e.kind==='building'&&e.progress<1){g.fillStyle(0x182b2a,.8).fillRect(q.x-27,y+7,54,4);g.fillStyle(0xe4c578).fillRect(q.x-27,y+7,54*e.progress,4);}
+    const hover=this.hasSelectedSiege&&world?this.hit(world.x,world.y,false):undefined;
+    drawTacticsOverlay(g,this.state,this.viewSide,this.selected,e=>this.visible(e),project,hover,this.viewLevel,visEntities,sel,this.renderTime,e=>this.renderCoords.get(e.id)??e);
+    if(this.combatEffects.length){
+      let write=0;
+      const now=this.renderTime;
+      for(let i=0;i<this.combatEffects.length;i++){
+        const f=this.combatEffects[i];
+        const age=now-f.born;
+        if(age>=.5)continue;
+        this.combatEffects[write++]=f;
+        const t=age<.35?age/.35:1,x=f.from.x+(f.to.x-f.from.x)*t,y=f.from.y-24+(f.to.y-f.from.y)*t-Math.sin(t*Math.PI)*(f.heavy?25:5);
+        const s=f.heavy?4:2;
+        if(useSprites){
+          this.sprites!.addEffectSquare(x,y,s,f.color,1-t*.6);
+          if(t>=1)this.sprites!.addImpactRing(f.to.x,f.to.y-20,f.color,.5);
+        }else{
+          g.fillStyle(f.color,1-t*.6).fillRect(x-s,y-s,s*2,s*2);
+          if(t>=1)g.lineStyle(2,f.color,.5).strokeEllipse(f.to.x,f.to.y-20,16,12);
+        }
+      }
+      this.combatEffects.length=write;
     }
-    if(this.drag&&Math.hypot(p.x-this.drag.x,p.y-this.drag.y)>this.dragThreshold&&!this.buildRole&&!this.targetMode){g.lineStyle(1,0xe5dca6).strokeRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);g.fillStyle(0xd6e9a5,.12).fillRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);}
-    if(this.buildRole){const pos=unproject(world.x,world.y);const x=this.buildRole==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=this.buildRole==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y);const valid=canPlace(this.state,this.viewSide,this.buildRole,x,y,this.buildDefinitionId,this.viewLevel);const size=buildingFor(this.state,this.viewSide,this.buildRole,this.buildDefinitionId).size;this.diamond(g,q.x,q.y,size*64,size*32,valid?0xa6d99a:0xe27964,.5);}
-    if(this.targetMode){const pos=unproject(world.x,world.y),q=project(Math.floor(pos.x)+.5,Math.floor(pos.y)+.5),visible=isVisible(this.state,this.viewSide,pos.x,pos.y,this.viewLevel);if(this.targetMode.kind==='bridge')for(const dx of [-1,0,1]){const tile=project(Math.floor(pos.x)+.5+dx,Math.floor(pos.y)+.5);this.diamond(g,tile.x,tile.y,64,32,visible?0xa6d99a:0xe27964,.5);}else if(this.targetMode.kind==='barricade')this.diamond(g,q.x,q.y,64,32,visible?0xa6d99a:0xe27964,.5);else g.lineStyle(2,visible?0xf4d77f:0xe27964,.9).strokeCircle(world.x,world.y,14).lineBetween(world.x-20,world.y,world.x+20,world.y).lineBetween(world.x,world.y-20,world.x,world.y+20);}
-    for(const building of this.state.entities){
-      if(building.side!==this.viewSide||building.hp<=0||!building.rally||!this.selected.includes(building.id))continue;
-      const from=project(building.x,building.y),to=project(building.rally.x,building.rally.y);
-      g.lineStyle(1,0xe4c578,.55).lineBetween(from.x,from.y,to.x,to.y);
-      g.lineStyle(2,0xe4c578,1).strokeEllipse(to.x,to.y,22,11).lineBetween(to.x,to.y,to.x,to.y-32);
-      g.fillStyle(0xe4c578,1).fillTriangle(to.x,to.y-32,to.x+18,to.y-26,to.x,to.y-20);
+    if(this.drag&&world&&Math.hypot(p.x-this.drag.x,p.y-this.drag.y)>this.dragThreshold&&!this.buildRole&&!this.targetMode){g.lineStyle(1,0xe5dca6).strokeRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);g.fillStyle(0xd6e9a5,.12).fillRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);}
+    if(this.buildRole&&world){const pos=unproject(world.x,world.y);const x=this.buildRole==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=this.buildRole==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y);const valid=canPlace(this.state,this.viewSide,this.buildRole,x,y,this.buildDefinitionId,this.viewLevel);const size=buildingFor(this.state,this.viewSide,this.buildRole,this.buildDefinitionId).size;this.diamond(g,q.x,q.y,size*64,size*32,valid?0xa6d99a:0xe27964,.5);}
+    if(this.targetMode&&world){const pos=unproject(world.x,world.y),q=project(Math.floor(pos.x)+.5,Math.floor(pos.y)+.5),visible=isVisible(this.state,this.viewSide,pos.x,pos.y,this.viewLevel);if(this.targetMode.kind==='bridge')for(const dx of [-1,0,1]){const tile=project(Math.floor(pos.x)+.5+dx,Math.floor(pos.y)+.5);this.diamond(g,tile.x,tile.y,64,32,visible?0xa6d99a:0xe27964,.5);}else if(this.targetMode.kind==='barricade')this.diamond(g,q.x,q.y,64,32,visible?0xa6d99a:0xe27964,.5);else g.lineStyle(2,visible?0xf4d77f:0xe27964,.9).strokeCircle(world.x,world.y,14).lineBetween(world.x-20,world.y,world.x+20,world.y).lineBetween(world.x,world.y-20,world.x,world.y+20);}
+    if(this.markers.length){
+      let write=0;
+      const now=this.time.now;
+      for(let i=0;i<this.markers.length;i++){
+        const m=this.markers[i];
+        const dt=now-m.born;
+        if(dt>=700)continue;
+        this.markers[write++]=m;
+        const age=dt/700;
+        g.lineStyle(2,m.attack?0xe38b6b:0xf0dfa3,1-age).strokeEllipse(m.x,m.y,15+age*35,7+age*17);
+      }
+      this.markers.length=write;
     }
-    this.markers=this.markers.filter(m=>this.time.now-m.born<700);for(const m of this.markers){const age=(this.time.now-m.born)/700;g.lineStyle(2,m.attack?0xe38b6b:0xf0dfa3,1-age).strokeEllipse(m.x,m.y,15+age*35,7+age*17);}
-    if(this.controllerActive&&this.controllerCursor){g.lineStyle(2,0xffefb6,.95).strokeCircle(world.x,world.y,7/this.cameras.main.zoom).lineBetween(world.x-12/this.cameras.main.zoom,world.y,world.x+12/this.cameras.main.zoom,world.y).lineBetween(world.x,world.y-12/this.cameras.main.zoom,world.x,world.y+12/this.cameras.main.zoom);}
-    this.game.canvas.style.cursor=this.buildRole||this.attackMode||this.blueprintPlacement||this.targetMode?'crosshair':'default';
+    if(this.controllerActive&&this.controllerCursor&&world){g.lineStyle(2,0xffefb6,.95).strokeCircle(world.x,world.y,7/this.cameras.main.zoom).lineBetween(world.x-12/this.cameras.main.zoom,world.y,world.x+12/this.cameras.main.zoom,world.y).lineBetween(world.x,world.y-12/this.cameras.main.zoom,world.x,world.y+12/this.cameras.main.zoom);}
+    if(useSprites)this.sprites!.endOverlay();
+    this.setCursor(this.buildRole||this.attackMode||this.blueprintPlacement||this.targetMode?'crosshair':'default');
   }
 }

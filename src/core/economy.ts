@@ -3,6 +3,7 @@ import { ECONOMY_BUILDINGS, ECONOMY_CARAVAN, ECONOMY_RULES } from './economy-def
 import { createEconomyState, distance, economicState, economyMessage, ensureEconomy, payCost, RESOURCE_KINDS, zeroCost, levelOf, sameLevel } from './economy-common';
 import { walkable, openDestination } from './navigation';
 import { TERRAIN } from './maps';
+import { getActiveIndex, getEntityById, indexAddedResource } from './step-cache';
 import type { Cost, Entity, GameState, ResourceNode, Side, Vec } from './types';
 import type { EconomyCommand, EconomyHooks, EconomyState, EconomyView, SettlementSpecialization } from './economy-types';
 import { applyCargoCommand, cancelCargoTask, economicDeath, marketPrices, tickCargo } from './economy-cargo';
@@ -13,8 +14,8 @@ const econDef=(e:Entity)=>(e as Entity & {definitionId?:string}).definitionId;
 function markDefinition(e:Entity,id:string):void{(e as Entity & {definitionId?:string}).definitionId=id;}
 function terrainFor(s:GameState,p:Vec){const world=(s as GameState&{world?:{levels:{terrain:GameState['terrain']}[]}}).world;const terrain=levelOf(p)===0?s.terrain:world?.levels[levelOf(p)]?.terrain;return TERRAIN[terrain?.[Math.floor(p.y)*s.width+Math.floor(p.x)]??'rock'];}
 const canWalk=(s:GameState,p:Vec)=>(walkable as (s:GameState,x:number,y:number,level?:number)=>boolean)(s,p.x,p.y,levelOf(p));
-export function economyBuildingDefinition(s:GameState,e:Entity){const entry=economicState(s)?.structures.find(item=>item.entityId===e.id);return entry?ECONOMY_BUILDINGS[entry.kind]:undefined;}
-export function economyUnitDefinition(s:GameState,e:Entity){return economicState(s)?.caravans.includes(e.id)||econDef(e)==='economy:caravan'?ECONOMY_CARAVAN:undefined;}
+export function economyBuildingDefinition(s:GameState,e:Entity){const structures=economicState(s)?.structures;if(!structures?.length)return undefined;const entry=structures.find(item=>item.entityId===e.id);return entry?ECONOMY_BUILDINGS[entry.kind]:undefined;}
+export function economyUnitDefinition(s:GameState,e:Entity){if(econDef(e)==='economy:caravan')return ECONOMY_CARAVAN;const caravans=economicState(s)?.caravans;return caravans&&caravans.length&&caravans.includes(e.id)?ECONOMY_CARAVAN:undefined;}
 export function recordEconomyPaid(s:GameState,e:Entity,stock:Cost):void{
  if(e.illusion||e.raised)return;const economy=ensureEconomy(s),record=economy.paidCosts.find(item=>item.entityId===e.id);
  if(record)record.stock={...stock};else economy.paidCosts.push({entityId:e.id,stock:{...stock}});
@@ -94,21 +95,21 @@ export function cancelEconomyTask(s:GameState,id:number):void{
  else {for(const task of economy.tasks)if(task.entityId===id&&task.kind==='plant'){const grove=economy.groves.find(g=>g.id===task.targetId&&g.plantedAt<0);if(grove)grove.burned=true;}economy.tasks=economy.tasks.filter(task=>task.entityId!==id);}
  economy.workerWarehouses=economy.workerWarehouses.filter(item=>item.entityId!==id||!!actor&&s.entities.some(w=>w.id===item.warehouseId&&sameLevel(actor,w)));
 }
-export function economyEntityBusy(s:GameState,e:Entity):boolean{return !!economicState(s)?.tasks.some(task=>task.entityId===e.id);}
+export function economyEntityBusy(s:GameState,e:Entity):boolean{const tasks=economicState(s)?.tasks;return !!tasks&&tasks.length>0&&tasks.some(task=>task.entityId===e.id);}
 export function tickEconomy(s:GameState,dt:number,hooks:EconomyHooks):void {
  const economy=economicState(s);if(!economy)return;
- for(const task of [...economy.tasks])if(task.kind==='plant'){
-  const worker=s.entities.find(e=>e.id===task.entityId&&e.hp>0),grove=economy.groves.find(g=>g.id===task.targetId);
-  if(!worker||!grove||grove.burned){economy.tasks=economy.tasks.filter(item=>item!==task);continue;}
+ if(economy.tasks.length)for(const task of [...economy.tasks])if(task.kind==='plant'){
+  const worker=getEntityById(s,task.entityId),grove=economy.groves.find(g=>g.id===task.targetId);
+  if(!worker||worker.hp<=0||!grove||grove.burned){economy.tasks=economy.tasks.filter(item=>item!==task);continue;}
   if(!hooks.move(s,worker,grove,dt,1.1))continue;worker.animation='attack';task.progress+=dt/ECONOMY_RULES.grove.plantSeconds;
   if(task.progress>=1){grove.plantedAt=s.time;grove.maturesAt=s.time+ECONOMY_RULES.grove.growthSeconds;economy.tasks=economy.tasks.filter(item=>item!==task);hooks.assign(s,worker,{type:'idle'});economyMessage(s,worker,'Sapling planted. It becomes harvestable after one minute.',grove.id);}
  }
- for(const grove of economy.groves)if(!grove.burned&&!grove.resourceId&&grove.plantedAt>=0&&s.time>=grove.maturesAt){
+ if(economy.groves.length)for(const grove of economy.groves)if(!grove.burned&&!grove.resourceId&&grove.plantedAt>=0&&s.time>=grove.maturesAt){
   if(!terrainFor(s,grove).buildable||s.entities.some(e=>e.hp>0&&e.kind==='building'&&distance(e,grove)<hooks.radius(s,e)+1))continue;
-  const resource={id:s.nextId++,x:grove.x,y:grove.y,level:levelOf(grove),kind:'wood' as const,amount:ECONOMY_RULES.grove.wood,maxAmount:ECONOMY_RULES.grove.wood};s.resources.push(resource);grove.resourceId=resource.id;s.events.push({type:'build',x:grove.x,y:grove.y,level:levelOf(grove),side:grove.side,text:'A cultivated grove is ready to harvest.'});
+  const resource={id:s.nextId++,x:grove.x,y:grove.y,level:levelOf(grove),kind:'wood' as const,amount:ECONOMY_RULES.grove.wood,maxAmount:ECONOMY_RULES.grove.wood};s.resources.push(resource);indexAddedResource(s,resource);grove.resourceId=resource.id;s.events.push({type:'build',x:grove.x,y:grove.y,level:levelOf(grove),side:grove.side,text:'A cultivated grove is ready to harvest.'});
  }
- for(const structure of economy.structures){
-  const entity=s.entities.find(e=>e.id===structure.entityId&&e.hp>0);if(!entity)continue;
+ if(economy.structures.length)for(const structure of economy.structures){
+  const entity=getEntityById(s,structure.entityId);if(!entity||entity.hp<=0)continue;
   if(entity.progress<1)continue;
   if(structure.kind==='deep-mine'&&structure.capacity===0){const site=s.resources.find(r=>r.id===structure.resourceId);if(site){const yieldAmount=Math.min(ECONOMY_RULES.deepMine.yield,Math.max(1,site.maxAmount*.5));site.amount=yieldAmount;site.maxAmount=yieldAmount;structure.capacity=yieldAmount;economyMessage(s,entity,`Deep mine opened a finite reserve of ${Math.floor(yieldAmount)} ore.`,site.id);}}
   if(structure.kind==='extractor'&&s.time+1e-9>=structure.nextIncident){
@@ -117,30 +118,43 @@ export function tickEconomy(s:GameState,dt:number,hooks:EconomyHooks):void {
    if(structure.overcharge&&roll<ECONOMY_RULES.extractor.incidentChance){const amount=Math.min(entity.hp,ECONOMY_RULES.extractor.incidentDamage);entity.hp-=amount;entity.lastDamagedAt=s.time;s.events.push({type:'attack',x:entity.x,y:entity.y,level:levelOf(entity),side:entity.side,source:entity.id,target:entity.id,amount,text:'Extractor overcharge incident'});if(entity.hp<=0)hooks.die(s,entity,'Extractor destroyed by overcharge.');else economyMessage(s,entity,`Overcharge incident caused ${amount} damage. Workers can repair the extractor.`);}
   }
  }
- for(const recruit of [...economy.recruits]){
-  const producer=s.entities.find(e=>e.id===recruit.producerId&&e.hp>0&&e.progress===1);
-  if(!producer){for(const kind of RESOURCE_KINDS)s.players[recruit.side][kind]+=ECONOMY_RULES.caravan.cost[kind];economy.recruits=economy.recruits.filter(item=>item!==recruit);continue;}
+ if(economy.recruits.length)for(const recruit of [...economy.recruits]){
+  const producer=getEntityById(s,recruit.producerId);
+  if(!producer||producer.hp<=0||producer.progress!==1){for(const kind of RESOURCE_KINDS)s.players[recruit.side][kind]+=ECONOMY_RULES.caravan.cost[kind];economy.recruits=economy.recruits.filter(item=>item!==recruit);continue;}
   if(s.time<recruit.readyAt||s.players[recruit.side].population>=s.players[recruit.side].cap)continue;
   const point=openDestination(s,{x:producer.x+hooks.radius(s,producer)+1,y:producer.y,level:levelOf(producer)},producer);if(!point)continue;
   const caravan=hooks.spawn(s,recruit.side,'unit','worker',point.x,point.y,1,ECONOMY_CARAVAN.id,levelOf(producer));markDefinition(caravan,ECONOMY_CARAVAN.id);caravan.hp=caravan.maxHp=ECONOMY_CARAVAN.hp;caravan.shield=undefined;caravan.maxShield=undefined;s.players[recruit.side].population++;economy.caravans.push(caravan.id);economy.cargo.push({entityId:caravan.id,stock:zeroCost(),capacity:ECONOMY_RULES.caravan.capacity,origin:'delivery',tradeValue:0});recordEconomyPaid(s,caravan,ECONOMY_RULES.caravan.cost);economy.recruits=economy.recruits.filter(item=>item!==recruit);s.events.push({type:'train',x:caravan.x,y:caravan.y,level:levelOf(caravan),side:caravan.side,source:caravan.id,text:'Trade caravan recruited.'});
  }
  tickCargo(s,dt,economy,hooks);
- const aliveIds=new Set(s.entities.filter(e=>e.hp>0).map(e=>e.id));economy.workerWarehouses=economy.workerWarehouses.filter(item=>aliveIds.has(item.entityId)&&aliveIds.has(item.warehouseId)&&sameLevel(s.entities.find(e=>e.id===item.entityId)!,s.entities.find(e=>e.id===item.warehouseId)!));economy.specializations=economy.specializations.filter(item=>aliveIds.has(item.entityId));
+ if(economy.workerWarehouses.length){
+  economy.workerWarehouses=economy.workerWarehouses.filter(item=>{const a=getEntityById(s,item.entityId),b=getEntityById(s,item.warehouseId);return !!a&&a.hp>0&&!!b&&b.hp>0&&sameLevel(a,b);});
+ }
+ if(economy.specializations.length){
+  economy.specializations=economy.specializations.filter(item=>{const a=getEntityById(s,item.entityId);return !!a&&a.hp>0;});
+ }
 }
 export function onEconomyDeath(s:GameState,e:Entity,hooks:EconomyHooks):void{const economy=ensureEconomy(s);economicDeath(s,e,economy,hooks);}
-export function burnEconomyAt(s:GameState,x:number,y:number,radius:number,level=0):void{const economy=economicState(s);if(!economy)return;for(const grove of economy.groves)if(distance(grove,{x,y,level})<=radius){grove.burned=true;if(grove.resourceId){const resource=s.resources.find(r=>r.id===grove.resourceId);if(resource)resource.amount=0;}}}
+export function burnEconomyAt(s:GameState,x:number,y:number,radius:number,level=0):void{const economy=economicState(s);if(!economy||!economy.groves.length)return;for(const grove of economy.groves)if(distance(grove,{x,y,level})<=radius){grove.burned=true;if(grove.resourceId){const resource=s.resources.find(r=>r.id===grove.resourceId);if(resource)resource.amount=0;}}}
 function region(s:GameState,side:Side,p:Vec):SettlementSpecialization|undefined{
- const economy=economicState(s);if(!economy)return;
- const nearest=s.entities.filter(e=>e.side===side&&e.hp>0&&e.role==='hq'&&e.kind==='building'&&e.progress===1&&distance(e,p)<=ECONOMY_RULES.specialization.radius).sort((a,b)=>distance(a,p)-distance(b,p)||a.id-b.id)[0];return nearest?economy.specializations.find(item=>item.entityId===nearest.id)?.kind:undefined;
+ const economy=economicState(s);if(!economy||!economy.specializations.length)return undefined;
+ const idx=getActiveIndex(s),buildings=idx?idx.buildings:s.entities;
+ let best:Entity|undefined,bestDist=Infinity;
+ for(let i=0;i<buildings.length;i++){
+  const e=buildings[i];
+  if(e.side!==side||e.hp<=0||e.role!=='hq'||e.kind!=='building'||e.progress!==1)continue;
+  const d=distance(e,p);
+  if(d<=ECONOMY_RULES.specialization.radius&&(d<bestDist||d===bestDist&&best&&e.id<best.id)){best=e;bestDist=d;}
+ }
+ return best?economy.specializations.find(item=>item.entityId===best!.id)?.kind:undefined;
 }
 export function economyGatherFactor(s:GameState,e:Entity,node:ResourceNode):number {
- let factor=region(s,e.side,node)==='mining'&&node.kind==='ore'?ECONOMY_RULES.specialization.mining:1;
- if(node.kind==='crystal'){const economy=economicState(s),extractor=economy?.structures.find(item=>item.kind==='extractor'&&item.resourceId===node.id&&s.entities.some(b=>b.id===item.entityId&&b.side===e.side&&b.hp>0&&b.progress===1));if(extractor)factor*=extractor.overcharge?ECONOMY_RULES.extractor.overchargeGather:ECONOMY_RULES.extractor.normalGather;}
+ let factor=node.kind==='ore'&&region(s,e.side,node)==='mining'?ECONOMY_RULES.specialization.mining:1;
+ if(node.kind==='crystal'){const structures=economicState(s)?.structures;if(structures?.length){const extractor=structures.find(item=>item.kind==='extractor'&&item.resourceId===node.id&&(()=>{const b=getEntityById(s,item.entityId);return !!b&&b.side===e.side&&b.hp>0&&b.progress===1;})());if(extractor)factor*=extractor.overcharge?ECONOMY_RULES.extractor.overchargeGather:ECONOMY_RULES.extractor.normalGather;}}
  return factor;
 }
 export function economyProductionFactor(s:GameState,e:Entity):number{return region(s,e.side,e)==='military'?ECONOMY_RULES.specialization.military:1;}
 export function economyResearchFactor(s:GameState,e:Entity):number{return region(s,e.side,e)==='research'?ECONOMY_RULES.specialization.research:1;}
-export function economyGatherDepot(s:GameState,e:Entity):Entity|undefined{const record=economicState(s)?.workerWarehouses.find(item=>item.entityId===e.id);return record?s.entities.find(b=>b.id===record.warehouseId&&b.side===e.side&&b.hp>0&&b.progress===1&&sameLevel(e,b)):undefined;}
+export function economyGatherDepot(s:GameState,e:Entity):Entity|undefined{const list=economicState(s)?.workerWarehouses;if(!list?.length)return undefined;const record=list.find(item=>item.entityId===e.id);if(!record)return undefined;const b=getEntityById(s,record.warehouseId);return b&&b.side===e.side&&b.hp>0&&b.progress===1&&sameLevel(e,b)?b:undefined;}
 /** Return how much of a worker's raw carried amount was accepted. */
 export function depositEconomyGather(s:GameState,e:Entity,depot:Entity,raw:number):number {
  const economy=ensureEconomy(s),warehouse=economy.structures.find(item=>item.entityId===depot.id&&item.kind==='warehouse'),factor=s.incomeFactors[e.side];

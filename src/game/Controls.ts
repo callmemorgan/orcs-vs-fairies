@@ -67,6 +67,12 @@ export function inputIsSuppressed(target:EventTarget|null|undefined,dialogOpen=f
   const element=target as {closest?:(selector:string)=>unknown}|null|undefined;
   return !!element?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]');
 }
+const ACTION_BY_ID:ReadonlyMap<ControlAction,ControlDefinition> = new Map(CONTROL_ACTIONS.map(action=>[action.id,action]));
+interface ParsedBinding { raw:string; code:string; primary:boolean; alt:boolean; shift:boolean }
+function parseNormalizedBinding(binding:string):ParsedBinding {
+  const parts=binding.split('+'),code=parts[parts.length-1];
+  return {raw:binding,code,primary:parts.includes('Primary'),alt:parts.includes('Alt'),shift:parts.includes('Shift')};
+}
 const specialUnselected = (action:ControlAction,binding:string)=>action==='cameraLeft'&&binding==='KeyA';
 function available(definition:ControlDefinition,binding:string,context:ControlContext):boolean {
   if(specialUnselected(definition.id,binding))return !context.selected;
@@ -79,6 +85,7 @@ function overlaps(a:ControlDefinition,b:ControlDefinition,binding:string):boolea
 /** Profiles are saved on every successful edit. Storage failures preserve the usable in-memory profile. */
 export class ControlProfiles {
   private saved:Record<string,ControlBindings> = Object.create(null);
+  private parsedCache = new WeakMap<readonly string[], ParsedBinding[]>();
   private active='Default';
   private storage:ProfileStorage|null;
   public persistenceError:string|null=null;
@@ -132,11 +139,21 @@ export class ControlProfiles {
     return CONTROL_ACTIONS.find(action=>this.saved[this.active][action.id].includes(binding)&&available(action,binding,context))?.id??null;
   }
   isHeld(action:ControlAction,state:KeyboardState,context:ControlContext):boolean {
-    const definition=CONTROL_ACTIONS.find(value=>value.id===action)!;
-    return this.saved[this.active][action].some(binding=>{
-      const code=binding.split('+').at(-1)!;
-      return state.codes.has(code)&&bindingFromKeyboard({code,ctrlKey:state.ctrl,metaKey:state.meta,altKey:state.alt,shiftKey:state.shift})===binding&&available(definition,binding,context);
-    });
+    if(!state.codes.size)return false;
+    const definition=ACTION_BY_ID.get(action)!;
+    const rawList=this.saved[this.active][action];
+    let parsed=this.parsedCache.get(rawList);
+    if(!parsed){parsed=rawList.map(parseNormalizedBinding);this.parsedCache.set(rawList,parsed);}
+    const primary=state.ctrl||state.meta;
+    for(let i=0;i<parsed.length;i++){
+      const b=parsed[i];
+      if(!state.codes.has(b.code))continue;
+      const needPrimary=b.code==='ControlLeft'||b.code==='ControlRight'||b.code==='MetaLeft'||b.code==='MetaRight'?false:primary;
+      const needShift=b.code==='ShiftLeft'||b.code==='ShiftRight'?false:state.shift;
+      const needAlt=b.code==='AltLeft'||b.code==='AltRight'?false:state.alt;
+      if(needPrimary===b.primary&&needAlt===b.alt&&needShift===b.shift&&available(definition,b.raw,context))return true;
+    }
+    return false;
   }
   private validName(name:string){return name.length>0&&name.length<=40&&name.trim()===name&&!/[\u0000-\u001f]/.test(name)&&!['__proto__','prototype','constructor'].includes(name);}
   private findConflicts(bindings:ControlBindings,edited?:ControlAction):ControlAction[]{

@@ -26,12 +26,15 @@ const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&
 const integer=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const exactKeys=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).every(k=>keys.includes(k));
 
+function hashEnvelope(envelope:SaveEnvelope):string {
+  const text=JSON.stringify(envelope);let hash=2166136261;
+  for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,16777619);}
+  return (hash>>>0).toString(16).padStart(8,'0');
+}
 /** A divergence check, not a signature or a claim of trusted authorship. */
 export function replayChecksum(state:GameState,version=SAVE_VERSION):string {
   if(version!==SAVE_VERSION)throw new Error('Historical replay checksums require the original serialized save envelope.');
-  const text=JSON.stringify(saveGame(state));let hash=2166136261;
-  for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,16777619);}
-  return (hash>>>0).toString(16).padStart(8,'0');
+  return hashEnvelope(saveGame(state));
 }
 
 function entityValue(s:GameState,e:Entity):number {
@@ -116,9 +119,9 @@ export class MatchRecorder {
   get failure(){return this.error;}
   get analysis(){const samples=structuredClone(this.samples),sample=this.sampleValue();if(samples.at(-1)?.tick===sample.tick)samples[samples.length-1]=sample;else samples.push(sample);return samples;}
   get technologyTimings(){return structuredClone(this.technologies);}
-  export():ReplayArchive {
+  export(knownSave?:SaveEnvelope):ReplayArchive {
     if(this.error)throw new Error(this.error);
-    return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial:structuredClone(this.initial),actions:structuredClone(this.actions),finalTick:this.state.tick,finalChecksum:replayChecksum(this.state),analysis:this.analysis,technologies:this.technologyTimings};
+    return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial:structuredClone(this.initial),actions:structuredClone(this.actions),finalTick:this.state.tick,finalChecksum:knownSave?hashEnvelope(knownSave):replayChecksum(this.state),analysis:this.analysis,technologies:this.technologyTimings};
   }
   dispose(){this.unsubscribe();}
 }
@@ -195,7 +198,8 @@ export class ReplayPlayer {
       advanced++;this.stepOffset++;
       if(this.stepOffset===action.ticks){this.cursor++;this.stepOffset=0;this.settleCommands();}
       if((this.state.tick-this.archive.initial.state.tick)%600===0&&!this.checkpoints.some(c=>c.save.state.tick===this.state.tick)){
-        this.checkpoints.push({save:saveGame(this.state),history:this.recorder.export(),cursor:this.cursor,offset:this.stepOffset});
+        const save=saveGame(this.state);
+        this.checkpoints.push({save,history:this.recorder.export(save),cursor:this.cursor,offset:this.stepOffset});
         if(this.checkpoints.length>16)this.checkpoints.shift();
       }
     }

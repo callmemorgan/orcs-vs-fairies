@@ -134,6 +134,7 @@ export function mountPlanningTools(root:HTMLElement,callbacks:PlanningToolsCallb
     drawPreview(items);
   }
   function publishPreview(items:ConstructionBlueprint[]){
+    if(!items.length){if(previewKey!=='[]'){previewKey='[]';callbacks.onPreview?.([]);}return;}
     const snapshot=JSON.stringify(items.map(item=>({id:item.id,role:item.role,x:item.x,y:item.y,status:item.status,workerIds:item.workerIds,buildingId:item.buildingId})));
     if(snapshot!==previewKey){previewKey=snapshot;callbacks.onPreview?.(items.map(item=>({...item,workerIds:[...item.workerIds]})));}
   }
