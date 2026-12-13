@@ -1,5 +1,5 @@
 import { FACTIONS } from '../core/content';
-import { createGame, refreshVisibility } from '../core/simulation';
+import { createGame, isVisible, refreshVisibility } from '../core/simulation';
 import type { BuildingRole, Entity, GameState, Side, UnitRole } from '../core/types';
 
 export const PERFORMANCE_CENTER = { x: 24, y: 24 } as const;
@@ -51,9 +51,15 @@ export function createPerformanceGame(): GameState {
 export interface UnitCounts { alive: number; visible: number; onScreen: number }
 /** The caller supplies actual camera containment; fog visibility alone is insufficient. */
 export function countPerformanceUnits(state: GameState, onScreen: (entity: Entity) => boolean): UnitCounts {
-  const alive = state.entities.filter(e => e.kind === 'unit' && e.hp > 0);
-  const visible = alive.filter(e => e.side === 0 || state.visible[0].has(Math.floor(e.y) * state.width + Math.floor(e.x)));
-  return { alive: alive.length, visible: visible.length, onScreen: visible.filter(onScreen).length };
+  let alive = 0, visible = 0, onScreenCount = 0;
+  for (const entity of state.entities) {
+    if (entity.kind !== 'unit' || entity.hp <= 0) continue;
+    alive++;
+    if (entity.side !== 0 && !isVisible(state, 0, entity.x, entity.y)) continue;
+    visible++;
+    if (onScreen(entity)) onScreenCount++;
+  }
+  return { alive, visible, onScreen: onScreenCount };
 }
 
 export interface FrameMetadata {
@@ -86,6 +92,21 @@ export interface PerformanceSummary {
   invalidReasons: string[];
 }
 
+function cloneMetadata(metadata: FrameMetadata): FrameMetadata {
+  const copy: FrameMetadata = {
+    units: { alive: metadata.units.alive, visible: metadata.units.visible, onScreen: metadata.units.onScreen },
+    viewport: { width: metadata.viewport.width, height: metadata.viewport.height },
+    canvas: { width: metadata.canvas.width, height: metadata.canvas.height },
+    drawingBuffer: { width: metadata.drawingBuffer.width, height: metadata.drawingBuffer.height },
+    devicePixelRatio: metadata.devicePixelRatio,
+    documentVisible: metadata.documentVisible,
+    artLoaded: metadata.artLoaded,
+    paused: metadata.paused,
+  };
+  if ('renderDensity' in metadata) copy.renderDensity = metadata.renderDensity;
+  return copy;
+}
+
 /** Records actual browser/render timestamps. No Phaser smoothed FPS estimates. */
 export class FrameCollector {
   private firstTimestamp: number | null = null;
@@ -94,10 +115,12 @@ export class FrameCollector {
   private intervals: number[] = [];
   private duration = 0;
   private firstMetadata: FrameMetadata | null = null;
+  private sampleStart: FrameMetadata | null = null;
   private lastMetadata: FrameMetadata | null = null;
   private minimum: UnitCounts | null = null;
   private maximum: UnitCounts | null = null;
   private invalid = new Set<string>();
+  private sortedIntervals: number[] = [];
   constructor(readonly warmupMs = PERFORMANCE_WARMUP_MS, readonly sampleMs = PERFORMANCE_SAMPLE_MS) {
     if (!Number.isFinite(warmupMs) || warmupMs < 0 || !Number.isFinite(sampleMs) || sampleMs <= 0) throw new Error('Invalid benchmark duration');
   }
@@ -112,11 +135,26 @@ export class FrameCollector {
     // Exclude the interval straddling the warmup boundary. Keep the full final
     // frame and report actual sampled duration rather than truncating a stall.
     if (previous !== null && previous - this.firstTimestamp >= this.warmupMs) {
+      if (this.sampleStart) {
+        this.inspect(this.sampleStart);
+        this.sampleStart = null;
+      }
       const interval = timestampMs - previous;
       this.intervals.push(interval); this.duration += interval;
       this.inspect(metadata);
+    } else if (this.elapsed >= this.warmupMs) {
+      // Retain the opening endpoint of the first complete sampled interval.
+      this.sampleStart = cloneMetadata(metadata);
     }
     return this.phase;
+  }
+  noteHidden(timestampMs?: number) {
+    if (this.firstTimestamp === null || this.phase === 'complete') return;
+    const elapsed =
+      timestampMs !== undefined && Number.isFinite(timestampMs)
+        ? Math.max(this.elapsed, timestampMs - this.firstTimestamp)
+        : this.elapsed;
+    if (elapsed >= this.warmupMs) this.invalid.add('Document was hidden during sampling');
   }
   get phase(): PerformanceSummary['phase'] {
     if (this.firstTimestamp === null) return 'waiting';
@@ -127,8 +165,21 @@ export class FrameCollector {
     const density=metadata.renderDensity??1;
     if(!Number.isFinite(density)||density<1||density>2)this.invalid.add('Render density was invalid');
     if(this.firstMetadata&&density!==(this.firstMetadata.renderDensity??1))this.invalid.add('Render density changed during sampling');
-    const snapshot = structuredClone(metadata);
-    this.firstMetadata ??= snapshot; this.lastMetadata = snapshot;
+    this.firstMetadata ??= cloneMetadata(metadata);
+    if (!this.lastMetadata) this.lastMetadata = cloneMetadata(metadata);
+    else {
+      const last = this.lastMetadata;
+      Object.assign(last.units, metadata.units);
+      Object.assign(last.viewport, metadata.viewport);
+      Object.assign(last.canvas, metadata.canvas);
+      Object.assign(last.drawingBuffer, metadata.drawingBuffer);
+      last.devicePixelRatio = metadata.devicePixelRatio;
+      if ('renderDensity' in metadata) last.renderDensity = metadata.renderDensity;
+      else delete last.renderDensity;
+      last.documentVisible = metadata.documentVisible;
+      last.artLoaded = metadata.artLoaded;
+      last.paused = metadata.paused;
+    }
     this.minimum ??= { ...metadata.units }; this.maximum ??= { ...metadata.units };
     for (const key of ['alive', 'visible', 'onScreen'] as const) {
       this.minimum[key] = Math.min(this.minimum[key], metadata.units[key]);
@@ -147,7 +198,10 @@ export class FrameCollector {
     if (metadata.devicePixelRatio !== this.firstMetadata.devicePixelRatio) this.invalid.add('Device pixel ratio changed during sampling');
   }
   summary(): PerformanceSummary {
-    const sorted = [...this.intervals].sort((a, b) => a - b);
+    if (this.sortedIntervals.length !== this.intervals.length) {
+      this.sortedIntervals = [...this.intervals].sort((a, b) => a - b);
+    }
+    const sorted = this.sortedIntervals;
     const percentile = (p: number) => sorted.length ? sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] : null;
     return {
       phase: this.phase, warmupMs: this.warmupMs, requestedSampleMs: this.sampleMs,

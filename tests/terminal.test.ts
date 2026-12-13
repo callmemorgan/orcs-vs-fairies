@@ -63,3 +63,16 @@ it('hides enemy veil doubles as ordinary full-health units of that role',()=>{
  }
  expect(foe.entities.find(e=>e.id===weaver.id)).not.toHaveProperty('illusion');
 });
+
+it('can skip replay hashing or retain only the latest entry without changing protocol results', () => {
+ const history = new TerminalSession(), latest = new TerminalSession('latest'), unlogged = new TerminalSession('none');
+ for (const input of [{ op: 'start', side: 0 }, { op: 'advance', ticks: 10 }, { op: 'observe' }]) {
+  const response = history.handle(input);
+  expect(latest.handle(input)).toEqual(response);
+  expect(unlogged.handle(input)).toEqual(response);
+  expect(latest.replay).toEqual(history.replay.slice(-1));
+  expect(unlogged.replay).toEqual([]);
+ }
+ expect(replayMatch(history.replay).verified).toBe(3);
+ expect(() => replayMatch([{ input: null } as (typeof history.replay)[number]])).toThrow('Malformed replay entry 1.');
+});

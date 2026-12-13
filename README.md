@@ -22,6 +22,30 @@ On this workstation, the preview is managed by the user service `orcs-vs-fairies
 
 Choose your faction, AI opponent, map size and seed in the menu. Small maps are 36 × 36 tiles, medium 48 × 48 and large 64 × 64, and huge 88 × 88. A seed reproduces the terrain and resource layout. Starting locations and resource placement are rotationally symmetric.
 
+## Fast development loop
+
+Run `npm run check` after edits. It type-checks the project and runs a focused set of HUD, rendering, navigation, CLI and development-tool tests. Run `npm test` for the full suite before landing gameplay changes.
+
+### Reproduce a game state
+
+```sh
+npm run lab -- match --faction dwarves --opponent undead --mapSize small --seed 4127 --ticks 2400
+```
+
+This simulates two minutes of AI play at 20 ticks per second and prints a JSON summary with a development URL. Start `npm run dev` and open that URL to load the same match paused. Resume to take over the first faction. Reload to repeat. The link runs only on the Vite dev server at `127.0.0.1`. It recomputes the match from current code, so simulation edits can change the result. The hash covers the AI state before control transfers.
+
+The defaults are orcs versus fairies on medium, seed 4127, for 1,200 ticks. Use any faction ID, a map size of `small`, `medium`, `large` or `huge`, a seed from 0 to 4294967295 and 0 to 54,000 ticks. Simulation stops early on victory or draw.
+
+### Measure simulation changes
+
+```sh
+npm run --silent lab -- bench --runs 5 --ticks 1300
+```
+
+The 100-unit fixture runs once to warm up, then reports individual timings and the median in milliseconds. Timing excludes setup and hashing. A different final hash across runs fails the command. Compare runs on the same machine under similar load. For rendering performance use the separate browser benchmark at `/?benchmark=1`.
+
+Both commands bundle current source in memory. Add `--expect <previous-hash>` to catch changes to the final state across edits. Use `npm run --silent lab -- match` for JSON without npm's banner.
+
 ## Factions and resources
 
 | Faction | Defining behavior |

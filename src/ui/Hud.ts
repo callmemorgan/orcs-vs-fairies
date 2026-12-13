@@ -42,7 +42,7 @@ const escape = (value:string) => value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'
 const costText = (cost:Cost) => `${cost.wood} wood · ${cost.ore} ore${cost.crystal?` · ${cost.crystal} crystal`:""}`;
 const rankName=(rank:number)=>['Recruit','Veteran','Elite','Champion'][rank]??'Recruit';
 function specialistControls(host:HTMLElement,s:GameState,own:Entity[],side:Side,paused:boolean,cb:HudCallbacks){
-  const panel=host.parentElement!.getBoundingClientRect();host.style.left=`${panel.left}px`;host.style.bottom=`${innerHeight-panel.top+8}px`;host.style.width=`${panel.width}px`;
+  const panel=host.parentElement!.getBoundingClientRect();assign(host.style,'left',`${panel.left}px`);assign(host.style,'bottom',`${innerHeight-panel.top+8}px`);assign(host.style,'width',`${panel.width}px`);
   const specialists=own.filter(e=>e.kind==='unit'&&equipmentEligible(s,e));
   const artifactVisible=(p:Vec)=>s.visible[side].has((p.level??0)*s.width*s.height+Math.floor(p.y)*s.width+Math.floor(p.x)),artifactDistance=(e:Entity,p:Vec)=>(e.level??0)===(p.level??0)?Math.hypot(e.x-p.x,e.y-p.y):Infinity;
   const artifacts=observedArtifacts(s,side),eligible=own.filter(e=>e.kind==='unit'&&!e.illusion&&!e.raised);
@@ -63,6 +63,16 @@ function specialistControls(host:HTMLElement,s:GameState,own:Entity[],side:Side,
   }
   host.hidden=!host.childElementCount;if(focused)host.querySelector<HTMLElement>(`[data-specialist-action="${focused}"]`)?.focus({preventScroll:true});
 }
+function assign<T,K extends keyof T>(target:T,key:K,value:T[K]){
+  if(target[key]!==value)target[key]=value;
+}
+function toggle(target:Element,name:string,active:boolean){
+  if(target.classList.contains(name)!==active)target.classList.toggle(name,active);
+}
+function attribute(target:Element,key:string,value:string){
+  if(target.getAttribute(key)!==value)target.setAttribute(key,value);
+}
+
 export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:FactionId,mapSize:MapSize,seed:number)=>void,appearance:AppearancePreferences=appearancePreferences) {
   delete root.dataset.uiFaction;
   let faction:FactionId='orcs';
@@ -116,7 +126,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   const tree=technologyTree(root,(id,building)=>callbacks?.research(id,building));
   const display=displaySettings(root,appearance),minimapAlerts=new MinimapAlerts();
   root.querySelector<HTMLButtonElement>('#display-button')!.onclick=()=>display.open();
-  root.querySelector<HTMLButtonElement>('#technology-button')!.onclick=()=>tree.open();
+  root.querySelector<HTMLButtonElement>('#technology-button')!.onclick=()=>{if(!hud.inert&&menu.hidden)tree.open();};
   const el=<T extends HTMLElement=HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
   const tooltip=createTooltip(root);
   const menu=el('.war-menu'),hud=el('.war-hud'),overlay=el('.game-overlay');
@@ -131,31 +141,73 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     el<HTMLImageElement>('#banner-portrait').src=`/assets/portrait-${id}.png`;
   };
   const notice=(text:string)=>{setText('.notice',text);el('.notice').hidden=false;noticeUntil=performance.now()+4500;};
-  const reset=()=>{display.close();minimapAlerts.reset();tooltip.hide();el('.loading-battle').hidden=true;paused=false;overlay.hidden=true;actionsKey='';actionMode='build';el('#specialist-controls').dataset.key='';el('#specialist-controls').replaceChildren();el('#specialist-controls').hidden=true;el('#selection-roster').dataset.ids='';el('#selection-roster').replaceChildren();el('#production-queue').dataset.key='';el('#production-queue').replaceChildren();el('#saved-groups').replaceChildren();};
+  const reset=()=>{tree.close();actions.length=0;el('#action-buttons').replaceChildren();setText('#selection-name','Your command awaits');hud.inert=false;noticeUntil=0;el('.notice').hidden=true;el('#saved-groups').dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();el('.loading-battle').hidden=true;paused=false;overlay.hidden=true;actionsKey='';actionMode='build';el('#specialist-controls').dataset.key='';el('#specialist-controls').replaceChildren();el('#specialist-controls').hidden=true;el('#selection-roster').dataset.ids='';el('#selection-roster').replaceChildren();el('#production-queue').dataset.key='';el('#production-queue').replaceChildren();el('#saved-groups').replaceChildren();};
   root.querySelectorAll<HTMLButtonElement>('[data-faction]').forEach(button=>button.addEventListener('click',()=>{
     faction=button.dataset.faction as FactionId;
     setText('#banner-brief-name',FACTIONS[faction].name);setText('#banner-brief-description',FACTIONS[faction].description);
     root.querySelectorAll('[data-faction]').forEach(card=>{const active=(card as HTMLElement).dataset.faction===faction;card.classList.toggle('selected',active);card.setAttribute('aria-pressed',String(active));});
   }));
   root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(button=>button.addEventListener('click',()=>{actionMode=button.dataset.mode as 'build'|'recruit'|'orders';actionsKey='';}));
+  el<HTMLInputElement>('#map-seed').addEventListener('input',()=>el<HTMLInputElement>('#map-seed').setCustomValidity(''));
   el('.begin-match').addEventListener('click',()=>{
     const input=el<HTMLInputElement>('#map-seed'),seed=Number(input.value);input.setCustomValidity('');
     if(!input.value.trim()||!Number.isSafeInteger(seed)||seed<0||seed>4294967295){input.setCustomValidity('Enter a whole-number seed from 0 to 4294967295.');input.reportValidity();return;}
     onStart(faction,el<HTMLSelectElement>('#opponent').value as FactionId,el<HTMLSelectElement>('#map-size').value as MapSize,seed);
   });
-  const togglePause=()=>{if(!callbacks||callbacks.canPause?.()===false||(state?.winner!==null||state?.draw))return;paused=!paused;callbacks.pause();};
+  const togglePause=()=>{if(!callbacks||callbacks.canPause?.()===false||(state?.winner!==null||state?.draw))return;paused=!paused;callbacks.pause();paused=callbacks.isPaused?.()??paused;overlay.hidden=!paused||!!callbacks.isReplay?.()||!!callbacks.isInspection?.();};
   el('#pause-button').addEventListener('click',togglePause);
   el('#sound-button').addEventListener('click',()=>callbacks?.toggleMuted());
   el('#resume-button').addEventListener('click',togglePause);
   el('#restart-button').addEventListener('click',()=>{reset();callbacks?.restart();});
   el('#overlay-restart').addEventListener('click',()=>{reset();callbacks?.restart();});
   const map=el<HTMLCanvasElement>('#minimap'),ctx=map.getContext('2d')!;
-  map.addEventListener('click',event=>{if(!state)return;const rect=map.getBoundingClientRect();callbacks?.center((event.clientX-rect.left)/rect.width*state.width,(event.clientY-rect.top)/rect.height*state.height);});
+  let pointer:number|undefined;
+  function pan(event:MouseEvent){
+    if(!state)return;
+    const rect=map.getBoundingClientRect();
+    if(!rect.width||!rect.height)return;
+    const clamp=(n:number)=>Math.max(0,Math.min(1,n));
+    callbacks?.center(clamp((event.clientX-rect.left)/rect.width)*state.width,clamp((event.clientY-rect.top)/rect.height)*state.height);
+  }
+  map.style.touchAction='none';
+  map.addEventListener('pointerdown',event=>{
+    if(event.button!==0||pointer!==undefined)return;
+    pointer=event.pointerId;map.setPointerCapture?.(pointer);pan(event);
+  });
+  map.addEventListener('pointermove',event=>{if(pointer===event.pointerId)pan(event);});
+  function release(event:PointerEvent){
+    if(event.pointerId!==pointer)return;
+    pointer=undefined;
+    if(map.hasPointerCapture?.(event.pointerId))map.releasePointerCapture(event.pointerId);
+  }
+  map.addEventListener('pointerup',release);
+  map.addEventListener('pointercancel',release);
+  map.addEventListener('lostpointercapture',release);
+  map.addEventListener('click',event=>{if(event.detail===0)pan(event);});
+  const tiles=document.createElement('canvas'),terrain=tiles.getContext('2d')!;
+  let previous:GameState|undefined,lastLevel=-1,lastSide=-1,colors=new Map<number,string>();
   function drawMinimap(s:GameState) {
+    if(document.visibilityState==='hidden')return;
     const cw=map.width/s.width,ch=map.height/s.height;
-    ctx.fillStyle='#070e10';ctx.fillRect(0,0,map.width,map.height);
     const level=callbacks?.level?.()??0,area=s.width*s.height;
-    for(const i of s.explored[localSide]){if(Math.floor(i/area)!==level)continue;const tile=i%area;ctx.fillStyle=s.visible[localSide].has(i)?({grass:'#45654a',road:'#8e8058',mud:'#69593f',water:'#316579',shallows:'#609690',rock:'#7c8386',bridge:'#b49a6b',sand:'#c3a568',snow:'#c8d9db',forest:'#2e4931',ice:'#94c9d9'}[terrainAt(s,tile%s.width+.5,Math.floor(tile/s.width)+.5,level)]):'#22342d';ctx.fillRect((tile%s.width)*cw,Math.floor(tile/s.width)*ch,Math.ceil(cw),Math.ceil(ch));}
+    const explored=s.explored[localSide];
+    if(previous!==s||lastLevel!==level||lastSide!==localSide||colors.size>explored.size){
+      previous=s;lastLevel=level;lastSide=localSide;colors.clear();
+      tiles.width=s.width;tiles.height=s.height;
+      terrain.fillStyle='#070e10';terrain.fillRect(0,0,s.width,s.height);
+    }
+    for(const i of colors.keys())if(!explored.has(i)){
+      colors.delete(i);const tile=i%area;terrain.fillStyle='#070e10';terrain.fillRect(tile%s.width,Math.floor(tile/s.width),1,1);
+    }
+    const palette={grass:'#45654a',road:'#8e8058',mud:'#69593f',water:'#316579',shallows:'#609690',rock:'#7c8386',bridge:'#b49a6b',sand:'#c3a568',snow:'#c8d9db',forest:'#2e4931',ice:'#94c9d9'};
+    for(const i of explored){
+      if(Math.floor(i/area)!==level)continue;
+      const tile=i%area,x=tile%s.width,y=Math.floor(tile/s.width);
+      const color=s.visible[localSide].has(i)?palette[terrainAt(s,x+.5,y+.5,level)]:'#22342d';
+      if(colors.get(i)===color)continue;
+      colors.set(i,color);terrain.fillStyle=color;terrain.fillRect(x,y,1,1);
+    }
+    ctx.imageSmoothingEnabled=false;ctx.drawImage(tiles,0,0,map.width,map.height);
     for(const r of callbacks?.resourceMemory?.()??playerView.resourcesFor(s)){const i=fogKey(s,r);if(levelOf(r)!==level||r.amount<=0||!s.explored[localSide].has(i))continue;ctx.fillStyle=r.kind==='wood'?'#688c53':r.kind==='crystal'?'#b497e7':'#b49c76';ctx.fillRect(r.x*cw-1,r.y*ch-1,2,2);}
     const settings=appearance.value,teams=(s as GameState&{teams?:number[]}).teams;
     for(const e of s.entities){
@@ -193,55 +245,63 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   }
   return {
     appearance,
+    destroy:()=>{reset();tree.close();tooltip.destroy();root.replaceChildren();},
     minimapAlerts,
     openDisplaySettings:()=>display.open(),
     showMenu:()=>{tree.close();reset();delete root.dataset.uiFaction;menu.hidden=false;hud.hidden=true;},
-    showGame:(id:FactionId=faction)=>{reset();applyFaction(id);menu.hidden=true;hud.hidden=false;el('.loading-battle').hidden=false;},
-    ready:()=>{el('.loading-battle').hidden=true;},
+    showGame:(id:FactionId=faction)=>{reset();applyFaction(id);menu.hidden=true;hud.hidden=false;hud.inert=true;el('.loading-battle').hidden=false;},
+    ready:()=>{hud.inert=false;el('.loading-battle').hidden=true;},
     battlefieldBounds:()=>({top:el('.resource-bar').getBoundingClientRect().bottom,bottom:el('.tactical-bar').getBoundingClientRect().top}),
     notice,
-    activateActionSlot:(slot:number)=>{const action=actions.find(a=>a.hotkey===['Z','C','B','V','N','M'][slot-1]);if(!action||display.isOpen()||paused||!menu.hidden||document.querySelector('.session-overlay:not([hidden])'))return false;action.button.click();return true;},
+    activateActionSlot:(slot:number)=>{const action=actions.find(a=>a.hotkey===['Z','C','B','V','N','M'][slot-1]);if(hud.inert||!action||display.isOpen()||paused||!menu.hidden||document.querySelector('.session-overlay:not([hidden])'))return false;action.button.click();return true;},
     update:(s:GameState,selected:number[],cb:HudCallbacks)=>{
       if(cb.isReplay?.()&&state!==s)minimapAlerts.reset();state=s;callbacks=cb;paused=cb.isPaused?.()??paused;const nextSide=cb.side?.()??0;if(nextSide!==localSide){localSide=nextSide;playerView=new PlayerView(localSide);actionsKey='';}tree.update(s,paused,localSide,cb.canCommand?.()===false);if(!menu.hidden)return;const player=s.players[localSide],definition=factionFor(s,localSide);applyFaction(player.faction);const art=(id:string)=>id.startsWith('economy:')?`/assets/selection-${id.replace(':','-')}.svg`:contentArt(s.content)[id]?contentAssetUrl(s,id):`/assets/selection-${id}.png`;
-      setText('#sound-button',cb.isMuted()?'Enable sound':'Mute sound');el('#sound-button').setAttribute('aria-pressed',String(cb.isMuted()));
-      setText('#faction-name',definition.name);const loadout=callbacks?.cosmetics?.()??{},portrait=el<HTMLImageElement>('#banner-portrait');portrait.src=loadout.portrait?cosmeticImage(loadout.portrait):player.faction.includes(':')?art(definition.units.melee.id):`/assets/portrait-${player.faction}.png`;portrait.alt=loadout.portrait?.name??'';const banner=el('.cosmetic-banner'),bannerId=loadout.banner?.id??'';if(banner.dataset.cosmetic!==bannerId){banner.dataset.cosmetic=bannerId;banner.innerHTML=loadout.banner?`<img src="${cosmeticImage(loadout.banner)}" alt="${escape(loadout.banner.name)}" width="32" height="32" />`:'';}setText('#wood',Math.floor(player.wood).toString());setText('#ore',Math.floor(player.ore).toString());setText('#crystal',Math.floor(player.crystal).toString());setText('#population',`${player.population} / ${player.cap}`);
-      el('.objective-tag').textContent=`${AGE_NAMES[playerAge(s.players[localSide])]} · ${s.scenario?.definition.title ?? (s.rules?.mode==='hill'?'Capture and defend the hill':s.rules?.mode==='relic'?'Collect and defend the relics':s.rules?.mode==='survival'?'Defeat every survival wave':s.rules?.mode==='scenario'?'Complete the scenario objectives':'Destroy all enemy strongholds')} · ${s.mapSize} · seed ${s.seed}`;
+      setText('#sound-button',cb.isMuted()?'Enable sound':'Mute sound');attribute(el('#sound-button'),'aria-pressed',String(cb.isMuted()));
+      setText('#faction-name',definition.name);const loadout=callbacks?.cosmetics?.()??{},portrait=el<HTMLImageElement>('#banner-portrait');attribute(portrait,'src',loadout.portrait?cosmeticImage(loadout.portrait):player.faction.includes(':')?art(definition.units.melee.id):`/assets/portrait-${player.faction}.png`);assign(portrait,'alt',loadout.portrait?.name??'');const banner=el('.cosmetic-banner'),bannerId=loadout.banner?.id??'';if(banner.dataset.cosmetic!==bannerId){banner.dataset.cosmetic=bannerId;banner.innerHTML=loadout.banner?`<img src="${cosmeticImage(loadout.banner)}" alt="${escape(loadout.banner.name)}" width="32" height="32" />`:'';}setText('#wood',Math.floor(player.wood).toString());setText('#ore',Math.floor(player.ore).toString());setText('#crystal',Math.floor(player.crystal).toString());setText('#population',`${player.population} / ${player.cap}`);
+      assign(el('.objective-tag'),'textContent',`${AGE_NAMES[playerAge(s.players[localSide])]} · ${s.scenario?.definition.title ?? (s.rules?.mode==='hill'?'Capture and defend the hill':s.rules?.mode==='relic'?'Collect and defend the relics':s.rules?.mode==='survival'?'Defeat every survival wave':s.rules?.mode==='scenario'?'Complete the scenario objectives':'Destroy all enemy strongholds')} · ${s.mapSize} · seed ${s.seed}`);
       setText('#clock',`${Math.floor(s.time/60).toString().padStart(2,'0')}:${Math.floor(s.time%60).toString().padStart(2,'0')}`);
-      if(performance.now()>noticeUntil)el('.notice').hidden=true;
+      if(performance.now()>noticeUntil)assign(el('.notice'),'hidden',true);
       const entities=s.entities.filter(e=>selected.includes(e.id)&&e.hp>0&&canObserveTacticalEntity(s,localSide,e)).map(e=>e.side===localSide?e:{...e,...observedHealth(s,localSide,e)});const own=entities.filter(e=>e.side===localSide&&!isCrewless(e));const first=entities[0];
       const entityDef=first?entityDefinition(s,first):null;
       setText('#selection-count',entities.length?`${entities.length} SELECTED`:'NO UNITS');
       setText('#selection-name',entities.length>1?`${entities.length} selected`:entityDef?.name??'Your command awaits');
       const portraitId=entityDef?.id??'';if(el('#portrait').dataset.asset!==portraitId){el('#portrait').dataset.asset=portraitId;el('#portrait').innerHTML=portraitId?`<img src="${art(portraitId)}" alt="${escape(entityDef!.name)}" />`:'⚑';}
-      el('.health-track').hidden=!first;
-      if(first){el('#health-fill').style.width=`${Math.max(0,first.hp/first.maxHp)*100}%`;setText('#selection-status',`${Math.ceil(first.hp)} / ${first.maxHp} health${first.progress<1?` · Building ${Math.floor(first.progress*100)}%`:first.kind==='unit'?` · ${first.order.type==='idle'?'Ready':first.order.type==='hold'?'Holding position':first.order.type}`:''}${first.entrenchedAt!==undefined?(s.time-first.entrenchedAt>=3?' · Emplaced':' · Preparing emplacement'):''}${first.maxShield?` · Shield ${Math.ceil(first.shield??0)}/${first.maxShield}`:''}${(first.surgeUntil??0)>s.time?' · Surging':''}${first.raised?' · Raised'+(first.expires>s.time?' · '+Math.ceil(first.expires-s.time)+'s remaining':''):''}${first.rally?' · Rally set':''}${first.role==='gate'?(first.gateOpen?' · Gate open':' · Gate closed'):''}${first.research?` · Researching ${upgradeFor(s,first.side,first.research).name} ${Math.floor(first.researchProgress*100)}%`:''}${first.side!==localSide?(isAllied(s,localSide,first.side)?' · Ally':' · Enemy'):''}`);}
-      else setText('#selection-status','Select a worker to gather resources or raise your first buildings.');
-      const construction=el('.construction-track');construction.hidden=!first||(first.progress>=1&&!first.research);if(first)construction.querySelector<HTMLElement>('i')!.style.width=`${(first.progress<1?first.progress:first.researchProgress)*100}%`;
-      if(entities.length>1){const hp=entities.reduce((total,e)=>total+e.hp,0),maxHp=entities.reduce((total,e)=>total+e.maxHp,0);el('#health-fill').style.width=`${hp/maxHp*100}%`;setText('#selection-status',`${Math.ceil(hp)} / ${maxHp} group health`);construction.hidden=true;}
-      else if(first?.kind==='unit'){const gatherTarget=first.order.type==='gather'?first.order.target:undefined;const resource=s.resources.find(r=>r.id===gatherTarget);const status=resource?`Gathering ${resource.kind}`:({idle:'Ready',hold:'Holding position',move:'Moving',attackMove:'Advancing',attack:'Attacking',build:'Building'} as Record<string,string>)[first.order.type]??first.order.type;el('#selection-status').textContent=el('#selection-status').textContent!.replace(/ · (Ready|Holding position|idle|hold|move|attackMove|attack|gather|build)/,` · ${status}`);}
+      assign(el('.health-track'),'hidden',!first);
+      if(first&&entities.length===1){assign(el('#health-fill').style,'width',`${Math.max(0,first.hp/first.maxHp)*100}%`);setText('#selection-status',`${Math.ceil(first.hp)} / ${first.maxHp} health${first.progress<1?` · Building ${Math.floor(first.progress*100)}%`:first.kind==='unit'&&first.side===localSide?` · ${first.order.type==='idle'?'Ready':first.order.type==='hold'?'Holding position':first.order.type}`:''}${first.entrenchedAt!==undefined?(s.time-first.entrenchedAt>=3?' · Emplaced':' · Preparing emplacement'):''}${first.maxShield?` · Shield ${Math.ceil(first.shield??0)}/${first.maxShield}`:''}${(first.surgeUntil??0)>s.time?' · Surging':''}${first.raised?' · Raised'+(first.expires>s.time?' · '+Math.ceil(first.expires-s.time)+'s remaining':''):''}${first.side===localSide&&first.rally?' · Rally set':''}${first.role==='gate'?(first.gateOpen?' · Gate open':' · Gate closed'):''}${first.side===localSide&&first.research?` · Researching ${upgradeFor(s,first.side,first.research).name} ${Math.floor(first.researchProgress*100)}%`:''}${first.side!==localSide?(isAllied(s,localSide,first.side)?' · Ally':' · Enemy'):''}`);}
+      else if(!first)setText('#selection-status','Select a worker to gather resources or raise your first buildings.');
+      const construction=el('.construction-track');assign(construction,'hidden',entities.length!==1||!first||(first.progress>=1&&(first.side!==localSide||!first.research)));if(first)assign(construction.querySelector<HTMLElement>('i')!.style,'width',`${(first.progress<1?first.progress:first.researchProgress)*100}%`);
+      if(entities.length>1){const hp=entities.reduce((total,e)=>total+e.hp,0),maxHp=entities.reduce((total,e)=>total+e.maxHp,0);assign(el('#health-fill').style,'width',`${hp/maxHp*100}%`);setText('#selection-status',`${Math.ceil(hp)} / ${maxHp} group health`);assign(construction,'hidden',true);}
+      else if(first?.kind==='unit'&&first.side===localSide){const gatherTarget=first.order.type==='gather'?first.order.target:undefined;const resource=s.resources.find(r=>r.id===gatherTarget);const status=resource?`Gathering ${resource.kind}`:({idle:'Ready',hold:'Holding position',move:'Moving',attackMove:'Advancing',attack:'Attacking',build:'Building'} as Record<string,string>)[first.order.type]??first.order.type;assign(el('#selection-status'),'textContent',el('#selection-status').textContent!.replace(/ · (Ready|Holding position|idle|hold|move|attackMove|attack|gather|build)/,` · ${status}`));}
       const groupHost=el('#saved-groups'),groups=cb.groups();const groupKey=JSON.stringify(groups);
-      if(groupHost.dataset.key!==groupKey){groupHost.dataset.key=groupKey;groupHost.replaceChildren();for(const [key,ids] of Object.entries(groups)){if(!ids.length)continue;const button=document.createElement('button');button.className='group-shortcut';button.dataset.group=key;button.setAttribute('aria-label',`Recall group ${key}`);button.dataset.tooltip=`<h3>Control group ${key}</h3><p>${ids.length} ${ids.length===1?'unit':'units'} • Click or press ${key} to recall. Ctrl + ${key} replaces this group with your selection.</p>`;button.innerHTML=`<kbd>${key}</kbd><span>${ids.length}</span>`;button.addEventListener('click',()=>callbacks?.recallGroup(key));groupHost.append(button);}}
-      for(const button of Array.from(groupHost.querySelectorAll<HTMLElement>('[data-group]'))){const ids=groups[button.dataset.group!]??[];button.classList.toggle('active',ids.length===selected.length&&ids.every(id=>selected.includes(id)));}
+      if(groupHost.dataset.key!==groupKey){groupHost.dataset.key=groupKey;groupHost.replaceChildren();for(const [key,ids] of Object.entries(groups)){if(!ids.length)continue;const button=document.createElement('button');button.className='group-shortcut';button.dataset.group=key;attribute(button,'aria-label',`Recall group ${key}`);assign(button.dataset,'tooltip',`<h3>Control group ${key}</h3><p>${ids.length} ${ids.length===1?'unit':'units'} • Click or press ${key} to recall. Ctrl + ${key} replaces this group with your selection.</p>`);button.innerHTML=`<kbd>${key}</kbd><span>${ids.length}</span>`;button.addEventListener('click',()=>callbacks?.recallGroup(key));groupHost.append(button);}}
+      for(const button of Array.from(groupHost.querySelectorAll<HTMLElement>('[data-group]'))){const ids=groups[button.dataset.group!]??[];toggle(button,'active',ids.length===selected.length&&ids.every(id=>selected.includes(id)));}
 
-      setText('#selection-description',entityDef?.description??'');el('#selection-description').hidden=!entityDef?.description;
-      el('#portrait').dataset.tooltip=entityDef?`<h3>${escape(entityDef.name)}</h3><p>${escape(entityDef.description)}</p>${first?.kind==='building'&&(first.role==='hq'||first.role==='barracks')?'<p>Right-click open ground to set a rally point for new units.</p>':''}`:'<h3>Select a unit</h3><p>Click a unit or drag across your army. Shift adds to your selection. F2 selects combat units.</p>';
-      el('#portrait').tabIndex=0;
+      setText('#selection-description',entityDef?.description??'');assign(el('#selection-description'),'hidden',!entityDef?.description);
+      assign(el('#portrait').dataset,'tooltip',entityDef?`<h3>${escape(entityDef.name)}</h3><p>${escape(entityDef.description)}</p>${first?.kind==='building'&&(first.role==='hq'||first.role==='barracks')?'<p>Right-click open ground to set a rally point for new units.</p>':''}`:'<h3>Select a unit</h3><p>Click a unit or drag across your army. Shift adds to your selection. F2 selects combat units.</p>');
+      assign(el('#portrait'),'tabIndex',0);
       const stats=el('#selection-stats');
       const militaryTech=first?.side===localSide?player.upgrades.map(id=>upgradeFor(s,localSide,id)).filter(u=>first.kind==='unit'&&upgradeAppliesTo(u,unitFor(s,first))):[];
       const damageFactor=militaryTech.reduce((factor,u)=>factor*(u.effects.damage??1),1),armorBonus=militaryTech.reduce((sum,u)=>sum+(u.effects.armor??0),0),speedFactor=militaryTech.reduce((factor,u)=>factor*(u.effects.speed??1),1);
       const progression=first?.kind==='unit'&&first.side===localSide?progressionStats(s,first):{damageFactor:1,speedFactor:1,armor:0,range:0};
       const statNumber=(value:number)=>Number(value.toFixed(1));
-      stats.innerHTML=first?.kind==='unit'&&entityDef&&'damage' in entityDef?`<span title="${first.side===localSide?'Attack damage with research, rank, promotions and equipment; combat bonuses apply separately':'Base attack damage; enemy research is private'}">ATK <b>${statNumber(entityDef.damage*damageFactor*progression.damageFactor)}</b></span><span title="${first.side===localSide?'Armor with research, rank, promotions and equipment':'Base armor; enemy research is private'}">ARM <b>${entityDef.armor+armorBonus+progression.armor}</b></span><span title="Weapon range">RNG <b>${entityDef.range+progression.range}</b></span><span title="${first.side===localSide?'Movement speed with research, promotions, equipment and active abilities; terrain applies separately':'Base movement speed; enemy research is private'}">SPD <b>${statNumber(entityDef.speed*speedFactor*progression.speedFactor)}</b></span>${first.carried?`<span>Carrying <b>${Math.floor(first.carried)} ${first.carriedKind}</b></span>`:''}`:'';
-      const veteran=el('#selection-veteran'),v=first?.kind==='unit'&&!first.illusion&&!first.raised?first.veteran:undefined;veteran.hidden=!v;
-      if(v){veteran.dataset.rank=String(v.rank);veteran.textContent=`${rankName(v.rank)} · Rank ${v.rank}${first.side===localSide?` · ${Math.floor(v.experience)} / ${RANK_THRESHOLDS[v.rank+1]??300} XP${v.pendingPromotion?' · Choose a promotion':''}${v.promotions.length?` · ${v.promotions.map(p=>PROMOTIONS[p.id].name).join(', ')}`:''}`:''}`;}
-      const beacon=el('#selection-beacon'),isBeacon=first?.kind==='building'&&buildingFor(s,first).tags?.includes('beacon');beacon.hidden=!isBeacon;
-      if(isBeacon)beacon.textContent=first.side===localSide?`${first.progress<1?'Beacon under construction':first.beacon?.connected?'Beacon connected · Team vision shared':'Beacon disconnected · Link within 12 tiles of a headquarters, depot or connected beacon'}${(first.beacon?.nextAlertAt??0)>s.time?' · Invasion alert':''}`:'Signal beacon';
-      el('#selection-description').hidden=!entityDef?.description||!!v||!!isBeacon;
+      const statsMarkup=first?.kind==='unit'&&entityDef&&'damage' in entityDef?`<span title="${first.side===localSide?'Attack damage with research, rank, promotions and equipment; combat bonuses apply separately':'Base attack damage; enemy research is private'}">ATK <b>${statNumber(entityDef.damage*damageFactor*progression.damageFactor)}</b></span><span title="${first.side===localSide?'Armor with research, rank, promotions and equipment':'Base armor; enemy research is private'}">ARM <b>${entityDef.armor+armorBonus+progression.armor}</b></span><span title="Weapon range">RNG <b>${entityDef.range+progression.range}</b></span><span title="${first.side===localSide?'Movement speed with research, promotions, equipment and active abilities; terrain applies separately':'Base movement speed; enemy research is private'}">SPD <b>${statNumber(entityDef.speed*speedFactor*progression.speedFactor)}</b></span>${first.carried?`<span>Carrying <b>${Math.floor(first.carried)} ${first.carriedKind}</b></span>`:''}`:'';
+      if(stats.innerHTML!==statsMarkup)stats.innerHTML=statsMarkup;
+      const veteran=el('#selection-veteran'),v=first?.kind==='unit'&&!first.illusion&&!first.raised?first.veteran:undefined;assign(veteran,'hidden',!v);
+      if(v){assign(veteran.dataset,'rank',String(v.rank));assign(veteran,'textContent',`${rankName(v.rank)} · Rank ${v.rank}${first.side===localSide?` · ${Math.floor(v.experience)} / ${RANK_THRESHOLDS[v.rank+1]??300} XP${v.pendingPromotion?' · Choose a promotion':''}${v.promotions.length?` · ${v.promotions.map(p=>PROMOTIONS[p.id].name).join(', ')}`:''}`:''}`);}
+      const beacon=el('#selection-beacon'),isBeacon=first?.kind==='building'&&buildingFor(s,first).tags?.includes('beacon');assign(beacon,'hidden',!isBeacon);
+      if(isBeacon)assign(beacon,'textContent',first.side===localSide?`${first.progress<1?'Beacon under construction':first.beacon?.connected?'Beacon connected · Team vision shared':'Beacon disconnected · Link within 12 tiles of a headquarters, depot or connected beacon'}${(first.beacon?.nextAlertAt??0)>s.time?' · Invasion alert':''}`:'Signal beacon');
+      assign(el('#selection-description'),'hidden',!entityDef?.description||!!v||!!isBeacon);
       specialistControls(el('#specialist-controls'),s,own,localSide,paused,cb);
       const roster=el('#selection-roster');
       const rosterKey=entities.length>1?entities.map(e=>e.id).join(','):'';
-      if(roster.dataset.ids!==rosterKey){roster.dataset.ids=rosterKey;roster.replaceChildren();if(entities.length>1)for(const e of entities){const d=entityDefinition(s,e);const button=document.createElement('button');button.className='roster-unit';button.dataset.id=String(e.id);button.setAttribute('aria-label',`Select ${d.name} ${e.id}`);button.innerHTML=`<img src="${art(d.id)}" alt=""/><span class="mini-health"><i></i></span>`;button.addEventListener('click',event=>callbacks?.select(event.shiftKey?entities.filter(x=>x.id!==e.id).map(x=>x.id):[e.id]));roster.append(button);}}
-      for(const button of Array.from(roster.querySelectorAll<HTMLElement>('.roster-unit'))){const e=entities.find(e=>e.id===Number(button.dataset.id));if(e){button.querySelector<HTMLElement>('i')!.style.width=`${e.hp/e.maxHp*100}%`;button.dataset.tooltip=`<h3>${escape((entityDefinition(s,e)).name)}</h3><p>${Math.ceil(e.hp)} / ${e.maxHp} health</p><p>Click to select. Shift-click to remove from this selection.</p>`;}}
+      if(roster.dataset.ids!==rosterKey){roster.dataset.ids=rosterKey;const previous=new Map(Array.from(roster.querySelectorAll<HTMLButtonElement>('.roster-unit'),button=>[button.dataset.id,button]));
+        const keep=entities.length>1?entities:[];
+        for(const [id,button] of previous)if(!keep.some(e=>String(e.id)===id))button.remove();
+        for(const [index,e] of keep.entries()){
+          const existing=previous.get(String(e.id));
+          if(existing){if(roster.children[index]!==existing)roster.insertBefore(existing,roster.children[index]??null);continue;}
+          const d=entityDefinition(s,e);const button=document.createElement('button');button.className='roster-unit';button.dataset.id=String(e.id);attribute(button,'aria-label',`Select ${d.name} ${e.id}`);button.innerHTML=`<img src="${art(d.id)}" alt=""/><span class="mini-health"><i></i></span>`;button.addEventListener('click',event=>callbacks?.select(event.shiftKey?Array.from(roster.querySelectorAll<HTMLElement>('.roster-unit'),b=>Number(b.dataset.id)).filter(id=>id!==e.id):[e.id]));roster.insertBefore(button,roster.children[index]??null);}}
+      for(const button of Array.from(roster.querySelectorAll<HTMLElement>('.roster-unit'))){const e=entities.find(e=>e.id===Number(button.dataset.id));if(e){assign(button.querySelector<HTMLElement>('i')!.style,'width',`${e.hp/e.maxHp*100}%`);assign(button.dataset,'tooltip',`<h3>${escape((entityDefinition(s,e)).name)}</h3><p>${Math.ceil(e.hp)} / ${e.maxHp} health</p><p>Click to select. Shift-click to remove from this selection.</p>`);}}
 
       const casters=own.filter(e=>e.kind==='unit'&&!e.illusion&&unitFor(s,e).ability);
       const abilityIds=[...new Set(casters.map(e=>unitFor(s,e).ability!))];
@@ -249,17 +309,17 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
       const engineers=own.filter(e=>e.kind==='unit'&&!e.illusion&&unitFor(s,e).tags?.includes('engineer'));
       const ordinaryUnit=(e:Entity)=>e.kind==='unit'&&!e.illusion&&e.definitionId!=='economy:caravan'&&!s.economy?.caravans.includes(e.id);
       const hasWorkers=own.some(e=>ordinaryUnit(e)&&e.role==='worker');
-      const selectedProducer=own.find(e=>e.kind==='building'&&(e.role==='hq'||e.role==='barracks'));
+      const selectedProducer=selected.map(id=>own.find(e=>e.id===id)).find(e=>e?.kind==='building'&&(e.role==='hq'||e.role==='barracks'));
       const hasUnits=own.some(e=>e.kind==='unit');
       if(actionMode==='build'&&!hasWorkers)actionMode=selectedProducer?'recruit':'orders';
       if(actionMode==='recruit'&&!selectedProducer)actionMode=hasWorkers?'build':'orders';
       if(actionMode==='orders'&&!hasUnits)actionMode=selectedProducer?'recruit':'build';
-      el('#command-tabs').hidden=!(hasWorkers||selectedProducer&&hasUnits);
-      root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(b=>{b.hidden=b.dataset.mode==='build'?!hasWorkers:b.dataset.mode==='recruit'?!selectedProducer:!hasUnits;b.setAttribute('aria-pressed',String(b.dataset.mode===actionMode));});
-      const key=`${actionMode}:${player.faction}:${own.map(e=>`${e.id}/${e.progress>=1}/${!!e.rally}/${!!e.gateOpen}`).join(',')}:${abilityIds.join(',')}`;
+      assign(el('#command-tabs'),'hidden',!(hasWorkers||selectedProducer&&hasUnits));
+      root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(b=>{assign(b,'hidden',b.dataset.mode==='build'?!hasWorkers:b.dataset.mode==='recruit'?!selectedProducer:!hasUnits);attribute(b,'aria-pressed',String(b.dataset.mode===actionMode));});
+      const key=`${actionMode}:${selectedProducer?.role}:${player.faction}:${own.map(e=>`${e.id}/${e.progress>=1}/${!!e.rally}/${!!e.gateOpen}`).join(',')}:${abilityIds.join(',')}`;
       if(key!==actionsKey){
         actionsKey=key;actions.length=0;const container=el('#action-buttons');container.replaceChildren();
-        const add=(name:string,asset:string,description:string,run:()=>void,cost?:Cost,train=false,entity?:Entity,hotkey?:string)=>{const button=document.createElement('button');button.className='action-button';button.setAttribute('aria-label',name);button.innerHTML=`<img class="action-icon" src="${asset}" alt=""/>${hotkey?`<kbd>${hotkey}</kbd>`:''}<strong>${escape(name)}</strong>${cost?`<small>${costMarkup(cost)}</small>`:''}<span class="action-state"></span>`;button.addEventListener('click',()=>{if(button.getAttribute('aria-disabled')!=='true')run();});container.append(button);actions.push({button,cost,train,entity,description,name,hotkey});};
+        const add=(name:string,asset:string,description:string,run:()=>void,cost?:Cost,train=false,entity?:Entity,hotkey?:string)=>{const button=document.createElement('button');button.className='action-button';attribute(button,'aria-label',name);button.innerHTML=`<img class="action-icon" src="${asset}" alt=""/>${hotkey?`<kbd>${hotkey}</kbd>`:''}<strong>${escape(name)}</strong>${cost?`<small>${costMarkup(cost)}</small>`:''}<span class="action-state"></span>`;button.addEventListener('click',()=>{if(button.getAttribute('aria-disabled')!=='true')run();});container.append(button);actions.push({button,cost,train,entity,description,name,hotkey});};
         if(hasWorkers&&actionMode==='build')for(const [index,d] of availableBuildings(s,localSide).filter(isNormalBuildingDefinition).sort((a,b)=>['depot','barracks','tower','hq','wall','gate'].indexOf(a.role)-['depot','barracks','tower','hq','wall','gate'].indexOf(b.role)).entries()){const role=d.role;add(d.name,art(d.id),`${d.description} • ${d.buildTime}s construction`,()=>s.content||d.id!==definition.buildings[role].id?callbacks?.build(role,d.id):callbacks?.build(role),d.cost,false,undefined,['Z','C','B','V','N','M'][index]);actions[actions.length-1].buildRole=role;actions[actions.length-1].definitionId=d.id;}
         const producer=selectedProducer;
         if(producer&&actionMode==='recruit')for(const [index,d] of availableUnits(s,localSide).filter(d=>producer.role==='hq'?d.role==='worker':d.role!=='worker').entries()){const role=d.role;add(d.name,art(d.id),`${d.description} • ${d.trainTime}s recruitment`,()=>s.content||d.id!==definition.units[role].id?callbacks?.train(role,d.id):callbacks?.train(role),d.cost,true,producer,['Z','C','B','V','N','M'][index]);actions[actions.length-1].unitRole=role;actions[actions.length-1].definitionId=d.id;actions[actions.length-1].description+=` • ${AGE_NAMES[d.age??1]}`;}
@@ -269,11 +329,11 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         if(engineers.length&&actionMode==='orders'){add('Temporary bridge',art(unitFor(s,engineers[0]).id),'Bridge three tiles for 60 seconds. Click visible ground within 4 tiles; the span must cross water.',()=>callbacks?.engineerBuild?.('bridge'),{wood:60,ore:0,crystal:0});add('Field barricade',art('core:field-barricade'),'Place a temporary obstacle for 60 seconds. Click open visible ground within 4 tiles.',()=>callbacks?.engineerBuild?.('barricade'),{wood:35,ore:15,crystal:0});add('Field repair','/assets/ui-hold.png','Click a damaged allied building or siege engine within 4 tiles. Restore up to 60 health for up to 6 ore.',()=>callbacks?.fieldRepair?.());}
         setText('#command-hint',hasWorkers&&selectedProducer?'':own.length?'YOUR ORDERS':'SELECT A UNIT');
       }
-      el('#order-hint').textContent=selectedProducer?'Right-click ground to set rally':'Right-click to give orders';
+      assign(el('#order-hint'),'textContent',selectedProducer?'Right-click ground to set rally':'Right-click to give orders');
       const reserved=s.entities.filter(e=>e.side===localSide&&e.hp>0).reduce((sum,e)=>sum+e.queue.length,0)+(cb.economyReserved?.()??s.economy?.recruits.filter(r=>r.side===localSide).length??0);
-      setText('#supply-label',reserved?`SUPPLY · +${reserved}`:'SUPPLY');el('#population').classList.toggle('supply-full',player.population+reserved>=player.cap);el('#population').parentElement!.parentElement!.dataset.tooltip=`<h3>Army supply</h3><p>${player.population} in the field • ${reserved} places reserved by recruitment • ${player.cap} capacity</p><p>Build a depot to increase capacity.</p>`;
+      setText('#supply-label',reserved?`SUPPLY · +${reserved}`:'SUPPLY');toggle(el('#population'),'supply-full',player.population+reserved>=player.cap);assign(el('#population').parentElement!.parentElement!.dataset,'tooltip',`<h3>Army supply</h3><p>${player.population} in the field • ${reserved} places reserved by recruitment • ${player.cap} capacity</p><p>Build a depot to increase capacity.</p>`);
       for(const action of actions){
-        const producer=action.entity?own.find(e=>e.id===action.entity!.id&&e.kind==='building'):undefined;
+        const producer=action.train?selectedProducer:action.entity?own.find(e=>e.id===action.entity!.id&&e.kind==='building'):undefined;
         const missing=action.cost?(['wood','ore','crystal'] as const).filter(kind=>player[kind]<action.cost![kind]).map(kind=>`${Math.ceil(action.cost![kind]-player[kind])} ${kind}`):[];
         let reason=missing.length?`Need ${missing.join(', ')}`:'';
         if(action.train){if(!producer)reason='Producer unavailable';else if(producer.progress<1)reason='Under construction';else if(producer!.queue.length>=5)reason='Queue full';else if(player.population+reserved>=player.cap)reason='Build a depot for supply';}
@@ -283,18 +343,55 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         if(action.upgrade){if(!producer)reason='Producer unavailable';else if(producer.progress<1)reason='Under construction';else if(producer.research)reason=`Researching ${upgradeFor(s,localSide,producer.research).name}`;else reason=researchRequirement(s,localSide,action.upgrade)??reason;}
         if(action.ability){const remaining=Math.max(0,Math.ceil(Math.min(...casters.map(e=>(e.abilityReadyAt??0)-s.time))));if(remaining>0)reason=`${remaining}s cooldown`;else reason=abilityTargetReason(s,casters,reserved);action.button.style.setProperty('--cooldown',`${remaining?Math.min(100,remaining/Math.max(...abilityIds.map(id=>ABILITIES[id].cooldown))*100):0}%`);}
         if(cb.canCommand?.()===false)reason=s.eliminated[localSide]?'Player eliminated':'Viewing match';if(paused)reason='Battle paused';if(s.winner!==null||s.draw)reason='Match ended';
-        action.button.setAttribute('aria-disabled',String(!!reason));action.button.classList.toggle('unavailable',!!reason);
-        action.button.querySelector<HTMLElement>('.action-state')!.textContent=action.ability?(reason.includes('cooldown')?reason.replace(' cooldown',''):reason?'Unavailable':'Ready'):reason?'×':'';
-        action.button.dataset.tooltip=`<h3>${escape(action.name)} ${action.hotkey?`<kbd>${action.hotkey}</kbd>`:''}</h3>${action.cost?`<div class="tooltip-cost">${costMarkup(action.cost)}</div>`:''}<p>${escape(action.description)}</p>${reason?`<p class="unavailable-reason">${escape(reason)}</p>`:'<p class="ready-reason">Ready</p>'}`;
+        attribute(action.button,'aria-disabled',String(!!reason));toggle(action.button,'unavailable',!!reason);
+        assign(action.button.querySelector<HTMLElement>('.action-state')!,'textContent',action.ability?(reason.includes('cooldown')?reason.replace(' cooldown',''):reason?'Unavailable':'Ready'):reason?'×':'');
+        assign(action.button.dataset,'tooltip',`<h3>${escape(action.name)} ${action.hotkey?`<kbd>${action.hotkey}</kbd>`:''}</h3>${action.cost?`<div class="tooltip-cost">${costMarkup(action.cost)}</div>`:''}<p>${escape(action.description)}</p>${reason?`<p class="unavailable-reason">${escape(reason)}</p>`:'<p class="ready-reason">Ready</p>'}`);
       }
       const producers=own.filter(e=>e.queue.length>0);const queue=el('#production-queue');
       const queueKey=producers.map(e=>`${e.id}:${productionQueueKey(e)}`).join(';');
-      if(queue.dataset.key!==queueKey){queue.dataset.key=queueKey;queue.innerHTML=producers.map(producer=>`<div class="queue-row" data-producer="${producer.id}"><span class="queue-label">RECRUITING</span>${producer.queue.map((role,i)=>`<button type="button" class="queue-item" data-index="${i}" aria-label="Cancel ${escape(queuedUnitFor(s,producer,i).name)} in queue slot ${i+1}" data-tooltip="${escape(`<h3>${queuedUnitFor(s,producer,i).name}</h3><p>${i===0?'In production':'Queued'} • ${queuedUnitFor(s,producer,i).trainTime}s recruitment</p><p>Click to cancel. Full refund: ${costText(queuedUnitFor(s,producer,i).cost)}.</p>`)}"><img src="${art(queuedUnitFor(s,producer,i).id)}" alt="${escape(queuedUnitFor(s,producer,i).name)}"/>${i===0?'<b></b><span class="queue-progress"><i></i></span>':`<em>${i+1}</em>`}</button>`).join('')}</div>`).join('');}
-      for(const producer of producers){const row=queue.querySelector<HTMLElement>(`[data-producer="${producer.id}"]`)!;for(const button of Array.from(row.querySelectorAll<HTMLButtonElement>('.queue-item'))){button.disabled=cb.canCommand?.()===false||paused||s.winner!==null||s.draw;const expected=productionQueueKey(producer);button.onclick=()=>callbacks?.cancelTrain(producer.id,Number(button.dataset.index),expected);}}
-      for(const producer of producers){const row=queue.querySelector<HTMLElement>(`[data-producer="${producer.id}"]`)!;row.querySelector('b')!.textContent=`${Math.max(0,Math.ceil((1-producer.trainProgress)*queuedUnitFor(s,producer,0).trainTime))}s`;row.querySelector<HTMLElement>('.queue-progress i')!.style.width=`${producer.trainProgress*100}%`;}
-      for(const action of actions){const slot=['Z','C','B','V','N','M'].indexOf(action.hotkey??'');const id=slot>=0?`action${slot+1}`:({A:'attackMove',X:'stop',H:'hold',Q:'ability'} as Record<string,string>)[action.hotkey??''];const label=id?cb.bindingLabel?.(id):undefined;if(label!==undefined){const key=action.button.querySelector('kbd');if(key)key.textContent=label;}}
+      if(queue.dataset.key!==queueKey){
+        queue.dataset.key=queueKey;
+        for(const child of Array.from(queue.children)){
+          if(!producers.some(p=>p.id===Number((child as HTMLElement).dataset.producer)))child.remove();
+        }
+        for(const producer of producers){
+          let row=queue.querySelector<HTMLElement>(`[data-producer="${producer.id}"]`);
+          if(!row){
+            row=document.createElement('div');row.className='queue-row';row.dataset.producer=String(producer.id);
+            row.innerHTML='<span class="queue-label">RECRUITING</span>';queue.append(row);
+          }
+          while(row.children.length>producer.queue.length+1)row.lastElementChild!.remove();
+          producer.queue.forEach((_,i)=>{
+            const def=queuedUnitFor(s,producer,i);
+            let button=row!.children[i+1] as HTMLButtonElement|undefined;
+            if(!button){
+              const slot=button=document.createElement('button');
+              slot.type='button';slot.className='queue-item';slot.dataset.index=String(i);
+              let pressed:string|undefined;
+              slot.onpointerdown=()=>{pressed=slot.dataset.expected;};
+              slot.onpointercancel=slot.onblur=()=>{pressed=undefined;};
+              slot.onkeydown=event=>{if(event.key===' '&&!event.repeat)pressed=slot.dataset.expected;};
+              slot.onclick=()=>{
+                const expected=pressed??slot.dataset.expected;
+                pressed=undefined;
+                if(slot.isConnected&&expected&&expected===slot.dataset.expected)callbacks?.cancelTrain(producer.id,i,expected);
+              };
+              row!.append(slot);
+            }
+            button.dataset.expected=productionQueueKey(producer);
+            attribute(button,'aria-label',`Cancel ${def.name} in queue slot ${i+1}`);
+            assign(button.dataset,'tooltip',`<h3>${escape(def.name)}</h3><p>${i===0?'In production':'Queued'} • ${def.trainTime}s recruitment</p><p>Click to cancel. Full refund: ${costText(def.cost)}.</p>`);
+            button.innerHTML=`<img src="${art(def.id)}" alt="${escape(def.name)}"/>${i===0?'<b></b><span class="queue-progress"><i></i></span>':`<em>${i+1}</em>`}`;
+          });
+        }
+      }
+      const unavailable=cb.canCommand?.()===false||paused||s.winner!==null||s.draw;
+      for(const button of Array.from(queue.querySelectorAll<HTMLButtonElement>('.queue-item')))if(button.disabled!==unavailable)assign(button,'disabled',unavailable);
+      for(const producer of producers){const row=queue.querySelector<HTMLElement>(`[data-producer="${producer.id}"]`)!;assign(row.querySelector('b')!,'textContent',`${Math.max(0,Math.ceil((1-producer.trainProgress)*queuedUnitFor(s,producer,0).trainTime))}s`);assign(row.querySelector<HTMLElement>('.queue-progress i')!.style,'width',`${producer.trainProgress*100}%`);}
+      for(const action of actions){const slot=['Z','C','B','V','N','M'].indexOf(action.hotkey??'');const id=slot>=0?`action${slot+1}`:({A:'attackMove',X:'stop',H:'hold',Q:'ability'} as Record<string,string>)[action.hotkey??''];const label=id?cb.bindingLabel?.(id):undefined;if(label!==undefined){const key=action.button.querySelector('kbd');if(key)assign(key,'textContent',label);}}
       tooltip.refresh();
-      overlay.hidden=!!cb.isInspection?.()||!!cb.isReplay?.()||!paused&&s.winner===null&&!s.draw;
+      const wasHidden=overlay.hidden;
+      assign(overlay,'hidden',!!cb.isInspection?.()||!!cb.isReplay?.()||!paused&&s.winner===null&&!s.draw);
       if(!overlay.hidden){
         const ended=s.winner!==null||s.draw,mission=scenarioSessionForState(s);
         setText('#overlay-title',ended?s.draw?'Draw':s.winningTeam===s.teams[localSide]?'Victory':'Defeat':'Battle paused');
@@ -302,9 +399,11 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         const description=mission&&ended?(mission.runtime.reason||(mission.runtime.outcome==='won'?mission.definition.successText:mission.definition.failureText)):
           ended?s.draw?'Both sides lost their last stronghold in the same exchange.':s.winningTeam===s.teams[localSide]?'The last enemy stronghold has fallen. The Elderwood is yours.':'Your team has lost its last stronghold. Raise your banner and try again.':'Take a moment to plan your next move.';
         setText('#overlay-description',description);
-        setText('#overlay-restart',mission?'Return to menu':'New skirmish');el('#resume-button').hidden=ended;
+        setText('#overlay-restart',mission?'Return to menu':'New skirmish');assign(el('#resume-button'),'hidden',ended);
+        tree.close();
+        if(wasHidden)el(ended?'#overlay-restart':'#resume-button').focus();
       }
-      el<HTMLButtonElement>('#pause-button').disabled=cb.canPause?.()===false;setText('#pause-button',paused?'Resume':'Pause');drawMinimap(s);
+      assign(el<HTMLButtonElement>('#pause-button'),'disabled',cb.canPause?.()===false);setText('#pause-button',paused?'Resume':'Pause');drawMinimap(s);
     }
   };
 }

@@ -41,7 +41,12 @@ export default class GameScene extends Phaser.Scene {
   public selected:number[]=[];
   public buildRole:BuildingRole|null=null;
   public buildDefinitionId:string|undefined;
-  public paused=false;
+  private _paused=false;
+  get paused(){return this._paused;}
+  set paused(value:boolean){
+    if(value!==this._paused){this.pan=null;this.drag=null;}
+    this._paused=value;
+  }
   private options:GameSceneOptions;
   public readonly controls:ControlProfiles;
   public readonly appearance:AppearancePreferences;
@@ -144,7 +149,15 @@ export default class GameScene extends Phaser.Scene {
   }
   private get pixelDensity(){return this.options.pixelDensity??1;}
   private get dragThreshold(){return 6*this.pixelDensity;}
-  preload(){this.art=new ArtRuntime(this,new URLSearchParams(location.search).get('art')!=='placeholder');this.art.preload(this.state.players.map(p=>p.faction),this.state.content);}
+  preload(){this.art=new ArtRuntime(this,new URLSearchParams(location.search).get('art')!=='placeholder');this.art.preload(this.state.players.map(p=>p.faction),this.state.content);
+    const releaseArt=()=>{
+      this.events.off(Phaser.Scenes.Events.SHUTDOWN,releaseArt);
+      this.events.off(Phaser.Scenes.Events.DESTROY,releaseArt);
+      this.art.dispose();
+    };
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN,releaseArt);
+    this.events.once(Phaser.Scenes.Events.DESTROY,releaseArt);
+  }
   create() {
     const audio=this.audio=new GameAudio(),canvas=this.game.canvas,lifecycle=this.events;
     this.art.ready();
@@ -154,7 +167,8 @@ export default class GameScene extends Phaser.Scene {
     this.drawGround();
     this.cameras.main.setBounds(OX-this.state.height*32-64,-80,(this.state.width+this.state.height)*32+128,(this.state.width+this.state.height)*16+320).setZoom(this.pixelDensity);
     this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);
-    this.input.mouse?.disableContextMenu();
+    const preventMenu=(event:Event)=>event.preventDefault();
+    canvas.addEventListener('contextmenu',preventMenu);
     const keydown=(e:KeyboardEvent)=>this.key(e),keyup=(e:KeyboardEvent)=>{this.heldKeys.delete(e.code);this.updateModifiers(e);};
     window.addEventListener('keydown',keydown);
     window.addEventListener('keyup',keyup);
@@ -206,9 +220,13 @@ export default class GameScene extends Phaser.Scene {
       if(this.inputSuppressed())return;
       this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom-dy*.001*this.pixelDensity,0.55*this.pixelDensity,1.8*this.pixelDensity));
     });
+    const restoreGround=()=>this.drawGround();
+    this.game.renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL,restoreGround);
     let cleaned=false;
     const cleanup=()=>{
       if(cleaned)return;cleaned=true;
+      this.game.renderer.off(Phaser.Renderer.Events.RESTORE_WEBGL,restoreGround);
+      canvas.removeEventListener('contextmenu',preventMenu);
       lifecycle.off(Phaser.Scenes.Events.SHUTDOWN,cleanup);lifecycle.off(Phaser.Scenes.Events.DESTROY,cleanup);
       window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);window.removeEventListener('blur',clearPointerDrag);
       for(const type of ['mousedown','mouseup','touchstart','touchend'])canvas.removeEventListener(type,captureQueue,true);
@@ -440,7 +458,7 @@ export default class GameScene extends Phaser.Scene {
   private diamond(g:Phaser.GameObjects.Graphics,x:number,y:number,w:number,h:number,color:number,alpha=1){g.fillStyle(color,alpha);g.beginPath();g.moveTo(x,y-h/2);g.lineTo(x+w/2,y);g.lineTo(x,y+h/2);g.lineTo(x-w/2,y);g.closePath();g.fillPath();}
   private drawGround(){
     this.groundSignature=`${this.viewLevel}|${(this.viewLevel===0?this.state.terrain:this.state.world?.levels[this.viewLevel]?.terrain??[]).join(',')}`;
-    this.art.ground(this.state,project,this.viewLevel);
+
     const g=this.ground;g.clear();
     for(let y=0;y<this.state.height;y++)for(let x=0;x<this.state.width;x++){
       const p=project(x+.5,y+.5);const n=((x*73856093)^(y*19349663)^(this.state.seed||7))>>>0;
@@ -451,6 +469,7 @@ export default class GameScene extends Phaser.Scene {
       if(terrain==='grass'&&n%4===0){g.lineStyle(1,0x91a262,.35);g.lineBetween(p.x-8,p.y+3,p.x-6,p.y-1);}
 
     }
+    if(this.art.ground(this.state,project,g,this.viewLevel))g.clear();
   }
   private drawActors(){
     const g=this.actors;g.clear();this.art.begin();

@@ -148,8 +148,15 @@ export function updateTactics(s:GameState,e:Entity,dt:number,interruptOrder?:(ac
  if(t.guard&&s.time-t.guard.lastDamagedAt>=8)t.guard.value=Math.min(t.guard.max,t.guard.value+dt*2);
  t.recentLoss=Math.max(0,t.recentLoss-dt*2);
  if(e.role==='worker'||e.illusion||e.role==='siege')return {skipCombat:false};
- const support=s.entities.filter(a=>a!==e&&a.hp>0&&a.kind==='unit'&&a.role!=='worker'&&!a.illusion&&!isCrewless(a)&&sameLevel(a,e)&&allied(s,a.side,e.side)&&distance(a,e)<4.5).length;
- const enemies=s.entities.filter(a=>a.hp>0&&!isCrewless(a)&&sameLevel(a,e)&&hostile(s,a.side,e.side)&&canObserveTacticalEntity(s,e.side,a)&&distance(a,e)<5.5);
+ // Preserve entity order for surrender and ambush tie breaks. Reject distant
+ // entities before doing visibility and concealment work for every unit.
+ let support=0;
+ const enemies:Entity[]=[];
+ for(const a of s.entities){
+  if(a.hp<=0||Math.abs(a.x-e.x)>=5.5||Math.abs(a.y-e.y)>=5.5||isCrewless(a)||!sameLevel(a,e))continue;
+  if(a!==e&&a.kind==='unit'&&a.role!=='worker'&&!a.illusion&&allied(s,a.side,e.side)&&distance(a,e)<4.5)support++;
+  if(hostile(s,a.side,e.side)&&distance(a,e)<5.5&&canObserveTacticalEntity(s,e.side,a))enemies.push(a);
+ }
  const wounded=e.hp/e.maxHp<.65;
  t.morale=clamp(t.morale+dt*(support?Math.min(4,1+support*.65):enemies.length&&wounded?-4:enemies.length?-.4:2.5),0,100);
  if(t.morale<=TACTICS.surrenderMorale){const captors=enemies.filter(a=>a.kind==='unit'&&!a.illusion&&!a.raised&&['worker','melee','spear','special'].includes(a.role)&&distance(a,e)<2.5),sectors=new Set(captors.map(a=>(Math.round(Math.atan2(a.y-e.y,a.x-e.x)/(Math.PI/4))+8)%8)),surrounded=captors.length>=3&&sectors.size>=3&&captors.some(a=>captors.some(b=>(a.x-e.x)*(b.x-e.x)+(a.y-e.y)*(b.y-e.y)<0));

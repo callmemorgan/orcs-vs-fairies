@@ -14,7 +14,7 @@ vi.mock('phaser', () => {
       emit(name: string, ...args: unknown[]) { for (const handler of handlers.get(name) ?? []) handler(...args); } };
   };
   class Scene {
-    game = { canvas: document.createElement('canvas') }; events = emitter(); time = { now: 0 };
+    game = { renderer: emitter(), canvas: document.createElement('canvas') }; events = emitter(); time = { now: 0 };
     input = { ...emitter(), mouse: { disableContextMenu() {} }, activePointer: { x: 0, y: 0, event: new MouseEvent('click') } };
     cameras = { main: { width: 1600, height: 1000, zoom: 1, scrollX: 0, scrollY: 0, setBackgroundColor() {},
       setBounds() { return this; }, setZoom(zoom: number) { this.zoom = zoom; return this; }, centerOn: vi.fn(),
@@ -26,10 +26,10 @@ vi.mock('phaser', () => {
     } };
   }
   return { default: { Scene, Math: { Clamp: (n: number, min: number, max: number) => Math.max(min, Math.min(max, n)) },
-    Scenes: { Events: { SHUTDOWN: 'shutdown', DESTROY: 'destroy' } } } };
+    Renderer:{Events:{RESTORE_WEBGL:'restorewebgl'}}, Scenes: { Events: { SHUTDOWN: 'shutdown', DESTROY: 'destroy' } } } };
 });
 vi.mock('../src/game/ArtRuntime', () => ({ default: class {
-  enabled = false; loaded = true; preload() {} ready() {} reset() {} begin() {} end() {} ground() {}
+  enabled = false; loaded = true; dispose() {} preload() {} ready() {} reset() {} begin() {} end() {} ground() {}
   top() { return null; } contains() { return null; } entity() { return true; } environment() { return true; }
 } }));
 vi.mock('../src/game/GameAudio', () => ({ default: class { play() {} dispose() {} reset() {} } }));
@@ -60,7 +60,7 @@ function attack(state: GameState, target: Entity) {
 }
 function setup(state = fixture()) {
   const paths: Array<{ style: string; path: Array<[string, ...number[]]> }> = []; let path: Array<[string, ...number[]]> = [];
-  const context = { fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, fillRect() {}, beginPath() { path = []; },
+  const context = { drawImage(){}, fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, fillRect() {}, beginPath() { path = []; },
     moveTo(...args: number[]) { path.push(['moveTo', ...args]); }, lineTo(...args: number[]) { path.push(['lineTo', ...args]); }, closePath() { path.push(['closePath']); },
     rect(...args: number[]) { path.push(['rect', ...args]); }, arc(...args: number[]) { path.push(['arc', ...args]); }, fill() {},
     stroke() { if (context.lineWidth === 2) paths.push({ style: context.strokeStyle, path: structuredClone(path) }); } };

@@ -9,7 +9,7 @@ const clamp=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
 const buildingRadius=(s:GameState,e:GameState['entities'][number])=>buildingFor(s,e).size/2+.27;
 
 export function walkable(s:GameState,x:number,y:number,level=0):boolean{
- if(x<.35||y<.35||x>s.width-.35||y>s.height-.35)return false;
+ if(!Number.isFinite(x)||!Number.isFinite(y)||x<.35||y<.35||x>s.width-.35||y>s.height-.35)return false;
  for(let ty=Math.floor(y-.27);ty<=Math.floor(y+.27);ty++)for(let tx=Math.floor(x-.27);tx<=Math.floor(x+.27);tx++)if(!TERRAIN[terrainAt(s,tx+.5,ty+.5,level)].walkable)return false;
  for(const b of s.entities)if(b.hp>0&&b.kind==='building'&&!b.gateOpen&&levelOf(b)===level){const r=buildingRadius(s,b);if(Math.abs(b.x-x)<r&&Math.abs(b.y-y)<r)return false;}
  for(const r of s.resources)if(r.amount>0&&levelOf(r)===level&&length2D(r.x-x,r.y-y)<.7)return false;
@@ -43,7 +43,8 @@ export function openDestination(s:GameState,to:Vec,from:Vec):Vec|undefined{
  return undefined;
 }
 
-interface Grid {terrain:GameState['terrain'];terrainSignature:string;signature:string;width:number;height:number;blocked:Uint8Array;edges:Map<number,boolean>}
+interface SearchBuffers {score:Float64Array;parent:Int32Array;closed:Uint8Array}
+interface Grid {search?:SearchBuffers;terrain:GameState['terrain'];terrainSignature:string;signature:string;width:number;height:number;blocked:Uint8Array;edges:Map<number,boolean>}
 const grids=new WeakMap<GameState,Map<number,Grid>>();
 function gridFor(s:GameState,CELL:number,level:number):Grid{
  const terrain=level===0?s.terrain:s.world?.levels[level]?.terrain??[],cacheKey=CELL+level*100;
@@ -75,7 +76,7 @@ function gridFor(s:GameState,CELL:number,level:number):Grid{
 // Half-tile A* retains passages wide enough for a unit but missed by tile centers.
 // Continuous connectors and edges prevent cutting through corners and deposits.
 export function route(s:GameState,from:Vec,to:Vec,reach:number,side?:Side):Vec[]{
- if(!sameLevel(from,to))return [];
+ if(![from.x,from.y,to.x,to.y,reach].every(Number.isFinite)||!sameLevel(from,to))return [];
  const coarse=routeOnGrid(s,from,to,reach,.5,side);
  return coarse.length?coarse:routeOnGrid(s,from,to,reach,.25,side);
 }
@@ -91,7 +92,9 @@ function routeOnGrid(s:GameState,from:Vec,to:Vec,reach:number,CELL:number,side?:
  const goals=new Set<number>(),rr=Math.max(reach+.2,.4);
  for(let y=Math.max(0,Math.floor((to.y-rr)/CELL));y<Math.min(height,Math.ceil((to.y+rr)/CELL));y++)for(let x=Math.max(0,Math.floor((to.x-rr)/CELL));x<Math.min(width,Math.ceil((to.x+rr)/CELL));x++){const k=y*width+x;if(!blocked[k]&&distance(point(k),to)<=rr)goals.add(k);}
  if(!goals.size)return [];
- const score=new Float64Array(width*height).fill(Infinity),parent=new Int32Array(width*height).fill(-1),closed=new Uint8Array(width*height),open:{key:number;score:number}[]=[];
+ const {score,parent,closed}=grid.search??={score:new Float64Array(width*height),parent:new Int32Array(width*height),closed:new Uint8Array(width*height)};
+ score.fill(Infinity);parent.fill(-1);closed.fill(0);
+ const open:{key:number;score:number}[]=[];
  const push=(key:number,value:number)=>{let i=open.length;open.push({key,score:value});while(i>0){const p=(i-1)>>1;if(open[p].score<=value)break;open[i]=open[p];i=p;}open[i]={key,score:value};};
  const pop=()=>{const top=open[0].key,last=open.pop()!;if(open.length){let i=0;while(i*2+1<open.length){let child=i*2+1;if(child+1<open.length&&open[child+1].score<open[child].score)child++;if(open[child].score>=last.score)break;open[i]=open[child];i=child;}open[i]=last;}return top;};
  const heuristic=(k:number)=>Math.max(0,distance(point(k),to)-rr)/1.15;

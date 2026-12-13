@@ -1,19 +1,119 @@
-/** One shared tooltip, including for unavailable actions. No native hover delay. */
-export function createTooltip(root:HTMLElement) {
-  const tip=document.createElement('aside');tip.id='command-tooltip';tip.className='command-tooltip';tip.role='tooltip';tip.hidden=true;root.append(tip);
-  let target:HTMLElement|null=null;
-  const hide=()=>{target?.removeAttribute('aria-describedby');target=null;tip.hidden=true;};
-  const refresh=()=>{
-    if(!target||!target.isConnected||!target.getClientRects().length){hide();return;}
-    tip.innerHTML=target.dataset.tooltip??'';tip.hidden=false;
-    const r=target.getBoundingClientRect();
-    tip.style.left=`${Math.max(12,Math.min(innerWidth-tip.offsetWidth-12,r.left))}px`;
-    tip.style.top=`${r.top>tip.offsetHeight+20?r.top-tip.offsetHeight-10:Math.min(innerHeight-tip.offsetHeight-12,r.bottom+10)}px`;
+/** One tooltip for pointer and keyboard users, including unavailable actions. */
+export function createTooltip(root: HTMLElement) {
+  const tip = document.createElement('aside');
+  tip.id = 'command-tooltip';
+  tip.className = 'command-tooltip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  root.append(tip);
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  let hovered: HTMLElement | null = null;
+  let focused: HTMLElement | null = null;
+  let target: HTMLElement | null = null;
+  let markup = '';
+
+  function describe(element: HTMLElement, active: boolean) {
+    const ids = new Set(element.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean));
+    if (active) ids.add(tip.id);
+    else ids.delete(tip.id);
+    if (ids.size) element.setAttribute('aria-describedby', [...ids].join(' '));
+    else element.removeAttribute('aria-describedby');
+  }
+  function eligible(node: HTMLElement | null) {
+    return node &&
+      root.contains(node) &&
+      node.dataset.tooltip &&
+      !node.closest('[hidden], [inert]') &&
+      !node.matches(':disabled') &&
+      (node.checkVisibility
+        ? node.checkVisibility({ visibilityProperty: true })
+        : node.getClientRects().length > 0)
+      ? node
+      : null;
+  }
+  function refresh() {
+    hovered = eligible(hovered);
+    focused = eligible(focused);
+    const next = hovered ?? focused;
+    if (next !== target) {
+      if (target) describe(target, false);
+      target = next;
+      if (target) describe(target, true);
+    }
+    if (!target) {
+      if (!tip.hidden) tip.hidden = true;
+      return;
+    }
+    if (target.dataset.tooltip !== markup) {
+      markup = target.dataset.tooltip!;
+      tip.innerHTML = markup;
+    }
+    if (tip.hidden) tip.hidden = false;
+    const r = target.getBoundingClientRect();
+    const width = tip.offsetWidth,
+      height = tip.offsetHeight;
+    const clamp = (n: number, max: number) => Math.max(12, Math.min(n, max - 12));
+    const x = clamp(r.left, window.innerWidth - width);
+    const y = clamp(r.top >= height + 22 ? r.top - height - 10 : r.bottom + 10, window.innerHeight - height);
+    if (tip.style.left !== `${x}px`) tip.style.left = `${x}px`;
+    if (tip.style.top !== `${y}px`) tip.style.top = `${y}px`;
+  }
+  function hide() {
+    hovered = focused = null;
+    refresh();
+  }
+  const owner = (target: EventTarget | null) =>
+    target instanceof Element ? target.closest<HTMLElement>('[data-tooltip]') : null;
+  root.addEventListener(
+    'pointerover',
+    (e) => {
+      hovered = owner(e.target);
+      refresh();
+    },
+    options,
+  );
+  root.addEventListener(
+    'pointerout',
+    (e) => {
+      hovered = owner(e.relatedTarget);
+      refresh();
+    },
+    options,
+  );
+  root.addEventListener(
+    'focusin',
+    (e) => {
+      focused = owner(e.target);
+      hovered = null;
+      refresh();
+    },
+    options,
+  );
+  root.addEventListener(
+    'focusout',
+    (e) => {
+      focused = owner(e.relatedTarget);
+      refresh();
+    },
+    options,
+  );
+  root.addEventListener('pointerdown', hide, options);
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape') hide();
+    },
+    options,
+  );
+  window.addEventListener('blur', hide, options);
+  return {
+    refresh,
+    hide,
+    destroy() {
+      listeners.abort();
+      hide();
+      tip.remove();
+    },
   };
-  const show=(event:Event)=>{const next=(event.target as HTMLElement).closest<HTMLElement>('[data-tooltip]');if(!next)return;target=next;target.setAttribute('aria-describedby',tip.id);refresh();};
-  root.addEventListener('pointerover',show);root.addEventListener('focusin',show);
-  root.addEventListener('pointerout',event=>{if(target&&!target.contains(event.relatedTarget as Node))hide();});
-  root.addEventListener('focusout',hide);root.addEventListener('pointerdown',hide);
-  window.addEventListener('keydown',event=>{if(event.key==='Escape')hide();});
-  return {refresh,hide};
 }

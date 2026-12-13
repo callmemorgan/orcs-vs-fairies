@@ -228,8 +228,8 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  const resize=()=>currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
  window.addEventListener('resize',resize);
  currentGame.events.once(Phaser.Core.Events.DESTROY,()=>window.removeEventListener('resize',resize));
- if(benchmark)game.events.on('postrender',()=>{
-  if(!scene||!game||!scene.cameras.main||scene.state.time<=0)return;
+ if(benchmark)game.events.on('postrender',function sample(){
+  if(!scene?.cameras?.main||game!==currentGame||scene.state.time<=0)return;
   if(!benchmarkCentered){scene.centerOn(PERFORMANCE_CENTER.x,PERFORMANCE_CENTER.y);benchmarkCentered=true;return;}
   const camera=scene.cameras.main,canvas=game.canvas,rect=canvas.getBoundingClientRect();
   const gl=game.renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer?game.renderer.gl:null;
@@ -239,7 +239,7 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
    drawingBuffer:{width:gl?.drawingBufferWidth??canvas.width,height:gl?.drawingBufferHeight??canvas.height},
    devicePixelRatio,renderDensity,documentVisible:document.visibilityState==='visible',artLoaded:scene.artStatus.loaded&&scene.artStatus.renderedUnits===100,paused:scene.paused
   });
-  if(phase==='complete')scene.paused=true;
+  if(phase==='complete'){currentGame.events.off('postrender',sample);scene.paused=true;}
  });
  shell.update(state,[],callbacks);
 }
@@ -439,10 +439,10 @@ setInterval(()=>{
  try {const advanced=replay.advance(ticks);replayAccumulated-=advanced;scene.state=replay.state;if(replay.finished){scene.paused=true;replayPlaying=false;}}
  catch(error){scene.paused=true;replayPlaying=false;shell.notice(`Replay stopped: ${error instanceof Error?error.message:'playback failed'}`);}
 },16);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)maybeAutosave(true);});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(benchmark)collector.noteHidden(performance.now());maybeAutosave(true);}});
 window.addEventListener('pagehide',()=>maybeAutosave(true));
 setInterval(()=>{
- if(scene)shell.update(scene.state,scene.selected,callbacks);
+ if(!document.hidden&&scene)shell.update(scene.state,scene.selected,callbacks);
  const side=playerSide(),state=scene?.state,view=state?(onlineRender?onlineRender.alliedAi:alliedAiStatus(state,side)):null;
  const destination=state?.entities.find(e=>e.side===side&&e.hp>0&&scene!.selected.includes(e.id))??state?.entities.find(e=>e.side===side&&e.role==='hq'&&e.hp>0);
  teamAiTools.update({side,allies:(view?.allies??[]).map(ally=>({side:ally.side,name:`Player ${ally.side+1} · ${factionFor(state!,ally.side).name}`})),directives:view?.directives??[],width:state?.width??1,height:state?.height??1,levels:state?.world?.levels.map(l=>({id:l.id,name:l.title}))??[{id:0,name:'Surface'}],enabled:!teamAiBlocked(),...(destination?{destination:{x:destination.x,y:destination.y,...(destination.level===undefined?{}:{level:destination.level})}}:{})},{blocked:teamAiBlocked()});
@@ -467,4 +467,28 @@ if(benchmark){
  const status=document.createElement('div');status.id='benchmark-status';status.style.cssText='position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:9999;background:#101c18;color:#eee;padding:12px;pointer-events:none';document.body.append(status);
  setInterval(()=>{const r=collector.summary();status.textContent=`SYNTHETIC BENCHMARK · 100 units · ${r.phase} · ${r.averageFps?.toFixed(1)??'—'} FPS${r.phase==='complete'?(r.valid?' · valid sample':' · INVALID: '+r.invalidReasons.join('; ')):''}`;},1000);
  start('orcs');
+}
+
+if(import.meta.env.DEV && !benchmark && location.hostname==='127.0.0.1' && new URLSearchParams(location.search).get('lab')==='1'){
+  void launchDevelopmentMatch();
+}
+
+async function launchDevelopmentMatch(){
+  const generation=++replacementGeneration;
+  root.inert=true;
+  try {
+    const {parseScenario,prepareTakeover}=await import('./qa/scenario');
+    const scenario=parseScenario(new URLSearchParams(location.search));
+    shell.showGame(scenario.faction);
+    const state=await prepareTakeover(scenario,()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+    if(generation!==replacementGeneration)return;
+    campaignHost.clear();
+    launch(state);
+    if(scene?.state===state){scene.paused=true;shell.update(state,scene.selected,callbacks);}
+  } catch(error){
+    console.error('Could not launch development scenario',error);
+    if(generation===replacementGeneration)shell.showMenu();
+  } finally {
+    root.inert=false;
+  }
 }

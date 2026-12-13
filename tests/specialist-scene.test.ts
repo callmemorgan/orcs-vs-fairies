@@ -13,7 +13,7 @@ vi.mock('phaser', () => {
       emit(name: string, ...args: any[]) { for (const handler of handlers.get(name) ?? []) handler(...args); } };
   };
   class Scene {
-    game = { canvas: document.createElement('canvas') }; events = emitter();
+    game = { renderer: emitter(), canvas: document.createElement('canvas') }; events = emitter();
     time = { now: 0 }; graphics: any[] = [];
     input = { ...emitter(), mouse: { disableContextMenu() {} }, activePointer: { x: 0, y: 0, event: new MouseEvent('click') } };
     cameras = { main: { width: 1920, height: 1080, zoom: 1, scrollX: 0, scrollY: 0, setBackgroundColor() {},
@@ -26,10 +26,10 @@ vi.mock('phaser', () => {
     } };
   }
   return { default: { Scene, Math: { Clamp: (n: number, min: number, max: number) => Math.max(min, Math.min(max, n)) },
-    Scenes: { Events: { SHUTDOWN: 'shutdown', DESTROY: 'destroy' } } } };
+    Renderer:{Events:{RESTORE_WEBGL:'restorewebgl'}}, Scenes: { Events: { SHUTDOWN: 'shutdown', DESTROY: 'destroy' } } } };
 });
 vi.mock('../src/game/ArtRuntime', () => ({ default: class {
-  enabled = false; loaded = true; ground = vi.fn(); preload() {} ready() {} reset() {} begin() {} end() {}
+  enabled = false; loaded = true; dispose() {} ground = vi.fn(); preload() {} ready() {} reset() {} begin() {} end() {}
   top() { return null; } contains() { return null; } entity() { return true; } environment() { return true; }
 } }));
 vi.mock('../src/game/GameAudio', () => ({ default: class { play() {} dispose() {} reset() {} } }));

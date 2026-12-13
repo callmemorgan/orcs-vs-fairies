@@ -18,7 +18,10 @@ export function stateHash(s:GameState):string{
 export class TerminalSession {
  state:GameState|undefined;
  private view:PlayerView|undefined;
- readonly replay:ReplayEntry[]=[];
+ readonly replay: ReplayEntry[] = [];
+
+ /** Keep full history for programmatic callers, or bound storage for the CLI. */
+ constructor(private readonly replayMode: 'all' | 'latest' | 'none' = 'all') {}
  handle(input:unknown):unknown{
   if(!record(input)||typeof input.op!=='string')throw new Error('Expected an object with an op string.');
   let result:unknown;
@@ -63,15 +66,26 @@ export class TerminalSession {
     if(!keys(input,['op']))throw new Error('Unknown result field.');result={finished:isGameOver(s),winner:s.winner,winningTeam:s.winningTeam,draw:s.draw,eliminated:[...s.eliminated],time:s.time,tick:s.tick,side:view.side,teamId:s.teams[view.side],outcome:isGameOver(s)?s.draw?'draw':s.winningTeam===s.teams[view.side]?'win':'loss':null};
    }else throw new Error('Unknown op. Use start, startMatch, load, save, observe, command, advance or result.');
   }
-  this.replay.push({input:structuredClone(input),hash:stateHash(this.state!)});
+  if (this.state && this.replayMode !== 'none') {
+   const entry = { input: structuredClone(input), hash: stateHash(this.state) };
+   if (this.replayMode === 'latest') this.replay[0] = entry;
+   else this.replay.push(entry);
+  }
   return {ok:true,result};
  }
 }
+export function verifyReplayEntry(session: TerminalSession, entry: unknown, entryNumber: number) {
+ if (!record(entry) || !Object.hasOwn(entry, 'input') || typeof entry.hash !== 'string') {
+  throw new Error(`Malformed replay entry ${entryNumber}.`);
+ }
+ const response = session.handle(entry.input);
+ if (session.replay[0]?.hash !== entry.hash) throw new Error(`Replay diverged at entry ${entryNumber}.`);
+ return response;
+}
 export function replayMatch(entries:ReplayEntry[]){
- const session=new TerminalSession();let response:unknown;
+ const session=new TerminalSession('latest');let response:unknown;
  for(const [i,entry] of entries.entries()){
-  response=session.handle(entry.input);
-  if(session.replay.at(-1)!.hash!==entry.hash)throw new Error(`Replay diverged at entry ${i+1}.`);
+  response=verifyReplayEntry(session,entry,i+1);
  }
  return {verified:entries.length,response};
 }
