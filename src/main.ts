@@ -206,9 +206,10 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  tacticTools.close();factionTools.close();
  recorder?.dispose();replay?.dispose();replay=playback;recorder=playback||remote||inspectionReason?undefined:new MatchRecorder(state,history);
  faction=state.players[0].faction;opponent=state.players[1]?.faction??faction;lastAutosaveTime=state.time;autosaveFailure=false;
- replayPlaying=false;replayAccumulated=0;replayClock=performance.now();shell.showGame();
+ replayPlaying=false;replayAccumulated=0;replayClock=performance.now();
  const human=state.controllers.findIndex(c=>c==='human'),external=state.controllers.findIndex(c=>c==='external');
  const side=(remote?remote.render.localSide:playback?replayPerspective:human>=0?human:external>=0?external:0) as Side;
+ shell.showGame(state.players[side]?.faction??faction);
  if(benchmark){collector=new FrameCollector();benchmarkCentered=false;}
  // Phaser scales the canvas in CSS; use a physical-pixel game size and
  // matching camera zoom so high-DPI displays do not stretch a low-res buffer.
