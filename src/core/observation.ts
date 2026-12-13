@@ -20,16 +20,32 @@ export function observedHealth(s:GameState,side:Side,e:Entity):Pick<Entity,'hp'|
 }
 
 /** Resource memory contains only values observed while a node was visible. */
-export class PlayerView {
+ export class PlayerView {
  private state:GameState|undefined;
  private resources=new Map<number,ResourceNode & {lastSeen:number}>();
  constructor(readonly side:Side){}
  update(s:GameState){
   if(!s.players[this.side])throw new Error('Observation side is not a player in this match.');
   if(this.state!==s){this.resources.clear();this.state=s;}
-  for(const r of s.resources)if(isVisible(s,this.side,r.x,r.y,levelOf(r)))this.resources.set(r.id,{...r,lastSeen:s.time});
+  const res=s.resources,side=this.side,time=s.time;
+  for(let i=0;i<res.length;i++){
+   const r=res[i];
+   if(!isVisible(s,side,r.x,r.y,r.level??0))continue;
+   const existing=this.resources.get(r.id);
+   if(existing){
+    existing.x=r.x;existing.y=r.y;existing.kind=r.kind;existing.amount=r.amount;existing.maxAmount=r.maxAmount;existing.lastSeen=time;
+    if(r.level===undefined)delete existing.level;else existing.level=r.level;
+   }else{
+    this.resources.set(r.id,{...r,lastSeen:time});
+   }
+  }
  }
- resourcesFor(s:GameState){this.update(s);return [...this.resources.values()].map(r=>({...r,visible:isVisible(s,this.side,r.x,r.y,levelOf(r))}));}
+ forEachResource(s:GameState,fn:(r:ResourceNode & {lastSeen:number},visible:boolean)=>void){
+  this.update(s);
+  const side=this.side;
+  for(const r of this.resources.values())fn(r,isVisible(s,side,r.x,r.y,r.level??0));
+ }
+ resourcesFor(s:GameState){this.update(s);const out:Array<ResourceNode & {lastSeen:number;visible:boolean}>=[];const side=this.side;for(const r of this.resources.values())out.push({...r,visible:isVisible(s,side,r.x,r.y,r.level??0)});return out;}
  events(s:GameState,identify?:(event:GameEvent)=>string):Array<GameEvent & {eventId?:string}>{
   this.update(s);
   const side=this.side,entities=new Map(s.entities.map(e=>[e.id,e])),resources=new Map(s.resources.map(r=>[r.id,r]));

@@ -14,19 +14,20 @@ function validPalette(value:unknown):value is PaletteId {return value==='default
 
 /** Presentation preferences never enter GameState, saves, replays or state hashes. */
 export class AppearancePreferences {
-  private settings:AppearanceSettings={...DEFAULT_APPEARANCE};
+  private settings:AppearanceSettings=Object.freeze({...DEFAULT_APPEARANCE});
   private listeners=new Set<(settings:AppearanceSettings)=>void>();
   constructor(private storage:PreferenceStorage|null=browserStorage()) {
     try {
       const saved=JSON.parse(storage?.getItem(APPEARANCE_STORAGE_KEY)??'null');
-      if(saved&&saved.version===1&&validPalette(saved.palette)&&typeof saved.patterns==='boolean'&&typeof saved.outlines==='boolean')this.settings={palette:saved.palette,patterns:saved.patterns,outlines:saved.outlines};
+      if(saved&&saved.version===1&&validPalette(saved.palette)&&typeof saved.patterns==='boolean'&&typeof saved.outlines==='boolean')this.settings=Object.freeze({palette:saved.palette,patterns:saved.patterns,outlines:saved.outlines});
     }catch{/* A denied or corrupt preference does not prevent a match from loading. */}
   }
   get value():AppearanceSettings {return {...this.settings};}
+  get current():Readonly<AppearanceSettings> {return this.settings;}
   set(patch:Partial<AppearanceSettings>):void {
     if(patch.palette!==undefined&&!validPalette(patch.palette))throw new Error('Unknown faction palette.');
     for(const key of ['patterns','outlines'] as const)if(patch[key]!==undefined&&typeof patch[key]!=='boolean')throw new Error(`${key} must be a boolean.`);
-    const next={palette:patch.palette??this.settings.palette,patterns:patch.patterns??this.settings.patterns,outlines:patch.outlines??this.settings.outlines};
+    const next=Object.freeze({palette:patch.palette??this.settings.palette,patterns:patch.patterns??this.settings.patterns,outlines:patch.outlines??this.settings.outlines});
     if(next.palette===this.settings.palette&&next.patterns===this.settings.patterns&&next.outlines===this.settings.outlines)return;
     this.settings=next;
     try{this.storage?.setItem(APPEARANCE_STORAGE_KEY,JSON.stringify({version:1,...next}));}catch{/* Continue with preferences for this session. */}
@@ -37,16 +38,45 @@ export class AppearancePreferences {
 }
 export const appearancePreferences=new AppearancePreferences();
 
+export interface OwnershipStyle {
+  readonly color:number;
+  readonly css:string;
+  readonly outline:number;
+  readonly outlineCss:string;
+  readonly relation:OwnershipRelation;
+  readonly shape:number;
+}
+const RELATIONS:readonly OwnershipRelation[] = ['own','ally','enemy'];
+const OWNERSHIP_STYLE_CACHE:Record<PaletteId,readonly OwnershipStyle[]> = (() => {
+  const out = {} as Record<PaletteId, OwnershipStyle[]>;
+  for (const palette of ['default','deuteranopia','tritanopia'] as const) {
+    const entries:OwnershipStyle[] = new Array(24);
+    const colors = PALETTES[palette];
+    for (let shape = 0; shape < 8; shape++) {
+      const color = colors[shape];
+      const css = `#${color.toString(16).padStart(6,'0')}`;
+      for (let r = 0; r < 3; r++) {
+        const relation = RELATIONS[r];
+        const outline = r === 0 ? 0xffffff : r === 1 ? 0x78dfff : 0xffc15b;
+        const outlineCss = r === 0 ? '#ffffff' : r === 1 ? '#78dfff' : '#ffc15b';
+        entries[shape * 3 + r] = Object.freeze({ color, css, outline, outlineCss, relation, shape });
+      }
+    }
+    out[palette] = entries;
+  }
+  return out;
+})();
+
 export function ownershipRelation(side:number,viewer:number,teams?:readonly number[]):OwnershipRelation {
   if(side===viewer)return 'own';
   return teams?.[side]!==undefined&&teams[side]===teams[viewer]?'ally':'enemy';
 }
-export function ownershipStyle(side:number,viewer:number,settings:AppearanceSettings,teams?:readonly number[]) {
-  const shape=((Math.trunc(side)%8)+8)%8,color=PALETTES[settings.palette][shape],relation=ownershipRelation(side,viewer,teams);
-  const outline=relation==='own'?0xffffff:relation==='ally'?0x78dfff:0xffc15b;
-  return {color,css:`#${color.toString(16).padStart(6,'0')}`,outline,outlineCss:`#${outline.toString(16).padStart(6,'0')}`,relation,shape};
+export function ownershipStyle(side:number,viewer:number,settings:AppearanceSettings,teams?:readonly number[]):OwnershipStyle {
+  const shape=((Math.trunc(side)%8)+8)%8;
+  const relIdx=side===viewer?0:(teams?.[side]!==undefined&&teams[side]===teams[viewer]?1:2);
+  return OWNERSHIP_STYLE_CACHE[settings.palette][shape*3+relIdx];
 }
-const SHAPES:ReadonlyArray<ReadonlyArray<readonly [number,number]>> = [
+export const MARKER_SHAPES:ReadonlyArray<ReadonlyArray<readonly [number,number]>> = [
   [[0,-1],[1,0],[0,1],[-1,0]],
   [[-1,-1],[1,-1],[1,1],[-1,1]],
   [[0,-1],[1,.8],[-1,.8]],
@@ -57,5 +87,5 @@ const SHAPES:ReadonlyArray<ReadonlyArray<readonly [number,number]>> = [
   [[0,-1],[.3,-.3],[1,0],[.3,.3],[0,1],[-.3,.3],[-1,0],[-.3,-.3]],
 ];
 export function markerPolygon(side:number,x:number,y:number,size:number):Array<{x:number;y:number}> {
-  return SHAPES[((Math.trunc(side)%8)+8)%8].map(([dx,dy])=>({x:x+dx*size,y:y+dy*size}));
+  return MARKER_SHAPES[((Math.trunc(side)%8)+8)%8].map(([dx,dy])=>({x:x+dx*size,y:y+dy*size}));
 }

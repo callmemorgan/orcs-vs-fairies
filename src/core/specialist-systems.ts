@@ -1,6 +1,7 @@
 import { isBridgeTarget, isEntityTarget } from './combat-targets';
 import type { CombatTarget } from './combat-targets';
-import { elevationAt } from './world-map';
+import { bumpTerrainRevision, elevationAt } from './world-map';
+import { getActiveIndex, getEntityById } from './step-cache';
 import { isCrewless } from './tactics';
 import type { ArtilleryModification } from './faction-systems';
 import { DIRECTIONS_32, length2D } from './geometry';
@@ -82,12 +83,14 @@ export function launchSpecialistShot(s:GameState,e:Entity,target:CombatTarget,ra
  const state=specialistState(s);state.nextShotId??=1;state.shots??=[];state.shots.push({id:state.nextShotId++,source:{id:e.id,side:e.side,definitionId:unitFor(s,e).id,faction:e.definitionFaction??s.players[e.side].faction,elevation:elevationAt(s,e),x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})},target:{x:target.x,y:target.y,...(target.level===undefined?{}:{level:target.level})},rawDamage,buildingMultiplier:unitFor(s,e).buildingDamageMultiplier??1,payload,modification,impactAt:s.time+.25+dist(e,target)/12});
  s.events.push({type:'ability',side:e.side,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level}),source:e.id,target:target.id,text:'Specialist siege shot launched.'});return true;
 }
-export function resolveSpecialistShots(s:GameState,hooks:SpecialistHooks):void {
- const state=s.specialists;if(!state?.shots)return;const pending:NonNullable<typeof state.shots>=[];
+ export function resolveSpecialistShots(s:GameState,hooks:SpecialistHooks):void {
+ const state=s.specialists;if(!state?.shots?.length)return;const pending:NonNullable<typeof state.shots>=[];
  const friendlyFire=(s as GameState & {rules?:{friendlyFire?:boolean};friendlyFire?:boolean}).rules?.friendlyFire??(s as GameState & {friendlyFire?:boolean}).friendlyFire??true;
+ let targets:CombatTarget[]|undefined;
  for(const shot of state.shots){if(shot.impactAt>s.time){pending.push(shot);continue;}
   const radius=Math.max(shot.payload.radius,shot.modification==='grapeshot'?2.5:0);
-  for(const actor of hooks.impactTargets?.()??s.entities){const entity=isEntityTarget(actor),building=isBridgeTarget(actor)||entity&&actor.kind==='building';if(actor.hp<=0||(hooks.targetDistance?.(shot.target,actor)??dist(actor,shot.target))>(radius||.75)+(entity&&actor.kind==='building'?buildingFor(s,actor).size/2:0)||!friendlyFire&&entity&&allied(s,shot.source,actor)&&!isCrewless(actor))continue;
+  targets??=hooks.impactTargets?.()??s.entities;
+  for(const actor of targets){const entity=isEntityTarget(actor),building=isBridgeTarget(actor)||entity&&actor.kind==='building';if(actor.hp<=0||(hooks.targetDistance?.(shot.target,actor)??dist(actor,shot.target))>(radius||.75)+(entity&&actor.kind==='building'?buildingFor(s,actor).size/2:0)||!friendlyFire&&entity&&allied(s,shot.source,actor)&&!isCrewless(actor))continue;
    const falloff=radius?1-.4*Math.min(1,(hooks.targetDistance?.(shot.target,actor)??dist(actor,shot.target))/radius):1;
    hooks.damage(shot.source,actor,shot.rawDamage*shot.payload.damageFactor*(building?shot.buildingMultiplier:1)*(shot.modification==='stone'&&building?1.25:shot.modification==='grapeshot'&&!building?1.5:1)*falloff,{armorPiercing:shot.payload.armorPiercing,ranged:true});
    if(!entity||!active(actor))continue;
@@ -100,7 +103,7 @@ export function resolveSpecialistShots(s:GameState,hooks:SpecialistHooks):void {
 }
 function fieldWalkable(s:GameState,point:Vec):boolean {return walkable(s,point.x,point.y,point.level??0);}
 function fieldTerrainAt(s:GameState,point:Vec):TerrainKind {return terrainAt(s,point.x,point.y,point.level??0);}
-function fieldSetTerrain(s:GameState,point:Vec,kind:TerrainKind,hooks:SpecialistHooks):boolean {if(hooks.setTerrain)return hooks.setTerrain(point,kind);if((point.level??0)!==0)return false;const index=Math.floor(point.y)*s.width+Math.floor(point.x);if(index<0||index>=s.terrain.length)return false;s.terrain[index]=kind;for(const e of s.entities)e.path=[];return true;}
+function fieldSetTerrain(s:GameState,point:Vec,kind:TerrainKind,hooks:SpecialistHooks):boolean {if(hooks.setTerrain)return hooks.setTerrain(point,kind);if((point.level??0)!==0)return false;const index=Math.floor(point.y)*s.width+Math.floor(point.x);if(index<0||index>=s.terrain.length)return false;s.terrain[index]=kind;bumpTerrainRevision(s);for(const e of s.entities)e.path=[];return true;}
 export function engineerBuild(s:GameState,side:Side,c:Extract<Command,{type:'engineerBuild'}>,hooks:SpecialistHooks):boolean {
  const engineers=s.entities.filter(e=>e.side===side&&c.ids.includes(e.id)&&active(e)&&unitFor(s,e).tags?.includes('engineer')),point={x:Math.floor(c.x)+.5,y:Math.floor(c.y)+.5,...(c.level===undefined?{}:{level:c.level})};
  if(!Number.isFinite(c.x)||!Number.isFinite(c.y)||!engineers.some(e=>dist(e,point)<=4)||!visible(s,side,point))return false;
@@ -124,18 +127,35 @@ export function fieldRepair(s:GameState,side:Side,id:number,targetId:number):boo
  const p=s.players[side],amount=Math.min(60,target.maxHp-target.hp),ore=Math.ceil(amount/10);if(p.ore<ore)return false;p.ore-=ore;target.hp+=amount;s.events.push({type:'ability',side,x:target.x,y:target.y,...(target.level===undefined?{}:{level:target.level}),source:engineer.id,target:target.id,text:`Field repair: ${amount} health for ${ore} ore.`});return true;
 }
 export function updateBeacons(s:GameState,alerts=true):void {
- const beacons=s.entities.filter(e=>e.kind==='building'&&e.hp>0&&e.progress===1&&buildingFor(s,e).tags?.includes('beacon')),connected=new Set<number>(),sources=s.entities.filter(e=>e.kind==='building'&&e.hp>0&&e.progress===1&&(e.role==='hq'||e.role==='depot')&&!buildingFor(s,e).tags?.includes('beacon'));
+ const idx=getActiveIndex(s);
+ const beaconPool=idx?idx.beacons:s.entities;
+ if(!beaconPool.length)return;
+ let beacons:Entity[]|undefined;
+ for(let i=0;i<beaconPool.length;i++){const e=beaconPool[i];if(e.kind==='building'&&e.hp>0&&e.progress===1&&buildingFor(s,e).tags?.includes('beacon'))(beacons??=[]).push(e);}
+ if(!beacons)return;
+ const connected=new Set<number>(),buildingPool=idx?idx.buildings:s.entities;
+ const sources=buildingPool.filter(e=>e.kind==='building'&&e.hp>0&&e.progress===1&&(e.role==='hq'||e.role==='depot')&&!buildingFor(s,e).tags?.includes('beacon'));
  for(let changed=true;changed;){changed=false;for(const beacon of beacons)if(!connected.has(beacon.id)&&[...sources,...beacons.filter(b=>connected.has(b.id))].some(source=>s.teams[source.side]===s.teams[beacon.side]&&dist(source,beacon)<=12)){connected.add(beacon.id);changed=true;}}
  for(const beacon of beacons){beacon.beacon??={connected:false,nextAlertAt:0};beacon.beacon.connected=connected.has(beacon.id);if(!alerts||!beacon.beacon.connected||s.time<beacon.beacon.nextAlertAt)continue;const intruder=s.entities.find(e=>e.hp>0&&s.teams[e.side]!==s.teams[beacon.side]&&dist(e,beacon)<=buildingFor(s,beacon).sight&&visible(s,beacon.side,e));if(intruder){s.events.push({type:'message',side:beacon.side,x:intruder.x,y:intruder.y,...(intruder.level===undefined?{}:{level:intruder.level}),source:beacon.id,target:intruder.id,text:'Beacon invasion alert.'});beacon.beacon.nextAlertAt=s.time+8;}}
 }
 export function stepSpecialists(s:GameState,hooks:SpecialistHooks):void {
- for(const e of s.entities){if(e.specialistBuffs)e.specialistBuffs=e.specialistBuffs.filter(buff=>buff.until>s.time);
-  for(const fire of e.burning??[]){if(fire.until>s.time&&fire.nextAt<=s.time&&e.hp>0){const liveSource=s.entities.find(e=>e.id===fire.source&&e.side===fire.side),source=liveSource??{id:fire.source,side:fire.side,definitionId:'',faction:s.players[fire.side].faction,x:fire.origin?.x??e.x,y:fire.origin?.y??e.y,...((fire.origin?.level??e.level)===undefined?{}:{level:fire.origin?.level??e.level})};hooks.damage(source,e,fire.damage,{armorPiercing:true});fire.nextAt=s.time+1;}}
-  if(e.burning)e.burning=e.burning.filter(fire=>fire.until>s.time);
+ const entities=s.entities,now=s.time;
+ for(let i=0;i<entities.length;i++){
+  const e=entities[i];
+  if(e.specialistBuffs&&e.specialistBuffs.length){
+   let expired=false;for(let j=0;j<e.specialistBuffs.length;j++)if(e.specialistBuffs[j].until<=now){expired=true;break;}
+   if(expired)e.specialistBuffs=e.specialistBuffs.filter(buff=>buff.until>now);
+  }
+  const burning=e.burning;
+  if(burning&&burning.length){
+   let expired=false;
+   for(let j=0;j<burning.length;j++){const fire=burning[j];if(fire.until<=now){expired=true;continue;}if(fire.nextAt<=now&&e.hp>0){const found=getEntityById(s,fire.source),liveSource=found&&found.side===fire.side?found:undefined,source=liveSource??{id:fire.source,side:fire.side,definitionId:'',faction:s.players[fire.side].faction,x:fire.origin?.x??e.x,y:fire.origin?.y??e.y,...((fire.origin?.level??e.level)===undefined?{}:{level:fire.origin?.level??e.level})};hooks.damage(source,e,fire.damage,{armorPiercing:true});fire.nextAt=now+1;}}
+   if(expired)e.burning=burning.filter(fire=>fire.until>now);
+  }
  }
- const state=s.specialists;if(!state)return;
+ const state=s.specialists;if(!state||!state.structures.length)return;
  for(const item of [...state.structures]){
-  const entity=item.entityId===undefined?undefined:s.entities.find(e=>e.id===item.entityId);
+  const entity=item.entityId===undefined?undefined:getEntityById(s,item.entityId);
   if(item.entityId!==undefined&&(!entity||entity.hp<=0)){state.structures=state.structures.filter(current=>current.id!==item.id);continue;}
   if(item.expires>s.time)continue;
   if(entity){entity.expires=s.time;}
@@ -152,12 +172,18 @@ export function stepSpecialists(s:GameState,hooks:SpecialistHooks):void {
 
 /** The AI uses the same observed targets and paid commands as the player. */
 export function runSpecialistAI(s:GameState,side:Side,issue:(command:Command)=>boolean):void {
- const actors=s.entities.filter(e=>e.side===side&&active(e)),hostiles=s.entities.filter(e=>e.hp>0&&!allied(s,{side},e)&&visible(s,side,e));
+ const actors=s.entities.filter(e=>e.side===side&&active(e));
+ if(!actors.length)return;
+ let hostiles:Entity[]|undefined;
  for(const actor of actors){
   if(actor.veteran?.pendingPromotion){const choices=importPromotionChoices(s,actor);if(choices.length)issue({type:'promote',id:actor.id,promotion:choices[0]});}
-  if(unitFor(s,actor).tags?.includes('engineer')){const damaged=s.entities.find(e=>e.hp>0&&allied(s,actor,e)&&(e.kind==='building'||e.role==='siege')&&e.hp<e.maxHp&&dist(actor,e)<=4&&visible(s,side,e));if(damaged)issue({type:'fieldRepair',id:actor.id,target:damaged.id});}
-  const enemy=hostiles.filter(e=>dist(actor,e)<=(actor.role==='siege'?unitFor(s,actor).range+2:8)).sort((a,b)=>dist(actor,a)-dist(actor,b)||a.id-b.id)[0],ability=unitFor(s,actor).ability;
-  if(!enemy||!allAbilities.has(ability as SpecialistAbility)||(actor.abilityReadyAt??0)>s.time)continue;
+  const def=unitFor(s,actor);
+  if(def.tags?.includes('engineer')){const damaged=s.entities.find(e=>e.hp>0&&allied(s,actor,e)&&(e.kind==='building'||e.role==='siege')&&e.hp<e.maxHp&&dist(actor,e)<=4&&visible(s,side,e));if(damaged)issue({type:'fieldRepair',id:actor.id,target:damaged.id});}
+  const ability=def.ability;
+  if(!ability||!allAbilities.has(ability as SpecialistAbility)||(actor.abilityReadyAt??0)>s.time)continue;
+  hostiles??=s.entities.filter(e=>e.hp>0&&!allied(s,{side},e)&&visible(s,side,e));
+  const enemy=hostiles.filter(e=>dist(actor,e)<=(actor.role==='siege'?def.range+2:8)).sort((a,b)=>dist(actor,a)-dist(actor,b)||a.id-b.id)[0];
+  if(!enemy)continue;
   const ally=actors.filter(e=>dist(actor,e)<=8).sort((a,b)=>a.hp/a.maxHp-b.hp/b.maxHp||a.id-b.id)[0];
   if(ability==='soul-drain'||ability==='admiral-wave')issue({type:'ability',ids:[actor.id],target:enemy.id});
   else if(ability==='thane-ward')issue({type:'ability',ids:[actor.id],target:ally.id});

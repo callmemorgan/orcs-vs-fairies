@@ -27,11 +27,15 @@ const hash = (seed:number,a:number,b=0,c=0) => {
  return ((n^(n>>>16))>>>0)/4294967296;
 };
 
-/** All calendar and weather reads are pure; rendering cannot consume simulation randomness. */
-export function environmentPhase(s:GameState):EnvironmentPhase {
+const DEFAULT_PHASE:EnvironmentPhase=Object.freeze({day:'day',season:'spring',weather:'clear',wind:Object.freeze({x:0,y:0}),dayProgress:0,seasonProgress:0,weatherEndsAt:Infinity,thawIn:null});
+const DEFAULT_PROJ_ENV=Object.freeze({damageFactor:1,rangeFactor:1,drift:Object.freeze({x:0,y:0})});
+const RAIN_PROJ_ENV=Object.freeze({damageFactor:.9,rangeFactor:.9,drift:Object.freeze({x:0,y:0})});
+const phaseCache=new WeakMap<GameState,{time:number;seed:number;biome:string;dayLength:number;seasonLength:number;weatherLength:number;phase:EnvironmentPhase}>();
+
+function computeEnvironmentPhase(s:GameState,timeOverride?:number):EnvironmentPhase {
  const world=(s as WorldGame).world;
- if(!world)return {day:'day',season:'spring',weather:'clear',wind:{x:0,y:0},dayProgress:0,seasonProgress:0,weatherEndsAt:Infinity,thawIn:null};
- const time=Math.max(0,s.time),dayLength=length(world.dayLength,240),seasonLength=length(world.seasonLength,300),weatherLength=length(world.weatherLength,70);
+ if(!world)return DEFAULT_PHASE;
+ const time=Math.max(0,timeOverride??s.time),dayLength=length(world.dayLength,240),seasonLength=length(world.seasonLength,300),weatherLength=length(world.weatherLength,70);
  const dayProgress=(time%dayLength)/dayLength;
  const day=dayProgress<.55?'day':dayProgress<.65?'dusk':dayProgress<.9?'night':'dawn';
  const seasonIndex=(Math.floor(time/seasonLength)+(world.biome==='snow'?3:0))%4;
@@ -41,6 +45,17 @@ export function environmentPhase(s:GameState):EnvironmentPhase {
  // Saved seed and weather index select one fixed direction for the whole weather interval.
  const [windX,windY]=DIRECTIONS_32[Math.floor(hash(s.seed,weatherIndex,22)*DIRECTIONS_32.length)],strength=weather==='wind'?1:0;
  return {day,season,weather,wind:{x:windX*strength,y:windY*strength},dayProgress,seasonProgress,weatherEndsAt:(weatherIndex+1)*weatherLength,thawIn:season==='winter'?(1-seasonProgress)*seasonLength:null};
+}
+
+/** All calendar and weather reads are pure; rendering cannot consume simulation randomness. */
+export function environmentPhase(s:GameState):EnvironmentPhase {
+ const world=(s as WorldGame).world;
+ if(!world)return DEFAULT_PHASE;
+ const cached=phaseCache.get(s);
+ if(cached&&cached.time===s.time&&cached.seed===s.seed&&cached.biome===world.biome&&cached.dayLength===world.dayLength&&cached.seasonLength===world.seasonLength&&cached.weatherLength===world.weatherLength)return cached.phase;
+ const phase=computeEnvironmentPhase(s);
+ phaseCache.set(s,{time:s.time,seed:s.seed,biome:world.biome,dayLength:world.dayLength,seasonLength:world.seasonLength,weatherLength:world.weatherLength,phase});
+ return phase;
 }
 
 export function environmentalSightFactor(s:GameState,entity?:Entity):number {
@@ -64,10 +79,12 @@ export function environmentalMovementFactor(s:GameState,entity?:Entity):number {
 }
 
 export function projectileEnvironment(s:GameState,from:Positioned,to:Positioned):{damageFactor:number;rangeFactor:number;drift:Vec} {
- if(!(s as WorldGame).world||levelOf(from)>0||levelOf(to)>0)return {damageFactor:1,rangeFactor:1,drift:{x:0,y:0}};
- const {weather,wind}=environmentPhase(s),dx=to.x-from.x,dy=to.y-from.y,d=length2D(dx,dy);
- if(weather==='rain')return {damageFactor:.9,rangeFactor:.9,drift:{x:0,y:0}};
- if(weather!=='wind'||d===0)return {damageFactor:1,rangeFactor:1,drift:{x:0,y:0}};
+ if(!(s as WorldGame).world||levelOf(from)>0||levelOf(to)>0)return DEFAULT_PROJ_ENV;
+ const {weather,wind}=environmentPhase(s);
+ if(weather==='rain')return RAIN_PROJ_ENV;
+ if(weather!=='wind')return DEFAULT_PROJ_ENV;
+ const dx=to.x-from.x,dy=to.y-from.y,d=length2D(dx,dy);
+ if(d===0)return DEFAULT_PROJ_ENV;
  const along=(wind.x*dx+wind.y*dy)/d,cross=Math.abs(wind.x*dy-wind.y*dx)/d;
  return {damageFactor:1-.12*cross,rangeFactor:1+.12*along,drift:{x:wind.x*Math.min(d,12)*.045,y:wind.y*Math.min(d,12)*.045}};
 }
@@ -176,9 +193,22 @@ function seasons(s:WorldGame,phase:EnvironmentPhase,hooks?:EnvironmentHooks):voi
   // Cavern water never freezes. Saved iceTiles distinguish natural water from
   // bridge or engineered terrain so thaw restores only the seasonal crossings.
   const surface=world.levels.find(l=>l.id===0);
-  const frozen=new Set(world.iceTiles.filter(ice=>ice.level===0).map(ice=>ice.tile));
-  if(surface)for(let tile=0;tile<surface.terrain.length;tile++)if(surface.terrain[tile]==='water'){
-   const p={x:tile%s.width+.5,y:Math.floor(tile/s.width)+.5,level:0};setTerrain(s,p,'ice');if(!frozen.has(tile)){world.iceTiles.push({level:0,tile});frozen.add(tile);}
+  if(surface){
+   let hasWater=false;
+   for(let tile=0;tile<surface.terrain.length;tile++)if(surface.terrain[tile]==='water'){hasWater=true;break;}
+   if(hasWater){
+    const frozen=new Set(world.iceTiles.filter(ice=>ice.level===0).map(ice=>ice.tile));
+    let changed=false;
+    for(let tile=0;tile<surface.terrain.length;tile++)if(surface.terrain[tile]==='water'){
+     const p={x:tile%s.width+.5,y:Math.floor(tile/s.width)+.5,level:0};
+     if(setWorldTerrain(s,p,'ice',false))changed=true;
+     if(!frozen.has(tile)){world.iceTiles.push({level:0,tile});frozen.add(tile);}
+    }
+    if(changed){
+     for(const creature of world.creatures)if(levelOf(creature)===0)creature.path=[];
+     for(const entity of s.entities)if(levelOf(entity)===0)entity.path=[];
+    }
+   }
   }
   const warning=Math.min(ENVIRONMENT_RULES.thawWarning,length(world.seasonLength,300)*.1);
   if(world.iceTiles.length&&!world.thawWarned&&phase.thawIn!==null&&phase.thawIn<=warning+1e-8){
@@ -192,7 +222,12 @@ function seasons(s:WorldGame,phase:EnvironmentPhase,hooks?:EnvironmentHooks):voi
  }
  if(world.iceTiles.length){
   const melting=world.iceTiles.filter(t=>terrain(s,{x:t.tile%s.width+.5,y:Math.floor(t.tile/s.width)+.5,level:t.level})==='ice');
-  for(const ice of melting)setTerrain(s,{x:ice.tile%s.width+.5,y:Math.floor(ice.tile/s.width)+.5,level:ice.level},'water');
+  const clearedLevels=new Set<number>();
+  for(const ice of melting){if(setWorldTerrain(s,{x:ice.tile%s.width+.5,y:Math.floor(ice.tile/s.width)+.5,level:ice.level},'water',false))clearedLevels.add(ice.level);}
+  if(clearedLevels.size){
+   for(const creature of world.creatures)if(clearedLevels.has(levelOf(creature)))creature.path=[];
+   for(const entity of s.entities)if(clearedLevels.has(levelOf(entity)))entity.path=[];
+  }
   for(const e of s.entities)if(e.hp>0&&e.kind==='unit'&&touchesIce(s,e,melting))evacuate(s,e,hooks);
   world.iceTiles=[];
  }
@@ -203,7 +238,7 @@ function seasons(s:WorldGame,phase:EnvironmentPhase,hooks?:EnvironmentHooks):voi
 export function stepEnvironment(s:GameState,dt:number,hooks?:EnvironmentHooks):void {
  const state=s as WorldGame,world=state.world;
  if(!world||!Number.isFinite(dt)||dt<=0)return;
- const phase=environmentPhase(s),previous=environmentPhase({...s,time:Math.max(0,s.time-dt)}),added:WorldFire[]=[];
+ const phase=environmentPhase(s),previous=computeEnvironmentPhase(s,Math.max(0,s.time-dt)),added:WorldFire[]=[];
  if(previous.day!==phase.day||previous.weather!==phase.weather||previous.season!==phase.season)for(let side=0;side<s.players.length;side++)message(s,side as Side,s.starts[side],`${phase.day}; ${phase.weather}; ${phase.season}`);
  seasons(state,phase,hooks);
  for(const fire of [...world.fires]){

@@ -150,6 +150,53 @@ describe('scene rendering and lifecycle', () => {
     expect(pending.load.listenerCount('filecomplete-json-rts-manifest')).toBe(0);
     expect(pending.events.listenerCount('destroy')).toBe(0);
   });
+
+  it('patches dirty ground tiles in place without recreating the baked render texture', () => {
+    const { scene, state, events, texture } = sceneHarness();
+    scene.preload();
+    scene.create();
+    expect(scene.add.renderTexture).toHaveBeenCalledTimes(1);
+    expect(texture.render).toHaveBeenCalledTimes(1);
+    expect(texture.destroy).not.toHaveBeenCalled();
+
+    const idx = 5 * state.width + 5;
+    state.terrain[idx] = state.terrain[idx] === 'bridge' ? 'grass' : 'bridge';
+    scene.update(16, 16);
+    expect(scene.add.renderTexture).toHaveBeenCalledTimes(1);
+    expect(texture.destroy).not.toHaveBeenCalled();
+    expect(texture.render).toHaveBeenCalledTimes(2);
+
+    // Unchanged terrain performs no extra ground draw or render.
+    scene.update(32, 16);
+    expect(texture.render).toHaveBeenCalledTimes(2);
+    events.emit('destroy');
+  });
+
+  it('interpolates moving unit render coordinates between 20Hz simulation ticks and snaps on pause or teleport', () => {
+    const { scene, state, events } = sceneHarness();
+    scene.preload();
+    scene.create();
+    const worker = state.entities.find(entity => entity.side === 0 && entity.role === 'worker');
+    if (!worker) throw new Error('Missing fixture worker');
+    const startX = worker.x, startY = worker.y;
+    expect(issueCommand(state, 0, { type: 'move', ids: [worker.id], x: startX + 4, y: startY })).toBe(true);
+
+    // Advance one 50ms tick + 25ms remainder -> renderAlpha = 0.5.
+    scene.update(75, 75);
+    const mid = (scene as unknown as { renderCoords: Map<number, { x: number; y: number }> }).renderCoords.get(worker.id);
+    expect(mid).toBeDefined();
+    expect(worker.x).toBeGreaterThan(startX);
+    expect(mid!.x).toBeGreaterThan(startX);
+    expect(mid!.x).toBeLessThan(worker.x);
+
+    // Pausing snaps rendered position to exact simulation state without lag.
+    scene.paused = true;
+    scene.update(90, 15);
+    const paused = (scene as unknown as { renderCoords: Map<number, { x: number; y: number }> }).renderCoords.get(worker.id);
+    expect(paused!.x).toBeCloseTo(worker.x, 6);
+    expect(paused!.y).toBeCloseTo(worker.y, 6);
+    events.emit('destroy');
+  });
 });
 
 describe('audio lifecycle', () => {

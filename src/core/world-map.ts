@@ -15,23 +15,37 @@ export function elevationAt(s:Pick<GameState,'width'|'height'|'world'>,point:Vec
 export function highGroundDamageFactor(s:GameState,source:Vec,target:Vec):number {return 1+.12*Math.max(0,Math.min(3,elevationAt(s,source)-elevationAt(s,target)));}
 export function highGroundRangeBonus(s:GameState,source:Vec):number {return .5*Math.min(3,elevationAt(s,source));}
 export function highGroundSightBonus(s:GameState,source:Vec):number {return .75*Math.min(3,elevationAt(s,source));}
+const terrainRevisions=new WeakMap<GameState,number>();
+export function terrainRevision(s:GameState):number{return terrainRevisions.get(s)??0;}
+export function bumpTerrainRevision(s:GameState):number{const next=(terrainRevisions.get(s)??0)+1;terrainRevisions.set(s,next);return next;}
 /** Every terrain edit clears same-level routes; derived navigation grids check revisions and tiles. */
-export function setWorldTerrain(s:GameState,point:Vec,kind:GameState['terrain'][number]):boolean {
+export function setWorldTerrain(s:GameState,point:Vec,kind:GameState['terrain'][number],clearPaths=true):boolean {
  const level=levelOf(point),tile=Math.floor(point.y)*s.width+Math.floor(point.x),terrain=level===0?s.terrain:s.world?.levels[level]?.terrain;
  if(!Object.hasOwn(TERRAIN,kind)||!terrain||point.x<0||point.y<0||point.x>=s.width||point.y>=s.height)return false;if(terrain[tile]===kind)return true;
- terrain[tile]=kind;if(s.world){s.world.levels[level].terrain[tile]=kind;s.world.revision=(s.world.revision??0)+1;for(const creature of s.world.creatures)if(levelOf(creature)===level)creature.path=[];}
- for(const entity of s.entities)if(levelOf(entity)===level)entity.path=[];return true;
+ terrain[tile]=kind;bumpTerrainRevision(s);if(s.world){s.world.levels[level].terrain[tile]=kind;s.world.revision=(s.world.revision??0)+1;if(clearPaths)for(const creature of s.world.creatures)if(levelOf(creature)===level)creature.path=[];}
+ if(clearPaths)for(const entity of s.entities)if(levelOf(entity)===level)entity.path=[];return true;
+}
+/** Zero-allocation raymarch over world elevation and rock tiles. */
+export function terrainLineOfSightCoords(s:GameState,fromX:number,fromY:number,toX:number,toY:number,level:number):boolean {
+ const world=s.world;if(!world)return true;
+ const layer=world.levels[level];if(!layer)return true;
+ const w=s.width,h=s.height,elev=layer.elevation,terr=layer.terrain;
+ const source=(fromX>=0&&fromY>=0&&fromX<w&&fromY<h)?(elev[Math.floor(fromY)*w+Math.floor(fromX)]??0):0;
+ const target=(toX>=0&&toY>=0&&toX<w&&toY<h)?(elev[Math.floor(toY)*w+Math.floor(toX)]??0):0;
+ const limit=(source>target?source:target)+.5;
+ const dx=toX-fromX,dy=toY-fromY,length=length2D(dx,dy),steps=Math.ceil(length*3);
+ for(let i=1;i<steps;i++){
+  const t=i/steps,px=fromX+dx*t,py=fromY+dy*t;
+  const idx=Math.floor(py)*w+Math.floor(px);
+  if(terr[idx]==='rock')return false;
+  if(px>=0&&py>=0&&px<w&&py<h&&(elev[idx]??0)>limit)return false;
+ }
+ return true;
 }
 /** A ridge more than one tile above an observer blocks the line behind it. */
 export function terrainLineOfSight(s:GameState,from:Vec,to:Vec):boolean {
  if(!sameLevel(from,to))return false;if(!s.world)return true;
- const source=elevationAt(s,from),target=elevationAt(s,to),length=length2D(to.x-from.x,to.y-from.y),steps=Math.ceil(length*3);
- for(let i=1;i<steps;i++){
-  const t=i/steps,p={x:from.x+(to.x-from.x)*t,y:from.y+(to.y-from.y)*t,level:levelOf(from)};
-  const terrain=s.world.levels[p.level].terrain[Math.floor(p.y)*s.width+Math.floor(p.x)];
-  if(terrain==='rock'||(elevationAt(s,p)>Math.max(source,target)+.5))return false;
- }
- return true;
+ return terrainLineOfSightCoords(s,from.x,from.y,to.x,to.y,levelOf(from));
 }
 export function validateWorldMap(value:unknown,options:{scenario?:boolean}={}):{valid:boolean;issues:string[]} {
  const issues:string[]=[],record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);

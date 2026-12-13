@@ -19,11 +19,16 @@ export function mountWorldTools(root:HTMLElement,c:WorldToolsCallbacks){
  const levelLabel=element('label','Map level'),levels=element('select');levels.setAttribute('aria-label','Map level');levelLabel.append(levels);body.append(levelLabel);levels.addEventListener('change',()=>c.setLevel(Number(levels.value)));
  const description=element('p'),rows=element('div'),fire=element('fieldset'),legend=element('legend','Forest work'),fuel=element('select'),ignite=element('button','Ignite'),firebreak=element('button','Clear firebreak');fuel.setAttribute('aria-label','Forest work tile');fire.append(legend,fuel,ignite,firebreak);body.append(description,rows,fire);
  const action=(command:Command,failure='Select eligible troops on this level and check distance, loyalty and resources.')=>{if(!c.canCommand()||!c.command(command))c.notice(failure);};
+ host.addEventListener('toggle',()=>{if(host.open)update();});
  for(const [button,type] of [[ignite,'ignite'],[firebreak,'firebreak']] as const)button.addEventListener('click',()=>{const s=c.state();if(!s||!fuel.value)return;const [x,y]=fuel.value.split(',').map(Number);action({type,ids:c.selected(),x,y,level:c.level()},`Use a worker within ${ENVIRONMENT_RULES.workerReach} tiles of visible timber. Ignition costs 15 wood and 5 ore; a firebreak costs 5 wood. Siege units can ignite from weapon range.`);});
  let signature='',current:GameState|undefined;
  const addButton=(parent:HTMLElement,label:string,command:()=>Command)=>{const button=element('button',label);button.addEventListener('click',()=>action(command()));button.dataset.command='true';parent.append(button);return button;};
  function update(){
-  const s=c.state(),world=s?.world;host.hidden=!world;if(!s||!world){signature='';return;}const side=c.side(),level=c.level(),phase=c.phase?.()??environmentPhase(s);summary.textContent=`World · ${phase.day} · ${phase.weather} · ${phase.season}`;
+  const s=c.state(),world=s?.world;if(host.hidden!==!world)host.hidden=!world;if(!s||!world){signature='';return;}
+  const side=c.side(),level=c.level(),phase=c.phase?.()??environmentPhase(s);
+  const nextSummary=`World · ${phase.day} · ${phase.weather} · ${phase.season}`;
+  if(summary.textContent!==nextSummary)summary.textContent=nextSummary;
+  if(!host.open)return;
   if(current!==s||levels.options.length!==world.levels.length){levels.replaceChildren(...world.levels.map(l=>{const option=element('option',l.title);option.value=String(l.id);return option;}));current=s;signature='';}levels.value=String(level);
   description.textContent=`${world.biome} · ${phase.day==='night'?'Night reduces surface sight; Undead keep full sight.':'Daylight changes surface sight.'} ${phase.weather==='rain'?'Rain slows troops and weakens ranged attacks; it stops fire spread.':phase.weather==='fog'?'Fog reduces surface sight to 65%.':phase.weather==='wind'?'Wind changes ranged reach and projectile drift.':'Clear weather.'}${phase.thawIn!==null?` Lake ice thaws in ${Math.ceil(phase.thawIn)}s; leave lake crossings.`:''} Caverns use independent fog and paths. Relic ruins provide ranged cover.`;
   const known=(p:Vec)=>levelOf(p)===level&&s.visible[side].has(fogKey(s,p)),observed=observeNeutralWorld(s,side),entrances=world.transitions.flatMap(t=>[t.from,t.to].filter(known).map(p=>({id:t.id,p}))),bridges=world.bridges.filter(known),sites=observed.sites.filter(known),creatures=observed.creatures.filter(known),troops=s.entities.filter(e=>e.side===side&&e.hp>0&&e.kind==='unit');

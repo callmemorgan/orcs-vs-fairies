@@ -32,20 +32,24 @@ export function normalizeAiConfig(input?:Partial<AiConfig>):AiConfig {
  if(!Object.hasOwn(AI_OPENINGS,opening))throw new Error('Unknown AI opening.');
  return {difficulty,personality,opening};
 }
-export function aiProfile(config:AiConfig):AiProfile {
- const difficulty:Record<AiDifficulty,Pick<AiProfile,'decisionInterval'|'mistakeEvery'|'counterStrength'|'trainingQueue'|'retreatHealth'|'retreatRatio'|'regroupSeconds'>> = {
+const AI_DIFFICULTY_PROFILES:Record<AiDifficulty,Pick<AiProfile,'decisionInterval'|'mistakeEvery'|'counterStrength'|'trainingQueue'|'retreatHealth'|'retreatRatio'|'regroupSeconds'>> = {
  easy:{decisionInterval:2.8,mistakeEvery:5,counterStrength:0,trainingQueue:1,retreatHealth:.18,retreatRatio:2.5,regroupSeconds:24},
  normal:{decisionInterval:1,mistakeEvery:0,counterStrength:.65,trainingQueue:2,retreatHealth:.3,retreatRatio:1.65,regroupSeconds:18},
  hard:{decisionInterval:.55,mistakeEvery:0,counterStrength:1.25,trainingQueue:3,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12},
- };
- const personality:Record<AiPersonality,Pick<AiProfile,'workerTarget'|'attackSizeFactor'|'waveIntervalFactor'|'expansionWorkers'|'scoutAt'>> = {
+};
+const AI_PERSONALITY_PROFILES:Record<AiPersonality,Pick<AiProfile,'workerTarget'|'attackSizeFactor'|'waveIntervalFactor'|'expansionWorkers'|'scoutAt'>> = {
  balanced:{workerTarget:13,attackSizeFactor:1,waveIntervalFactor:1,expansionWorkers:13,scoutAt:65},
  rush:{workerTarget:9,attackSizeFactor:.65,waveIntervalFactor:.55,expansionWorkers:16,scoutAt:35},
  fortify:{workerTarget:13,attackSizeFactor:1.4,waveIntervalFactor:1.4,expansionWorkers:15,scoutAt:80},
  expand:{workerTarget:17,attackSizeFactor:1.2,waveIntervalFactor:1.2,expansionWorkers:10,scoutAt:45},
  raid:{workerTarget:12,attackSizeFactor:.55,waveIntervalFactor:.55,expansionWorkers:13,scoutAt:35},
- };
- return {...difficulty[config.difficulty],...personality[config.personality]};
+};
+const AI_PROFILE_CACHE:Record<string,Readonly<AiProfile>>=Object.create(null);
+for(const d of ['easy','normal','hard'] as AiDifficulty[])for(const p of ['balanced','rush','fortify','expand','raid'] as AiPersonality[]){
+ AI_PROFILE_CACHE[`${d}:${p}`]=Object.freeze({...AI_DIFFICULTY_PROFILES[d],...AI_PERSONALITY_PROFILES[p]});
+}
+export function aiProfile(config:AiConfig):AiProfile {
+ return AI_PROFILE_CACHE[`${config.difficulty}:${config.personality}`]??{...AI_DIFFICULTY_PROFILES[config.difficulty],...AI_PERSONALITY_PROFILES[config.personality]};
 }
 export function skipsAiDecision(config:AiConfig,turn:number):boolean {
  const every=aiProfile(config).mistakeEvery;return every>0&&turn>0&&turn%every===0;

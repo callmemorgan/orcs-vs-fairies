@@ -126,6 +126,19 @@ function trigger(button: GamepadButtonSample | number | undefined): number {
   return Math.max(0, buttonValue(button) - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE);
 }
 
+const DISCONNECTED_FRAME:GamepadFrame = Object.freeze({
+  connected: false,
+  padIndex: null,
+  cameraX: 0,
+  cameraY: 0,
+  zoom: 0,
+  cursorX: 0,
+  cursorY: 0,
+  pressed: Object.freeze([]) as unknown as GamepadAction[],
+  queued: false,
+});
+const BUTTON_ACTION_ENTRIES = Object.entries(GAMEPAD_BUTTON_ACTIONS).map(([k, action]) => [Number(k), action] as const);
+
 function emptyFrame(padIndex: number | null = null): GamepadFrame {
   return {
     connected: padIndex !== null,
@@ -168,15 +181,21 @@ export class GamepadController {
     deltaMs: number,
     suppressed = false,
   ): GamepadFrame {
-    const available = pads.filter((pad): pad is GamepadSample =>
-      pad !== null && pad !== undefined && pad.connected !== false &&
-      Number.isInteger(pad.index) && pad.index >= 0 &&
-      (pad.mapping === undefined || pad.mapping === 'standard'),
-    );
-    const pad = available.find(candidate => candidate.index === this.padIndex) ?? available[0];
+    let pad: GamepadSample | undefined;
+    for (let i = 0; i < pads.length; i++) {
+      const candidate = pads[i];
+      if (
+        candidate !== null && candidate !== undefined && candidate.connected !== false &&
+        Number.isInteger(candidate.index) && candidate.index >= 0 &&
+        (candidate.mapping === undefined || candidate.mapping === 'standard')
+      ) {
+        if (candidate.index === this.padIndex) { pad = candidate; break; }
+        if (!pad) pad = candidate;
+      }
+    }
     if (!pad) {
-      this.reset();
-      return emptyFrame();
+      if (this.padIndex !== null || this.previousButtons.length > 0 || this.blockedButtons.size > 0 || this.wasSuppressed) this.reset();
+      return DISCONNECTED_FRAME;
     }
 
     const buttons = Array.from({ length: BUTTON_COUNT }, (_, index) => buttonPressed(pad.buttons[index]));
@@ -205,8 +224,8 @@ export class GamepadController {
       }
       frame.queued = buttons[QUEUE_BUTTON] && !this.blockedButtons.has(QUEUE_BUTTON);
       if (!primeButtons) {
-        for (const [indexString, action] of Object.entries(GAMEPAD_BUTTON_ACTIONS)) {
-          const index = Number(indexString);
+        for (let i = 0; i < BUTTON_ACTION_ENTRIES.length; i++) {
+          const [index, action] = BUTTON_ACTION_ENTRIES[i];
           if (buttons[index] && !this.previousButtons[index] && !this.blockedButtons.has(index)) {
             if (index < SLOT_ACTIONS.length && buttons[ACTION_SLOT_MODIFIER]) {
               if (!this.blockedButtons.has(ACTION_SLOT_MODIFIER)) frame.pressed.push(SLOT_ACTIONS[index]);

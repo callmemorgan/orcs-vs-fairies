@@ -258,21 +258,24 @@ function copyJson(value:unknown):unknown {
  }
  return copy(value,'save',0);
 }
-function checkSize(value:unknown):void {if(new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');}
+const TEXT_ENCODER=new TextEncoder();
+function checkSize(value:unknown):void {if(TEXT_ENCODER.encode(JSON.stringify(value)).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');}
 export function saveGame(state:GameState,options:{omitScenarioBinding?:boolean}={}):SaveEnvelope {
  const fields={...state};
  // Scenario checkpoints store this binding beside the game envelope.
  if(options.omitScenarioBinding)delete fields.scenario;
  const envelope=copyJson({format:'orcs-vs-fairies-save',version:SAVE_VERSION,state:{...fields,explored:state.explored.map(set=>[...set]),visible:state.visible.map(set=>[...set])},runtime:captureRuntime(state)});
- checkSize(envelope);validateCurrent(envelope);completeCurrentState(envelope.state as unknown as GameState);checkSize(envelope);validateCurrent(envelope);return envelope;
+ checkSize(envelope);validateCurrent(envelope);
+ if(completeCurrentState(envelope.state as unknown as GameState)){checkSize(envelope);validateCurrent(envelope);}
+ return envelope;
 }
 export function loadGame(input:unknown):GameState {
  let source=input;
- if(typeof input==='string'){if(input.length>MAX_SAVE_BYTES||new TextEncoder().encode(input).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');try{source=JSON.parse(input);}catch{bad('save','invalid JSON');}}
+ if(typeof input==='string'){if(input.length>MAX_SAVE_BYTES||TEXT_ENCODER.encode(input).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');try{source=JSON.parse(input);}catch{bad('save','invalid JSON');}}
  const envelope=copyJson(source);checkSize(envelope);const record=object(envelope,'save',['format','version','state','runtime']);
  if(record.version===1)migrateLegacy(record);if(record.version===2)migrateAi(record);if(record.version===3)migrateV3(record);
- validateCurrent(envelope);if(!envelope.state.rules){const state=envelope.state as unknown as GameState;state.rules=normalizeMatchRules({sharedVision:state.sharedVision},state.content);state.draft=createDraft(draftPlayers(state),state.rules,state.content);state.objectives=emptyObjectives(state);}
- completeCurrentState(envelope.state as unknown as GameState);checkSize(envelope);validateCurrent(envelope);
+ validateCurrent(envelope);let changed=false;if(!envelope.state.rules){const state=envelope.state as unknown as GameState;state.rules=normalizeMatchRules({sharedVision:state.sharedVision},state.content);state.draft=createDraft(draftPlayers(state),state.rules,state.content);state.objectives=emptyObjectives(state);changed=true;}
+ if(completeCurrentState(envelope.state as unknown as GameState)||changed){checkSize(envelope);validateCurrent(envelope);}
  const state:GameState={...envelope.state,explored:envelope.state.explored.map(values=>new Set(values)),visible:envelope.state.visible.map(values=>new Set(values))};
  if(state.world)state.world.levels[0].terrain=state.terrain;
  restoreRuntime(state,envelope.runtime);return state;
@@ -280,7 +283,7 @@ export function loadGame(input:unknown):GameState {
 /** Validate a disposable copy without normalizing the original checksum source. */
 export function decodeSaveSource(input:unknown):{original:OriginalSaveEnvelope;state:GameState} {
  let source=input;
- if(typeof input==='string'){if(input.length>MAX_SAVE_BYTES||new TextEncoder().encode(input).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');try{source=JSON.parse(input);}catch{bad('save','invalid JSON');}}
+ if(typeof input==='string'){if(input.length>MAX_SAVE_BYTES||TEXT_ENCODER.encode(input).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');try{source=JSON.parse(input);}catch{bad('save','invalid JSON');}}
  const original=decodeOriginalSaveEnvelope(source);
  const state=loadGame(original);return {original,state};
 }
@@ -294,15 +297,27 @@ export function checksumSaveEnvelope(input:unknown):string {
 /** Read and validate history without authorizing a resume under newer rules. */
 export function decodeOriginalSaveEnvelope(input:unknown):OriginalSaveEnvelope {
  let source=input;
- if(typeof input==='string'){if(input.length>MAX_SAVE_BYTES||new TextEncoder().encode(input).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');try{source=JSON.parse(input);}catch{bad('save','invalid JSON');}}
+ if(typeof input==='string'){if(input.length>MAX_SAVE_BYTES||TEXT_ENCODER.encode(input).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');try{source=JSON.parse(input);}catch{bad('save','invalid JSON');}}
  const original=copyJson(source);checkSize(original);const record=object(original,'save',['format','version','state','runtime']);
  if(![1,2,3,4].includes(record.version as number))bad('version',`unsupported version ${String(record.version)}`);
  validate(copyJson(original),record.version as 1|2|3|4);return original as OriginalSaveEnvelope;
 }
-function completeCurrentState(state:GameState):void {
- state.friendlyFire??=state.rules?.friendlyFire??true;state.projectiles??=[];initializeFactionSystems(state);
- state.economy??=createEconomyState(state.players.length);
- for(const entity of state.entities)if(entity.kind==='unit')initializeTactics(state,entity);
+function completeCurrentState(state:GameState):boolean {
+ let changed=false;
+ if(state.friendlyFire===undefined){state.friendlyFire=state.rules?.friendlyFire??true;changed=true;}
+ if(state.projectiles===undefined){state.projectiles=[];changed=true;}
+ if(!state.factionSystems){initializeFactionSystems(state);changed=true;}else{
+  const beforeFury=state.factionSystems.fury.length;
+  initializeFactionSystems(state);
+  if(state.factionSystems.fury.length!==beforeFury)changed=true;
+ }
+ if(!state.economy){state.economy=createEconomyState(state.players.length);changed=true;}
+ for(const entity of state.entities)if(entity.kind==='unit'){
+  const hadTactics=!!entity.tactics,hadGuard=!!entity.tactics?.guard,hadCrew=!!entity.tactics?.siegeCrew;
+  initializeTactics(state,entity);
+  if(!hadTactics||(!hadGuard&&!!entity.tactics?.guard)||(!hadCrew&&!!entity.tactics?.siegeCrew))changed=true;
+ }
+ return changed;
 }
 function migrateV3(envelope:RecordValue):void {
  validate(envelope,3);const state=envelope.state as unknown as GameState;

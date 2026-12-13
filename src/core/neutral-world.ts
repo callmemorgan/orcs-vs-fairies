@@ -1,6 +1,7 @@
 import { length2D, DIRECTIONS_32 } from './geometry';
 import { unitFor, upgradeFor } from './content-registry';
 import { upgradeAppliesTo } from './progression';
+import { getEntityById } from './step-cache';
 import { fogKey, sameLevel, terrainLineOfSight } from './world-map';
 import type { Cost, Entity, GameState, Side, UnitRole, Vec } from './types';
 import type { NeutralCreature, WorldCommand, WorldPoint, WorldSite, WorldState } from './world-types';
@@ -221,7 +222,7 @@ export function stepNeutralWorld(s:WorldGame,dt:number,hooks:NeutralWorldHooks):
    else continue;
   }
   creature.cooldown=Math.max(0,creature.cooldown-dt);
-  const previous=s.entities.find(e=>e.id===creature.target);
+  const previous=creature.target!==null?getEntityById(s,creature.target):undefined;
   const target=previous&&creatureCanTarget(s,creature,site,previous,hooks)?previous:
    s.entities.filter(e=>creatureCanTarget(s,creature,site,e,hooks)).sort((a,b)=>distance(creature,a)-distance(creature,b)||a.id-b.id)[0];
   creature.target=target?.id??null;
@@ -239,7 +240,14 @@ export function stepNeutralWorld(s:WorldGame,dt:number,hooks:NeutralWorldHooks):
 
 /** Add this fraction to ordinary weapon damage; ownership and distance are read each hit. */
 export function relicBonus(s:WorldGame,side:Side,at:Vec & {level?:number}):number {
- return s.world?.sites.reduce((bonus,site)=>bonus+(site.kind==='relic'&&site.owner!==null&&allied(s,side,site.owner)&&sameLevel(at,site)&&distance(at,site)<=NEUTRAL_RULES.relicRadius?NEUTRAL_RULES.relicDamageBonus:0),0)??0;
+ const sites=s.world?.sites;
+ if(!sites||!sites.length)return 0;
+ let bonus=0;
+ for(let i=0;i<sites.length;i++){
+  const site=sites[i];
+  if(site.kind==='relic'&&site.owner!==null&&allied(s,side,site.owner)&&sameLevel(at,site)&&distance(at,site)<=NEUTRAL_RULES.relicRadius)bonus+=NEUTRAL_RULES.relicDamageBonus;
+ }
+ return bonus;
 }
 
 /** Used by filtered world observations; creature targets and paths are never disclosed. */

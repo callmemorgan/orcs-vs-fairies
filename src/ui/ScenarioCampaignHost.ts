@@ -41,6 +41,8 @@ export class ScenarioCampaignHost {
   private rewardGeneration = 0;
   private rewardPending = false;
   private rewardClaimed = false;
+  private hasCampaignSave = false;
+  private hasRealmSave = false;
   private readonly panel = node('section');
   private readonly status = node('p');
   private readonly missionTools: ScenarioTools;
@@ -82,13 +84,23 @@ export class ScenarioCampaignHost {
       proposal: action => { if (this.owner?.kind === 'conquest') { this.owner.profile = proposeConquest(this.owner.profile, action); this.persist(); } },
       wait: () => { if (this.owner?.kind === 'conquest') { this.owner.profile = waitConquestTurn(this.owner.profile); this.persist(); } },
       resume: () => { const saved = this.storage.getItem(realmKey); if (!saved) throw new Error('No realm is saved in this browser.'); this.restoreRealm(saved); },
-      hasSave: () => !!this.storage.getItem(realmKey), import: input => this.restoreRealm(input),
+      hasSave: () => this.hasRealmSave, import: input => this.restoreRealm(input),
       save: () => { if (this.owner?.kind === 'conquest') { const owner = this.snapshot()!; download(`${owner.profile.id}-realm.json`, owner.profile); } }, notice: callbacks.notice,
     });
     const missions = this.panel.querySelector<HTMLDetailsElement>('.scenario-tools details')!, realms = this.panel.querySelector<HTMLDetailsElement>('.conquest-tools')!;
     realms.addEventListener('toggle', () => { if (realms.open) missions.open = false; }); missions.addEventListener('toggle', () => { if (missions.open) realms.open = false; });
     this.panel.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); this.setOpen(false); } });
+    this.refreshSaveFlags();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', event => {
+        if (event.key === null || event.key === campaignKey || event.key === realmKey) this.refreshSaveFlags();
+      });
+    }
     this.update();
+  }
+  private refreshSaveFlags(): void {
+    try { this.hasCampaignSave = !!this.storage.getItem(campaignKey); } catch { this.hasCampaignSave = false; }
+    try { this.hasRealmSave = !!this.storage.getItem(realmKey); } catch { this.hasRealmSave = false; }
   }
   private session(): ScenarioSession | null { const state = this.callbacks.state(); return state ? scenarioSessionForState(state) : null; }
   reason(): string | null {
@@ -110,8 +122,13 @@ export class ScenarioCampaignHost {
     if (request !== this.campaignImportGeneration) return;
     this.run(() => this.restoreCampaign(input));
   }
-  private setOpen(open: boolean): void { this.panel.hidden = !open; this.callbacks.visibility(open); if (open) this.update(); }
-  private persist(): void { if (this.owner) this.storage.setItem(this.owner.kind === 'campaign' ? campaignKey : realmKey, JSON.stringify(this.owner.profile)); }
+  private setOpen(open: boolean): void { this.panel.hidden = !open; this.callbacks.visibility(open); if (open) { this.refreshSaveFlags(); this.update(); } }
+  private persist(): void {
+    if (!this.owner) return;
+    const key = this.owner.kind === 'campaign' ? campaignKey : realmKey;
+    this.storage.setItem(key, JSON.stringify(this.owner.profile));
+    if (key === campaignKey) this.hasCampaignSave = true; else this.hasRealmSave = true;
+  }
   clear(): void { this.campaignImportGeneration++; this.rewardGeneration++; this.rewardPending = false; this.rewardClaimed = false; this.realmTools?.cancelPendingImport(); this.recorder?.destroy(); this.recorder = undefined; this.owner = undefined; this.inspectionReason = undefined; this.completionError = false; }
   resetCampaignReward(): void { this.rewardGeneration++; this.rewardPending = false; this.rewardClaimed = false; this.update(); }
   private launch(session: ScenarioSession, reason?: string): void { this.inspectionReason = reason; this.setOpen(false); this.callbacks.launch(session, reason); this.checkpointAt = session.state.time; this.update(); }
@@ -143,12 +160,15 @@ export class ScenarioCampaignHost {
     if (owner?.profile.active && session && !reason) this.recorder = new ScenarioRecorder(session, owner.profile.active.recording);
     this.checkpointAt = state.time; this.update(); return reason;
   }
-  snapshot(): SessionScenarioProfile | undefined {
+  private checkpoint(): void {
     const session = this.session();
     if (this.owner?.profile.active && session && this.recorder && !this.reason()) {
       this.owner.profile = this.owner.kind === 'campaign' ? checkpointCampaignMission(this.owner.profile, session, this.recorder) : checkpointConquestBattle(this.owner.profile, session, this.recorder);
       this.checkpointAt = session.state.time; this.persist();
     }
+  }
+  snapshot(): SessionScenarioProfile | undefined {
+    this.checkpoint();
     return this.owner ? structuredClone(this.owner) : undefined;
   }
   private rewardAvailable(): boolean {
@@ -173,7 +193,7 @@ export class ScenarioCampaignHost {
         const recording = this.recorder.archive(); this.owner.profile = this.owner.kind === 'campaign' ? completeCampaignMission(this.owner.profile, session, recording) : completeConquestBattle(this.owner.profile, session, recording);
         this.recorder.destroy(); this.recorder = undefined; this.persist(); this.update();
       } catch (error) { this.completionError = true; this.error(error); }
-    } else if (session.state.time - this.checkpointAt >= 2) { try { this.snapshot(); } catch (error) { this.completionError = true; this.error(error); } }
+    } else if (session.state.time - this.checkpointAt >= 2) { try { this.checkpoint(); } catch (error) { this.completionError = true; this.error(error); } }
   }
   private reset(): void {
     if (this.reason()) throw new Error(this.reason()!);
@@ -181,15 +201,17 @@ export class ScenarioCampaignHost {
     else if (this.owner?.kind === 'conquest' && this.owner.profile.active) this.installRun('conquest', prepareConquestBattle({ ...this.owner.profile, active: null }, this.owner.profile.active.regionId, this.owner.profile.active.mode));
     else { const session = this.session(); if (session) { this.clear(); this.launch(resetScenario(session)); } }
   }
-  update(options: { blocked?: boolean; photo?: boolean } = {}): void {
+  update(options: { blocked?: boolean; photo?: boolean; polling?: boolean } = {}): void {
     if ((options.blocked || options.photo) && !this.panel.hidden) this.setOpen(false);
     this.panel.classList.toggle('scenario-photo-hidden', !!options.photo);
+    if (options.polling && this.panel.hidden && !this.owner && !this.session()) return;
     this.missionTools?.update(); this.realmTools?.update();
     this.saveCampaign.disabled = this.owner?.kind !== 'campaign';
     this.claimReward.hidden = !this.callbacks.claimCampaignVictory || this.owner?.kind !== 'campaign' || !campaignProgress(this.owner.profile).finished;
     this.claimReward.disabled = !this.rewardAvailable() || this.rewardPending || this.rewardClaimed;
     this.claimReward.textContent = this.rewardPending ? 'Verifying campaign reward…' : this.rewardClaimed ? 'Campaign reward claimed' : 'Claim campaign cosmetic reward';
-    try { this.resumeCampaign.disabled = !this.storage.getItem(campaignKey); } catch { this.resumeCampaign.disabled = true; }
-    this.status.textContent = this.owner?.kind === 'campaign' ? `${CAMPAIGNS[this.owner.profile.campaignId].title} · ${this.owner.profile.history.length}/4 chapters completed${this.reason() ? ` · ${this.reason()}` : ''}` : 'Campaign profiles preserve the army and chosen route.';
+    this.resumeCampaign.disabled = !this.hasCampaignSave;
+    const nextStatus = this.owner?.kind === 'campaign' ? `${CAMPAIGNS[this.owner.profile.campaignId].title} · ${this.owner.profile.history.length}/4 chapters completed${this.reason() ? ` · ${this.reason()}` : ''}` : 'Campaign profiles preserve the army and chosen route.';
+    if (this.status.textContent !== nextStatus) this.status.textContent = nextStatus;
   }
 }

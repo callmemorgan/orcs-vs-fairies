@@ -31,7 +31,7 @@ function errorText(error:unknown){return error instanceof Error?error.message:ty
 
 /** Live faction controls; only the host dispatches commands and mutates the match. */
 export function mountFactionTools(root:HTMLElement,callbacks:FactionToolsCallbacks){
-  let opened=false,disposed=false,pending=false,lastState:GameState|null|undefined,lastSide:Side|undefined;
+  let opened=false,disposed=false,pending=false,lastState:GameState|null|undefined,lastSide:Side|undefined,statsKey='',structuresKey='';
   const id=`faction-tools-${++nextFactionPanel}`,host=el('section',undefined,'faction-tools');host.setAttribute('aria-label','Faction powers');
   const launch=el('button','Faction powers','faction-launch');launch.type='button';launch.dataset.factionLaunch='';launch.setAttribute('aria-controls',id);launch.setAttribute('aria-expanded','false');
   const panel=el('section',undefined,'faction-panel');panel.id=id;panel.hidden=true;panel.setAttribute('aria-label','Faction power controls');
@@ -110,8 +110,12 @@ export function mountFactionTools(root:HTMLElement,callbacks:FactionToolsCallbac
     if(state){x.max=String(state.width-.5);y.max=String(state.height-.5);}x.disabled=y.disabled=level.disabled=!!reason||pending;
     for(const input of pickers.values())input.disabled=!!reason||pending||!input.value;
     for(const [action,button] of buttons){const unavailable=availability(action),binding=callbacks.keyFor?.(action),normalized=binding?normalizeBinding(binding):null;button.disabled=!!unavailable;button.title=unavailable||labels[action];button.textContent=`${labels[action]}${normalized?` (${displayBinding(normalized)})`:''}`;const structure=structureActions[action],cost=structure?FACTION_STRUCTURE_INFO[structure].definition.cost:action==='recruitCorpseWagon'?CORPSE_WAGON.cost:null;reasons.get(action)!.textContent=[cost?`${cost.wood} wood · ${cost.ore} ore · ${cost.crystal} crystal`:'',unavailable||'Ready for the current selection.'].filter(Boolean).join(' · ');}
-    const entries=ownSelection().map(item=>el('li',details(item).join(' · ')));stats.replaceChildren(...(entries.length?entries:[el('li','Select owned units or buildings to inspect their faction powers.')]));
-    const ownedStructures=ownTargets(item=>item.kind==='building'&&!!factionSystemDefinition(item.definitionId));structures.replaceChildren(...(ownedStructures.length?ownedStructures.map(item=>el('li',`${details(item).join(' · ')} · ${item.x}, ${item.y} · level ${item.level??0}`)):[el('li','No faction structures built yet.')]));
+    const entryLines=ownSelection().map(item=>details(item).join(' · '));
+    const nextStatsKey=entryLines.join('\n');
+    if(nextStatsKey!==statsKey||!stats.children.length){statsKey=nextStatsKey;stats.replaceChildren(...(entryLines.length?entryLines.map(text=>el('li',text)):[el('li','Select owned units or buildings to inspect their faction powers.')]));}
+    const ownedLines=ownTargets(item=>item.kind==='building'&&!!factionSystemDefinition(item.definitionId)).map(item=>`${details(item).join(' · ')} · ${item.x}, ${item.y} · level ${item.level??0}`);
+    const nextStructuresKey=ownedLines.join('\n');
+    if(nextStructuresKey!==structuresKey||!structures.children.length){structuresKey=nextStructuresKey;structures.replaceChildren(...(ownedLines.length?ownedLines.map(text=>el('li',text)):[el('li','No faction structures built yet.')]));}
   }catch(error){message(errorText(error),true);}}
   function open(){if(disposed)return;opened=true;panel.hidden=false;launch.setAttribute('aria-expanded','true');update();}
   function close(){if(disposed)return;opened=false;panel.hidden=true;launch.setAttribute('aria-expanded','false');}

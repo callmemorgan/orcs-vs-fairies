@@ -41,7 +41,7 @@ function errorText(error:unknown):string{return error instanceof Error?error.mes
 /** All spending and orders go through the host's recorded command path. */
 export function mountEconomyTools(root:HTMLElement,callbacks:EconomyToolsCallbacks){
   let status:EconomyToolsStatus={},game:GameState|null=null,view:EconomyView|null=null,opened=false,disposed=false,pending:{generation:number}|null=null,previousFocus:HTMLElement|null=null;
-  let oldGame:GameState|null=null,oldSide:Side|undefined,contextGeneration=0,activePage='resources';
+  let oldGame:GameState|null=null,oldSide:Side|undefined,contextGeneration=0,activePage='resources',needsContextInit=true;
   const selected=new Set<number>(),actions:{control:HTMLButtonElement;reason:()=>string}[]=[],editable:HTMLInputElement[]=[];
   const host=el('section',undefined,'economy-tools');host.setAttribute('aria-label','Economy and settlements');
   const toolbar=el('nav',undefined,'economy-toolbar');toolbar.setAttribute('aria-label','Economy and settlements');
@@ -152,8 +152,23 @@ export function mountEconomyTools(root:HTMLElement,callbacks:EconomyToolsCallbac
   function contractNearbyReason():string{return nearbyReason(view?.contracts.find(item=>String(item.id)===contract.value));}
   function marketReason(direction:'buy'|'sell'):string{const chosen=view?.markets.find(item=>String(item.id)===market.value);if(!chosen)return 'No visible neutral market.';const nearby=nearbyReason(chosen);if(nearby)return nearby;const kind=resourceKind(marketKind),value=Number(marketAmount.value);if(!marketAmount.value.trim()||!Number.isSafeInteger(value)||value<1||value>10000)return 'Market amount must be a whole number from 1 to 10000.';const currency=marketCurrency(kind),quote=marketQuote(chosen,kind,value,direction),wallet=game!.players[side()];return direction==='buy'?chosen.stock[kind]+1e-8<value?'The market does not have enough stock.':wallet[currency]+1e-8<quote?`Need ${amount(quote)} ${currency}.`:'':wallet[kind]+1e-8<value?`Need ${value} ${kind}.`:chosen.stock[currency]+1e-8<quote?'The market cannot pay for this sale.':'';}
   function listRows(list:HTMLElement,rows:string[]){const key=rows.join('\n');if(list.dataset.rows===key)return;list.dataset.rows=key;list.replaceChildren(...(rows.length?rows:['None visible.']).map(text=>el('li',text)));}
-  function refresh(){
-    if(disposed)return;try{game=callbacks.getGame();view=callbacks.getView();if(game!==oldGame||side()!==oldSide){oldGame=game;oldSide=side();contextGeneration++;pending=null;selected.clear();const ids=new Set(callbacks.selectedIds());for(const item of ownUnits())if(ids.has(item.id))selected.add(item.id);const home=game?.starts[side()];if(home){for(const input of [groveX,warehouseX])input.value=String(Math.min(game!.width-.5,home.x+5));for(const input of [groveY,warehouseY])input.value=String(home.y);}message('');}
+  function refresh(){ refreshInternal(false); }
+  function refreshInternal(forceView:boolean){
+    if(disposed)return;try{
+      game=callbacks.getGame();
+      const contextChanged=game!==oldGame||side()!==oldSide;
+      if(contextChanged){oldGame=game;oldSide=side();contextGeneration++;pending=null;selected.clear();view=null;needsContextInit=true;message('');}
+      if(!opened&&!forceView){
+        launch.disabled=!game||!game.players[side()]||!!status.blocked;
+        return;
+      }
+      view=callbacks.getView();
+      if(needsContextInit){
+        needsContextInit=false;
+        selected.clear();
+        const ids=new Set(callbacks.selectedIds());for(const item of ownUnits())if(ids.has(item.id))selected.add(item.id);
+        const home=game?.starts[side()];if(home){for(const input of [groveX,warehouseX])input.value=String(Math.min(game!.width-.5,home.x+5));for(const input of [groveY,warehouseY])input.value=String(home.y);}
+      }
       launch.disabled=!context()||!!status.blocked&&!opened;if(!opened)return;const blocked=readOnly();gate.textContent=blocked;gate.hidden=!blocked;
       summary.textContent=context()?`Player ${side()+1} · ${stock(game!.players[side()])}`:'No active economy.';
       const units=ownUnits();for(const id of selected)if(!units.some(item=>item.id===id))selected.delete(id);
@@ -187,7 +202,7 @@ export function mountEconomyTools(root:HTMLElement,callbacks:EconomyToolsCallbac
     }catch(error){message(errorText(error),true);for(const action of actions)action.control.disabled=true;}
   }
   function otherModalOpen(){return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')).some(item=>item!==dialog&&!item.closest('[hidden]')&&getComputedStyle(item).display!=='none');}
-  function open(){if(disposed||status.blocked||otherModalOpen())return;refresh();if(!context())return;if(!opened){previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;opened=true;overlay.hidden=false;try{callbacks.onModal(true);}catch(error){message(errorText(error),true);}}refresh();closeButton.focus();}
+  function open(){if(disposed||status.blocked||otherModalOpen())return;refreshInternal(true);if(!context())return;if(!opened){previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;opened=true;overlay.hidden=false;try{callbacks.onModal(true);}catch(error){message(errorText(error),true);}}refresh();closeButton.focus();}
   function close(){if(!opened)return;opened=false;overlay.hidden=true;try{callbacks.onModal(false);}catch(error){message(errorText(error),true);}if(previousFocus?.isConnected)previousFocus.focus();previousFocus=null;}
   function keydown(event:KeyboardEvent){if(!opened)return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();return;}if(event.target instanceof HTMLElement&&event.target.getAttribute('role')==='tab'&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const keys=[...tabButtons.keys()],at=keys.indexOf(activePage),next=event.key==='Home'?0:event.key==='End'?keys.length-1:(at+(event.key==='ArrowRight'?1:-1)+keys.length)%keys.length;showPage(keys[next]);tabButtons.get(keys[next])!.focus();return;}if(event.key!=='Tab')return;const focusable=Array.from(dialog.querySelectorAll<HTMLElement>('button,input,select,[tabindex]')).filter(item=>!item.closest('[hidden]')&&item.tabIndex>=0&&!('disabled' in item&&item.disabled));if(!focusable.length){event.preventDefault();dialog.focus();return;}if(event.shiftKey&&(document.activeElement===focusable[0]||!dialog.contains(document.activeElement))){event.preventDefault();focusable.at(-1)!.focus();}else if(!event.shiftKey&&(document.activeElement===focusable.at(-1)||!dialog.contains(document.activeElement))){event.preventDefault();focusable[0].focus();}}
   document.addEventListener('keydown',keydown,true);const stop=(event:Event)=>event.stopPropagation();for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','contextmenu','wheel','keydown'])host.addEventListener(type,stop);

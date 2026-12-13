@@ -310,6 +310,7 @@ export function blueprintReason(state: GameState, side: Side, item: Construction
 }
 export function syncConstructionPlan(state: GameState, plan: ConstructionPlan): void {
   requirePlan(state, plan.side, plan);
+  if (!plan.blueprints.length) return;
   const owned = new Set(workers(state, plan.side).map(worker => worker.id));
   for (const item of plan.blueprints) {
     item.workerIds = item.workerIds.filter(id => owned.has(id));

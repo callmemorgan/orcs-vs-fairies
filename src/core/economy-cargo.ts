@@ -1,12 +1,13 @@
 import { addCost, costTotal, distance, economyMessage, economyStock, hasCost, payCost, RESOURCE_KINDS, takeCost, zeroCost, levelOf, sameLevel } from './economy-common';
 import { ECONOMY_RULES } from './economy-definitions';
+import { getActiveIndex, getEntityById } from './step-cache';
 import type { EconomyCargo, EconomyCommand, EconomyHooks, EconomyMarket, EconomyState, EconomyTask, ResourceContract } from './economy-types';
 import type { Cost, Entity, GameState, ResourceKind, Side } from './types';
 
 const EPSILON = 1e-8;
 const active = (entity:Entity) => entity.hp > 0 && !entity.illusion && !entity.raised && !entity.tactics?.siegeCrew?.uncrewed;
 const cargoFor = (economy:EconomyState,id:number) => economy.cargo.find(cargo => cargo.entityId === id);
-const entityFor = (s:GameState,id:number) => s.entities.find(entity => entity.id === id && entity.hp > 0);
+const entityFor = (s:GameState,id:number) => { const e = getEntityById(s, id); return e && e.hp > 0 ? e : undefined; };
 const validAmount = (amount:number,max=10000) => Number.isFinite(amount) && amount > 0 && amount <= max;
 const validCost = (stock:Cost) => !!stock && RESOURCE_KINDS.every(kind => Number.isFinite(stock[kind]) && stock[kind] >= 0) && validAmount(costTotal(stock));
 const completeBuilding = (entity:Entity) => entity.kind === 'building' && entity.progress === 1 && (entity.role === 'hq' || entity.role === 'depot');
@@ -277,20 +278,37 @@ function tickCollection(s:GameState,dt:number,entity:Entity,task:Extract<Economy
 
 export function tickCargo(s:GameState,dt:number,economy:EconomyState,hooks:EconomyHooks):void {
  if(!Number.isFinite(dt)||dt<=0)return;
- const retainedIds=new Set(s.entities.map(entity=>entity.id));
- economy.deathClaims=economy.deathClaims.filter(id=>retainedIds.has(id));
- economy.paidCosts=economy.paidCosts.filter(item=>retainedIds.has(item.entityId));
- economy.salvage=economy.salvage.filter(item=>item.expiresAt>s.time&&costTotal(item.stock)>EPSILON);
+ if(economy.deathClaims.length||economy.paidCosts.length){
+  const idx=getActiveIndex(s);
+  if(idx){
+   const byId=idx.entityById;
+   if(economy.deathClaims.length){
+    let drop=false;for(let i=0;i<economy.deathClaims.length;i++)if(!byId.has(economy.deathClaims[i])){drop=true;break;}
+    if(drop)economy.deathClaims=economy.deathClaims.filter(id=>byId.has(id));
+   }
+   if(economy.paidCosts.length){
+    let drop=false;for(let i=0;i<economy.paidCosts.length;i++)if(!byId.has(economy.paidCosts[i].entityId)){drop=true;break;}
+    if(drop)economy.paidCosts=economy.paidCosts.filter(item=>byId.has(item.entityId));
+   }
+  }else{
+   const retainedIds=new Set(s.entities.map(entity=>entity.id));
+   if(economy.deathClaims.length)economy.deathClaims=economy.deathClaims.filter(id=>retainedIds.has(id));
+   if(economy.paidCosts.length)economy.paidCosts=economy.paidCosts.filter(item=>retainedIds.has(item.entityId));
+  }
+ }
+ if(economy.salvage.length)economy.salvage=economy.salvage.filter(item=>item.expiresAt>s.time&&costTotal(item.stock)>EPSILON);
  for(const contract of economy.contracts)if((contract.status==='open'||contract.status==='accepted')&&contract.deadline<=s.time)contract.status='expired';
  for(const market of economy.markets){
   const elapsed=Math.max(0,s.time-market.recoverAt);
   if(elapsed>0){for(const kind of RESOURCE_KINDS)market.demand[kind]=Math.max(0,market.demand[kind]-elapsed*ECONOMY_RULES.market.stock*ECONOMY_RULES.market.recoveryPerSecond);market.recoverAt=s.time;}
  }
- for(const task of [...economy.tasks]){
-  if(task.kind==='plant'||!economy.tasks.includes(task))continue;
-  const entity=entityFor(s,task.entityId);
-  if(!entity||!active(entity)){economy.tasks=economy.tasks.filter(item=>item!==task);continue;}
-  if(task.kind==='route')tickRoute(s,dt,entity,task,economy,hooks);else tickCollection(s,dt,entity,task,economy,hooks);
+ if(economy.tasks.length){
+  for(const task of [...economy.tasks]){
+   if(task.kind==='plant'||!economy.tasks.includes(task))continue;
+   const entity=entityFor(s,task.entityId);
+   if(!entity||!active(entity)){economy.tasks=economy.tasks.filter(item=>item!==task);continue;}
+   if(task.kind==='route')tickRoute(s,dt,entity,task,economy,hooks);else tickCollection(s,dt,entity,task,economy,hooks);
+  }
  }
  for(const cargo of economy.cargo){
   const entity=entityFor(s,cargo.entityId);
@@ -299,10 +317,12 @@ export function tickCargo(s:GameState,dt:number,economy:EconomyState,hooks:Econo
   const target=nearestStorage(s,entity,economy);
   if(target&&distance(entity,target)<=hooks.radius(s,target)+1)depositCargo(s,entity,target,cargo,economy);
  }
- economy.salvage=economy.salvage.filter(item=>item.expiresAt>s.time&&costTotal(item.stock)>EPSILON);
- for(const task of [...economy.tasks])if(task.kind==='collect'&&!economy.salvage.some(item=>item.id===task.targetId)){
-  const entity=entityFor(s,task.entityId);
-  if(entity)finishTask(s,entity,economy,hooks);else economy.tasks=economy.tasks.filter(item=>item!==task);
+ if(economy.salvage.length)economy.salvage=economy.salvage.filter(item=>item.expiresAt>s.time&&costTotal(item.stock)>EPSILON);
+ if(economy.tasks.length){
+  for(const task of [...economy.tasks])if(task.kind==='collect'&&!economy.salvage.some(item=>item.id===task.targetId)){
+   const entity=entityFor(s,task.entityId);
+   if(entity)finishTask(s,entity,economy,hooks);else economy.tasks=economy.tasks.filter(item=>item!==task);
+  }
  }
 }
 
