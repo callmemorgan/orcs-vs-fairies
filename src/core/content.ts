@@ -1,10 +1,10 @@
-import type { FactionId, FactionDef, UnitDef, UnitRole, BuildingDef, BuildingRole, UpgradeDef } from './types';
+import type { BuiltinFactionId, FactionId, FactionDef, UnitDef, UnitRole, BuildingDef, BuildingRole, UpgradeDef } from './types';
 export const ECONOMY = { harvestPerSecond: 2.28 } as const;
 
 const unit=(id:string,name:string,role:UnitRole,wood:number,ore:number,hp:number,damage:number,armor:number,range:number,speed:number,cooldown:number,trainTime:number,ability:UnitDef['ability'],description:string):UnitDef=>({id,name,role,cost:{wood,ore,crystal:role==='special'?12:0},hp,damage,armor,range,speed,cooldown,trainTime,sight:role==='ranged'?9:7,ability,description});
 const building=(id:string,name:string,role:BuildingRole,wood:number,ore:number,hp:number,size:number,buildTime:number,description:string,ability?:'heal'):BuildingDef=>({id,name,role,cost:{wood,ore,crystal:role==='tower'?6:0},hp,size,buildTime,sight:role==='tower'?11:9,description,ability});
 type BaseFaction=Omit<FactionDef,'units'|'buildings'> & {units:Record<'worker'|'melee'|'ranged'|'special',UnitDef>;buildings:Record<'hq'|'depot'|'barracks'|'tower',BuildingDef>};
-const BASE_FACTIONS:Record<FactionId,BaseFaction>={
+const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  orcs:{id:'orcs',name:'Ironclad',subtitle:'Strength in the struggle',color:0xd07745,accent:'#dba35d',description:'Armored warbands gather fury as they fight. Hold the line, build momentum, and break the enemy stronghold.',ai:{aggression:1,armySize:9,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:unit('orc-worker','Scrapper','worker',50,0,85,5,1,1.3,2.1,1.4,12,undefined,'Harvest timber, ore and crystal. Raise and repair your settlement.'),
  melee:unit('orc-melee','Ironjaw','melee',70,25,175,15,3,1.4,1.8,1.15,36,'momentum','Armored front line. Sustained attacks build Fury, granting up to 40% damage and 15% attack speed.'),
@@ -64,24 +64,44 @@ const BASE_FACTIONS:Record<FactionId,BaseFaction>={
 };
 
 // The three shared battlefield roles have faction-specific names and materials in art.
-const expansionNames:Record<FactionId,[string,string,string]>={
+const expansionNames:Record<BuiltinFactionId,[string,string,string]>={
  orcs:['Boar Rider','Pikejaw','Iron Catapult'],fairies:['Stag Rider','Briar Pike','Thorn Trebuchet'],
  dwarves:['Mountain Rider','Deep Pike','Stone Thrower'],undead:['Dread Rider','Bone Pike','Grave Catapult'],
  tideborn:['Shell Rider','Reef Pike','Coral Mangonel'],automata:['Strider','Lance Sentinel','Siege Engine'],
 };
+const cavalryAbilities:Record<BuiltinFactionId,import('./specialist-types').CavalryAbility>={orcs:'impact-fury',fairies:'forest-leap',dwarves:'armored-brace',undead:'terror',tideborn:'wet-surge',automata:'shield-dash'};
+const siegeAbilities:Record<BuiltinFactionId,import('./specialist-types').SiegeAbility>={orcs:'incendiary-shell',fairies:'rooting-shell',dwarves:'ammunition-cannon',undead:'corpse-shell',tideborn:'flood-shell',automata:'powered-beam'};
 export const FACTIONS:Record<FactionId,FactionDef>=Object.fromEntries(Object.entries(BASE_FACTIONS).map(([id,base])=>{
- const faction=id as FactionId,prefix=base.units.worker.id.split('-')[0],names=expansionNames[faction];
+ const faction=id as BuiltinFactionId,prefix=base.units.worker.id.split('-')[0],names=expansionNames[faction];
  return [id,{...base,buildings:{...base.buildings,
   wall:{...building(`${prefix}-wall`,'Stone Wall','wall',30,25,1100,1,15,'A durable barrier. Siege engines break walls quickly.'),age:2},
   gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Open to let armies pass. An open gate also admits enemies. Cannot close on a unit.'),age:2},
  },units:{...base.units,special:{...base.units.special,age:2},
-  cavalry:{...unit(`${prefix}-cavalry`,names[0],'cavalry',100,65,210,18,2,1.5,3.5,1.3,42,undefined,'Fast raider. Strong against ranged troops; vulnerable to pikes.'),age:2,bonusAgainst:{ranged:1.7}},
+  cavalry:{...unit(`${prefix}-cavalry`,names[0],'cavalry',100,65,210,18,2,1.5,3.5,1.3,42,undefined,'Fast raider. Strong against ranged troops; vulnerable to pikes.'),age:2,ability:cavalryAbilities[faction],...(faction==='automata'?{shield:60}:{}),bonusAgainst:{ranged:1.7}},
   spear:{...unit(`${prefix}-spear`,names[1],'spear',55,25,125,11,1,1.9,2.1,1.25,28,undefined,'Long pike infantry. Deals triple damage to cavalry.'),age:1,bonusAgainst:{cavalry:3}},
-  siege:{...unit(`${prefix}-siege`,names[2],'siege',180,140,185,28,2,8.5,1.05,3.8,65,undefined,'Long-range siege engine. Deals quadruple damage to buildings. Protect it from raiders.'),age:3,cost:{wood:180,ore:140,crystal:25},buildingDamageMultiplier:4,sight:11},
+  siege:{...unit(`${prefix}-siege`,names[2],'siege',180,140,185,28,2,8.5,1.05,3.8,65,undefined,'Long-range siege engine. Deals quadruple damage to buildings. Protect it from raiders.'),age:3,cost:{wood:180,ore:140,crystal:25},buildingDamageMultiplier:4,sight:11,ability:siegeAbilities[faction]},
  }}];
 })) as Record<FactionId,FactionDef>;
 
 export const ABILITIES={
+ 'iron-command':{name:'Iron Command',description:'Target allied ground within 8 tiles. Nearby allies gain 25% damage for 8 seconds.',cooldown:30},
+ 'queen-step':{name:'Queen’s Step',description:'Target visible open ground within 7 tiles to blink there and heal nearby allies.',cooldown:30},
+ 'thane-ward':{name:'Thane’s Ward',description:'Target an allied unit within 8 tiles. Restore 80 health and grant 4 armor for 10 seconds.',cooldown:30},
+ 'soul-drain':{name:'Soul Drain',description:'Target a visible enemy unit within 7 tiles. Deal 60 damage and recover 45 health.',cooldown:30},
+ 'admiral-wave':{name:'Admiral’s Wave',description:'Target visible ground within 8 tiles. Allies recover 50 health; hostile units take 35 damage.',cooldown:30},
+ 'prime-shield':{name:'Prime Shield',description:'Target an allied machine within 8 tiles. Restore its shield and grant 4 armor for 10 seconds.',cooldown:30},
+ 'impact-fury':{name:'Impact Fury',description:'Gain 35% damage for 6 seconds. Existing anti-cavalry counters still apply.',cooldown:25},
+ 'forest-leap':{name:'Forest Leap',description:'Target visible open ground within 5 tiles to leap across the forest.',cooldown:25},
+ 'armored-brace':{name:'Armored Brace',description:'Brace for 8 seconds, gaining 5 armor while movement slows by 25%.',cooldown:25},
+ terror:{name:'Dread Charge',description:'Nearby hostile infantry flee for 3 seconds; illusions and raised troops are immune.',cooldown:25},
+ 'wet-surge':{name:'Wet-ground Surge',description:'On mud or shallows, gain 60% speed and 20% damage for 8 seconds.',cooldown:25},
+ 'shield-dash':{name:'Shield Dash',description:'Spend 15 shield to dash up to 4 tiles toward visible open ground.',cooldown:25},
+ 'incendiary-shell':{name:'Incendiary Shell',description:'Spend 8 wood to ignite the next shell and nearby targets for 6 seconds.',cooldown:0},
+ 'rooting-shell':{name:'Rooting Shell',description:'Spend 6 crystal to root targets hit by the next shell for 4 seconds.',cooldown:0},
+ 'ammunition-cannon':{name:'Deploy Ammunition',description:'Deploy and buy 5 ammunition for 15 ore. Moving packs up; deploy remaining ammunition again for free.',cooldown:0},
+ 'corpse-shell':{name:'Corpse Bombardment',description:'Consume a nearby visible corpse to charge the next area shell.',cooldown:0},
+ 'flood-shell':{name:'Flood Shell',description:'Spend 6 crystal to slow troops near the next impact for 6 seconds.',cooldown:0},
+ 'powered-beam':{name:'Power Beam',description:'Spend 8 crystal to power 4 beam shots. Beam damage pierces armor.',cooldown:0},
  surge:{name:'Returning Tide',description:'Restore 35 HP to allies within 5 tiles and grant 25% movement speed for 6 seconds.',cooldown:20},
  ward:{name:'Restore Wards',description:'Restore 24 shield to friendly machines within 5 tiles.',cooldown:20},
  entrench:{name:'Emplace / Pack up',description:'Hold position and prepare for 3 seconds to gain armor and damage. Cannons also gain range. Movement cancels emplacement.',cooldown:0},
@@ -97,6 +117,12 @@ export const UPGRADES:Record<UpgradeDef['id'],UpgradeDef>={
  'forged-weapons':{id:'forged-weapons',name:'Forged Weapons',description:'Melee troops deal 20% more damage.',cost:{wood:100,ore:130,crystal:0},researchTime:35,building:'barracks',appliesTo:'melee',age:2,effects:{damage:1.2}},
  'tempered-armor':{id:'tempered-armor',name:'Tempered Armor',description:'Melee troops gain 2 armor.',cost:{wood:80,ore:150,crystal:0},researchTime:40,building:'barracks',appliesTo:'melee',age:2,effects:{armor:2}},
  'veteran-arms':{id:'veteran-arms',name:'Veteran Arms',description:'Melee troops deal another 25% damage.',cost:{wood:160,ore:220,crystal:35},researchTime:50,building:'barracks',appliesTo:'melee',age:3,requires:['forged-weapons'],effects:{damage:1.25}},
+
+ 'core:ranged-arms':{id:'core:ranged-arms',name:'Ranged Arms',description:'Ranged troops deal 20% more damage.',cost:{wood:90,ore:110,crystal:0},researchTime:35,building:'barracks',appliesTo:'ranged',age:2,requires:['town-age'],effects:{damage:1.2}},
+ 'core:cavalry-barding':{id:'core:cavalry-barding',name:'Cavalry Barding',description:'Cavalry gain 2 armor.',cost:{wood:100,ore:160,crystal:0},researchTime:40,building:'barracks',appliesTo:'cavalry',age:2,requires:['town-age'],effects:{armor:2}},
+ 'core:siege-gears':{id:'core:siege-gears',name:'Siege Gears',description:'Siege engines move 30% faster.',cost:{wood:150,ore:160,crystal:25},researchTime:45,building:'barracks',appliesTo:'siege',age:3,requires:['citadel-age'],effects:{speed:1.3}},
+ 'core:ranged-focus':{id:'core:ranged-focus',name:'Focused Volleys',description:'Ranged troops deal another 25% damage. Locks Skirmish Drills.',cost:{wood:140,ore:180,crystal:25},researchTime:45,building:'barracks',appliesTo:'ranged',age:3,requires:['core:ranged-arms'],exclusiveGroup:'core:ranged-doctrine',effects:{damage:1.25}},
+ 'core:ranged-mobility':{id:'core:ranged-mobility',name:'Skirmish Drills',description:'Ranged troops move 25% faster. Locks Focused Volleys.',cost:{wood:120,ore:160,crystal:25},researchTime:40,building:'barracks',appliesTo:'ranged',age:3,requires:['core:ranged-arms'],exclusiveGroup:'core:ranged-doctrine',effects:{speed:1.25}},
 
  'worker-harvest':{id:'worker-harvest',name:'Harvest Drills',description:'Workers gather 30% faster.',cost:{wood:100,ore:50,crystal:0},researchTime:30,building:'hq',appliesTo:'worker',effects:{gather:1.3}},
  'worker-speed':{id:'worker-speed',name:'Courier Training',description:'Workers move 20% faster.',cost:{wood:75,ore:50,crystal:0},researchTime:25,building:'hq',appliesTo:'worker',effects:{speed:1.2}},

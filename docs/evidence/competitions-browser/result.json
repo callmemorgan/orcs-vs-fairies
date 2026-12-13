@@ -1,0 +1,89 @@
+{
+  "checks": [
+    "normal browser account, ranked creation/join/readiness/start and authoritative callback connection",
+    "ranked finish after UTC rollover keeps its starting season and displays 1016/984 archived ratings",
+    "reload keeps an owned finished match available to rejoin",
+    "ratings, results and HttpOnly account session persist across actual server restart",
+    "daily server date/config match across accounts and duplicate start resumes the same hosted run",
+    "a hosted daily loss records its result and does not create a leaderboard score",
+    "five real hosted faction wins unlock banner, decoration and portrait; losing account earns none",
+    "earned UI selections persist before callback and change rendered building pixels and commander portrait",
+    "earned inventory and equipped rendering restore after browser reload and a real server restart"
+  ],
+  "rankedResult": {
+    "matchId": "531097b0-59d4-4ccc-be6e-b324dca52f9c",
+    "seasonId": "2026-10",
+    "winner": "c603c410-e6e8-46ee-b3ae-509763f8a7b4",
+    "tick": 4,
+    "ratings": [
+      {
+        "accountId": "c603c410-e6e8-46ee-b3ae-509763f8a7b4",
+        "before": 1000,
+        "after": 1016
+      },
+      {
+        "accountId": "a6dd3f1f-15d7-425b-804e-dd6919a93b75",
+        "before": 1000,
+        "after": 984
+      }
+    ]
+  },
+  "daily": {
+    "date": "2026-11-01",
+    "seed": 1663299288,
+    "expiresAt": "2026-11-02T00:00:00.000Z",
+    "scoring": "fastest-victory",
+    "tickRate": 20,
+    "config": {
+      "schemaVersion": 1,
+      "map": {
+        "seed": 1663299288,
+        "size": "small"
+      },
+      "players": [
+        {
+          "id": 0,
+          "teamId": 0,
+          "factionId": "orcs",
+          "controller": "external"
+        },
+        {
+          "id": 1,
+          "teamId": 1,
+          "factionId": "fairies",
+          "controller": "ai",
+          "ai": {
+            "difficulty": "normal",
+            "personality": "balanced",
+            "opening": "infantry-rush"
+          }
+        }
+      ],
+      "rules": {
+        "sharedVision": true,
+        "startingAge": 1
+      }
+    }
+  },
+  "cosmeticProfile": {
+    "owned": [
+      "orcs-commander",
+      "orcs-honor-seal",
+      "orcs-victory-banner"
+    ],
+    "wins": {
+      "orcs": 5
+    },
+    "equipment": {
+      "orcs": {
+        "revision": 1,
+        "loadout": {
+          "banner": "orcs-victory-banner",
+          "decoration": "orcs-honor-seal",
+          "portrait": "orcs-commander"
+        }
+      }
+    }
+  },
+  "limitations": "Standalone browser mounts, their real server callbacks, vector assets and shared building renderer were verified here. Mounting in the shipped Phaser entry and hosted deployment still need assembled verification."
+}

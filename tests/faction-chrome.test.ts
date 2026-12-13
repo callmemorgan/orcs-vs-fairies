@@ -4,6 +4,7 @@ import { FACTIONS } from '../src/core/content';
 import { createGame } from '../src/core/simulation';
 import type { FactionId, MapSize, UnitRole } from '../src/core/types';
 import { mountShell, type HudCallbacks } from '../src/ui/Hud';
+import { canvasContextStub } from './helpers/canvas-context';
 
 afterEach(()=>{vi.restoreAllMocks();document.body.replaceChildren();});
 
@@ -11,7 +12,7 @@ const factions=Object.keys(FACTIONS) as FactionId[];
 const callbacks={isMuted:()=>false,groups:()=>({}),cameraCorners:()=>[]} as unknown as HudCallbacks;
 
 function mount(){
-  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({fillRect:()=>{}} as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(canvasContextStub());
   const root=document.createElement('div');document.body.append(root);
   let shell:ReturnType<typeof mountShell>;
   const onStart=vi.fn((faction:FactionId,_opponent:FactionId,_mapSize:MapSize,_seed:number)=>shell.showGame(faction));

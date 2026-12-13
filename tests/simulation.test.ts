@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { FACTIONS } from '../src/core/content';
 import { walkable } from '../src/core/navigation';
+import { saveGame } from '../src/core/saves';
 import { canPlace, createGame, isVisible, issueCommand, refreshVisibility, runAI, stepGame } from '../src/core/simulation';
 import type { BuildingRole, Entity, FactionId, GameState, Side, UnitRole } from '../src/core/types';
 
@@ -324,7 +325,12 @@ describe('vision, movement and combat', () => {
     advance(s, 2); expect(s.entities.some(e => e.id === defender.id)).toBe(false);
     const enemyHQ = hq(s, 1); enemyHQ.x = 23; enemyHQ.y = 20; enemyHQ.hp = 1; refreshVisibility(s);
     expect(issueCommand(s, 0, { type: 'attack', ids: [attacker.id], target: enemyHQ.id })).toBe(true);
-    advance(s, 5); expect(s.winner).toBe(0); expect(enemyHQ.hp).toBe(0);
+    for(let i=0;i<100&&s.winner===null;i++)stepGame(s,.05);
+    expect(s.winner).toBe(0); expect(enemyHQ.hp).toBe(0);
+    expect(s.events.some(event=>event.type==='death')).toBe(true);
+    const final=saveGame(s);
+    for(const dt of [.05,.05,.25,0,-1,NaN,Infinity])stepGame(s,dt);
+    expect(saveGame(s)).toEqual(final);
     expect(issueCommand(s, 0, { type: 'move', ids: [attacker.id], x: 2, y: 2 })).toBe(false);
   });
   it('does not treat an unfinished HQ as a surviving stronghold', () => {
@@ -405,6 +411,12 @@ describe('AI fairness and editable content', () => {
     const s = fixture(); s.players[0].wood = s.players[0].ore = 0;
     advance(s, 66);
     const home = hq(s, side), direction = side === 0 ? 1 : -1;
+    // A worker and visible wood/ore keep normal regrouping available. Hold the
+    // worker so the fixture's exact paid-recruitment balances stay isolated.
+    const worker = add(s, side, 'unit', 'worker', home.x + direction * 2, home.y + direction * 3);
+    worker.order = { type: 'hold' };
+    s.resources.push({ id: s.nextId++, kind: 'wood', x: home.x + direction * 2, y: home.y + direction * 4, amount: 1000, maxAmount: 1000 },{ id: s.nextId++, kind: 'ore', x: home.x + direction * 4, y: home.y + direction * 4, amount: 1000, maxAmount: 1000 });
+    refreshVisibility(s);
     const scout = add(s, side, 'unit', 'melee', home.x + direction * 3, home.y + direction * 3);
     const barracks = add(s, side, 'building', 'barracks', home.x + direction * 5, home.y);
     runAI(s, side); expect(scout.order.type).toBe('attackMove');
@@ -414,9 +426,15 @@ describe('AI fairness and editable content', () => {
     s.players[side].wood = def.cost.wood; s.players[side].ore = def.cost.ore;
     expect(issueCommand(s, side, { type: 'train', id: barracks.id, role: 'melee' })).toBe(true);
     advance(s, def.trainTime + 1); runAI(s, side);
-    const replacement = s.entities.find(e => e.side === side && e.kind === 'unit' && e.hp > 0)!;
+    const replacement = s.entities.find(e => e.side === side && e.kind === 'unit' && e.role !== 'worker' && e.hp > 0)!;
     expect(replacement).toBeDefined(); expect(replacement.id).not.toBe(scout.id);
+    // Paid recruits now travel to the producer's home rally point. They must
+    // finish that trip and stay grouped rather than replace the dead scout.
+    expect(barracks.rally).toBeDefined();
+    expect(replacement.order).toEqual({ type: 'move', ...barracks.rally });
+    advance(s, 8); runAI(s, side);
     expect(replacement.order).toEqual({ type: 'idle' });
+    expect(Math.hypot(replacement.x-barracks.rally!.x,replacement.y-barracks.rally!.y)).toBeLessThan(.75);
     expect(s.players[side].wood).toBe(0); expect(s.players[side].ore).toBe(0);
     // An immediate visible threat may still pull this small force into defense.
     const intruder = add(s, side === 0 ? 1 : 0, 'unit', 'worker', home.x, home.y + direction * 5);
@@ -427,7 +445,7 @@ describe('AI fairness and editable content', () => {
     // Once the configured force is assembled, ordinary attack waves still run.
     for (let i = 1; i < faction.ai.armySize; i++) add(s, side, 'unit', 'melee', home.x + direction * 3, home.y + direction * (2 + i * .7));
     runAI(s, side);
-    const army = s.entities.filter(e => e.side === side && e.kind === 'unit' && e.hp > 0);
+    const army = s.entities.filter(e => e.side === side && e.kind === 'unit' && e.role !== 'worker' && e.hp > 0);
     expect(army).toHaveLength(faction.ai.armySize);
     expect(army.every(e => e.order.type === 'attackMove')).toBe(true);
   });
@@ -449,10 +467,14 @@ describe('AI fairness and editable content', () => {
   });
   it('cannot conjure resources or construction when its economy is empty', () => {
     const s = createGame('orcs'); s.resources = []; s.players[1].wood = s.players[1].ore = 0;
-    const before = s.entities.filter(e => e.side === 1).length;
+    const before = new Set(s.entities.filter(e => e.side === 1).map(e => e.id));
+    const buildings = s.entities.filter(e => e.side === 1 && e.kind === 'building').map(e => e.id);
     advance(s, 120);
     expect(s.players[1].wood).toBe(0); expect(s.players[1].ore).toBe(0);
-    expect(s.entities.filter(e => e.side === 1)).toHaveLength(before);
+    // Starved fighters may attack and die. The AI still cannot create any
+    // unpaid entity or foundation during that ordinary combat.
+    expect(s.entities.filter(e => e.side === 1).every(e => before.has(e.id))).toBe(true);
+    expect(s.entities.filter(e => e.side === 1 && e.kind === 'building').map(e => e.id)).toEqual(buildings);
     expect(s.entities.filter(e => e.side === 1).every(e => e.queue.length === 0)).toBe(true);
   });
   it('ignores unseen enemy positions when choosing orders', () => {
