@@ -6,8 +6,18 @@ import type { Age, GameState, Side, UpgradeId } from '../core/types';
 export function technologyTree(host:HTMLElement,research:(id:UpgradeId,building:number)=>void){
  const dialog=document.createElement('dialog');dialog.className='technology-tree';
  dialog.innerHTML='<header><div><small>PLAN YOUR SETTLEMENT</small><h2>Technology tree</h2></div><button aria-label="Close technology tree">Close</button></header><p>Research uses resources immediately. Each building can research one technology at a time while recruiting troops.</p><div class="age-columns"></div>';
- host.append(dialog);dialog.querySelector('button')!.onclick=()=>dialog.close();
- dialog.addEventListener('keydown',event=>event.stopPropagation());
+ host.append(dialog);
+ const closeButton=dialog.querySelector('button')!;
+ let opener:HTMLElement|null=null,backdrop=false;
+ function close(){if(!dialog.open)return;dialog.close();opener?.focus();opener=null;backdrop=false;}
+ closeButton.onclick=close;
+ dialog.addEventListener('keydown',event=>{event.stopPropagation();if(event.key==='Escape'){event.preventDefault();close();}});
+ function outside(event:MouseEvent){
+  const rect=dialog.getBoundingClientRect();
+  return event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom);
+ }
+ dialog.addEventListener('pointerdown',event=>{backdrop=outside(event);});
+ dialog.addEventListener('click',event=>{if(backdrop&&outside(event))close();backdrop=false;});
  let latest:GameState|undefined;let lastKey='';let latestPaused=false;let latestSide:Side=0;let latestReadOnly=false;
  function update(s:GameState,paused:boolean,side:Side=0,readOnly=false){
   latest=s;latestPaused=paused;latestSide=side;latestReadOnly=readOnly;if(!dialog.open)return;
@@ -16,6 +26,8 @@ export function technologyTree(host:HTMLElement,research:(id:UpgradeId,building:
   const player=s.players[side],f=factionFor(s,side);
   const columns=dialog.querySelector('.age-columns')!;
   const focused=(document.activeElement as HTMLElement)?.dataset.technology;
+  const cards=new Map(Array.from(columns.querySelectorAll<HTMLButtonElement>('[data-technology]'),card=>[card.dataset.technology,card]));
+  const scroll=dialog.scrollTop;
   columns.replaceChildren();
   for(const age of [1,2,3] as Age[]){
    const section=document.createElement('section');section.className=playerAge(player)>=age?'age-reached':'';
@@ -30,7 +42,7 @@ export function technologyTree(host:HTMLElement,research:(id:UpgradeId,building:
     if(!reason&&!producer)reason=buildings.length?'Production building is researching':`Requires ${f.buildings[def.building].name}`;
     if(!reason&&(['wood','ore','crystal'] as const).some(r=>player[r]<def.cost[r]))reason='Not enough resources';
     if(readOnly&&!reason)reason='Viewing match';if(paused)reason='Battle paused';if(s.winner!==null||s.draw)reason='Match ended';
-    const button=document.createElement('button');button.dataset.technology=def.id;button.disabled=!!reason;
+    const button=cards.get(def.id)??document.createElement('button');button.replaceChildren();button.dataset.technology=def.id;button.disabled=!!reason;
     const name=document.createElement('strong');name.textContent=def.name;
     const description=document.createElement('span');description.textContent=def.description;
     const cost=document.createElement('small');cost.textContent=`${def.cost.wood} wood · ${def.cost.ore} ore · ${def.cost.crystal} crystal · ${def.researchTime}s`;
@@ -40,7 +52,17 @@ export function technologyTree(host:HTMLElement,research:(id:UpgradeId,building:
    }
    columns.append(section);
   }
-  if(focused)dialog.querySelector<HTMLElement>(`[data-technology="${focused}"]`)?.focus({preventScroll:true});
+  dialog.scrollTop=scroll;
+  if(focused){
+   const target=cards.get(focused);
+   if(target?.isConnected&&!target.disabled)target.focus({preventScroll:true});
+   else closeButton.focus();
+  }
  }
- return {open:()=>{lastKey='';dialog.showModal();if(latest)update(latest,latestPaused,latestSide,latestReadOnly);},update,close:()=>dialog.close()};
+ return {open:()=>{
+  if(dialog.open)return;
+  opener=document.activeElement as HTMLElement|null;
+  lastKey='';dialog.showModal();if(latest)update(latest,latestPaused,latestSide,latestReadOnly);
+  closeButton.focus();
+ },update,close};
 }

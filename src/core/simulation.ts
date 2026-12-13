@@ -464,7 +464,7 @@ function production(s:GameState,e:Entity,dt:number):void{
  const u=spawnEntity(s,e.side,'unit',role,point.x,point.y,1,e.queueDefinitionIds?.[0],levelOf(e));recordEconomyPaid(s,u,e.queuePaidCosts?.[0]??d.cost);if(role!=='worker')runtime(s).producedFighters[e.side]++;e.trainProgress=0;e.queue.shift();e.queueDefinitionIds?.shift();e.queuePaidCosts?.shift();emit(s,'train',u);updatePopulation(s);if(e.rally)issueCommand(s,e.side,{type:'move',ids:[u.id],...e.rally});
 }
 function separateUnits(s:GameState):void{
- const units=s.entities.filter(e=>e.kind==='unit'&&alive(e));for(let i=0;i<units.length;i++)for(let j=i+1;j<units.length;j++){const a=units[i],b=units[j],d=distance(a,b);if(d>=.58)continue;const dx=d>.001?(a.x-b.x)/d:(a.id%2?1:-1),dy=d>.001?(a.y-b.y)/d:.3,push=(.58-d)*.22;const ax=a.x+dx*push,ay=a.y+dy*push,bx=b.x-dx*push,by=b.y-dy*push;if(!isCrewless(a)&&walkable(s,ax,ay,levelOf(a))){a.x=ax;a.y=ay;}if(!isCrewless(b)&&walkable(s,bx,by,levelOf(b))){b.x=bx;b.y=by;}}
+ const units=s.entities.filter(e=>e.kind==='unit'&&alive(e));for(let i=0;i<units.length;i++)for(let j=i+1;j<units.length;j++){const a=units[i],b=units[j];if(Math.abs(a.x-b.x)>=.58||Math.abs(a.y-b.y)>=.58)continue;const d=distance(a,b);if(d>=.58)continue;const dx=d>.001?(a.x-b.x)/d:(a.id%2?1:-1),dy=d>.001?(a.y-b.y)/d:.3,push=(.58-d)*.22;const ax=a.x+dx*push,ay=a.y+dy*push,bx=b.x-dx*push,by=b.y-dy*push;if(!isCrewless(a)&&walkable(s,ax,ay,levelOf(a))){a.x=ax;a.y=ay;}if(!isCrewless(b)&&walkable(s,bx,by,levelOf(b))){b.x=bx;b.y=by;}}
 }
 // Units alive at the beginning of this step finish their attacks together.
 // This prevents entity-array order from cancelling the other side's lethal hit.

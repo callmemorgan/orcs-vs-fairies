@@ -7,7 +7,7 @@ import { canvasContextStub } from './helpers/canvas-context';
 afterEach(()=>{vi.restoreAllMocks();document.body.replaceChildren();});
 it('shows the selected replay perspective in the technology tree',()=>{
  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(canvasContextStub());
- const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();
+ const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();shell.ready();
  const s=createGame('orcs',4127,'fairies',{controllers:['human','human']});s.players[0].upgrades.push('worker-harvest');
  let side:0|1=1,paused=true;const callbacks={isMuted:()=>false,groups:()=>({}),cameraCorners:()=>[],side:()=>side,isPaused:()=>paused,isReplay:()=>true,research:vi.fn()} as unknown as HudCallbacks;
  shell.update(s,[],callbacks);
@@ -19,7 +19,7 @@ it('shows the selected replay perspective in the technology tree',()=>{
 });
 it('researches through the global tree without requiring a selected headquarters',()=>{
  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(canvasContextStub());
- const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();
+ const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();shell.ready();
  const s=createGame('orcs',4127,'fairies',{controllers:['human','human']});
  const callbacks={isMuted:()=>false,groups:()=>({}),cameraCorners:()=>[],research:(upgrade:UpgradeId,id?:number)=>issueCommand(s,0,{type:'research',id:id!,upgrade})} as unknown as HudCallbacks;
  shell.update(s,[],callbacks);root.querySelector<HTMLButtonElement>('#technology-button')!.click();
@@ -35,7 +35,7 @@ it('researches through the global tree without requiring a selected headquarters
 });
 it('keeps mixed selection commands within two rows and exposes age unlock reasons',()=>{
  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(canvasContextStub());
- const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();
+ const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();shell.ready();
  const s=createGame('orcs',4127,'fairies',{controllers:['human','human']});
  const barracks=s.entities.find(e=>e.side===0&&e.role==='hq')!;barracks.role='barracks';
  const worker=s.entities.find(e=>e.side===0&&e.role==='worker')!;
@@ -53,7 +53,7 @@ it('keeps mixed selection commands within two rows and exposes age unlock reason
 
 it('shows researched combat stats for owned troops without exposing enemy research',()=>{
  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(canvasContextStub());
- const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();
+ const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();shell.ready();
  const s=createGame('orcs',4127,'fairies',{controllers:['human','human']});
  const own=s.entities.find(e=>e.side===0&&e.role==='melee')!;
  const enemy=s.entities.find(e=>e.side===1&&e.role==='melee')!;

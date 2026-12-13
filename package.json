@@ -15,7 +15,9 @@
     "server": "node dist-server/rts-server.js",
     "build:tournament": "esbuild src/tournament/main.ts --bundle --platform=node --format=esm --outfile=dist-tournament/run.js",
     "tournament": "node dist-tournament/run.js",
-    "test:server": "vitest run tests/server"
+    "test:server": "vitest run tests/server",
+    "lab": "node scripts/dev/run-lab.mjs",
+    "check": "tsc --noEmit && vitest run tests/scenario.test.ts tests/runtime-cleanup.test.ts tests/ui-runtime.test.ts tests/navigation.test.ts tests/terminal.test.ts tests/technology-tree.test.ts tests/render-density.test.ts tests/faction-chrome.test.ts tests/hud-health.test.ts"
   },
   "dependencies": {
     "phaser": "4.2.1",

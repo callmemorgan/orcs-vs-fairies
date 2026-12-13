@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { createGame, issueCommand, stepGame } from '../src/core/simulation';
+import { route, walkable } from '../src/core/navigation';
 
 it('finishes move orders aimed inside an ore deposit at a safe nearby point',()=>{
  const s=createGame('orcs');s.terrain.fill('grass');const worker=s.entities.find(e=>e.side===0&&e.role==='worker')!;
@@ -105,4 +106,20 @@ it('does not let two troops deadlock while converging on a shared grid waypoint'
  issueCommand(s,0,{type:'attackMove',ids:troops.map(e=>e.id),x:22.5,y:18.5});
  for(let i=0;i<400;i++)stepGame(s,.05);
  expect(troops.every(e=>Math.hypot(e.x-7.75,e.y-2.75)>8)).toBe(true);
+});
+
+it('invalidates cached routes when a terrain array is edited in place', () => {
+ const state = createGame('orcs', 4127, 'fairies');
+ state.terrain.fill('grass');
+ state.resources = [];
+ state.entities = [];
+ const from = { x: 20.5, y: 20.5 }, to = { x: 26.5, y: 20.5 };
+ const column = 24;
+ expect(route(state, from, to, .4)).not.toHaveLength(0);
+ for (let y = 0; y < state.height; y++) state.terrain[y * state.width + column] = 'water';
+ expect(route(state, from, to, .4)).toEqual([]);
+ for (let y = 0; y < state.height; y++) state.terrain[y * state.width + column] = 'grass';
+ expect(route(state, from, to, .4)).not.toHaveLength(0);
+ expect(walkable(state, NaN, 20)).toBe(false);
+ expect(route(state, from, { x: Infinity, y: 20 }, .4)).toEqual([]);
 });
