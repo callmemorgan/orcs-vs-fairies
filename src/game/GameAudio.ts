@@ -22,7 +22,7 @@ export default class GameAudio {
   private scheduledCues:Partial<Record<GameCue,number>> = {};
   private unavailable = false;
   private disposed = false;
-  private animationFrame:number|undefined;
+  private monitorTimer:ReturnType<typeof setTimeout>|undefined;
   private currentPeak = 0;
   private currentRms = 0;
   private lastSignalPeak = 0;
@@ -107,11 +107,13 @@ export default class GameAudio {
     if(peak>.00001){this.lastSignalPeak=peak;this.lastSignalRms=this.currentRms;this.lastSignalAt=Date.now();}
   }
   private monitor(){
-    if(this.animationFrame!==undefined||this.disposed)return;
-    this.animationFrame=requestAnimationFrame(()=>{
-      this.animationFrame=undefined;this.measure();
+    if(this.monitorTimer!==undefined||this.disposed)return;
+    this.monitorTimer=setTimeout(()=>{
+      this.monitorTimer=undefined;
+      if(this.disposed)return;
+      this.measure();
       if(this.voices.size)this.monitor();
-    });
+    },50);
   }
   get status(){
     this.measure();
@@ -125,7 +127,7 @@ export default class GameAudio {
   dispose(){
     if(this.disposed)return;this.disposed=true;
     document.removeEventListener('pointerdown',this.gesture,true);document.removeEventListener('keydown',this.gesture,true);
-    if(this.animationFrame!==undefined)cancelAnimationFrame(this.animationFrame);
+    if(this.monitorTimer!==undefined){clearTimeout(this.monitorTimer);this.monitorTimer=undefined;}
     this.reset();this.master?.disconnect();this.analyser?.disconnect();
     if(this.context&&this.context.state!=='closed')void this.context.close().catch(()=>{});
   }

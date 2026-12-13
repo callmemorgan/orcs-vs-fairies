@@ -17,8 +17,17 @@ export class PlayerView {
  constructor(readonly side:Side){}
  update(s:GameState){
   if(this.state!==s){this.resources.clear();this.state=s;}
-  for(const r of s.resources)if(isVisible(s,this.side,r.x,r.y))this.resources.set(r.id,{...r,lastSeen:s.time});
+  const visible=s.visible[this.side],width=s.width,height=s.height;
+  for(const r of s.resources){
+   if(r.x>=0&&r.y>=0&&r.x<width&&r.y<height&&visible.has(Math.floor(r.y)*width+Math.floor(r.x))){
+    const prev=this.resources.get(r.id);
+    if(prev){prev.x=r.x;prev.y=r.y;prev.kind=r.kind;prev.amount=r.amount;prev.maxAmount=r.maxAmount;prev.lastSeen=s.time;}
+    else this.resources.set(r.id,{id:r.id,x:r.x,y:r.y,kind:r.kind,amount:r.amount,maxAmount:r.maxAmount,lastSeen:s.time});
+   }
+  }
  }
+ /** Zero-allocation read-only iteration for renderers; do not mutate entries. */
+ remembered(s:GameState):IterableIterator<ResourceNode & {lastSeen:number}>{this.update(s);return this.resources.values();}
  resourcesFor(s:GameState){this.update(s);return [...this.resources.values()].map(r=>({...r,visible:isVisible(s,this.side,r.x,r.y)}));}
  events(s:GameState):GameEvent[]{return s.events.filter(e=>e.side===this.side||isVisible(s,this.side,e.x,e.y)).map(e=>({...e}));}
  observe(s:GameState){

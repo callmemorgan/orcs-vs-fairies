@@ -44,7 +44,12 @@ const callbacks:HudCallbacks={
  center:(x,y)=>scene?.centerOn(x,y),
  groups:()=>scene?.controlGroups()??{},
  recallGroup:group=>scene?.recallGroup(group),
- cameraCorners:()=>{if(!scene?.cameras?.main)return [];const c=scene.cameras.main;const {top,bottom}=shell.battlefieldBounds();return [[0,top],[innerWidth,top],[innerWidth,bottom],[0,bottom]].map(([x,y])=>{const p=c.getWorldPoint(x*renderDensity,y*renderDensity);return unproject(p.x,p.y);});}
+ cameraCorners:()=>{
+  if(!scene?.cameras?.main)return [];
+  const c=scene.cameras.main,{top,bottom}=shell.battlefieldBounds(),d=renderDensity,w=innerWidth*d,t=top*d,b=bottom*d;
+  const p0=c.getWorldPoint(0,t),p1=c.getWorldPoint(w,t),p2=c.getWorldPoint(w,b),p3=c.getWorldPoint(0,b);
+  return [unproject(p0.x,p0.y),unproject(p1.x,p1.y),unproject(p2.x,p2.y),unproject(p3.x,p3.y)];
+ }
 
 };
 function retireGame(onDestroyed?:()=>void){
@@ -64,7 +69,7 @@ function start(next:FactionId,nextOpponent:FactionId=opponent,mapSize:MapSize="m
  // matching camera zoom so high-DPI displays do not stretch a low-res buffer.
  renderDensity=Math.min(2,Math.max(1,window.devicePixelRatio||1));
  scene=new GameScene({state,pixelDensity:renderDensity,onSelection:ids=>shell.update(scene!.state,ids,callbacks),onNotice:text=>shell.notice(text),onReady:()=>shell.ready(),viewBounds:()=>{const b=shell.battlefieldBounds();return {top:b.top*renderDensity,bottom:b.bottom*renderDensity};}});
- game=new Phaser.Game({type:Phaser.AUTO,parent:'game-canvas',backgroundColor:'#14201e',antialias:true,roundPixels:false,scale:{mode:Phaser.Scale.FIT,width:Math.round(innerWidth*renderDensity),height:Math.round(innerHeight*renderDensity)},scene:[scene],render:{pixelArt:false,smoothPixelArt:true},fps:{target:60}});
+ game=new Phaser.Game({type:Phaser.AUTO,parent:'game-canvas',backgroundColor:'#14201e',antialias:true,roundPixels:false,audio:{noAudio:true},scale:{mode:Phaser.Scale.FIT,width:Math.round(innerWidth*renderDensity),height:Math.round(innerHeight*renderDensity)},scene:[scene],render:{pixelArt:false,smoothPixelArt:true,stencil:false,powerPreference:'high-performance'},fps:{target:60}});
  const currentGame=game,density=renderDensity;
  const resize=()=>currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
  window.addEventListener('resize',resize);
@@ -74,11 +79,12 @@ function start(next:FactionId,nextOpponent:FactionId=opponent,mapSize:MapSize="m
   if(!benchmarkCentered){scene.centerOn(PERFORMANCE_CENTER.x,PERFORMANCE_CENTER.y);benchmarkCentered=true;return;}
   const camera=scene.cameras.main,canvas=game.canvas,rect=canvas.getBoundingClientRect();
   const gl=game.renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer?game.renderer.gl:null;
+  const art=scene.artStatus;
   const phase=collector.record(performance.now(),{
    units:countPerformanceUnits(scene.state,e=>{const p=project(e.x,e.y);return camera.worldView.contains(p.x,p.y);}),
    viewport:{width:innerWidth,height:innerHeight},canvas:{width:rect.width,height:rect.height},
    drawingBuffer:{width:gl?.drawingBufferWidth??canvas.width,height:gl?.drawingBufferHeight??canvas.height},
-   devicePixelRatio,renderDensity,documentVisible:document.visibilityState==='visible',artLoaded:scene.artStatus.loaded&&scene.artStatus.renderedUnits===100,paused:scene.paused
+   devicePixelRatio,renderDensity,documentVisible:document.visibilityState==='visible',artLoaded:art.loaded&&art.renderedUnits===100,paused:scene.paused
   });
   if(phase==='complete')scene.paused=true;
  });
