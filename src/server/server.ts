@@ -424,7 +424,7 @@ export async function createRtsServer(options:ServerOptions){
     const directory=resolve(options.staticDir);let filename=resolve(directory,`.${decodeURIComponent(path)}`);
     if(filename!==directory&&!filename.startsWith(directory+sep))throw new HttpError(403,'Invalid file path.');
     try{if((await stat(filename)).isDirectory())filename=resolve(filename,'index.html');await stat(filename);}catch{if(extname(path))throw new HttpError(404,'File not found.');filename=resolve(directory,'index.html');}
-    const data=await readFile(filename),types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.woff2':'font/woff2','.ico':'image/x-icon'};
+    const data=await readFile(filename),types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.ico':'image/x-icon'};
     res.writeHead(200,{'Content-Type':types[extname(filename)]??'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':extname(filename)==='.html'?'no-cache':'public,max-age=3600'});res.end(data);
   }
   const http=createServer((req,res)=>{void route(req,res).catch(error=>{if(res.headersSent){res.destroy();return;}const known=error instanceof HttpError||error instanceof CommunityPackageError||error instanceof CosmeticRequestError||error instanceof CampaignVerificationError;respond(res,known?error.status:500,{error:known?error.message:'Server request failed.'});});});

@@ -105,7 +105,13 @@ export default class GameScene extends Phaser.Scene {
   public get muted(){return this.audio?.muted??false;}
   public toggleMuted(){return this.audio?.toggleMuted()??false;}
   public get audioStatus(){return this.audio?.status??{state:'locked',muted:false};}
-  public get artStatus(){return {enabled:this.art?.enabled??false,loaded:this.art?.loaded??false,assets:this.art?.assetCount??0,loadedAtlasPages:this.art?.loadedAtlasPages??0,decodedAtlasMiB:this.art?.decodedAtlasMiB??0,renderedUnits:this.art?.renderedUnits??0};}
+  public get artStatus(){
+    return {
+      enabled:this.art?.enabled??false,loaded:this.art?.loaded??false,assets:this.art?.assetCount??0,
+      loadedAtlasPages:this.art?.loadedAtlasPages??0,decodedAtlasMiB:this.art?.decodedAtlasMiB??0,
+      detailSheets:this.art?.detailSheets??0,detailMiB:this.art?.detailMiB??0,renderedUnits:this.art?.renderedUnits??0,
+    };
+  }
   private ground!:Phaser.GameObjects.Graphics;
   private terrainDetails!:Phaser.GameObjects.Graphics;
   private actors!:Phaser.GameObjects.Graphics;

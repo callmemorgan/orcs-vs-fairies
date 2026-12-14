@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import SpriteDetail, { type DetailGrid } from './SpriteDetail';
 import { facing8 } from '../core/geometry';
 import type { Entity, GameState, FactionId, Side, Vec } from '../core/types';
 import { contentArt, contentFactions, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
@@ -18,6 +19,7 @@ interface Asset {
   anchor: [number, number];
   visualTop?: number;
   pages?: string[];
+  detail?: DetailGrid[];
   animations?: Record<string, Animation>;
   image?: string;
   mounts?: { banner: [number, number]; seal: [number, number] };
@@ -111,7 +113,8 @@ interface SpriteEntry {
   tint: number;
   scale: number;
   visible: boolean;
-  visualTop: number | undefined;
+  asset: Asset;
+  detail?: string;
   movement?: { facing: number; lastMove: number; cooldown: number; lastAttack: number; fallStart?: number };
 }
 
@@ -151,7 +154,10 @@ export default class ArtRuntime {
   private assetsInManifest = 0;
   private requiredIds = new Set<string>();
   public renderedUnits = 0;
-  constructor(private scene: Phaser.Scene, public enabled = true) {}
+  private readonly detail: SpriteDetail;
+  constructor(private scene: Phaser.Scene, public enabled = true) {
+    this.detail = new SpriteDetail(scene.textures);
+  }
 
   private factionsReady?: () => void;
   private readonly onFactionsLoaded = () => {
@@ -192,6 +198,20 @@ export default class ArtRuntime {
       }
     }
     for (const [id, asset] of Object.entries(manifest.assets)) {
+      if (Array.isArray(asset.detail) && asset.detail.length === (asset.kind === 'unit' ? 8 : 1)) {
+        // A grid follows the same clip order as the manifest, within one facing.
+        asset.detail.forEach((grid, direction) => {
+          if (asset.kind === 'environment') {
+            const frames = Array.from({ length: asset.frames ?? 1 }, (_, i) => String(i));
+            this.detail.register(grid, asset.width, asset.height, frames, `env:${id}`);
+          } else if (asset.animations && !this.customArt[id]) {
+            // A later match may reuse an already loaded faction page without
+            // another preload. Register offsets now and fetch only visible art.
+            const frames = Object.values(asset.animations).flatMap(clip => clip.directions[direction] ?? []);
+            this.detail.register(grid, asset.width, asset.height, frames);
+          }
+        });
+      }
       if (asset.kind === 'environment' && asset.image && !this.scene.textures.exists(`env:${id}`)) {
         if (asset.frames) {
           this.scene.load.spritesheet(`env:${id}`, asset.image, { frameWidth: asset.width, frameHeight: asset.height });
@@ -257,32 +277,49 @@ export default class ArtRuntime {
   get groundUsesArt() { return (!!this.terrain || this.terrainChunks.length > 0) && !!this.hasEnvironment('tile-grass-0'); }
   get loadedAtlasPages() { return this.pagesLoaded; }
   get decodedAtlasMiB() { return this.atlasBytes / 1048576; }
+  get detailSheets() { return this.detail.loaded; }
+  get detailMiB() { return this.detail.decodedMiB; }
   get assetCount() { return this.assetsInManifest; }
   hasEnvironment(id: string) {
     return this.manifest?.assets[id]?.kind === 'environment' && this.scene.textures.exists(`env:${id}`);
   }
   begin() {
+    const camera = this.scene.cameras?.main;
+    this.detail.begin(camera?.zoom ?? 1, camera?.worldView);
     this.seen.clear();
     this.renderedUnits = 0;
+  }
+  private hide(entry: SpriteEntry) {
+    if (!entry.visible) return;
+    entry.sprite.setVisible(false);
+    entry.visible = false;
+    // Inactive sprites must not hold a reference to an evictable texture.
+    if (entry.detail) {
+      entry.sprite.setTexture(entry.texture, entry.frame);
+      entry.sprite.setScale(entry.scale);
+      entry.detail = undefined;
+    }
   }
   end() {
     for (const [key, entry] of this.sprites) {
       if (this.seen.has(key)) continue;
       this.sprites.delete(key);
       if (this.spritePool.length < MAX_SPRITE_POOL) {
-        if (entry.visible) { entry.sprite.setVisible(false); entry.visible = false; }
+        this.hide(entry);
         entry.sprite.setActive(false);
         this.spritePool.push(entry);
       } else {
         entry.sprite.destroy();
       }
     }
+    this.detail.end();
   }
   reset() {
     for (const entry of this.sprites.values()) entry.sprite.destroy();
     this.sprites.clear();
     for (let i = 0; i < this.spritePool.length; i++) this.spritePool[i].sprite.destroy();
     this.spritePool.length = 0;
+    this.detail.clear();
     this.begin();
   }
   private destroyTerrain() {
@@ -301,59 +338,56 @@ export default class ArtRuntime {
   }
   top(key: string): number | null {
     const entry = this.sprites.get(key);
-    if (!entry || entry.visualTop === undefined) return null;
-    return entry.sprite.y - entry.sprite.displayOriginY + entry.visualTop;
+    if (!entry || entry.asset.visualTop === undefined) return null;
+    return entry.y + (entry.asset.visualTop - entry.asset.anchor[1]) * entry.scale;
   }
   /** Null means this object is still using placeholder art. Sample only on clicks. */
   contains(key: string, x: number, y: number, usePixelAlpha = true): boolean | null {
     const entry = this.sprites.get(key);
     if (!entry) return null;
     if (!entry.visible) return false;
-    const sprite = entry.sprite;
-    const px = Math.floor(x - sprite.x + sprite.displayOriginX);
-    const py = Math.floor(y - sprite.y + sprite.displayOriginY);
-    if (px < 0 || py < 0 || px >= sprite.width || py >= sprite.height) return false;
+    // Use logical coordinates and the original alpha mask at either density.
+    const { asset, scale } = entry;
+    const px = Math.floor((x - entry.x) / scale + asset.anchor[0]);
+    const py = Math.floor((y - entry.y) / scale + asset.anchor[1]);
+    if (px < 0 || py < 0 || px >= asset.width || py >= asset.height) return false;
     if (!usePixelAlpha) return true;
-    return (this.scene.textures.getPixelAlpha(px, py, sprite.texture.key, sprite.frame.name) ?? 0) > 32;
+    return (this.scene.textures.getPixelAlpha(px, py, entry.texture, entry.frame) ?? 0) > 32;
   }
   private place(key: string, asset: Asset, texture: string, frame: string | undefined, x: number, y: number, depth: number, alpha = 1, inView = true, tint = 0xffffff, scale = 1) {
     let entry = this.sprites.get(key);
     if (!inView) {
       if (entry) {
-        if (entry.visible) { entry.sprite.setVisible(false); entry.visible = false; }
+        this.hide(entry);
         this.seen.add(key);
       }
       return true;
     }
     const originX = asset.anchor[0] / asset.width, originY = asset.anchor[1] / asset.height;
+    const detail = this.detail.active ? this.detail.resolve(
+      asset.kind === 'environment' ? texture : frame ?? '', x - asset.anchor[0] * scale, y - asset.anchor[1] * scale, scale,
+    ) : undefined;
     if (!entry) {
       const pooled = this.spritePool.pop();
       if (pooled) {
         entry = pooled;
         entry.movement = undefined;
-        const sprite = entry.sprite;
-        if (entry.texture !== texture || entry.frame !== frame) {
-          sprite.setTexture(texture, frame);
-          entry.texture = texture;
-          entry.frame = frame;
-        }
-        sprite.setVisible(true).setActive(true);
-        entry.visible = true;
+        entry.sprite.setActive(true);
       } else {
         const sprite = this.scene.add.image(x, y, texture, frame);
-        entry = { sprite, texture, frame, originX: sprite.originX, originY: sprite.originY, x, y, depth: sprite.depth, alpha: sprite.alpha, tint: 0xffffff, scale: 1, visible: true, visualTop: asset.visualTop };
+        entry = { sprite, texture, frame, originX: sprite.originX, originY: sprite.originY, x, y, depth: sprite.depth, alpha: sprite.alpha, tint: 0xffffff, scale: 1, visible: true, asset };
       }
       this.sprites.set(key, entry);
-    } else {
-      const sprite = entry.sprite;
-      if (!entry.visible) { sprite.setVisible(true); entry.visible = true; }
-      if (entry.texture !== texture || entry.frame !== frame) {
-        sprite.setTexture(texture, frame);
-        entry.texture = texture;
-        entry.frame = frame;
-      }
     }
     const sprite = entry.sprite;
+    if (!entry.visible) { sprite.setVisible(true); entry.visible = true; }
+    const densityChanged = entry.detail !== detail;
+    if (densityChanged || entry.texture !== texture || entry.frame !== frame) {
+      sprite.setTexture(detail ?? texture, detail ? frame ?? '0' : frame);
+      entry.texture = texture;
+      entry.frame = frame;
+      entry.detail = detail;
+    }
     if (entry.originX !== originX || entry.originY !== originY) {
       sprite.setOrigin(originX, originY);
       entry.originX = originX;
@@ -377,11 +411,11 @@ export default class ArtRuntime {
       sprite.setTint(tint);
       entry.tint = tint;
     }
-    if (entry.scale !== scale) {
-      sprite.setScale(scale);
+    if (densityChanged || entry.scale !== scale) {
+      sprite.setScale(detail ? scale / 2 : scale);
       entry.scale = scale;
     }
-    entry.visualTop = asset.visualTop;
+    entry.asset = asset;
     this.seen.add(key);
     return true;
   }
@@ -390,7 +424,7 @@ export default class ArtRuntime {
     if (!asset || !this.hasEnvironment(id)) return false;
     const texture = `env:${id}`;
     const existing = this.sprites.get(key);
-    if (!style && !asset.frames && existing && inView && existing.visible && existing.texture === texture &&
+    if (!this.detail.active && !style && !asset.frames && existing && !existing.detail && inView && existing.visible && existing.texture === texture &&
         existing.x === x && existing.y === y && existing.depth === y && existing.scale === 1 && existing.tint === 0xffffff) {
       this.seen.add(key);
       return true;
