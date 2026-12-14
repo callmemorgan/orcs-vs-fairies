@@ -7,7 +7,8 @@ import bpy
 from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import common as C
-from units import group, pivot, loft, ANIMS
+from rig_motion import plant_feet, settle, save_playback
+from units import attach_offhand, group, pivot, loft, ANIMS
 BASE=Path(__file__).resolve().parent
 UNITS=[f'{f}-{r}' for f in ('tideborn','automata') for r in ('worker','melee','ranged','special')]
 BUILDINGS=[f'{f}-{r}' for f in ('tideborn','automata') for r in ('hq','depot','barracks','tower')]
@@ -147,7 +148,7 @@ def unit(asset,m):
             y=-.38
             if role=='worker':
                 if tide:
-                    C.beam('spade haft',(.33,y,.30),(.33,y,1.13),.035,m['wood']);C.box('shell spade blade',(.33,y,.23),(.27,.055,.30),m['shell'])
+                    C.beam('spade haft',(.33,y,.30),(.33,y,1.13),.035,m['wood']);C.box('shell spade blade',(.33,y,.25),(.27,.055,.30),m['shell'])
                 else:
                     C.box('tool grip',(.34,y,.75),(.09,.09,.32),m['bronze']);C.box('tool head',(.35,y,.96),(.34,.15,.15),m['dark'])
                     C.box('resource crate',(.18,.45,.70),(.35,.32,.37),m['wood'])
@@ -157,7 +158,15 @@ def unit(asset,m):
                 for j in (-1,0,1):
                     C.beam('coral tine',(.34,y,1.39),(.34+j*.14,y,1.56),.034,m['coral']);C.cone('trident point',(.34+j*.14,y,1.69),.04,0,.26,m['coral'],6)
                 shield=C.uv('broad shell shield',(.13,.48,.87),(.14,.36,.51),m['shell'],16,10)
-                for j in (-1,0,1):C.curve('shell shield ribs',[(.27,.48+j*.22,.52),(.30,.48+j*.27,.86),(.27,.48+j*.18,1.23)],.023,m['coral'])
+                for j in (-1,0,1):
+                    # Keep the coral ridges on the curved shell at every angle.
+                    path=[]
+                    for i in range(-5,6):
+                        z=i*.077
+                        y=j*(.207-.348*z*z)
+                        x=.13+.14*math.sqrt(1-(y/.36)**2-(z/.51)**2)
+                        path.append((x,.48+y,.87+z))
+                    C.curve('shell shield ribs',path,.023,m['coral'])
             elif role=='ranged':
                 C.box('launcher stock',(.26,y,.88),(.48,.16,.14),m['wood' if tide else 'bronze'])
                 C.beam('launcher barrel',(.40,y,.95),(1.13,y,.95),.085,m['bronze'])
@@ -179,10 +188,13 @@ def unit(asset,m):
 def pose(rig,asset,state,frame,count,direction=0,key=False):
     for o in rig.values():o.location=o['rest_location'];o.rotation_euler=o['rest_rotation'];o.scale=(1,1,1)
     t=frame/max(1,count-1);phase=frame/count*math.tau;root=rig['root'];root.rotation_euler.z=-direction*math.pi/4
+    if asset=='tideborn-special':rig['weapon'].rotation_euler.x=.28
     if state=='idle':rig['body'].location.z+=.01*math.sin(phase)
     if state=='walk':
         for name,o in rig.items():
-            if name.startswith('leg'):o.rotation_euler.y=(1 if name.endswith('1') and not name.endswith('-1') else -1)*.28*math.sin(phase)
+            if name.startswith('leg'):
+                side=math.prod(int(v) for v in name[3:].split(','))
+                o.rotation_euler.y=side*(.17 if ',' in name else .28)*math.sin(phase)
             elif name.startswith('arm'):o.rotation_euler.y=(1 if name.endswith('-1') else -1)*.14*math.sin(phase)
         rig['body'].location.z+=.025*abs(math.sin(phase))
     if state=='attack':
@@ -199,7 +211,8 @@ def pose(rig,asset,state,frame,count,direction=0,key=False):
         bounds=[o.matrix_world@Vector(c) for o in bpy.context.scene.objects if o.type in ('MESH','CURVE') for c in o.bound_box]
         root.location.x-=(min(v.x for v in bounds)+max(v.x for v in bounds))*.5*t
         root.location.y-=(min(v.y for v in bounds)+max(v.y for v in bounds))*.5*t
-        root.location.z-=min(0,min(v.z for v in bounds))
+    if state=='death':settle(root)
+    if state!='death':plant_feet(rig,phase if state=='walk' else None)
     if key:
         for o in rig.values():
             for prop in ('location','rotation_euler','scale'):o.keyframe_insert(data_path=prop,frame=frame+1,group=state)
@@ -209,14 +222,9 @@ def door(x,y,h,w,m,tide):
     C.box('dark arched doorway',(x,y,h*.43),(w,.06,h*.8),m['dark'])
     C.curve('door arch',[(x-w*.62,y-.05,.18),(x-w*.62,y-.05,h*.75),(x,y-.05,h),(x+w*.62,y-.05,h*.75),(x+w*.62,y-.05,.18)],.085,m['coral' if tide else 'bronze'])
 
-def building(asset,m,state='idle',frame=0):
+def building(asset,m):
     tide=asset.startswith('tideborn');role=asset.split('-')[1];wide=role in ('hq','barracks');r=1.27 if wide else .82
     C.box('foundation',(0,0,.09),(2*r+.2,2*r+.2,.18),m['sand' if tide else 'dark'])
-    if state=='death':
-        for i in range(15):
-            a=i*2.399;C.box('fallen rubble',(math.cos(a)*r*.75,math.sin(a)*r*.75,.15+(i%3)*.08),(.37,.32,.22),m['sand' if tide else 'ceramic'])
-        if not tide:crystal('broken core',(.2,.1,.12),.13,.30,m)
-        return
     if tide:
         if role=='depot':
             C.cone('basin water',(0,0,.33),.74,.74,.07,m['water'],24)
@@ -241,15 +249,16 @@ def building(asset,m,state='idle',frame=0):
                     for j in range(6):C.box('side sandstone course',(x,-r+(j+.5)*2*r/6,z),(.25,2*r/6-.025,.28),m['sand'])
                 C.box('coral wall coping',(x,0,1.14),(.29,2*r,.12),m['coral'])
             for x in (-r+.05,r-.05):
-                for y in (-r+.05,r-.05):C.curve('coral arch rib',[(x,y,.1),(x*.91,y*.91,1.4),(x*.6,y*.6,1.8)],.12,m['coral'])
+                for y in (-r+.05,r-.05):
+                    if role=='hq':
+                        C.curve('coral arch rib',[(x,y,.1),(x*.91,y*.91,1.4),(x*.6,y*.6,1.8)],.12,m['coral'])
+                    else:
+                        C.beam('sail corner post',(x,y,.07),(x,y,1.565),.121,m['coral'])
             door(0,-r-.05,1.12,.65,m,True)
             if role=='hq':
                 C.cone('shell dome support',(0,.15,1.21),.95,.83,.18,m['shellShade'],16);shell('headquarters shell',(0,.15,1.88),1.85,m)
                 for x in (-.86,.86):coral('hold coral',(x,.1,.92),.8,m)
             else:
-                C.mesh('sail canopy',[(-r,-r,1.30),(r,-r,1.30),(r,r,1.30),(-r,r,1.30),(0,0,2.24)],[(0,1,4),(1,2,4),(2,3,4),(3,0,4)],m['shell'])
-                for x in (-r,r):
-                    for y in (-r,r):C.beam('sail support',(x,y,.18),(x,y,1.76),.04,m['wood']);C.curve('sail rope',[(x,y,1.75),(x*.4,y*.4,1.76),(0,0,2.25)],.018,m['wood'])
                 for x in (-.62,.62):door(x,-r-.09,.9,.43,m,True)
     else:
         height=1.25 if wide else .62 if role=='depot' else 1.8
@@ -284,13 +293,11 @@ def building(asset,m,state='idle',frame=0):
                     C.cone('exhaust pipe',(x,.77,1.98),.15,.15,1.0,m['bronze']);ring('exhaust collar',(x,.77,2.42),.15,.03,m['ceramic'])
                     door(x,-r-.08,1.12,.5,m,False)
                 for x in (-.55,0,.55):C.box('roof vent',(x,-.1,1.64),(.31,.9,.08),m['dark'])
-    if state=='construction':
-        bpy.context.view_layer.update();limit=(.8,1.5,2.3)[frame]
-        for o in bpy.context.scene.objects:
-            if o.type=='MESH' and min((o.matrix_world@Vector(c)).z for c in o.bound_box)>limit:o.hide_render=True
-        for x in (-r,r):
-            for y in (-r,r):C.beam('construction upright',(x,y,.1),(x,y,limit+.15),.04,m['wood'])
-        for y in (-r,r):C.beam('scaffold rail',(-r,y,limit),(r,y,limit),.04,m['wood'])
+
+    from architecture_details import reef, foundry
+    if tide:reef(role,r,m)
+    else:foundry(role,r,height,m)
+
 
 def environment(asset,m):
     # Environment-only materials and forms keep the faction models unchanged.
@@ -307,12 +314,14 @@ def environment(asset,m):
             E.rock('crystal host matrix',(x,y,0),(.24,.20,.22),m['rock'])
             if i>6:continue
             radius=.10+(i%2)*.045;h=.48+(i%3)*.22;verts=[]
-            for z,rr,offset in ((0,.84,0),(h*.68,1,.025),(h*.89,.56,.04),(h,0,.06)):
+            for z,rr,offset in ((0,.84,0),(h*.68,1,.025),(h*.89,.56,.04)):
                 for k in range(6):
                     angle=k*math.tau/6
                     verts.append((math.cos(angle)*radius*rr+offset,math.sin(angle)*radius*rr,z))
+            verts.append((.06,0,h))
             faces=[tuple(range(5,-1,-1))]
-            for row in range(3):
+            for k in range(6):faces.append((12+k,12+(k+1)%6,18))
+            for row in range(2):
                 for k in range(6):faces.append((row*6+k,row*6+(k+1)%6,(row+1)*6+(k+1)%6,(row+1)*6+k))
             obj=C.mesh('amethyst terminated crystal',verts,faces,violet);obj.data.materials.append(light);obj.data.materials.append(dark)
             for f in obj.data.polygons:f.material_index=(f.index+i)%3
@@ -322,6 +331,10 @@ def environment(asset,m):
                 detail=C.curve('crystal growth striation',[(math.cos(k*math.tau/6)*rr+.025*z/(h*.68),math.sin(k*math.tau/6)*rr,z) for k in range(7)],.003,light);detail.parent=obj
         for i in range(7):
             a=i*2.4;E.rock('amethyst fallen splinter',(math.cos(a)*.65,math.sin(a)*.54,.015),(.045,.035,.11),violet)
+        iris=C.material('iris geode','654b88')
+        for j in range(4):
+            a=j*1.573-.35
+            E.rock('fallen host shard',(.61*math.cos(a),.59*math.sin(a),0),(.123,.086,.107),iris)
     elif asset=='reeds':
         pale=C.material('reed fresh leaf','a0ad68');seed=C.material('cattail velvet seed head','6b4e31')
         for i in range(13):
@@ -334,6 +347,11 @@ def environment(asset,m):
             if i%3==0:
                 C.uv('cattail seed cylinder',(tip[0],tip[1],h-.025),(.028,.028,.095),seed)
                 branch('cattail dry tip',[(tip[0],tip[1],h+.055),(tip[0],tip[1],h+.12)],[.007,.002],m['wood'],6)
+        for i in range(5):
+            a=i*1.963
+            x,y=math.cos(a)*.39,math.sin(a)*.38
+            branch('fresh shoot',[(x,y,0),(x*.93,y*.96,.226),(x*1.10,y*1.12,.339)],[.024,.022,.002],pale,7)
+            blade('young reed',[(x,y,0),(x*1.32,y*1.32,.119),(x*1.54,y*1.54,.087)],[.011,.035,.002],m['reed'])
     else:
         kind=asset[5:];mat={'water':'water','shallows':'shallow','mud':'mud','rock':'rock','bridge':'wood'}[kind]
         C.box('terrain tile',(0,0,-.015),(1,1,.025),m[mat],0)
@@ -341,8 +359,8 @@ def environment(asset,m):
             worn=C.material('bridge worn heartwood','96794f');iron=C.material('bridge iron nails','3c443e',metallic=.5)
             for x in (-.34,.34):C.box('bridge supporting sleeper',(x,0,.013),(.10,1,.08),m['wood'],.01)
             for i in range(7):
-                y=-.45+i*.15
-                C.box('individual bridge plank',(0,y,.05),(.98,.132,.046),worn if i%3 else m['wood'],.006)
+                y=(i-3)/7
+                C.box('individual bridge plank',(0,y,.05),(.98,.133,.046),worn if i%3 else m['wood'],.006)
                 for j in range(2):fissure('plank long grain',[(-.43,y-.03+j*.05,.075),(-.13,y-.024+j*.05,.076),(.18,y-.032+j*.05,.075),(.44,y-.027+j*.05,.075)],m['wood'],.0025)
                 for x in (-.34,.34):C.cone('square cut iron nail',(x,y,.078),.012,.012,.006,iron,4)
                 if i%3==0:fissure('split board end',[(.49,y,.077),(.38,y+.008,.077),(.29,y+.006,.077)],iron,.003)
@@ -350,8 +368,11 @@ def environment(asset,m):
             tint=C.material('water soft reflected sky','71aeb0' if kind=='water' else '93bdb2',roughness=.3)
             # Small wave crests remain inside the tile; the base fixes the shared edge.
             for j in range(5):
-                y=-.36+j*.18;left=-.38+(j%2)*.09
-                fissure('curved water crest',[(left,y,.003),(left+.13,y-.014,.009),(left+.30,y+.005,.006),(left+.46,y-.012,.003)],tint,.004 if j%2 else .006)
+                y=-.34+j*.167
+                x=rng.uniform(-.15,.15)
+                length=rng.uniform(.129,.276)
+                blade('reflected wave',[(x+length*t,y+.023*math.sin(t*3+j),.004+.005*math.cos(t))
+                                      for t in (-1,-.45,.025,.46,1)],[0,.009,.018,.017,0],tint)
             if kind=='shallows':
                 for i in range(9):
                     x,y=rng.uniform(-.4,.4),rng.uniform(-.4,.4)
@@ -360,27 +381,31 @@ def environment(asset,m):
             face=C.material('weathered cliff face','82908b');seam=C.material('cliff sediment seam','4a5b59')
             for i in range(4):
                 x,y=(i%2-.5)*.43,(i//2-.5)*.43
-                o=E.rock('broken layered bedrock',(x,y,.005),(.25,.25,.15+(i%2)*.06),face if i%2 else m['rock'])
-                for z in (.055,.095):fissure('rock bedding plane',[(x-.18,y-.20,z),(x,y-.245,z+.008),(x+.17,y-.19,z)],seam,.004)
+                E.rock('broken layered bedrock',(x,y,.005),(.245,.235,(.186,.279,.224,.11)[i]),face if i%2 else m['rock'])
+                E.rock('smaller stone',(x*1.57,y*.34,.004),(.09,.12,.088),seam)
+            E.rock('vent stone',(.032,-.04,.004),(.114,.166,.151),m['rock'])
         elif kind=='mud':
-            rim=C.material('dry mud rims','958064');wet=C.material('wet silt','4e655a',roughness=.24)
+            rim=C.material('dry mud rims','958064');wet=C.material('wet silt','4f5848',roughness=.24)
             for i in range(5):
                 x,y=rng.uniform(-.28,.28),rng.uniform(-.30,.30);radius=rng.uniform(.09,.17)
                 verts=[(x,y,.006)]+[(x+math.cos(a)*radius*(1+.12*math.sin(a*3)),y+math.sin(a)*radius*.58,.005) for a in [j*math.tau/14 for j in range(14)]]
                 C.mesh('irregular shallow puddle',verts,[(0,j+1,(j+1)%14+1) for j in range(14)],wet)
                 fissure('puddle silt lip',verts[1:8],rim,.006)
+                C.uv('shallow glint',(x+.031,y-.025,.007),(radius*.47,.015,.001),m['sand'])
             for i in range(4):
                 x,y=-.36+i*.22,-.37
                 fissure('drying mud crack',[(x,y,.003),(x+.03,y+.12,.003),(x-.025,y+.20,.003)],m['wood'],.004)
 
 def export_unit(asset,sample=False):
-    C.reset_scene();rig=unit(asset,palette());w=h=192;anchor=[96,144]
+    C.reset_scene();rig=unit(asset,palette());attach_offhand(rig,asset);w=h=192;anchor=[96,144]
+    from unit_finish import finish
+    finish(asset,rig)
     scene=C.setup_render(w,h,anchor,samples=24);scene['asset_id']=asset;scene['generator']='world_expansion.py';scene['reference']='art/reference/tideborn-and-automata.png';scene['animation_contract']=json.dumps(ANIMS)
     for state,cfg in ANIMS.items():
         for o in rig.values():o.animation_data_clear();o.animation_data_create();o.animation_data.action=bpy.data.actions.new(asset+' / '+state+' / '+o.name);o.animation_data.action.use_fake_user=True
         for frame in range(cfg['frames']):pose(rig,asset,state,frame,cfg['frames'],key=True)
     for o in rig.values():o.animation_data_clear()
-    pose(rig,asset,'idle',0,4);C.save(BASE/'scenes'/f'unit-{asset}.blend')
+    pose(rig,asset,'idle',0,4);save_playback(rig,asset,ANIMS,BASE/'scenes'/f'unit-{asset}.blend')
     out=BASE/'raw/units'/asset;out.mkdir(parents=True,exist_ok=True)
     (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'unit','width':w,'height':h,'anchor':anchor,'animations':ANIMS},indent=2))
     jobs=[('idle',0,0),('attack',1,2),('death',0,5)] if sample else [(st,d,f) for st,cfg in ANIMS.items() for d in range(8) for f in range(cfg['frames'])]
@@ -388,14 +413,17 @@ def export_unit(asset,sample=False):
     print('UNIT COMPLETE',asset,len(jobs),flush=True)
 
 def export_building(asset,sample=False):
-    w=384 if asset.endswith(('hq','barracks')) else 256;anchor=[w//2,288];out=BASE/'raw/buildings'/asset;out.mkdir(parents=True,exist_ok=True)
-    jobs=[('idle',0)] if sample else [('idle',0),('construction',0),('construction',1),('construction',2),('death',0)]
-    for state,frame in jobs:
-        C.reset_scene();building(asset,palette(),state,frame);scene=C.setup_render(w,384,anchor,samples=24);scene['asset_id']=asset;scene['generator']='world_expansion.py';scene['reference']='art/reference/tideborn-and-automata.png'
-        if state=='idle':C.save(BASE/'scenes'/f'building-{asset}.blend')
-        C.render(out/f'{state}-0-{frame:02}.png')
-    (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'building','width':w,'height':384,'anchor':anchor,'animations':{'idle':{'frames':1,'fps':1,'loop':True},'construction':{'frames':3,'fps':1,'loop':False},'death':{'frames':1,'fps':1,'loop':False}}},indent=2))
+    from building_timeline import publish
+
+    C.reset_scene()
+    building(asset,palette())
+    w=384 if asset.endswith(('hq','barracks')) else 256
+    scene=C.setup_render(w,384,[w//2,288],samples=24)
+    scene['generator']='world_expansion.py'
+    scene['reference']='art/reference/tideborn-and-automata.png'
+    publish(scene,asset,sample)
     print('BUILDING COMPLETE',asset,flush=True)
+
 
 def export_environment(asset):
     C.reset_scene();environment(asset,palette());w,h,anchor=ENV[asset];C.setup_render(w,h,anchor,samples=24);C.save(BASE/'scenes'/f'environment-{asset}.blend')

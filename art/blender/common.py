@@ -4,12 +4,20 @@ from mathutils import Vector
 from bpy_extras.object_utils import world_to_camera_view
 
 def reset_scene():
-    bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
+    # Construction scaffolds, rubble and released props can be hidden at
+    # frame one. Selecting the visible objects leaves those in the next file.
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    scene=bpy.context.scene
+    scene.timeline_markers.clear()
+    scene.frame_start=1;scene.frame_end=250;scene.frame_set(1);scene.render.fps=24
+    for key in ('asset_id','animations','generator','reference'):
+        if key in scene:del scene[key]
     # Saved unit actions use fake users. Clear the previous model's actions
     # along with its objects before building another independent asset.
     for action in list(bpy.data.actions):bpy.data.actions.remove(action)
-    for m in list(bpy.data.materials):
-        if m.users==0:bpy.data.materials.remove(m)
+    # Unlinked meshes still own their materials until the orphan data is purged.
+    bpy.data.orphans_purge(do_recursive=True)
 
 def material(name,color,roughness=.8,metallic=0,emission=0):
     if isinstance(color,str):

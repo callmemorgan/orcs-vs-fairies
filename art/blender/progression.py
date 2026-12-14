@@ -5,6 +5,7 @@ import bpy, math, sys, json, argparse
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import common as C
+from rig_motion import plant_feet, settle, save_playback
 from units import ANIMS
 BASE=Path(__file__).resolve().parent
 COLORS={'orc':('6b792c','85351f'),'fairy':('cfb592','246750'),'dwarf':('dbb38a','ba6a37'),'undead':('d3ccaa','665184'),'tideborn':('57a7a3','e2b897'),'automata':('d8cbb0','b69ae9')}
@@ -29,7 +30,10 @@ def pose(rig,role,state,f,count,d=0,key=False):
             if root['faction']=='automata':rig['weapon'].location.x-=.23*math.sin(t*math.pi)
             else:rig['weapon'].rotation_euler.y+=.8*math.sin(t*math.pi)
         else:
-            if 'arm-1' in rig:rig['arm-1'].location.x+=.23*math.sin(t*math.pi)
+            if 'arm-1' in rig:
+                # Turn the upper body into the reach without unseating the shoulder.
+                rig.get('riderbody',rig['body']).rotation_euler.z+=.33*math.sin(t*math.pi)
+                rig['arm-1'].rotation_euler.y-=.18*math.sin(t*math.pi)
             else:rig['weapon'].location.x+=.28*math.sin(t*math.pi)
     for side in (-1,1):
         if f'wing{side}' in rig:rig[f'wing{side}'].rotation_euler.z+=side*.14*math.sin(phase)
@@ -42,7 +46,12 @@ def pose(rig,role,state,f,count,d=0,key=False):
             for name,o in rig.items():
                 if name.startswith('wheel'):o.rotation_euler.x+=(.5 if int(name[5:])%2 else -.5)*t
                 elif name.startswith('hoof'):o.rotation_euler.y+=.5*t
-        else:root.rotation_euler.y=-1.4*t
+        else:
+            # A mounted actor should fall across its side, never balance on its tail.
+            root.rotation_euler.x=-1.47*t
+            root.rotation_euler.y=-.13*t
+            for name,leg in rig.items():
+                if name.startswith('hoof'):leg.rotation_euler.y+=.43*t*(-1 if int(name[4:])%2 else 1)
         bpy.context.view_layer.update()
         from mathutils import Vector
         bounds=[o.matrix_world@Vector(c) for o in bpy.context.scene.objects if o.type in ('MESH','CURVE') for c in o.bound_box]
@@ -50,7 +59,8 @@ def pose(rig,role,state,f,count,d=0,key=False):
         # Rotating a tall rider about the feet alone throws the corpse off canvas.
         root.location.x-=(min(v.x for v in bounds)+max(v.x for v in bounds))*.5*t
         root.location.y-=(min(v.y for v in bounds)+max(v.y for v in bounds))*.5*t
-        root.location.z-=min(0,min(v.z for v in bounds))
+        settle(root)
+    if state!='death':plant_feet(rig,phase if state=='walk' else None)
     if key:
         for o in rig.values():
             for prop in ('location','rotation_euler','scale'):o.keyframe_insert(data_path=prop,frame=f+1,group=state)
@@ -67,7 +77,7 @@ def export(asset,sample=False,resume=False,states=None,models_only=False):
             o.animation_data_clear();o.animation_data_create();o.animation_data.action=bpy.data.actions.new(asset+' / '+state+' / '+o.name);o.animation_data.action.use_fake_user=True
         for f in range(cfg['frames']):pose(rig,role,state,f,cfg['frames'],key=True)
     for o in rig.values():o.animation_data_clear()
-    pose(rig,role,'idle',0,4);C.save(BASE/'scenes'/f'unit-{asset}.blend')
+    pose(rig,role,'idle',0,4);save_playback(rig,asset,ANIMS,BASE/'scenes'/f'unit-{asset}.blend')
     out=BASE/'raw/units'/asset;out.mkdir(parents=True,exist_ok=True)
     (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'unit','width':w,'height':h,'anchor':anchor,'animations':ANIMS},indent=2))
     if models_only:

@@ -84,3 +84,152 @@ def leafy_cluster(name, center, size, mats, rng, count=28, proportions=(1,1,1), 
     for mat in mats[1:]:obj.data.materials.append(mat)
     for face,color in zip(obj.data.polygons,colors):face.material_index=color
     return obj
+
+
+def meadow(m, kind, rng):
+    """Spread small patches of clover between quieter areas of grass or earth."""
+    grass = "grass" in kind
+    index = int(kind[-1])
+    ground = m["grass" if grass else "earth"]
+    # The texture generator otherwise starts at identical coordinates on
+    # every tile, so even the alternate meshes repeat a conspicuous pattern.
+    for node in ground.node_tree.nodes:
+        if node.type == "TEX_NOISE":
+            node.noise_dimensions = "4D"
+            node.inputs["W"].default_value = 19.37 + 4.47 * index
+        if node.type == "BUMP":
+            node.inputs["Strength"].default_value = 0.062
+    if not grass:
+        return
+    # Low clumps of grass break up areas of plain green without adding
+    # specks of deep shadow between every pair of pixels.
+    moss = C.material("ground moss", "515f38")
+    for j in range((3,6,1,4)[index]):
+        x, y = rng.uniform(-0.34, 0.34), rng.uniform(-0.34, 0.34)
+        angle = rng.uniform(0, math.tau)
+        dx, dy = 0.102 * math.cos(angle), 0.102 * math.sin(angle)
+        blade(
+            "moss patch",
+            [(x - dx, y - dy, 0.001), (x, y, 0.006), (x + dx, y + dy, 0.001)],
+            [0.003, 0.061, 0.004],
+            moss,
+        )
+    warm = C.material("field straw", "807948")
+    for i in range((0, 3, 1, 2)[index]):
+        x, y = rng.uniform(-0.31, 0.31), rng.uniform(-0.32, 0.32)
+        leaves = 3 if i % 2 == 0 else 5
+        for j in range(leaves):
+            a = j * 2.41 + i * 1.137
+            x1, y1 = math.cos(a), math.sin(a)
+            length = rng.uniform(0.055, 0.113)
+            mat = m["moss" if j % 3 != 0 else "grassLight"] if (i + j + index) % 6 else warm
+            blade(
+                "clover fan",
+                [
+                    (x, y, 0.003),
+                    (x + x1 * length * 0.57, y + y1 * length * 0.57, 0.014),
+                    (x + x1 * length * 0.88, y + y1 * length * 0.88, 0.019),
+                    (x + x1 * length, y + y1 * length, 0.015),
+                ],
+                [0.004, 0.022, 0.019, 0],
+                mat,
+            )
+        if i % 2:
+            for j in range(3):
+                a = j * 2.36 + 1.4 * index
+                x1, y1 = math.cos(a), math.sin(a)
+                blade(
+                    "sunlit bent blades",
+                    [
+                        (x, y, 0.003),
+                        (x + x1 * 0.036, y + y1 * 0.036, 0.059),
+                        (x + x1 * 0.076, y + y1 * 0.076, 0.04),
+                    ],
+                    [0.008, 0.011, 0],
+                    m["grassLight"],
+                )
+
+
+def forest_floor(m, rng, radius, cones=False):
+    """Fern clusters and moss fit between the roots, preserving the canopy outline."""
+    cap = C.material("forest caps", "c88237" if cones else "b45227")
+    fern = C.material("fern tips", "7d9745")
+    for j in range(7):
+        a = (j + 0.5) * math.tau / 7
+        x, y = math.cos(a) * radius, math.sin(a) * radius
+        size = rng.uniform(0.094, 0.159)
+        C.uv("cushion of moss", (x, y, 0.036), (size * 1.27, size, 0.061), m["moss"])
+        for k in range(5):
+            angle = a + k * 1.257
+            u, v = math.cos(angle) * size, math.sin(angle) * size
+            blade(
+                "curved fern",
+                [
+                    (x, y, 0.031),
+                    (x + u * 0.55, y + v * 0.55, size * 1.22),
+                    (x + u * 1.34, y + v * 1.34, size * 1.38),
+                    (x + u * 1.73, y + v * 1.73, size * 0.87),
+                ],
+                [0.012, 0.041, 0.031, 0],
+                fern if k % 3 == 0 else m["leaf"],
+            )
+    for i in range(3):
+        a = 5.146 + (0.32 if cones else 0.0) + i * 0.179
+        distance = radius + (0.11, 0.13, 0.17)[i]
+        x, y = math.cos(a) * distance, math.sin(a) * distance
+        high = (0.112, 0.157, 0.083)[i]
+        r = high * 0.46
+        C.beam("agaric stem", (x, y, 0.011), (x + 0.026, y, high), 0.023, m["wood"])
+        C.uv("mushroom cap", (x + 0.026, y, high), (r, r, r*0.61), cap)
+
+
+def weathered_stone(m, rng, radius):
+    """Patches of lichen among fallen stones in the gaps around a landmark."""
+    for j in range(11):
+        a = j * 2.4
+        r = radius * rng.uniform(0.83, 1.12)
+        x, y = r * math.cos(a), r * math.sin(a)
+        z = rng.uniform(0.019, 0.061)
+        C.uv(
+            "rain worn pebble",
+            (x, y, z * 0.49),
+            (z * 1.69, z * 1.12, z),
+            m["stone" if j % 2 else "stoneLight"],
+        )
+        if j % 3 == 1:
+            leafy_cluster(
+                "lichen",
+                (x + 0.039, y + 0.024, z * 1.23),
+                0.137,
+                [m["leafDark"], m["moss"], m["grassLight"]],
+                rng,
+                19,
+            )
+
+
+def broken_spiral(m):
+    """A thin sunken stone spiral links the surviving courses of paving."""
+    for j in range(34):
+        a = j * math.tau / 17
+        r = 0.11 + 0.043 * j
+        x, y = math.cos(a) * r, math.sin(a) * r
+        if j in (6, 14, 15, 24, 29, 30):
+            continue
+        C.box(
+            "spiral segment",
+            (x, y, 0.018),
+            (0.116, 0.071 + r * 0.26, 0.041),
+            m["stone" if j % 3 else "stoneDark"],
+            0.013,
+        ).rotation_euler.z = a - 0.06
+    for i in range(8):
+        a = i * math.tau / 8
+        for s in (-1, 1):
+            delta = 0.046 * s
+            C.box(
+                "radial hour mark",
+                (1.461 * math.cos(a + delta), 1.461 * math.sin(a + delta), 0.024),
+                (0.196, 0.074, 0.048),
+                m["stoneLight"],
+                0.013,
+            ).rotation_euler.z = a

@@ -18,7 +18,7 @@ def remove_tree(obj):
     bpy.data.objects.remove(obj, do_unlink=True)
 
 
-def character(faction):
+def character(faction, role):
     if faction in ('orc', 'fairy'):
         m = U.palette()
         rig = (U.make_orc if faction == 'orc' else U.make_fairy)(f'{faction}-spear', m)
@@ -33,6 +33,8 @@ def character(faction):
         m = W.palette()
         rig = W.unit(f'{faction}-melee', m)
         remove_tree(rig.pop('weapon'))
+    from unit_finish import character as finish_character
+    finish_character(faction, role, rig)
     return rig, m
 
 
@@ -100,7 +102,7 @@ def pike(faction, rig, m):
 
 
 def infantry(faction):
-    rig, m = character(faction)
+    rig, m = character(faction,"spear")
     pike(faction,rig,m)
     def heraldry():
         if faction == 'orc':
@@ -123,7 +125,8 @@ def infantry(faction):
             W.shell('Reef Pike spiral shield',(.12,.48,.88),.73,m)
         else:
             W.crystal('Lance Sentinel crest',(-.05,0,1.47),.09,.32,m)
-    extra = U.group('POSE faction pike shield',(0,.3,.8),rig['arm1'],heraldry)
+    extra = (U.group('POSE helmet crest',(-.05,0,1.47),rig['head'],heraldry) if faction=='automata'
+             else U.group('POSE faction pike shield',(0,.3,.8),rig['arm1'],heraldry))
     rig['shield']=extra
     return rig
 
@@ -200,9 +203,12 @@ def animal_body(faction,m):
         for s in (-1,1):
             C.beam('crab eye stalk',(.49,s*.19,.78),(.66,s*.27,1.09),.035,m['fur'])
             C.uv('crab pearl eye',(.66,s*.27,1.10),(.065,.06,.065),m['eye'])
+            C.uv('crab pupil',(.713,s*.282,1.111),(.024,.035,.034),m['dark'])
             C.beam('crab claw arm',(.45,s*.35,.60),(.81,s*.64,.57),.075,m['fur'])
             C.uv('crab claw palm',(.97,s*.63,.59),(.24,.17,.17),m['coral'])
-            for y in (-.09,.09):C.beam('crab claw pincer',(1.05,s*.63+y,.59),(1.29,s*.63+y*.35,.59),.065,m['coral'])
+            for y in (-.119,.119):
+                U.limb('curved pincer',(1.062,s*.63+y,.597),(1.34,s*.63+y*.285,.619),
+                       [(0,.089,.087),(.61,.072,.056),(1,.014,.019)],m['coral'])
 
 
 def mount_palette(faction):
@@ -227,8 +233,18 @@ def mount_legs(rig,faction,m):
         y=s*(.40 if crab else .25)
         def leg(x=x,y=y,s=s):
             if crab:
-                C.beam('crab upper walking leg',(x,y,.65),(x-.19,s*.87,.48),.055,m['fur'])
-                C.beam('crab pointed lower leg',(x-.19,s*.87,.48),(x+.03,s*1.04,.06),.04,m['coral'])
+                # The three pairs fan out from the shell. Each has a broad
+                # upper segment, elbow, tapering shank and curved walking tip.
+                hip=(x,y,.65)
+                knee=(x*1.235-.041,s*(.783+.067*math.cos(x*5)),.568)
+                wrist=(x*1.367+.026,s*.979,.214)
+                foot=(x*1.414+.087,s*1.043,.009)
+                C.uv('shell joint',hip,(.116,.137,.12),m['nose'])
+                U.limb('upper chitin',hip,knee,[(0,.076,.078),(.41,.122,.094),(1,.085,.072)],m['fur'])
+                C.uv('claw joint',knee,(.112,.11,.102),m['bone'])
+                U.limb('carved shank',knee,wrist,[(0,.076,.086),(.327,.095,.081),(1,.064,.057)],m['coral'])
+                C.uv('walking joint',wrist,(.071,.069,.066),m['nose'])
+                U.limb('walking tip',wrist,foot,[(0,.057,.062),(.53,.042,.039),(1,.008,.009)],m['coral'])
             else:
                 skeletal=faction=='undead';slender=faction in ('fairy','undead')
                 knee=(x+.12,y,.43);foot=(x-.04,y,.10)
@@ -262,6 +278,10 @@ def strider():
     m=W.palette();root=U.pivot('POSE Strider root',(0,0,0));rig={'root':root}
     def body():
         C.uv('Strider bronze core',(0,0,.99),(.53,.30,.29),m['bronze'])
+        for x in (-.48,.48):
+            for s in (-1,1):
+                C.uv('Strider hip socket',(x*.858,s*.271,.896),(.162,.135,.187),m['dark'])
+                C.uv('Strider bronze joint cap',(x*.872,s*.349,.937),(.128,.084,.118),m['bronze'])
         for x in (-.34,0,.34):C.box('Strider overlapping ceramic carapace',(x,0,1.13),(.40,.68,.28),m['ceramic'],.09)
         C.uv('Strider forward lens housing',(.53,0,1.08),(.20,.21,.20),m['dark'])
         C.uv('Strider single luminous lens',(.70,0,1.10),(.035,.12,.12),m['glow'])
@@ -278,7 +298,7 @@ def strider():
 
 def cavalry(faction):
     if faction=='automata':return strider()
-    rider,cm=character(faction);pike(faction,rider,cm)
+    rider,cm=character(faction,"cavalry");pike(faction,rider,cm)
     root=U.pivot('POSE mounted unit root',(0,0,0));rider_root=rider.pop('root')
     U.parent_keep(rider_root,root)
     rider_root.scale=(.70,)*3
@@ -421,6 +441,9 @@ def siege(faction):
 def model(asset):
     faction,role=asset.split('-')
     rig={'spear':infantry,'cavalry':cavalry,'siege':siege}[role](faction)
+    if role=='siege' or (role=='cavalry' and faction=='automata'):
+        from unit_finish import chassis
+        chassis(faction,role,rig)
     for obj in rig.values():
         obj['rest_location']=list(obj.location)
         obj['rest_rotation']=list(obj.rotation_euler)

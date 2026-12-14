@@ -1,13 +1,12 @@
 """Procedural painted fantasy architecture. Blender --background --python buildings.py -- --sample.
 Each building remains an editable assembly of named meshes; deterministic seed 912.
 """
-import sys, math, random, json, argparse
+import sys, math, random, argparse
 from pathlib import Path
-import bpy
 from mathutils import Vector
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
-from common import reset_scene, material, mesh, uv, box, cone, beam, curve, setup_render, render, save
+from common import reset_scene, material, mesh, uv, box, cone, beam, curve, setup_render
 R=random.Random(912)
 M={}
 def palette():
@@ -43,6 +42,11 @@ def petal(n,start,end,width,m):
     return ob
 
 def base(size,fairy=False):
+    cone('Foundation plinth',(0,0,.047),size*.52,size*.496,.094,M['bark' if fairy else 'iron'],16)
+    if fairy:
+        from world_expansion import ring
+        ring('Foundation inlay',(0,0,.096),size*.449,.026,M['leaflight'])
+        ring('Foundation braid',(0,0,.095),size*.425,.012,M['gold'])
     for i in range(24):
         a=i*math.tau/24;r=size*.51+R.uniform(-.07,.07)
         orb('Foundation fieldstone', (math.cos(a)*r,math.sin(a)*r,.08),(.12+R.random()*.06,.09,.085),'stone')
@@ -153,7 +157,8 @@ def moonwell():
 def depot():
     base(2)
     for x in (-.65,.65):
-        for y in (-.5,.6):rod('Shed post',(x,y,.1),(x,y,1.45),.085)
+        underside=2.10-.65*abs(x+.15)/.9
+        for y in (-.5,.6):rod('Shed post',(x,y,.1),(x,y,underside),.085)
     roof(-.15,.15,1.45,1.8,1.8,.65)
     for row in range(3):
         for j in range(4-row):
@@ -182,10 +187,12 @@ def tower():
     banner(.77,-.72,2.7)
 
 def elderheart():
+    from scenery_forms import branch
     base(3,True)
     for i in range(8):
         a=i*math.tau/8
-        path('Ancient spreading root',[(math.cos(a)*1.35,math.sin(a)*1.35,.03),(math.cos(a)*.73,math.sin(a)*.73,.23),(.12*math.cos(a),.12*math.sin(a),1.2)],.17)
+        if i==6:continue  # Leave the approach to the door clear.
+        branch('Ancient spreading root',[(math.cos(a)*1.41,math.sin(a)*1.41,.086),(math.cos(a)*1.04,math.sin(a)*1.04,.143),(math.cos(a)*.73,math.sin(a)*.73,.23),(.12*math.cos(a),.12*math.sin(a),1.2)],[.021,.132,.195,.218],M['bark'])
     for i in range(7):
         a=i*math.tau/7
         path('Twisting trunk',[(math.cos(a)*.48,math.sin(a)*.48,.15),(math.cos(a+.35)*.35,math.sin(a+.35)*.35,1.1),(math.cos(a+.7)*.39,math.sin(a+.7)*.39,2.15),(math.cos(a+1)*.8,math.sin(a+1)*.8,2.8)],.22)
@@ -197,13 +204,17 @@ def elderheart():
         for j in range(13):
             t=j*2.4;rr=.44*math.sqrt(j/13)
             leaf('Sculpted teal canopy leaf',(x+rr*math.cos(t),y+rr*math.sin(t),z),(x+rr*math.cos(t)+.28*math.cos(t+.8),y+rr*math.sin(t)+.28*math.sin(t+.8),z+.2),.22,'leaflight' if j%3==0 else 'leaf')
-    for x in (-1.0,1.):lantern((x,-.24,1.05))
-    for i in range(4):b('Root doorstep',(0,-.74-i*.14,.09+i*.025),(.66+i*.14,.24,.12),'stone')
+    for x in (-1.,1.):
+        path('Lantern bough',[(x*.28,-.12,1.17),(x*.67,-.26,1.71),(x,-.24,1.63)],.072)
+        leaf('Bough leaf',(x*.71,-.24,1.69),(x*1.1,-.24,1.91),.127)
+        lantern((x,-.24,1.05))
+    for i in range(4):b('Root doorstep',(0,-.74-i*.16,.222-i*.028),(.66+i*.108,.24,.122),'stone')
 
 def pavilion():
     base(3,True)
     for i in range(8):
         a=i*math.tau/8;x=math.cos(a)*1.03;y=math.sin(a)*1.03
+        cone('Pavilion collar',(x,y,.206),.137,.101,.213,M['gold'],8)
         path('Pavilion gold arch',[(x,y,.12),(x*1.05,y*1.05,1.4),(x*.7,y*.7,2.0),(0,0,2.45)],.065,'gold')
         petal('Ivory canopy petal',(x*1.13,y*1.13,1.74),(0,0,2.5),.57,'ivory')
         leaf('Eave leaf',(x,y,1.6),(x*1.4,y*1.4,2.02),.2)
@@ -226,44 +237,22 @@ def thornwatch():
         cone('Violet crystal shard',(x,y,2.45+h*.22),.19,.13,h*.6,M['purple'],vertices=5);cone('Crystal pointed crown',(x,y,2.45+h*.7),.13,0,h*.4,M['pink'],vertices=5)
 
 BUILDERS={'orc-hq':hall,'orc-barracks':lambda:hall(True),'orc-depot':depot,'orc-tower':tower,'fairy-hq':elderheart,'fairy-depot':moonwell,'fairy-barracks':pavilion,'fairy-tower':thornwatch}
-def state_geometry(asset,state,frame):
-    if state=='death':
-        reset_scene();palette();fairy=asset.startswith('fairy');size=3 if asset.endswith(('hq','barracks')) else 2;base(size,fairy)
-        for i in range(24):
-            x=R.uniform(-size*.4,size*.4);y=R.uniform(-size*.4,size*.4)
-            ob=b('Broken timber debris',(x,y,R.uniform(.05,.2)),(R.uniform(.25,.7),.12,.12),'bark' if fairy else 'woodlight');ob.rotation_euler[2]=R.random()*math.tau
-            if i%3==0:orb('Rubble',(x,y,.13),(.18,.15,.14),'stone')
-            if fairy and i%2==0:leaf('Fallen leaf',(x,y,.08),(x+.35,y+.1,.12),.17,'purple')
-        return
-    if state=='construction':
-        height=max((o.matrix_world @ Vector(c)).z for o in bpy.context.scene.objects if o.type=='MESH' for c in o.bound_box)
-        cutoff=height*(.22+frame*.27)
-        for o in bpy.context.scene.objects:
-            if o.type in ('MESH','CURVE') and o.location.z>cutoff:o.hide_render=True
-            elif o.type in ('MESH','CURVE'):
-                coords=[(o.matrix_world @ Vector(c)).z for c in o.bound_box]
-                if coords and min(coords)>cutoff:o.hide_render=True
-                elif coords and o.type=='CURVE' and max(coords)>cutoff and min(coords)<.35:o.scale.z*=cutoff/max(coords)
-        s=1.35 if asset.endswith(('hq','barracks')) else .9
-        for x in (-s,s):
-            for y in (-s,s):rod('Construction scaffold upright',(x,y,.1),(x,y,cutoff+.25),.045,'woodlight')
-        for z in [.35+j*.45 for j in range(max(1,int(cutoff/.45)))]:
-            for y in (-s,s):rod('Scaffold horizontal',(-s,y,z),(s,y,z),.035,'woodlight')
-        for i in range(5):b('Construction planks',(-s+.1+i*.16,s,.18),(.13,.85,.08),'woodlight')
 
 def export(asset,sample=False,only_state=None):
-    R.seed(912+list(BUILDERS).index(asset));reset_scene();palette();BUILDERS[asset]()
-    wide=asset.endswith(('hq','barracks'));w=384 if wide else 256;anchor=[w//2,288]
-    setup_render(w,384,anchor,samples=32)
-    save(ROOT/'scenes'/f'building-{asset}.blend')
-    out=ROOT/'raw'/'buildings'/asset;out.mkdir(parents=True,exist_ok=True)
-    states=[('idle',0)] if sample else [('idle',0),('construction',0),('construction',1),('construction',2),('death',0)]
-    for state,frame in states:
-        if only_state and state!=only_state:continue
-        if state!='idle':
-            R.seed(912+list(BUILDERS).index(asset));reset_scene();palette();BUILDERS[asset]();state_geometry(asset,state,frame);setup_render(w,384,anchor,samples=32)
-        render(out/f'{state}-0-{frame:02}.png')
-    (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'building','width':w,'height':384,'anchor':anchor,'animations':{'idle':{'frames':1,'fps':1,'loop':True},'construction':{'frames':3,'fps':1,'loop':False},'death':{'frames':1,'fps':1,'loop':False}}},indent=2))
+    from building_timeline import publish
+
+    R.seed(912+list(BUILDERS).index(asset))
+    reset_scene()
+    palette()
+    BUILDERS[asset]()
+    from architecture_details import ironclad, woodland
+    (ironclad if asset.startswith("orc-") else woodland)(asset.split("-")[1],M)
+    w=384 if asset.endswith(('hq','barracks')) else 256
+    scene=setup_render(w,384,[w//2,288],samples=32)
+    scene['generator']='buildings.py'
+    publish(scene,asset,sample,only_state)
+
+
 if __name__=='__main__':
     ap=argparse.ArgumentParser();ap.add_argument('--sample',action='store_true');ap.add_argument('--all',action='store_true');ap.add_argument('--asset',choices=list(BUILDERS));ap.add_argument('--state',choices=['idle','construction','death']);args=ap.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
     ids=[args.asset] if args.asset else ['orc-hq','fairy-depot'] if args.sample else list(BUILDERS)
