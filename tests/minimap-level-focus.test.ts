@@ -170,3 +170,35 @@ describe('minimap alert camera focus across world levels', () => {
     expect(legacy).toHaveBeenLastCalledWith(18, 18); expect(scene.viewLevel).toBe(1); const p = project(18, 18); expect(camera).toHaveBeenLastCalledWith(p.x, p.y);
   });
 });
+
+it('renders animated fires on their visible level and removes inactive building cosmetics', async () => {
+  const { COSMETICS } = await import('../src/online/cosmetics');
+  const { state, scene } = setup();
+  const fire = { x: 18.5, y: 18.5, level: 1, heat: 1, expires: 100, nextSpread: 90 };
+  state.world!.fires.push(fire);
+  state.visible[0].add(fogKey(state,fire));
+  state.visible[0].add(fogKey(state,{...fire,level:0}));
+  const art = (scene as any).art, environment = vi.spyOn(art, 'environment');
+  const drawn = () => environment.mock.calls.map(call => call[1]);
+  const loadout = {banner:COSMETICS.find(c => c.id === 'orcs-victory-banner'),
+    decoration:COSMETICS.find(c => c.id === 'orcs-honor-seal')};
+  scene.setCosmeticLoadouts(new Map([[0,loadout]]));
+  expect(drawn()).toContain('orcs-victory-banner');
+  expect(drawn()).toContain('orcs-honor-seal');
+  expect(drawn()).not.toContain('world-fire');
+  expect(scene.cosmeticStatus.buildings).toEqual([state.entities.find(e=>e.side===0)!.id]);
+  environment.mockClear();
+  scene.setViewLevel(1);
+  expect(drawn()).toContain('world-fire');
+  expect(drawn()).not.toContain('orcs-honor-seal');
+  expect(scene.cosmeticStatus.buildings).toEqual([]);
+  state.visible[0].delete(fogKey(state,fire));
+  environment.mockClear();
+  scene.update(0,16);
+  expect(drawn()).not.toContain('world-fire');
+  scene.setViewLevel(0);
+  environment.mockClear();
+  scene.setCosmeticLoadouts(new Map());
+  expect(drawn()).not.toContain('orcs-victory-banner');
+  expect(scene.cosmeticStatus.buildings).toEqual([]);
+});

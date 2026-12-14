@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
+import { facing8 } from '../core/geometry';
 import type { Entity, GameState, FactionId, Side, Vec } from '../core/types';
-import { contentArt, contentFactions, entityDefinition, svgDataUrl } from '../core/content-registry';
+import { contentArt, contentFactions, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
 import type { ContentArt, ContentBundle } from '../core/content-registry';
 
 interface Animation {
@@ -19,7 +20,13 @@ interface Asset {
   pages?: string[];
   animations?: Record<string, Animation>;
   image?: string;
+  mounts?: { banner: [number, number]; seal: [number, number] };
+  /** Small looping field props use a single horizontal strip. */
+  frames?: number;
+  fps?: number;
 }
+
+interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number }
 
 interface Manifest {
   schemaVersion: number;
@@ -32,9 +39,11 @@ const MANIFEST_LOADED = 'filecomplete-json-rts-manifest';
 const ENVIRONMENT_IDS = [
   'tile-grass-0', 'tile-grass-1', 'tile-grass-2', 'tile-grass-3', 'tile-dirt-0', 'tile-dirt-1', 'tile-dirt-2',
   'tile-stone', 'tree-pine', 'tree-oak', 'ore', 'stump', 'ruin-pillar', 'ruin-ring', 'flowers', 'crystal', 'reeds',
+  'tile-ice', 'tile-sand', 'tile-snow', 'tile-forest', 'sapling', 'market', 'cargo', 'salvage', 'village', 'monster-den', 'passage',
   'tile-water', 'tile-shallows', 'tile-mud', 'tile-rock', 'tile-bridge',
+  'world-fire', 'remains', 'objective-relic', 'objective-banner',
+  'artifact-ember-blade', 'artifact-iron-aegis', 'artifact-wind-charm',
 ];
-const NO_ART_TERRAINS: ReadonlySet<string> = new Set(['sand', 'snow', 'forest', 'ice']);
 const FACING_STRINGS = ['0', '1', '2', '3', '4', '5', '6', '7'] as const;
 const MAX_SPRITE_POOL = 512;
 const STAMP_ORIGIN = { originX: 0, originY: 0 };
@@ -43,10 +52,19 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 function assetIds(factions: FactionId[], content?: ContentBundle) {
   const definitions = contentFactions(content);
-  return new Set(factions.flatMap(id => [
+  return new Set(['world-guardian', 'world-monster', ...factions.flatMap(id => [
     ...(definitions[id].unitDefinitions ?? Object.values(definitions[id].units)),
     ...(definitions[id].buildingDefinitions ?? Object.values(definitions[id].buildings)),
-  ].filter(asset => !asset.id.startsWith('economy:')).map(asset => asset.artId ?? asset.id)));
+  ].map(asset => asset.artId ?? asset.id))]);
+}
+
+/** Use the same variation for a full map, a chunk and a single repainted tile. */
+function terrainImage(terrain: string, x: number, y: number, seed: number): string {
+  if (terrain !== 'grass' && terrain !== 'road') return `tile-${terrain}`;
+  // Sampling just the low two bits of a coordinate hash repeats every four cells.
+  const key = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ seed;
+  const variant = Math.imul(key ^ (key >>> 16), 0x7feb352d) >>> 8;
+  return terrain === 'grass' ? `tile-grass-${variant % 4}` : `tile-dirt-${variant % 3}`;
 }
 
 function validAnimation(value: unknown): value is Animation {
@@ -59,7 +77,14 @@ function validAsset(value: unknown): value is Asset {
   if (!record(value) || !finite(value.width) || value.width <= 0 || !finite(value.height) || value.height <= 0 ||
       !Array.isArray(value.anchor) || value.anchor.length !== 2 || !value.anchor.every(finite) ||
       (value.visualTop !== undefined && !finite(value.visualTop))) return false;
-  if (value.kind === 'environment') return typeof value.image === 'string' && value.image.length > 0;
+  if (value.mounts !== undefined && (!record(value.mounts) ||
+      ![value.mounts.banner, value.mounts.seal].every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(finite)))) return false;
+  if (value.kind === 'environment') {
+    if (typeof value.image !== 'string' || !value.image) return false;
+    if (value.frames === undefined && value.fps === undefined) return true;
+    return finite(value.frames) && Number.isInteger(value.frames) && value.frames > 1 &&
+      finite(value.fps) && value.fps > 0;
+  }
   return (value.kind === 'unit' || value.kind === 'building') && strings(value.pages) &&
     record(value.animations) && validAnimation(value.animations.idle) && Object.values(value.animations).every(validAnimation);
 }
@@ -83,8 +108,11 @@ interface SpriteEntry {
   y: number;
   depth: number;
   alpha: number;
+  tint: number;
+  scale: number;
   visible: boolean;
   visualTop: number | undefined;
+  movement?: { facing: number; lastMove: number; cooldown: number; lastAttack: number; fallStart?: number };
 }
 
 interface TerrainChunk {
@@ -137,7 +165,7 @@ export default class ArtRuntime {
 
   private customArt: Record<string, ContentArt> = {};
   preload(factions: FactionId[], content?: ContentBundle) {
-    this.customArt = contentArt(content);
+    this.customArt = Object.fromEntries(Object.entries(contentArt(content)).filter(([id]) => !hasBundledArt(content, id)));
     this.requiredIds = assetIds(factions, content);
     if (!this.enabled) return;
     for (const id of this.requiredIds) {
@@ -157,7 +185,7 @@ export default class ArtRuntime {
     const manifest = this.manifest = parseManifest(data);
     this.assetsInManifest = manifest ? Object.keys(manifest.assets).length : 0;
     if (!manifest) return;
-    const pages = new Set([...this.requiredIds].flatMap(id => manifest.assets[id]?.pages ?? []));
+    const pages = new Set([...this.requiredIds].flatMap(id => this.customArt[id] ? [] : manifest.assets[id]?.pages ?? []));
     for (const atlas of manifest.atlases) {
       if (pages.has(atlas.key) && !this.scene.textures.exists(atlas.key)) {
         this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
@@ -165,7 +193,9 @@ export default class ArtRuntime {
     }
     for (const [id, asset] of Object.entries(manifest.assets)) {
       if (asset.kind === 'environment' && asset.image && !this.scene.textures.exists(`env:${id}`)) {
-        this.scene.load.image(`env:${id}`, asset.image);
+        if (asset.frames) {
+          this.scene.load.spritesheet(`env:${id}`, asset.image, { frameWidth: asset.width, frameHeight: asset.height });
+        } else this.scene.load.image(`env:${id}`, asset.image);
       }
     }
   }
@@ -190,7 +220,8 @@ export default class ArtRuntime {
     }
     this.complete = unique && ENVIRONMENT_IDS.every(id => this.hasEnvironment(id)) &&
       [...this.requiredIds].every(id => this.customArt[id] ? this.scene.textures.exists(`mod:${id}`) : this.hasAnimationFrames(manifest.assets[id])) &&
-      Object.entries(manifest.assets).every(([id, asset]) => asset.kind !== 'environment' || this.hasEnvironment(id));
+      Object.entries(manifest.assets).every(([id, asset]) => asset.kind !== 'environment' ||
+        this.hasEnvironment(id) && (!asset.frames || this.scene.textures.get(`env:${id}`).getFrameNames().length === asset.frames));
   }
 
   /** Reuse cached artwork and request any missing pages for an in-place match restart. */
@@ -285,7 +316,7 @@ export default class ArtRuntime {
     if (!usePixelAlpha) return true;
     return (this.scene.textures.getPixelAlpha(px, py, sprite.texture.key, sprite.frame.name) ?? 0) > 32;
   }
-  private place(key: string, asset: Asset, texture: string, frame: string | undefined, x: number, y: number, depth: number, alpha = 1, inView = true) {
+  private place(key: string, asset: Asset, texture: string, frame: string | undefined, x: number, y: number, depth: number, alpha = 1, inView = true, tint = 0xffffff, scale = 1) {
     let entry = this.sprites.get(key);
     if (!inView) {
       if (entry) {
@@ -299,6 +330,7 @@ export default class ArtRuntime {
       const pooled = this.spritePool.pop();
       if (pooled) {
         entry = pooled;
+        entry.movement = undefined;
         const sprite = entry.sprite;
         if (entry.texture !== texture || entry.frame !== frame) {
           sprite.setTexture(texture, frame);
@@ -309,7 +341,7 @@ export default class ArtRuntime {
         entry.visible = true;
       } else {
         const sprite = this.scene.add.image(x, y, texture, frame);
-        entry = { sprite, texture, frame, originX: sprite.originX, originY: sprite.originY, x, y, depth: sprite.depth, alpha: sprite.alpha, visible: true, visualTop: asset.visualTop };
+        entry = { sprite, texture, frame, originX: sprite.originX, originY: sprite.originY, x, y, depth: sprite.depth, alpha: sprite.alpha, tint: 0xffffff, scale: 1, visible: true, visualTop: asset.visualTop };
       }
       this.sprites.set(key, entry);
     } else {
@@ -341,20 +373,70 @@ export default class ArtRuntime {
       sprite.setAlpha(alpha);
       entry.alpha = alpha;
     }
+    if (entry.tint !== tint) {
+      sprite.setTint(tint);
+      entry.tint = tint;
+    }
+    if (entry.scale !== scale) {
+      sprite.setScale(scale);
+      entry.scale = scale;
+    }
     entry.visualTop = asset.visualTop;
     this.seen.add(key);
     return true;
   }
-  environment(key: string, id: string, x: number, y: number, inView = true) {
+  environment(key: string, id: string, x: number, y: number, inView = true, style?: FieldStyle) {
     const asset = this.manifest?.assets[id];
     if (!asset || !this.hasEnvironment(id)) return false;
     const texture = `env:${id}`;
     const existing = this.sprites.get(key);
-    if (existing && inView && existing.visible && existing.texture === texture && existing.x === x && existing.y === y) {
+    if (!style && !asset.frames && existing && inView && existing.visible && existing.texture === texture &&
+        existing.x === x && existing.y === y && existing.depth === y && existing.scale === 1 && existing.tint === 0xffffff) {
       this.seen.add(key);
       return true;
     }
-    return this.place(key, asset, texture, undefined, x, y, y, 1, inView);
+    const frame = asset.frames && asset.fps
+      ? String(Math.floor(Math.max(0, style?.time ?? 0) * asset.fps) % asset.frames) : undefined;
+    return this.place(key, asset, texture, frame, x, y, style?.depth ?? y, 1, inView, style?.tint, style?.scale);
+  }
+  /** Infer motion from visible positions, including online snapshots without AI paths. */
+  creature(id: number, monster: boolean, x: number, y: number, time: number, cooldown: number, fallen = false) {
+    const asset = this.manifest?.assets[monster ? 'world-monster' : 'world-guardian'];
+    if (!asset?.animations) return false;
+    const key = `creature:${id}`, entry = this.sprites.get(key);
+    if (fallen) {
+      // Only play a fall witnessed on this level. end() releases the sprite
+      // after the last frame, or immediately on losing sight of this tile.
+      const clip = asset.animations.death, motion = entry?.movement;
+      if (!clip || !motion) return false;
+      motion.fallStart ??= time;
+      const tick = Math.floor((time - motion.fallStart) * clip.fps);
+      if (tick < 0 || tick >= clip.frames) return false;
+      const frame = clip.directions[String(motion.facing)]?.[tick];
+      const texture = this.frames.get(frame);
+      return !!texture && this.place(key, asset, texture, frame, x, y, y);
+    }
+    const movement = entry?.movement ?? { facing: 0, lastMove: -Infinity, cooldown, lastAttack: -Infinity };
+    movement.fallStart = undefined;
+    if (entry && (entry.x !== x || entry.y !== y)) {
+      const dx = x - entry.x, dy = (y - entry.y) * 2;
+      movement.facing = facing8(dy + dx, dy - dx);
+      movement.lastMove = time;
+    }
+    if (cooldown > movement.cooldown) movement.lastAttack = time;
+    movement.cooldown = cooldown;
+    const sinceHit = time - movement.lastAttack;
+    const attack = asset.animations.attack;
+    const attacking = attack && sinceHit >= 0 && sinceHit < attack.frames / attack.fps;
+    const clip = asset.animations[attacking ? 'attack' : time - movement.lastMove < 0.18 ? 'walk' : 'idle'];
+    if (!clip) return false;
+    const tick = Math.floor((attacking ? sinceHit : time + id * 0.13) * clip.fps);
+    const frame = clip.directions[String(movement.facing)]?.[tick % clip.frames];
+    const texture = this.frames.get(frame);
+    if (!texture) return false;
+    this.place(key, asset, texture, frame, x, y, y);
+    this.sprites.get(key)!.movement = movement;
+    return true;
   }
   entity(e: Entity, state: GameState, x: number, y: number, viewSide: Side = 0, inView = true, animTime = e.animTime) {
     const definition = entityDefinition(state, e), id = definition.artId ?? definition.id, custom = this.customArt[id];
@@ -395,9 +477,10 @@ export default class ArtRuntime {
   }
   ground(state: GameState, project: (x: number, y: number) => Vec, underlay?: Phaser.GameObjects.Graphics, level = 0, dirtyTiles?: readonly number[]): boolean {
     const terrainArr = level === 0 ? state.terrain : state.world?.levels[level]?.terrain;
+    const seed = state.seed || 7;
     if (dirtyTiles && dirtyTiles.length > 0 && this.canPatchGround(state, level)) {
       const meta = this.terrainMeta!;
-      const sw = state.width, seed = state.seed || 7;
+      const sw = state.width;
       if (this.terrain) {
         try {
           if (underlay) this.terrain.draw(underlay, -meta.left, -meta.top);
@@ -406,9 +489,8 @@ export default class ArtRuntime {
               const idx = dirtyTiles[i];
               const x = idx % sw, y = (idx - x) / sw;
               const terrain = terrainArr[idx];
-              if (!terrain || NO_ART_TERRAINS.has(terrain)) continue;
-              const variant = ((x * 73856093) ^ (y * 19349663) ^ seed) >>> 0;
-              const tile = terrain === 'grass' ? `tile-grass-${variant % 4}` : terrain === 'road' ? `tile-dirt-${variant % 3}` : `tile-${terrain}`;
+              if (!terrain) continue;
+              const tile = terrainImage(terrain, x, y, seed);
               const id = meta.tiles.has(tile) ? tile : 'tile-grass-0';
               const asset = meta.tiles.get(id) ?? meta.grass, p = project(x + 0.5, y + 0.5);
               this.terrain.stamp(`env:${id}`, undefined, p.x - meta.left - asset.anchor[0], p.y - meta.top - asset.anchor[1], STAMP_ORIGIN);
@@ -442,9 +524,8 @@ export default class ArtRuntime {
               const idx = dirtyTiles[i];
               const x = idx % sw, y = (idx - x) / sw;
               const terrain = terrainArr[idx];
-              if (!terrain || NO_ART_TERRAINS.has(terrain)) continue;
-              const variant = ((x * 73856093) ^ (y * 19349663) ^ seed) >>> 0;
-              const tile = terrain === 'grass' ? `tile-grass-${variant % 4}` : terrain === 'road' ? `tile-dirt-${variant % 3}` : `tile-${terrain}`;
+              if (!terrain) continue;
+              const tile = terrainImage(terrain, x, y, seed);
               const id = meta.tiles.has(tile) ? tile : 'tile-grass-0';
               const asset = meta.tiles.get(id) ?? meta.grass, p = project(x + 0.5, y + 0.5);
               const sx = p.x - asset.anchor[0], sy = p.y - asset.anchor[1];
@@ -492,10 +573,9 @@ export default class ArtRuntime {
         if (useArt && terrainArr) {
           for (let y = 0; y < state.height; y++) {
             for (let x = 0; x < state.width; x++) {
-              const variant = ((x * 73856093) ^ (y * 19349663) ^ (state.seed || 7)) >>> 0;
               const terrain = terrainArr[y * state.width + x];
-              if (!terrain || NO_ART_TERRAINS.has(terrain)) continue;
-              const tile = terrain === 'grass' ? `tile-grass-${variant % 4}` : terrain === 'road' ? `tile-dirt-${variant % 3}` : `tile-${terrain}`;
+              if (!terrain) continue;
+              const tile = terrainImage(terrain, x, y, seed);
               const id = tiles.has(tile) ? tile : 'tile-grass-0';
               const asset = tiles.get(id) ?? grass, p = project(x + 0.5, y + 0.5);
               texture.stamp(`env:${id}`, undefined, p.x - left - asset.anchor[0], p.y - top - asset.anchor[1], STAMP_ORIGIN);
@@ -530,10 +610,9 @@ export default class ArtRuntime {
       if (useArt && terrainArr) {
         for (let y = 0; y < state.height; y++) {
           for (let x = 0; x < state.width; x++) {
-            const variant = ((x * 73856093) ^ (y * 19349663) ^ (state.seed || 7)) >>> 0;
             const terrain = terrainArr[y * state.width + x];
-            if (!terrain || NO_ART_TERRAINS.has(terrain)) continue;
-            const tile = terrain === 'grass' ? `tile-grass-${variant % 4}` : terrain === 'road' ? `tile-dirt-${variant % 3}` : `tile-${terrain}`;
+            if (!terrain) continue;
+            const tile = terrainImage(terrain, x, y, seed);
             const id = tiles.has(tile) ? tile : 'tile-grass-0';
             const asset = tiles.get(id) ?? grass, p = project(x + 0.5, y + 0.5);
             const sx = p.x - asset.anchor[0], sy = p.y - asset.anchor[1];
