@@ -1,2 +1,17 @@
 import { defineConfig } from 'vitest/config';
-export default defineConfig({test:{include:['tests/**/*.test.ts']}});
+import { BaseSequencer, type TestSpecification } from 'vitest/node';
+
+// The full-game skirmish files (tests/skirmish/) each take minutes, far longer
+// than any other file. With no results cache (a fresh CI pod) vitest orders
+// files by size, which would start these small files last and leave them
+// running alone at the end. Start them first so the rest of the suite fills
+// the remaining workers around them.
+class SkirmishFirstSequencer extends BaseSequencer {
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const sorted = await super.sort(files);
+    const slow = (file: TestSpecification) => /[\\/]tests[\\/]skirmish[\\/]/.test(file.moduleId);
+    return [...sorted.filter(slow), ...sorted.filter(file => !slow(file))];
+  }
+}
+
+export default defineConfig({ test: { include: ['tests/**/*.test.ts'], sequence: { sequencer: SkirmishFirstSequencer } } });
