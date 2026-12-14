@@ -15,7 +15,7 @@ Run one of the following from the repository root. Each mode updates the packed 
 
 Use **`--from-scenes` for hand-edited models**. Keep the calibrated camera, timeline markers, hierarchy, action names and canvas dimensions intact. This mode checks the saved scenes, renders eight unit directions and all building and scenery states, then collects the results for packing. To add an ID or change a timing, update the generators and manifest contract first. Preserve hand edits separately before switching back to Python generation.
 
-Blender must be on `PATH` for rendering. The renderer uses OptiX when available and falls back to CPU. The wrapper also needs Bash, `flock`, and Pillow in the project environment. Install the repository's Node dependencies for the viewer. Node is used to compact the six faction sheets. Without Node, the wrapper keeps the larger per-actor pages.
+Blender must be on `PATH` for rendering. The renderer uses OptiX when available and falls back to CPU. The wrapper also needs Bash, `flock`, and Pillow with WebP support in the project environment. Install the repository's Node dependencies for the viewer. Node is used to compact the six faction sheets. Without Node, the wrapper keeps the larger per-actor pages.
 
 ```sh
 python -m venv .venv
@@ -39,7 +39,7 @@ blender -b --factory-startup --python-exit-code 1 -P art/blender/audit_roster.py
 .venv/bin/python scripts/check_asset_packer.py
 ```
 
-Open `work/model-viewer.html` directly in a browser. Keep it in the checkout so its relative paths resolve. Search by name or faction, choose a clip, change heading, scrub, or switch from the game sprite to its Blender render. The high-resolution option appears for clips that have all their local review files. Rebuild the HTML index after a new render or repack. The page needs no server.
+Open `work/model-viewer.html` directly in a browser. Keep it in the checkout so its relative paths resolve. Search by name or faction, choose a clip, change heading, and scrub. The source menu offers the 1× game sprite, the 2× game sprite when present, and the Blender render when all local review files are available. Rebuild the HTML index after a new render or repack. The page needs no server.
 
 ```sh
 # Render and compare a representative unit pose per clip plus every non-unit state
@@ -51,7 +51,7 @@ blender -b --factory-startup --python-exit-code 1 -P art/blender/audit_roster.py
 .venv/bin/python scripts/check_roster_renders.py --full
 ```
 
-The quick render covers 648 images. The full review covers 11,520 directional unit frames, 266 building states, 140 environment frames and both order icons. Results go to `work/base-qa/`. Append one or more content IDs after Blender's `--` for a targeted review. Use the complete run for roster-wide comparisons. The full Blender command also runs inside `--from-scenes`. Immediately after that export, `.venv/bin/python scripts/check_roster_renders.py --full --exact` checks all 11,928 images against those exact source renders, including transparent pixels and atlas offsets. A separate render can differ slightly in sampling, so the ordinary comparison checks silhouette overlap and mean RGB error instead.
+The quick render covers 648 images. The full review covers 11,520 directional unit frames, 266 building states, 140 environment frames and both order icons. Results go to `work/base-qa/`. Append one or more content IDs after Blender's `--` for a targeted review. Use the complete run for roster-wide comparisons. The full Blender command also runs inside `--from-scenes`. Immediately after that export, `.venv/bin/python scripts/check_roster_renders.py --full --exact` checks all 11,928 standard images against the source renders, including transparent pixels and atlas offsets. It also checks every 2× cell for exact alpha, registration, clear gutters and foreground color error. The 2× field props must match all four channels exactly. A separate render can differ slightly in sampling, so the ordinary comparison checks silhouette overlap and mean RGB error instead.
 
 ## Studio scenes
 
@@ -59,9 +59,17 @@ Use `blender -b --factory-startup --python-exit-code 1 -P art/blender/faction_ga
 
 The offline viewer uses the seven published WebP renders in `docs/evidence/model-review/houses/`. After checking new compositions, copy the corresponding WebP files there and regenerate the viewer index. Each diorama then links to its local studio scene when available.
 
+## Render quality
+
+The [sprite export settings](../art/blender/sprite_render.py) run in memory after opening each saved model. Cycles renders the full set at 4× the logical width and height with up to 192 adaptive samples. Banners and seals retain their 6× masters. Open Image Denoise uses the albedo and normal passes. A fixed sampling seed and disabled output dithering reduce flicker on still surfaces. The export also reduces the strength of the procedural grain from `common.material`. The source scenes keep their original materials and preview settings.
+
+The quick audit uses smaller 2× previews with a 32-sample limit for most models. Running it overwrites the corresponding review PNGs. Run the full scene export again before collecting production masters.
+
 ## Output and packing
 
-The [runtime format](ASSET_RUNTIME.md) uses the same 64 × 32 isometric projection for every scene. Original actor exports live in `art/blender/raw/{units,buildings}/<assetId>/`, with `meta.json` and frames named by state, direction and zero-based index. Scenery stills and their manifest live in `art/blender/raw/environment/`. The [additional roster](../art/blender/companion_ids.py) uses `art/blender/raw/companions/<slug>/`, with a hyphen replacing the namespace separator in filenames. Its images have a direction and a one-based timeline frame number. The scene export keeps supersampled frames for packing and uses alpha-aware reduction to preserve the original canvas.
+The [runtime format](ASSET_RUNTIME.md) uses the same 64 × 32 isometric projection for every scene. Original actor exports live in `art/blender/raw/{units,buildings}/<assetId>/`, with `meta.json` and frames named by state, direction and zero-based index. Scenery stills and their manifest live in `art/blender/raw/environment/`. The [additional roster](../art/blender/companion_ids.py) uses `art/blender/raw/companions/<slug>/`, with a hyphen replacing the namespace separator in filenames. Its images have a direction and a one-based timeline frame number. The raw PNGs retain the supersampled canvas. The order icon masters are `raw/ui-halt.png` and `raw/ui-hold.png`. The two game densities come directly from the masters.
+
+[Sprite sampling](../scripts/sprite_sampling.py) uses premultiplied-alpha Lanczos reduction for cutouts. A Hamming filter and opaque pixel coverage inside the 64 × 32 diamond keep terrain joins smooth. Close-up sprites are grouped by facing in `public/assets/detail/` with a maximum side of 2,048 pixels. The actor WebPs use quality 94 and lossless alpha. Non-terrain scenery uses lossless WebP. A partial update containing legacy 1× raw frames falls back to standard sprites for that actor until all its poses have higher-resolution sources.
 
 With Node installed, the wrapper compacts the original 8,250 actor frames into six faction pages, verifies the RGBA pixels and gutters, then adds 3,536 frames on ten supplemental pages. The reviewed build has 16 pages, with a maximum side of 4,096 pixels for the original sheets and 2,048 for the supplemental sheets. A match loads the participating factions and the shared world pages. The UI uses 112 selection images, six faction pictures, 18 collection images and two command icons.
 

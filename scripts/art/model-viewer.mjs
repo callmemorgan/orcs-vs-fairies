@@ -64,6 +64,14 @@ for (const [id, asset] of Object.entries(manifest.assets)) {
       )};
     }
   }
+  if (asset.detail) {
+    model.detail = asset.detail.map(grid => ({ ...grid, image: 'detail/' + basename(grid.image) }));
+    let first = 0;
+    for (const clip of Object.values(model.clips)) {
+      clip.detailStart = first;
+      first += clip.rows[0].length;
+    }
+  }
   if (id.endsWith('-commander') || id.endsWith('-victory-banner') || id.endsWith('-honor-seal')) {
     model.clips.collection = {fps: 1, loop: false, rows: [[['cosmetic-'+id.replace('core:','')+'.png',0,0,160,160,0,0]]]};
   }

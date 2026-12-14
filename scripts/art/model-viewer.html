@@ -100,7 +100,7 @@ article{padding:15px 16px}.line{gap:8px}button,select,.link{padding:8px 9px;font
   <div class="line"><div><div id="kind"></div><h1></h1></div><a id="scene" class="link" download>Blender file ↓</a></div>
   <div class="stage">
     <div class="tools"><label id="guide"><input id="grid" type="checkbox" checked>Ground guide</label>
-      <select id="source" aria-label="Image source"><option value="render">Blender render</option><option value="sprite">Game sprite</option></select>
+      <select id="source" aria-label="Image source"><option value="render">Blender render</option><option value="detail">Game · 2×</option><option value="sprite">Game · 1×</option></select>
       <select id="zoom" aria-label="Sprite display scale"><option value="0">Fit to view</option><option value="1">Game size · 1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
     <canvas id="art" role="img" aria-label="Selected model"></canvas>
     <div class="turn"><span id="file"></span><span class="row-turn" id="rotate"><button id="prev" aria-label="Turn left">↶</button><span id="direction"></span><button id="next" aria-label="Turn right">↷</button></span></div>
@@ -187,7 +187,11 @@ function choose(key){
   const n=clip.rows[0].length;
   for(const button of $('clips').children)button.setAttribute('aria-pressed',String(button.dataset.clip===key));
   $('frame').max=n-1;$('playback').hidden=n===1;$('rotate').hidden=clip.rows.length===1;
-  $('source').hidden=!clip.renders;
+  const source=$('source'),detail=clip.detailStart!==undefined;
+  source.hidden=!clip.renders&&!detail;
+  source.options[0].disabled=!clip.renders;
+  source.options[1].disabled=!detail;
+  if(!source.hidden&&source.selectedOptions[0]?.disabled)source.value=detail?'detail':'sprite';
   $('guide').hidden=key==='collection'||model.kind==='order';
   $('fps').textContent=n===1?'Still':n+' frames · '+clip.fps+' fps';
   const all=Object.entries(model.clips).filter(([k])=>(k==='collection')===(key==='collection')).flatMap(([,v])=>v.rows.flat());
@@ -209,7 +213,8 @@ function draw(){
   $('frame').value=frame;
   const [file,x,y,sw,sh,cx,cy]=cell;
   const reference=clip.renders&&$('source').value==='render';
-  const img=getImage(reference?'base-qa/renders/'+clip.renders[dir][frame]:file);
+  const grid=clip.detailStart!==undefined&&$('source').value==='detail'&&model.detail[dir];
+  const img=getImage(reference?'base-qa/renders/'+clip.renders[dir][frame]:grid?grid.image:file);
   if(!img.complete||!img.naturalWidth)return;
   const w=art.clientWidth,h=art.clientHeight,dpr=window.devicePixelRatio||1;
   if(art.width!==Math.round(w*dpr)||art.height!==Math.round(h*dpr)){
@@ -235,7 +240,11 @@ function draw(){
   }
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   if(reference)ctx.drawImage(img,Math.round(gx-ax*z),Math.round(gy-ay*z),model.width*z,model.height*z);
-  else ctx.drawImage(img,x,y,sw,sh,Math.round(gx+(cx-ax)*z),Math.round(gy+(cy-ay)*z),sw*z,sh*z);
+  else if(grid){
+    const i=clip.detailStart+frame;
+    ctx.drawImage(img,i%grid.cols*grid.w,Math.floor(i/grid.cols)*grid.h,grid.w,grid.h,
+      Math.round(gx+(grid.x/2-ax)*z),Math.round(gy+(grid.y/2-ay)*z),grid.w*z/2,grid.h*z/2);
+  }else ctx.drawImage(img,x,y,sw,sh,Math.round(gx+(cx-ax)*z),Math.round(gy+(cy-ay)*z),sw*z,sh*z);
 }
 function tick(t){
   const n=clip.rows[0].length;

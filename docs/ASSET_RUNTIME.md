@@ -4,9 +4,19 @@ The editable sources are Blender scenes. Phaser draws transparent, pre-rendered 
 
 ## Projection and lookup
 
-[The version 1 manifest](../public/assets/manifest.json) specifies a 64 × 32 pixel isometric tile. One source pixel is one world pixel at 1× zoom. Each asset has a logical `width`, `height` and pixel `anchor` on that canvas. Rotation happens in Blender, with +X at facing 0 and clockwise eighth turns through facing 7. All headings share the same anchor.
+[The version 1 manifest](../public/assets/manifest.json) specifies a 64 × 32 pixel isometric tile. One logical pixel is one world pixel at 1× zoom. Each asset has a logical `width`, `height` and pixel `anchor` on that canvas. Rotation happens in Blender, with +X at facing 0 and clockwise eighth turns through facing 7. All headings share the same anchor.
 
 [ArtRuntime](../src/game/ArtRuntime.ts) loads the sheets needed by the participants and shared world actors. A unit or building record lists its atlas keys in `pages`. A frame name follows `assetId/state/direction/index`. Its sheet rectangle is `frame`, its original offset is `spriteSourceSize`, and its untrimmed dimensions are `sourceSize`. Phaser uses the logical canvas for the origin and pixel hit testing. Padding around the cropped pixels prevents texture bleeding. `visualTop` provides an upper bound for health bars.
+
+## Close-up detail
+
+Each actor and non-terrain prop can also have a `detail` array. Each entry names a [WebP sheet](../public/assets/detail/) for one facing, indexed in the same direction order as the regular sprites. A cell has one crop shared by all its poses. Its `x` and `y` are offsets into the double-resolution canvas, `w` and `h` are the size in texture pixels, and `cols` is the number of cells per row. Read cells left to right in the clip order below. Field props follow their strip order.
+
+[SpriteDetail](../src/game/SpriteDetail.ts) starts requesting visible sheets at 1.25 screen pixels per world pixel. This takes display density into account. Below 1.1 it switches back to the regular sprites. For example, a 2× display at the default zoom uses the close-up art, while a standard display at that zoom makes no extra image requests.
+
+The cache reserves up to 96 MiB of RGBA pixels, including at most two downloads in progress. It evicts offscreen sheets first. The regular artwork stays available during loading, when a file fails, when the browser signals data saver, or when a crowd fills the budget. Switching resolution keeps the original world-space size, anchor, overhead markers and 1× selection mask. A match restart releases the cache. The memory limit describes the optional images only and excludes renderer overhead and browser caches.
+
+Terrain uses the world-resolution ground cache. Its 17 tile images are filtered separately to avoid bright borders along adjoining diamonds. This keeps the map texture at its original size.
 
 ## Playback
 

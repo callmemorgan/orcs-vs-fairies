@@ -4,9 +4,17 @@ The game now has **166 editable models**. Blender 5.3.1 and Cycles produced the 
 
 ![Ironclad characters and buildings together in Blender](houses/orcs.webp)
 
+## In-game finish
+
+![The same Orc, Fairy and headquarters before and after the new sprite export](finish.png)
+
+Both images are crops of the same staged Phaser scene at 1.8× camera zoom on a simulated 2× display. The armor, roof panels and wing veins show the difference between the original sprites and the new close-up art. The camera, animation frame, character positions and crop are identical.
+
+The full export uses 4× Cycles masters, up to 192 adaptive samples and normal-guided denoising. Seals and banners use 6× masters. The standard sprites are filtered directly from those renders. At higher display densities or when zoomed in, the game requests separate 2× sheets for visible actors and scenery. Ground tiles stay at map resolution with continuous coverage along the 64 × 32 diamond edges.
+
 ## Browse the roster
 
-Run `node scripts/art/model-viewer.mjs` from the repository root and open `work/model-viewer.html` directly. Select a model to inspect the source file, switch headings, step through a clip or compare the Blender render with the game sprite. The render option appears when local review images are available. The **Dioramas** button opens the seven studio compositions.
+Run `node scripts/art/model-viewer.mjs` from the repository root and open `work/model-viewer.html` directly. Select a model to inspect the source file, switch headings, step through a clip or switch between **Game · 1×**, **Game · 2×** and **Blender render**. The last option requires local review renders. The **Dioramas** button opens the seven studio compositions.
 
 | Faction | Studio render |
 | --- | --- |
@@ -39,10 +47,16 @@ The [regular troops](units.png), [commanders and engineers](../retinue/gallery.p
 | 2 order icons | 2 | Independent Halt and Hold renders |
 | **Total** | **11,928** | **All packed frames matched the downsampled source pixels** |
 
-Blender reopened every model and checked cameras, action ownership and attachment. The rig inspection evaluated all 1,440 unit poses. Ground clearance stayed within 0.001 Blender units. The smallest transparent margin measured on the supersampled unit renders was three game pixels. The looping props returned to the same evaluated shape at their closing key. The review also checked all 138 UI images.
+Blender reopened every model and checked cameras, action ownership and attachments. The rig inspection evaluated all 1,440 unit poses. Ground clearance stayed within 0.001 Blender units. Every supersampled unit pose had at least 3.5 game pixels of transparent margin. The looping props returned to the same evaluated shape at their closing key. All 138 UI images passed validation.
 
-The 64-sample export completed in two batches after an interrupted render. The interrupted model was rendered again from the first frame. Checksums verified that all 166 source scenes remained unchanged. Reconstructing the 11,786 actor frames from the final 16 atlas pages preserved every pixel and offset. A second comparison against separate lower-sample renders covered all 11,928 frames, with a minimum silhouette intersection over union of 97.41% and maximum mean foreground RGB difference of 4.28 out of 255.
+The 16 standard atlas pages contain 11,786 actor frames. Reconstructing the 1× images preserved all RGBA channels and offsets. Comparing the new and previous exports over all 11,928 frames gave 99.80% aggregate silhouette overlap using alpha greater than 96. The original 166 Blender files, game-space anchors, dimensions and clip timings are unchanged.
 
-The WebGL check exercised every actor frame and environment image, including sprite origins, visible-pixel hit tests, equipment, level changes, photo mode and lost visibility. Eight signed-out local launches covered all six main factions, the bundled Lantern package and a modified package. The production build succeeded and 3,030 tests passed across 172 files. These checks covered local play. They did not include a networked match or a hardware performance benchmark.
+The 567 optional WebPs contain 11,909 cells across 147 models. Every 2× cell retains the exact alpha and registration of its source. The highest per-frame mean absolute RGB error on the actor foregrounds was 5.244 out of 255. The 35 non-terrain scenery models use lossless color. A second pack from the same masters reproduced every file byte for byte. All 567 sheets together occupy 103.47 MiB on disk. The game reserves up to 96 MiB of decoded RGBA pixels for this detail layer, including in-flight images. This is separate from the standard atlases and browser overhead.
+
+In the staged comparison, a 1× display at normal zoom requested no extra images. At 1.8× zoom, 13 sheets added 2.08 MiB of image data and 39.75 MiB of decoded pixels. In separate opening positions on the small map with seed 4127, a 2× display loaded 0.74 MiB of extra artwork for Orcs and 0.82 MiB for Fairies. These are observations from the initial views. Movement, turns and new units can request additional sheets.
+
+Both WebGL and Canvas exercised all 11,909 close-up cells, including texture bounds, logical sprite size, ground anchors, overhead markers, alpha hit tests, cache eviction and cleanup. Blocking one close-up file left the regular animation in place. A mixed-faction WebGL scene also checked all standard frames, equipment, level changes, photo mode and visibility. Eight local launches covered the six main factions and the bundled and modified Lantern packages. Four more launches covered the Orcs, Fairies and both Lantern variants at 2× display density.
+
+The browser and server builds passed, along with 3,036 tests in 174 files. The visual checks used headless Chromium with software WebGL and Canvas. Networked matches and hardware frame-rate benchmarks were outside this pass.
 
 The [regeneration guide](../../REGENERATING_ASSETS.md) covers the saved-scene export, the Python generators and repeatable checks.
