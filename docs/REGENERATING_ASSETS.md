@@ -1,64 +1,97 @@
 # Regenerating game assets
 
-Run `./scripts/generate_assets.sh` from the repository, or call it by absolute path from another directory. It runs environment, building and unit generation sequentially, then packs all three asset kinds into `public/assets` and validates the packed manifest. It does not launch the game, perform browser testing or publish anything.
+The [review gallery](evidence/model-review/README.md) covers **166 editable Blender scenes**. The runtime manifest contains 60 units, 52 buildings and 52 environment assets. The two order icons live outside it. Blender 5.3.1 and Cycles produced the reviewed export.
 
-The Blender model generators are the editable source of the meshes and poses. Generated `.blend` files preserve editable scenes and unit actions. Running generation overwrites scenes and PNGs at their existing paths. Preserve manual `.blend` edits elsewhere before regenerating; the generators do not import those edits. Source scripts are not modified by the wrapper. Old unrelated files are not deleted, and the packer replaces the manifest with the requested complete asset set.
+## Choose a source
 
-## Dependencies
+Run one of the following from the repository root. Each mode updates the packed files in `public/assets/`. The script can also be called by absolute path from another directory.
 
-The current model scripts have been used with Blender 5.2.1 LTS. Blender must be on `PATH`. The shared renderer selects Cycles OptiX when available and otherwise can fall back to CPU; CPU rendering may take much longer. It renders at twice the final dimensions and reduces the result with alpha-aware filtering. Blender uses its bundled Python for modeling; the packer and validator use the repository `.venv` and Pillow.
+| Command | What it does |
+| --- | --- |
+| `./scripts/generate_assets.sh --from-scenes` | Renders the saved Blender scenes using the current manifest's IDs, canvases and timings. Preserves manual edits to the scenes. |
+| `./scripts/generate_assets.sh` | Rebuilds models from Python and renders them. **This replaces the saved .blend files**, including any manual changes. |
+| `./scripts/generate_assets.sh --pack-only` | Packs a complete existing raw export, including the commander portraits. Skips Blender. |
+| `./scripts/generate_assets.sh --help` | Prints usage without generating files. |
 
-Set up the Python environment if it is absent:
+Use **`--from-scenes` for hand-edited models**. Keep the calibrated camera, timeline markers, hierarchy, action names and canvas dimensions intact. This mode checks the saved scenes, renders eight unit directions and all building and scenery states, then collects the results for packing. To add an ID or change a timing, update the generators and manifest contract first. Preserve hand edits separately before switching back to Python generation.
 
-```bash
+Blender must be on `PATH` for rendering. The renderer uses OptiX when available and falls back to CPU. The wrapper also needs Bash, `flock`, and Pillow in the project environment. Install the repository's Node dependencies for the viewer. Node is used to compact the six faction sheets. Without Node, the wrapper keeps the larger per-actor pages.
+
+```sh
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements-assets.txt
+npm ci
 ```
 
-The shell wrapper also requires Bash and `flock` from util-linux. It checks these dependencies before generation. It does not install system software or change Blender preferences. See `art/blender/common.py` for the camera, material and render configuration.
+## Inspect the artwork
 
-## Commands and outputs
+```sh
+# Generate the offline model browser from the packed atlases
+node scripts/art/model-viewer.mjs
 
-```bash
-# Full generation, packing and validation:
-./scripts/generate_assets.sh
+# Check all saved rig, camera and stage data without rendering
+blender -b --factory-startup --python-exit-code 1 -P art/blender/review_models.py
+blender -b --factory-startup --python-exit-code 1 -P art/blender/audit_roster.py -- --check-only
 
-# Repack an already complete raw export without rendering:
+# Check the packed game and collection images
+.venv/bin/python scripts/validate_assets.py
+.venv/bin/python scripts/check_ui_art.py
+.venv/bin/python scripts/check_asset_packer.py
+```
+
+Open `work/model-viewer.html` directly in a browser. Keep it in the checkout so its relative paths resolve. Search by name or faction, choose a clip, change heading, scrub, or switch from the game sprite to its Blender render. The high-resolution option appears for clips that have all their local review files. Rebuild the HTML index after a new render or repack. The page needs no server.
+
+```sh
+# Render and compare a representative unit pose per clip plus every non-unit state
+blender -b --factory-startup --python-exit-code 1 -P art/blender/audit_roster.py
+.venv/bin/python scripts/check_roster_renders.py
+
+# Render and compare every frame independently of the packer
+blender -b --factory-startup --python-exit-code 1 -P art/blender/audit_roster.py -- --full
+.venv/bin/python scripts/check_roster_renders.py --full
+```
+
+The quick render covers 648 images. The full review covers 11,520 directional unit frames, 266 building states, 140 environment frames and both order icons. Results go to `work/base-qa/`. Append one or more content IDs after Blender's `--` for a targeted review. Use the complete run for roster-wide comparisons. The full Blender command also runs inside `--from-scenes`. Immediately after that export, `.venv/bin/python scripts/check_roster_renders.py --full --exact` checks all 11,928 images against those exact source renders, including transparent pixels and atlas offsets. A separate render can differ slightly in sampling, so the ordinary comparison checks silhouette overlap and mean RGB error instead.
+
+## Studio scenes
+
+Use `blender -b --factory-startup --python-exit-code 1 -P art/blender/faction_gallery.py -- --save-scenes` to assemble all seven faction displays from the current models. Each display keeps its characters animated and its buildings complete. The command writes editable scenes to `work/model-gallery/scenes/` and full-resolution PNG and WebP proofs to `work/model-gallery/renders/`. Add `--house orcs fairies` to inspect only those groups. The optional `--preview` flag produces smaller drafts.
+
+The offline viewer uses the seven published WebP renders in `docs/evidence/model-review/houses/`. After checking new compositions, copy the corresponding WebP files there and regenerate the viewer index. Each diorama then links to its local studio scene when available.
+
+## Output and packing
+
+The [runtime format](ASSET_RUNTIME.md) uses the same 64 × 32 isometric projection for every scene. Original actor exports live in `art/blender/raw/{units,buildings}/<assetId>/`, with `meta.json` and frames named by state, direction and zero-based index. Scenery stills and their manifest live in `art/blender/raw/environment/`. The [additional roster](../art/blender/companion_ids.py) uses `art/blender/raw/companions/<slug>/`, with a hyphen replacing the namespace separator in filenames. Its images have a direction and a one-based timeline frame number. The scene export keeps supersampled frames for packing and uses alpha-aware reduction to preserve the original canvas.
+
+With Node installed, the wrapper compacts the original 8,250 actor frames into six faction pages, verifies the RGBA pixels and gutters, then adds 3,536 frames on ten supplemental pages. The reviewed build has 16 pages, with a maximum side of 4,096 pixels for the original sheets and 2,048 for the supplemental sheets. A match loads the participating factions and the shared world pages. The UI uses 112 selection images, six faction pictures, 18 collection images and two command icons.
+
+Logs go to `work/asset-generation/`. The wrapper locks the project during generation and stops on errors. Direct Blender commands do not acquire the wrapper's lock. Keep one writer per output directory, and resolve any generation or packing failure before using the results. Run `npm run build` separately to refresh `dist/`.
+
+## Commanders, landmarks, field objects and Lantern Keepers
+
+The [retinue sheet](evidence/retinue/gallery.png) shows the first 42 additional models. The [field and collection sheet](evidence/model-review/gallery.png) covers the next 22 and the six commander portraits. To regenerate these 64 scenes and portraits on top of the existing faction atlases, run the following commands.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P art/blender/companions.py -- --all
+blender -b --factory-startup --python-exit-code 1 -P art/blender/commander_portraits.py
+.venv/bin/python scripts/pack_companions.py
+.venv/bin/python scripts/validate_assets.py
+```
+
+Use `--sample --asset core:orcs-commander` in place of `--all` for a preview in `art/blender/raw/samples/`. Omit `--sample` to update that editable scene and all its frames. Re-render the commander portraits after changes to the commanders. Packing needs a complete `raw/companions/` directory.
+
+Unit rigs are keyed hierarchies of rigid parts. Scrub frames 1–4 for idle, 5–12 for walking, 13–18 for attack and 19–24 for falling. The first 42 units use named actions arranged on NLA tracks. The 18 additional actors have continuous actions on their pivots and a facing parent. The [motion](evidence/retinue/motion.png) and [direction](evidence/retinue/facings.png) sheets show samples. Buildings are complete at frame 1, under construction at 2–4 and rubble at 5. Gates open at 6. The animated props use keyed transforms and cloth or flame shape keys. The first pose repeats one frame beyond the loop and is excluded from the game strip.
+
+## Targeted Python generation
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P art/blender/environment.py -- --asset tree-oak
+blender -b --factory-startup --python-exit-code 1 -P art/blender/buildings.py -- --asset fairy-depot
+blender -b --factory-startup --python-exit-code 1 -P art/blender/units.py -- --asset orc-melee --state attack --direction 0
 ./scripts/generate_assets.sh --pack-only
-
-# Usage only; no filesystem writes or dependency checks:
-./scripts/generate_assets.sh --help
 ```
 
-Logs are written under `work/asset-generation/`. Every Blender invocation uses `--python-exit-code 1`; the wrapper stops on a failed generator, pack or validation command. Its project lock prevents two wrapper instances from writing the same output simultaneously. Direct Blender commands do not acquire this lock, so stop other asset generators before running the wrapper. The lock is released by the operating system when the wrapper exits.
-
-Raw environment images and their manifest go to `art/blender/raw/environment/`. Units and buildings use `art/blender/raw/{units,buildings}/{assetId}/` with `meta.json` and named animation frames. Editable scenes go to `art/blender/scenes/`. Packed PNGs, Phaser atlas JSON and the runtime manifest go to `public/assets/`. The wrapper does not rebuild Vite's `dist`; run the project's production build separately after asset generation.
-
-The pack-only option requires complete raw frames for all six factions. It cannot turn representative samples into a complete export. Missing frames fail packing, and missing required IDs fail validation. A failed pack can leave partly updated output, so rerun after resolving the error before using the build.
-
-For a targeted model revision, run the corresponding generator directly, then repack all assets:
-
-```bash
-blender --background --factory-startup --python-exit-code 1 \
-  --python art/blender/environment.py -- --asset tree-oak
-blender --background --factory-startup --python-exit-code 1 \
-  --python art/blender/buildings.py -- --asset fairy-depot
-blender --background --factory-startup --python-exit-code 1 \
-  --python art/blender/units.py -- --asset orc-melee --state attack --direction 0
-./scripts/generate_assets.sh --pack-only
-```
-
-Environment supports `--all`, `--sample` and `--asset`. Buildings also supports `--state` for idle, construction or death. Units supports `--state`, `--direction` (use 0 through 7) and `--models-only`. Sample exports contain incomplete frame coverage and must not be mistaken for a full build. Unit model-only generation saves metadata and `.blend` scenes without refreshing rendered frames.
-
-## Expected size and verification limits
-
-The current export contains 42 units in eight directions, with four idle, eight walk, six attack and six death frames per direction. That is 8,064 unit PNGs. Thirty-six buildings have one idle, three construction and one death frame; the six gates also have an open frame, giving 186 building PNGs. Twenty-two static environment images bring the total to 8,272 raw images and 100 editable gameplay scenes. Temporary supersampled PNGs are removed after successful renders.
-
-The packed manifest contains 100 assets, 8,250 animation frames and 138 atlas pages. The complete atlas set decodes to 1,448.63 MiB before environment textures, render targets and other GPU overhead. A match loads only its participating factions, including one copy for a mirror match. The browser QA record reports the pages and decoded atlas size loaded for that match. These pixel counts are not a measurement of total process or GPU memory.
-
-The validator checks required IDs, frame coverage, atlas bounds, nonempty alpha, changing frames for multi-frame animations, faction portraits and selection artwork for all 78 unit/building types. Visual review and browser play remain necessary to check direction, animation timing, readability and frame rate.
-
-The original two-faction full-wrapper reproduction is retained in [historical asset reproduction evidence](evidence/ASSET_REPRODUCTION.md). The six-faction expansion rendered the new production set with `world_expansion.py --all`, then ran the pack-and-validation wrapper. It did not rerender every unchanged earlier faction during this expansion. Repeated Blender renders need not be byte-identical.
+Partial generation requires all unchanged frames to be available already. A geometry change normally needs every facing and state. The full wrapper runs the base environment, buildings and units before the expansion generators. The original two-faction procedure is preserved in [historical export evidence](evidence/ASSET_REPRODUCTION.md).
 
 ## Expansion generators
 
@@ -74,11 +107,11 @@ blender --background --factory-startup --python-exit-code 1 \
 npm run build
 ```
 
-`--sample` renders only representative frames. It is useful for visual review but cannot replace a complete animation export. The packer also creates six faction portraits and 48 selection portraits by cropping the rendered idle frames. ImageGen references are design inputs; the delivered gameplay sprites are Blender renders.
+`--sample` renders only representative frames. It is useful for visual review but cannot replace a complete animation export. Selection portraits are crops of rendered idle frames. The original design references stay in `art/reference/`.
 
 ## Command console artwork
 
-The HUD reuses `selection-*.png` and `portrait-*.png` from the existing Blender renders. `art/blender/ui_orders.py` creates the brass Halt plaque and Hold shield, saves their editable scenes in `art/models/`, and renders `public/assets/ui-halt.png` and `ui-hold.png`. The full generation wrapper includes these icons. To regenerate only these two images, run `blender --background --factory-startup --python-exit-code 1 --python art/blender/ui_orders.py`. Check all 56 UI images with `.venv/bin/python scripts/check_ui_art.py`. The ImageGen layout reference and its prompt are in `art/reference/rts-ui-command-bar*`; they are not used as production sprites.
+The HUD reuses `selection-*.png` and `portrait-*.png` from the existing Blender renders. `art/blender/ui_orders.py` creates the brass Halt plaque and Hold shield, saves their editable scenes in `art/models/`, and renders `public/assets/ui-halt.png` and `ui-hold.png`. The full generation wrapper includes these icons. To regenerate only these two images, run `blender --background --factory-startup --python-exit-code 1 --python art/blender/ui_orders.py`. Check all 138 UI images with `.venv/bin/python scripts/check_ui_art.py`. The ImageGen layout reference and its prompt are in `art/reference/rts-ui-command-bar*`; they are not used as production sprites.
 
 
 ## Three-age assets
@@ -102,7 +135,7 @@ blender --background --factory-startup --python-exit-code 1 \
 .venv/bin/python scripts/validate_assets.py
 ```
 
-For the complete progression roster, render `progression.py --all` and pack the 18 IDs:
+For the complete progression roster, render `progression.py --all` and pack all 18 IDs together.
 
 ```sh
 .venv/bin/python scripts/pack_assets.py --assets \
@@ -121,7 +154,7 @@ The September 2026 pass adds rolled armor borders, peened fasteners, sewn cloth 
 
 `common.py` finishes every generated scene through `refinement.py` before camera setup. The finish pass is idempotent and parents its additions to the original mesh in local coordinates, preserving animation pivots and construction visibility. Rounded anatomical meshes use smooth normals and denser latitude rings; explicitly faceted crystal and masonry shapes retain their faces. Surface relief, metal roughness and ceramic coatings are shared material settings. Runtime sprite dimensions, projection, anchors and animation timing remain the same.
 
-Preserve the existing `public/assets` directory before a future art pass to make a visual comparison. After a complete render and pack, run:
+Preserve the existing `public/assets` directory before a future art pass to make a visual comparison. After a complete render and pack, compare with a baseline of the same asset inventory in which all models have changed.
 
 ```sh
 .venv/bin/python scripts/review_refined_assets.py --baseline work/refinement/before/assets
@@ -129,7 +162,7 @@ Preserve the existing `public/assets` directory before a future art pass to make
 
 This writes before/after contact sheets for every faction, terrain and command models under `work/refinement/review/`. It also compares the inventory and animation contracts, checks every actor frame for clipping, reconstructs packed frames against the raw exports, and reports assets whose images did not change. The art-review browser page now covers all seven unit roles and all building states (1,344 unit frames and 31 building frames per faction).
 
-To inspect the saved Blender scenes and render larger model portraits, run the following after generation finishes. It checks that every unit contains its own nonempty animation actions, that finishing details remain parented, and that a second finish pass adds no geometry:
+To inspect the saved Blender scenes and render larger model portraits, run the following after generation finishes. It checks that every unit contains its own nonempty animation actions, that finishing details remain parented, and that a second finish pass adds no geometry.
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 \

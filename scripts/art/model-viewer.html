@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Model viewer · Orcs vs Fairies</title>
+<style>
+:root{color-scheme:dark;--ink:#f5edda;--faint:#a0b4ae;--line:#314442;--accent:#f0c57b;--deep:#0e191c;--green:#80cdb8;font-family:system-ui,sans-serif;color:var(--ink);background:var(--deep)}
+*{box-sizing:border-box}
+body{margin:0}
+header,.tools,.line,.tabs,.row,.frame,.turn{display:flex;gap:10px;align-items:center}
+header{height:74px;border-bottom:1px solid var(--line);padding:0 26px;background:#101d20}
+header svg{color:var(--accent);margin-right:4px}
+header strong,h1{font-family:Georgia,serif;letter-spacing:-.03em;font-weight:500}
+header strong{font-size:24px}
+header span{margin-left:12px;border-left:1px solid #546460;padding:4px 20px;color:var(--faint);font-size:14px}
+header small{margin-left:auto;font-size:13px;color:var(--green)}
+#gallery{margin-left:10px}
+dialog{width:min(1100px,95vw);padding:16px;border:1px solid #46665e;border-radius:17px;color:var(--ink);background:#111e21}
+dialog::backdrop{background:#03090be0}
+dialog img{display:block;width:100%;max-height:68dvh;object-fit:contain;margin:10px auto 14px;background:radial-gradient(ellipse at 50% 32%,#3d504d,#1a2b30 72%);border-radius:12px}
+dialog h2{margin:0;font:26px Georgia,serif}
+dialog .tabs{gap:4px}
+dialog .tabs button{font-size:13px;padding:8px 10px}
+main{display:grid;grid-template-columns:290px minmax(0,1fr);max-width:1680px;margin:auto}
+aside{background:#122124;border-right:1px solid var(--line);padding:24px 16px 16px;height:calc(100dvh - 74px);display:flex;flex-direction:column;gap:13px}
+input,button,select,a{font:inherit;color:inherit}
+button,select,a{cursor:pointer}
+button,select,input[type=search],.link{background:#1e3031;border:1px solid #3b504d;font-size:14px;border-radius:8px;padding:9px 13px;white-space:nowrap}
+button:hover,select:hover,.link:hover{background:#29413f}
+input[type=search]{width:100%;background:#0f1c1e;padding:12px 13px}
+input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+#category{flex:1}
+#count{font-size:13px;color:var(--faint);font-variant-numeric:tabular-nums}
+#list{overflow:auto;scrollbar-width:thin;flex:1;margin:0 -7px;padding:2px 6px}
+.row{width:100%;text-align:left;white-space:normal;background:transparent;border:1px solid transparent;padding:8px;border-radius:9px;margin:0 0 3px}
+.row[aria-current=true]{border-color:#477c6e;background:#233d3a;color:#f7edcd}
+.thumb{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:6px;background:#0e1c20}
+.thumb img{max-width:40px;max-height:40px;object-fit:contain}
+.thumb span{overflow:hidden;display:block}
+.thumb span img{max-width:none;max-height:none;height:100%}
+.row b{display:block;font-size:14px;font-weight:550;line-height:1.25}
+.row small{font-size:11px;color:var(--faint)}
+article{padding:clamp(18px,3vw,42px);min-width:0}
+.line{justify-content:space-between;flex-wrap:wrap}
+#kind{font-size:11px;font-weight:bold;color:var(--green);text-transform:uppercase;letter-spacing:.15em}
+h1{font-size:clamp(26px,3vw,42px);margin:5px 0 0}
+.link{text-decoration:none;color:var(--accent);padding:10px 14px;font-size:13px}
+.stage{position:relative;border:1px solid #364e4d;border-radius:16px;background:radial-gradient(ellipse at 50% 62%,#2e504a,#1c3334 50%,#132227 93%);overflow:hidden;margin:22px 0 18px}
+canvas{width:100%;height:clamp(244px,calc(100dvh - 503px),690px);display:block}
+.tools{justify-content:space-between;padding:14px 16px 0;flex-wrap:wrap}
+.tools label{font-size:13px;color:#c1d1c9;display:inline-flex;align-items:center;gap:6px}
+input[type=checkbox],input[type=range]{accent-color:var(--accent)}
+input[type=range]{flex:1;width:100%;min-width:60px;cursor:pointer}
+.turn{border-top:1px solid #395150;padding:10px 14px;justify-content:space-between;color:var(--faint);font-size:13px}
+.turn button{border:none;background:transparent;font-size:21px;padding:0 6px;color:var(--accent)}
+#file{font:12px ui-monospace,monospace;overflow-wrap:anywhere}
+#direction{white-space:nowrap;font-variant-numeric:tabular-nums}
+.tabs{gap:6px;flex-wrap:wrap}
+.tabs button[aria-pressed=true],#play{background:var(--accent);border-color:var(--accent);color:#2c2216;font-weight:650}
+.frame{margin-top:20px}
+#play{min-width:74px}
+#readout{white-space:nowrap;font-size:14px;color:#cfddd4;font-variant-numeric:tabular-nums}
+#fps{font-size:13px;color:var(--faint)}
+#help,#empty{font-size:13px;color:var(--faint);line-height:1.6}
+#mobile{display:none}
+@media (max-width:880px){main{grid-template-columns:230px minmax(0,1fr)}.row b{font-size:13px}.thumb{width:38px}.change{display:none}}
+@media (max-width:690px){
+header{height:58px;padding:0 16px}header strong{font-size:20px}header span{display:none}
+header small{display:none}#gallery{margin-left:auto}
+main{display:block}aside{height:auto;border:0;border-bottom:1px solid var(--line);padding:13px 16px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr) auto}
+input[type=search]{padding:9px}#list,#count,#help{display:none}#mobile{display:block;width:100%;grid-column:1/-1}
+article{padding:15px 16px}.line{gap:8px}button,select,.link{padding:8px 9px;font-size:13px}
+#file{font-size:10px}.turn,.frame{gap:7px}#play{min-width:60px}
+.stage{margin:14px 0}canvas{height:clamp(235px,calc(100dvh - 492px),460px)}.frame{margin-top:12px}
+.tools{gap:6px;padding:10px 10px 0}.tools label,.tools select{font-size:12px}
+}
+</style>
+</head>
+<body>
+<header>
+<svg viewBox="0 0 30 36" width="28" height="34" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 6l13-4 13 4v14Q27 28 15 34 3 28 2 20zM8 11l7 5 7-5-2 10H10zM11 25h8"/><path d="M15 6l-2 4 2 3 2-3z" fill="currentColor"/></svg>
+<strong>Orcs vs Fairies</strong><span>Model viewer</span><small id="total"></small><button id="gallery">Dioramas</button>
+</header>
+<dialog id="showcase" aria-labelledby="gallery-name">
+  <div class="line"><h2 id="gallery-name"></h2><div class="tabs"><a id="studio" class="link" download>Blender file ↓</a><button id="close">Close</button></div></div>
+  <img id="group-photo" alt="">
+  <div class="line"><div class="tabs" id="houses"></div><button id="browse" class="link">View models</button></div>
+</dialog>
+<main>
+<aside aria-label="Model library">
+  <input type="search" id="search" placeholder="Search by name or faction" aria-label="Search models">
+  <div class="line"><select id="category" aria-label="Model type"><option value="">All models</option><option value="unit">Units</option><option value="building">Buildings</option><option value="environment">Environment</option><option value="order">Orders</option></select><span id="count"></span></div>
+  <select id="mobile" aria-label="Choose model"></select>
+  <nav id="list" aria-label="Models"></nav>
+  <div id="empty" hidden>No models match this search.</div>
+</aside>
+<article>
+  <div class="line"><div><div id="kind"></div><h1></h1></div><a id="scene" class="link" download>Blender file ↓</a></div>
+  <div class="stage">
+    <div class="tools"><label id="guide"><input id="grid" type="checkbox" checked>Ground guide</label>
+      <select id="source" aria-label="Image source"><option value="render">Blender render</option><option value="sprite">Game sprite</option></select>
+      <select id="zoom" aria-label="Sprite display scale"><option value="0">Fit to view</option><option value="1">Game size · 1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+    <canvas id="art" role="img" aria-label="Selected model"></canvas>
+    <div class="turn"><span id="file"></span><span class="row-turn" id="rotate"><button id="prev" aria-label="Turn left">↶</button><span id="direction"></span><button id="next" aria-label="Turn right">↷</button></span></div>
+  </div>
+  <div class="line"><div class="tabs" id="clips"></div><span id="fps"></span></div>
+  <div class="frame" id="playback"><button id="play">Play</button><button class="change" id="back" aria-label="Previous frame">‹</button><input id="frame" type="range" min="0" value="0" step="1" aria-label="Frame"><button class="change" id="forward" aria-label="Next frame">›</button><span id="readout"></span>
+  <select id="speed" aria-label="Playback speed"><option value="0.25">¼ speed</option><option value="0.5">½ speed</option><option value="1" selected>1× speed</option><option value="2">2× speed</option></select></div>
+  <p id="help">Space plays or pauses. Use ← and → to step through frames, or hold Shift to turn the model.</p>
+</article>
+</main>
+<script>
+const models = /* MODEL_INDEX */[];
+const studios = /* STUDIOS */[];
+const $ = id => document.getElementById(id);
+const art=$('art'),ctx=art.getContext('2d'), images=new Map();
+const race = {orc:'Ironclad',orcs:'Ironclad',fairy:'Wild Court',fairies:'Wild Court',dwarf:'Deepforge',dwarves:'Deepforge',undead:'Ashen Host',automata:'Automata',tideborn:'Tideborn',lantern:'Lantern Keepers',economy:'Trade',world:'Wilderness',artifact:'Artifact',objective:'Objective',tile:'Terrain'};
+const group = m => race[m.id.replace('core:','').split(/[-:]/)[0]] || (m.kind==='order'?'Command':'World');
+const names = {idle:'Idle',walk:'Walk',attack:'Attack',death:'Fall',open:'Open',construction:'Construction',collection:'Collection'};
+const cap = s => s.charAt(0).toUpperCase()+s.slice(1);
+const imagePath = file => file.startsWith('base-qa/')?'./'+file:'../public/assets/'+file;
+const aliases = {Ironclad:'orcs', 'Wild Court':'fairies', Deepforge:'dwarves', 'Ashen Host':'undead'};
+let model,clip,pose,frame=0,dir=0,playing=false,last=0,bounds;
+$('total').textContent=models.length+' Blender scenes';
+function getImage(file){
+  if(!images.has(file)){
+    const img=new Image();
+    img.onload=draw;
+    img.onerror=()=>{$('fps').textContent='Could not load '+file};
+    img.src=imagePath(file);
+    images.set(file,img);
+    if(images.size>4)images.delete(images.keys().next().value);
+  }
+  return images.get(file);
+}
+function showList(){
+  const q=$('search').value.trim().toLowerCase().split(/\s+/),type=$('category').value;
+  const shown=models.filter(m=>(!type||type===m.kind)&&q.every(t=>(m.id+' '+m.name+' '+group(m)+' '+(aliases[group(m)]||'')).toLowerCase().includes(t)));
+  $('count').textContent=shown.length+' results';
+  $('empty').hidden=!!shown.length;
+  $('mobile').hidden=!shown.length;
+  $('list').replaceChildren();$('mobile').replaceChildren();
+  for(const m of shown){
+    const button=document.createElement('button');
+    button.className='row';button.dataset.asset=m.id;
+    button.setAttribute('aria-current',String(model===m));
+    const cell=m.clips.idle.rows[0][0];
+    const img=document.createElement('img');
+    img.alt='';
+    const thumb=document.createElement('div');thumb.className='thumb';
+    const actor=['unit','building'].includes(m.kind);
+    img.src=imagePath(actor?'selection-'+m.id.replace(':','-')+'.png':cell[0]);
+    if(!actor&&m.clips.idle.rows[0].length>1){
+      const crop=document.createElement('span'),z=38/Math.max(cell[3],cell[4]);
+      crop.style.width=cell[3]*z+'px';crop.style.height=cell[4]*z+'px';
+      crop.append(img);thumb.append(crop);
+    }else thumb.append(img);
+    const label=document.createElement('span'),name=document.createElement('b'),detail=document.createElement('small');
+    name.textContent=m.name;detail.textContent=group(m)+' · '+cap(m.kind);
+    label.append(name,detail);button.append(thumb,label);
+    button.onclick=()=>load(m);$('list').append(button);
+    $('mobile').add(new Option(m.name+' · '+group(m),m.id,false,model===m));
+  }
+  if(shown.length&&!shown.includes(model))load(shown[0]);
+}
+function load(m){
+  model=m;dir=0;location.hash=m.id;
+  document.querySelector('h1').textContent=m.name;
+  $('kind').textContent=group(m)+'   /   '+cap(m.kind);
+  $('scene').href='../'+m.scene;
+  $('file').textContent=m.scene.split('/').at(-1);
+  $('mobile').value=m.id;
+  art.setAttribute('aria-label',m.name);
+  for(const button of document.querySelectorAll('.row'))button.setAttribute('aria-current',String(button.dataset.asset===m.id));
+  $('clips').replaceChildren();
+  for(const key of Object.keys(m.clips)){
+    const button=document.createElement('button');button.dataset.clip=key;
+    button.textContent=key==='idle'?(m.kind==='building'?'Complete':m.kind==='unit'?'Idle':m.clips.idle.rows[0].length>1?'Loop':'View'):(key==='death'&&m.kind==='building'?'Rubble':names[key]);
+    button.onclick=()=>choose(key);$('clips').append(button);
+  }
+  choose('idle');
+}
+function choose(key){
+  pose=key;clip=model.clips[key];dir%=clip.rows.length;frame=0;
+  const n=clip.rows[0].length;
+  for(const button of $('clips').children)button.setAttribute('aria-pressed',String(button.dataset.clip===key));
+  $('frame').max=n-1;$('playback').hidden=n===1;$('rotate').hidden=clip.rows.length===1;
+  $('source').hidden=!clip.renders;
+  $('guide').hidden=key==='collection'||model.kind==='order';
+  $('fps').textContent=n===1?'Still':n+' frames · '+clip.fps+' fps';
+  const all=Object.entries(model.clips).filter(([k])=>(k==='collection')===(key==='collection')).flatMap(([,v])=>v.rows.flat());
+  const [ax,ay]=key==='collection'?[80,80]:model.anchor;
+  bounds=[Math.max(...all.map(c=>Math.max(ax-c[5],c[5]+c[3]-ax))),
+          Math.max(...all.map(c=>ay-c[6])),Math.max(0,...all.map(c=>c[6]+c[4]-ay))];
+  play(n>1&&!matchMedia('(prefers-reduced-motion: reduce)').matches);
+  draw();
+}
+function play(value){
+  playing=value&&clip.rows[0].length>1;last=performance.now();
+  $('play').textContent=playing?'Pause':'Play';
+}
+function draw(){
+  if(!clip)return;
+  const row=clip.rows[dir],cell=row[frame];
+  $('direction').textContent=(dir+1)+' / '+clip.rows.length;
+  $('readout').textContent=(frame+1)+' / '+row.length;
+  $('frame').value=frame;
+  const [file,x,y,sw,sh,cx,cy]=cell;
+  const reference=clip.renders&&$('source').value==='render';
+  const img=getImage(reference?'base-qa/renders/'+clip.renders[dir][frame]:file);
+  if(!img.complete||!img.naturalWidth)return;
+  const w=art.clientWidth,h=art.clientHeight,dpr=window.devicePixelRatio||1;
+  if(art.width!==Math.round(w*dpr)||art.height!==Math.round(h*dpr)){
+    art.width=w*dpr;art.height=h*dpr;
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  const [r,t,b]=bounds;
+  const fit=Math.min((w-40)/(2*r),(h-38)/(t+b),6);
+  const z=Number($('zoom').value)||fit;
+  const gx=w/2,gy=h/2+(t-b)*z/2;
+  const [ax,ay]=pose==='collection'?[80,80]:model.anchor;
+  if($('grid').checked&&pose!=='collection'&&model.kind!=='order'){
+    ctx.save();ctx.translate(gx,gy);
+    const spacing=32*z;
+    ctx.strokeStyle='#9dc4b82b';ctx.lineWidth=1;
+    ctx.beginPath();
+    for(const a of [-1,1])for(let q=-9;q<=9;q++){
+      ctx.moveTo(-w,spacing*q-w*.5*a);ctx.lineTo(w,spacing*q+w*.5*a);
+    }
+    ctx.stroke();
+    ctx.strokeStyle='#b0e5ce80';
+    ctx.beginPath();ctx.moveTo(-spacing,0);ctx.lineTo(0,-spacing/2);ctx.lineTo(spacing,0);ctx.lineTo(0,spacing/2);ctx.closePath();ctx.stroke();ctx.restore();
+  }
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  if(reference)ctx.drawImage(img,Math.round(gx-ax*z),Math.round(gy-ay*z),model.width*z,model.height*z);
+  else ctx.drawImage(img,x,y,sw,sh,Math.round(gx+(cx-ax)*z),Math.round(gy+(cy-ay)*z),sw*z,sh*z);
+}
+function tick(t){
+  const n=clip.rows[0].length;
+  const dt=(frame===n-1&&!clip.loop?Math.max(620,1000/clip.fps):1000/clip.fps)/Number($('speed').value);
+  if(playing&&t>=last+dt){frame=(frame+1)%n;last=t-(t-last-dt)%dt;draw()}
+  requestAnimationFrame(tick);
+}
+function turn(delta){dir=(dir+delta+clip.rows.length)%clip.rows.length;draw()}
+function step(delta){play(false);const n=clip.rows[0].length;frame=(frame+delta+n)%n;draw()}
+$('category').onchange=showList;$('search').oninput=showList;
+$('mobile').onchange=e=>load(models.find(m=>m.id===e.target.value));
+$('grid').onchange=$('source').onchange=$('zoom').onchange=draw;
+$('prev').onclick=()=>turn(-1);$('next').onclick=()=>turn(1);
+$('back').onclick=()=>step(-1);$('forward').onclick=()=>step(1);
+$('frame').oninput=e=>{play(false);frame=Number(e.target.value);draw()};
+$('play').onclick=()=>play(!playing);
+const houses=['orcs','fairies','dwarves','undead','tideborn','automata','lantern'];
+let shownHouse=0,resume=false;
+function showHouse(i){
+  shownHouse=(i+houses.length)%houses.length;
+  const house=houses[shownHouse];
+  $('gallery-name').textContent=race[house];
+  $('group-photo').alt=race[house]+' character and building study';
+  $('group-photo').src='../docs/evidence/model-review/houses/'+house+'.webp';
+  $('studio').hidden=!studios.includes(house);
+  $('studio').href='model-gallery/scenes/'+house+'.blend';
+  for(const button of $('houses').children)button.setAttribute('aria-pressed',String(button.dataset.id===house));
+}
+houses.forEach((h,i)=>{
+  const button=document.createElement('button');button.dataset.id=h;
+  button.textContent=h==='lantern'?'Keepers':cap(h);
+  button.onclick=()=>showHouse(i);$('houses').append(button);
+});
+$('gallery').onclick=()=>{
+  resume=playing;play(false);
+  const i=houses.findIndex(h=>race[h]===group(model));
+  showHouse(i<0?shownHouse:i);$('showcase').showModal();
+};
+$('close').onclick=()=>$('showcase').close();
+$('showcase').onclose=()=>{if(resume)play(true)};
+$('browse').onclick=()=>{
+  resume=false;$('showcase').close();
+  const house=houses[shownHouse];
+  $('search').value=race[house];$('category').value='';
+  const id=house==='lantern'?'lantern:sentinel':'core:'+house+'-commander';
+  load(models.find(m=>m.id===id));showList();
+  document.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
+};
+document.addEventListener('keydown',e=>{
+  if($('showcase').open){
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+      e.preventDefault();showHouse(shownHouse+(e.key==='ArrowLeft'?-1:1));
+    }
+    return;
+  }
+  if(e.target.matches('select,input,a')||e.altKey||e.metaKey||e.ctrlKey)return;
+  if(e.code==='Space'&&!e.target.matches('button')){e.preventDefault();play(!playing)}
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    e.preventDefault();(e.shiftKey?turn:step)(e.key==='ArrowLeft'?-1:1);
+  }
+});
+function fromHash(){
+  const current=models.find(m=>m.id===location.hash.slice(1));
+  if(current&&current!==model){$('search').value='';$('category').value='';load(current);showList()}
+}
+const first=models.find(m=>m.id===location.hash.slice(1))??models.find(m=>m.id==='lantern:sentinel')??models[0];
+load(first);showList();document.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
+new ResizeObserver(draw).observe(art);window.onhashchange=fromHash;requestAnimationFrame(tick);
+</script>
+</body>
+</html>

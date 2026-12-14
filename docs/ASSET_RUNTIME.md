@@ -1,7 +1,28 @@
-# Runtime asset manifest
+# Runtime artwork
 
-scripts/pack_assets.py converts complete raw Blender animation directories to public/assets/manifest.json and Phaser JSON atlases. Root owns packer/public outputs. Renderer may read asset IDs only from FACTIONS unit/building definitions and environment map presentation. No game mechanics in manifest.
+The editable sources are Blender scenes. Phaser draws transparent, pre-rendered sprites. The asset manifest contains presentation data only. [Regeneration and review](REGENERATING_ASSETS.md) covers the workflow for both the saved scenes and the Python model generators.
 
-Manifest schemaVersion1, projection64x32. `atlases:[{key,image,data}]` contains URLs to PNG and Phaser hash atlas JSON. `assets[id]` unit/building entry has kind,width,height,anchor:[x,y],pages:[atlasKey],animations:{state:{frames:number,fps:number,loop:boolean,directions:{'0':[frameName,...],...}}}. Frames may span pages; construct frameName->atlasKey from Phaser texture frames or know asset page by search once at load. Sprite ground origin = anchorX/width, anchorY/height. 1source pixel per world pixel at zoom1. Direction0..7 matches sim facing. Unit state idle/walk/attack/death; buildings idle/construction/death (3constructionframes by progress). Entity removed1.2sec after death, death animation must show pose in that duration.
+## Projection and lookup
 
-Environment entry kind environment,id,width,height,anchor,file,image(URL). Proposed IDs tile-grass-0..3, tile-dirt-0..2,tile-stone,tree-pine,tree-oak,ore,stump,ruin-pillar,ruin-ring (agent may add; coordinate). Store environmental sprites in same world depth ordering when tall. Ground tiles may use a RenderTexture after load for performance. Static actor scale1 unless explicit art calibration proves otherwise. Fog must overlay sprites without leaking unknown entities. Selection rings/bars remain lightweight vector UI overlays. Missing assets are acceptable only before final gate; final build must fail validation if required assets absent.
+[The version 1 manifest](../public/assets/manifest.json) specifies a 64 × 32 pixel isometric tile. One source pixel is one world pixel at 1× zoom. Each asset has a logical `width`, `height` and pixel `anchor` on that canvas. Rotation happens in Blender, with +X at facing 0 and clockwise eighth turns through facing 7. All headings share the same anchor.
+
+[ArtRuntime](../src/game/ArtRuntime.ts) loads the sheets needed by the participants and shared world actors. A unit or building record lists its atlas keys in `pages`. A frame name follows `assetId/state/direction/index`. Its sheet rectangle is `frame`, its original offset is `spriteSourceSize`, and its untrimmed dimensions are `sourceSize`. Phaser uses the logical canvas for the origin and pixel hit testing. Padding around the cropped pixels prevents texture bleeding. `visualTop` provides an upper bound for health bars.
+
+## Playback
+
+| Kind | Saved timeline | Runtime |
+| --- | --- | --- |
+| Units | Idle 1–4, walk 5–12, attack 13–18, fall 19–24 | Eight facings. Idle and walk loop. Attacks follow their clip rate. Entity falls fill the existing 1.2-second removal interval. |
+| Buildings | Complete 1, construction 2–4, rubble 5 | One facing. Construction progress picks the phase. Completed gates also have an open state at frame 6. |
+| Animated scenery | 8 or 12 frames plus a matching closing pose | A horizontal strip with `frames` and `fps`. The closing pose is checked and omitted from the strip. |
+| Static scenery | One still | A single transparent PNG in `image`. Terrain is cached in a render texture, split into chunks on larger maps. |
+
+Neutral creatures animate from visible movement and cooldown changes. A creature that was visible and then reaches zero health can play its fall once. Losing visibility removes the sprite. A missing creature in a remote snapshot does not generate a death event.
+
+[GameScene](../src/game/GameScene.ts) checks level, visibility and photo mode before drawing world details. It finishes collecting sprites after cosmetics and objective markers. Reused images have their tint, scale and depth reset. Building `mounts.banner` and `mounts.seal` are offsets from the anchor, chosen on opaque roof or wall pixels. Equipment follows the building's visibility. Ownership indicators, hit areas and selection rings remain separate from the artwork.
+
+## Bundled and custom content
+
+The six base houses, specialists, trade assets and the bundled Lantern Keepers edition have local Blender renders. The [content registry](../src/core/content-registry.ts) uses the pinned Lantern package hash to select this edition. A modified package with the same IDs retains its supplied art. The portable SVGs and content hashes still travel with packages and replays.
+
+The HUD uses `selection-<slug>.png` for actors and `portrait-<faction>.png` for the default faction pictures. A slug replaces the content ID's namespace separator with a hyphen. The collection uses `cosmetic-<id>.png` for commander close-ups, victory banners and honor seals. The two order icons are independent PNGs. The explicit `?art=placeholder` diagnostic mode remains available.
