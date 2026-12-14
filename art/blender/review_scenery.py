@@ -18,6 +18,6 @@ for item in manifest['assets']:
     assert meshes,aid
     rows.append({'id':aid,'meshes':len(meshes),'curves':len(curves),'vertices':sum(len(o.data.vertices) for o in meshes),'cameraCalibrated':True})
     scene.render.resolution_x*=3;scene.render.resolution_y*=3;scene.cycles.samples=48
-    C.render(out/f'{aid}.png')
+    C.render_preview(out/f'{aid}.png')
 (out/'inventory.json').write_text(json.dumps({'status':'pass','models':len(rows),'assets':rows},indent=2)+'\n')
 print('PASS:',len(rows),'saved environment models')

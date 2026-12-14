@@ -116,6 +116,19 @@ def setup_render(width,height,anchor,samples=32):
     return s
 
 def render(path):
+    """Keep one supersampled master. Pillow makes both game sizes during packing."""
+    from sprite_render import prepare
+    scene = bpy.context.scene
+    # setup_render resets the percentage before each new model. Apply the
+    # export treatment only after saving that model, once for its whole clip.
+    if scene.render.resolution_percentage == 100:
+        prepare(scene)
+    scene.render.filepath = os.path.abspath(path)
+    os.makedirs(os.path.dirname(scene.render.filepath), exist_ok=True)
+    bpy.ops.render.render(write_still=True)
+
+
+def render_preview(path):
     """Render 2x and reduce with alpha-weighted box filtering in linear color."""
     from array import array
     path=os.path.abspath(path);os.makedirs(os.path.dirname(path),exist_ok=True)
@@ -152,7 +165,7 @@ def calibration_image(path):
     m=material('calibration white',(1,1,1),emission=1)
     mesh('exact one tile square',[(-.5,-.5,0),(.5,-.5,0),(.5,.5,0),(-.5,.5,0)],[(0,1,2,3)],m)
     s=setup_render(64,32,(32,16),samples=8);s.cycles.use_denoising=False
-    render(path)
+    render_preview(path)
     im=bpy.data.images.load(os.path.abspath(path),check_existing=False)
     w,h=im.size;pixels=list(im.pixels);coords=[(i%w,i//w) for i,a in enumerate(pixels[3::4]) if a>.1]
     bounds=(min(x for x,y in coords),min(y for x,y in coords),max(x for x,y in coords),max(y for x,y in coords))

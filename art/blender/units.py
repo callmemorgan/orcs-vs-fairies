@@ -355,7 +355,7 @@ def bake_actions(rig,asset):
     pose(rig,asset,'idle',0,4)
 
 def render_frame(path):
-    # Shared renderer owns 2x supersampling and linear alpha-aware reduction.
+    # Keep the supersampled master for both game densities.
     C.render(str(path))
 
 def main():

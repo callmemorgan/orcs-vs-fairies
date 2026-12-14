@@ -7,7 +7,10 @@ so a good-looking crop placed at the wrong offset will still fail the check.
 import argparse
 import json
 from pathlib import Path
+
+from check_sprite_detail import check_detail
 from PIL import Image, ImageChops, ImageStat
+from sprite_sampling import sample, tile_sample
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,10 +24,12 @@ def silhouette(image):
     return image.getchannel("A").point(lambda value: 255 if value > 96 else 0)
 
 
-def compare(sprite, label, colors, exact):
+def compare(sprite, label, colors, exact, tile_anchor=None):
     with Image.open(OUT / "renders" / (label + ".png")) as render:
-        assert render.size in [tuple(factor * v for v in sprite.size) for factor in (2, 6)], label
-        reference = render.convert("RGBA").resize(sprite.size, Image.Resampling.BOX)
+        assert render.size in [tuple(factor * v for v in sprite.size) for factor in (2, 4, 6)], label
+        reference = (
+            tile_sample(render, sprite.size, tile_anchor) if tile_anchor else sample(render, sprite.size)
+        )
         if exact and reference.tobytes() != sprite.tobytes():
             raise AssertionError(f"RGBA pixels differ from the source render for {label}")
         original = silhouette(reference)
@@ -52,7 +57,11 @@ def check(full=False, exact=False):
                 for i in range(asset.get("frames", 1)):
                     label = name if i == 0 else f"{name}-{i + 1}"
                     scores[label] = compare(
-                        sprite.crop((i * w, 0, (i + 1) * w, h)).convert("RGBA"), label, colors, exact
+                        sprite.crop((i * w, 0, (i + 1) * w, h)).convert("RGBA"),
+                        label,
+                        colors,
+                        exact,
+                        asset["anchor"] if name.startswith("tile-") else None,
                     )
             continue
         if full and asset["kind"] == "unit":
@@ -103,6 +112,8 @@ def check(full=False, exact=False):
     assert not failures, failures
     color_failures = {key: value for key, value in colors.items() if value > 20}
     assert not color_failures, color_failures
+    if exact:
+        print("Detail grids", check_detail(manifest["assets"], ASSETS, OUT / "renders"))
 
 
 if __name__ == "__main__":
@@ -113,7 +124,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--exact",
         action="store_true",
-        help="Require --from-scenes output to match the source renders byte for byte",
+        help="Check 1x RGBA, 2x alpha, registration and 2x foreground RGB error against --from-scenes",
     )
     args = parser.parse_args()
     if args.exact and not args.full:

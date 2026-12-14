@@ -40,4 +40,4 @@ for name in ('halt','hold'):
     scene=C.setup_render(128,128,(64,64),24)
     cam=scene.camera;cam.location=(2,-9,2);cam.rotation_euler=(-cam.location).to_track_quat('-Z','Y').to_euler();cam.data.ortho_scale=2.7
     C.save(str(ROOT/'art/models'/f'ui-{name}.blend'))
-    C.render(str(ROOT/'public/assets'/f'ui-{name}.png'))
+    C.render(ROOT/'art/blender/raw'/f'ui-{name}.png')

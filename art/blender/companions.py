@@ -1,4 +1,4 @@
-"""Render the additional roster as editable Blender scenes and 2x Cycles frames."""
+"""Render the additional roster as editable Blender scenes and supersampled Cycles frames."""
 
 import argparse
 import ast
@@ -15,6 +15,7 @@ import common as C
 import units as U
 import retinue as R
 from rig_motion import clearance, rest_piece, settle, support_points
+from sprite_render import prepare
 
 RAW = BASE / "raw" / "companions"
 from companion_ids import (
@@ -101,15 +102,13 @@ def export(scene, asset, kind, animations, sample, heading=None):
     folder = (RAW.parent / "samples" if sample else RAW) / slug
     folder.mkdir(parents=True, exist_ok=True)
     scene.render.filepath = "//preview/"
-    scene.cycles.use_denoising = False
-    scene.cycles.samples = 48
-    # The same seal and banner also appear as large inventory illustrations.
-    scene.render.resolution_percentage = 600 if asset in SEALS + BANNERS else 200
     scene["asset_id"] = asset
     scene["animations"] = json.dumps(animations)
     bpy.context.preferences.filepaths.save_version = 0
     if not sample:
         bpy.ops.wm.save_as_mainfile(filepath=str(BASE / "scenes" / f"{kind}-{slug}.blend"), compress=True)
+    # The same seal and banner also appear as large inventory illustrations.
+    prepare(scene, scale=6 if asset in SEALS + BANNERS else (2 if sample else 4), preview=sample)
     for direction in range(8 if heading else 1):
         if heading:
             heading.rotation_euler.z = -direction * pi / 4

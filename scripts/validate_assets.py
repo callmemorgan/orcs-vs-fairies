@@ -3,6 +3,7 @@
 import json,hashlib
 from pathlib import Path
 from PIL import Image
+from check_sprite_detail import check_detail
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'public/assets'
 import sys
@@ -74,5 +75,6 @@ def validate():
         with Image.open(OUT/f'cosmetic-{aid}.png') as im:
             assert im.size==(160,160) and im.convert('RGBA').getbbox(),aid
     result={'assets':len(m['assets']),'frames':len(frames),'atlases':len(m['atlases']),'decodedAtlasMiB':round(decoded/1048576,2),'status':'pass','limits':'Checks coverage, frame bounds, alpha, and image differences. Human visual review and browser performance remain separate.'}
+    result['detail']=check_detail(m['assets'],OUT)
     print(json.dumps(result,indent=2));return result
 if __name__=='__main__':validate()

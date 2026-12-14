@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 from PIL import Image
 from pack_assets import building_mounts
+from sprite_sampling import SpriteSheets, tile_sample
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "art/blender"))
@@ -78,12 +79,13 @@ def pack():
             raise ValueError(f"Wrong asset metadata in {folder}")
         manifest["assets"][asset] = data
         w, h = data["width"], data["height"]
-        scale = 6 if asset in BANNERS + SEALS else 2
+        detail = SpriteSheets((w, h))
 
         def read(direction, frame):
             path = folder / f"{direction}-{frame:04}.png"
             with Image.open(path) as src:
-                assert src.size == (w * scale, h * scale), path
+                scale = src.width // w
+                assert scale in (2, 4, 6) and src.size == (w * scale, h * scale), path
                 im = src.convert("RGBA")
             bounds = im.getbbox()
             assert bounds and (
@@ -92,7 +94,7 @@ def pack():
             ), (path, bounds)
             if frame == 1 and direction == 0 and asset not in PROPS:
                 portrait = im.crop(bounds)
-                portrait.thumbnail((128, 128))
+                portrait.thumbnail((128, 128), Image.Resampling.LANCZOS)
                 portrait.save(OUT / f"selection-{slug}.png")
             if frame == 1 and asset in BANNERS + SEALS:
                 # Keep the original proportions in square inventory slots.
@@ -101,7 +103,11 @@ def pack():
                 card = Image.new("RGBA", (160, 160))
                 card.paste(portrait, ((160 - portrait.width) // 2, (160 - portrait.height) // 2))
                 card.save(OUT / f"cosmetic-{slug}.png")
-            return im.resize((w, h), Image.Resampling.BOX)
+            return (
+                tile_sample(im, (w, h), data["anchor"])
+                if asset.startswith("tile-")
+                else detail.add(direction, im)
+            )
 
         if asset in PROPS:
             animations = data.pop("animations")
@@ -116,6 +122,8 @@ def pack():
                 strip.save(OUT / data["file"])
             else:
                 read(0, 1).save(OUT / data["file"])
+            if not asset.startswith("tile-"):
+                detail.write(OUT, asset, data)
             continue
         data.update(pages=[], visualTop=h)
         start = 1
@@ -136,6 +144,7 @@ def pack():
                         (name, im.crop((l - 1, t - 1, r + 1, b + 1)), (l - 1, t - 1))
                     )
             start += anim["frames"]
+        detail.write(OUT, asset, data)
     for group, items in groups.items():
         save_pages(manifest, group, items)
     for house in HOUSES:

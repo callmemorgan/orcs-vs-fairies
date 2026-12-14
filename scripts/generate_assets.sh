@@ -14,7 +14,7 @@ then pack every asset kind and validate the resulting public/assets manifest.
   --pack-only  Reuse complete art/blender/raw output; skip all Blender work.
   --help       Print this help without checking dependencies or changing files.
 
-Requires Bash, flock, Blender (except --pack-only), and .venv/bin/python with Pillow.
+Requires Bash, flock, Blender (except --pack-only), and Pillow with WebP in .venv.
 With Node available the original six faction sheets are compacted and verified.
 Run from any directory. The default command regenerates .blend files from Python.
 All modes replace the packed atlases and manifest in place.
@@ -43,6 +43,7 @@ python_bin="$project_root/.venv/bin/python"
 fail() { printf 'Asset generation failed: %s\n' "$1" >&2; exit 1; }
 [[ -x "$python_bin" ]] || fail 'Missing .venv/bin/python. See docs/REGENERATING_ASSETS.md for setup.'
 "$python_bin" -c 'from PIL import Image' >/dev/null 2>&1 || fail 'Pillow is missing from .venv. Run .venv/bin/python -m pip install -r requirements-assets.txt.'
+"$python_bin" -c 'from PIL import features; raise SystemExit(not features.check("webp"))' || fail 'Pillow needs WebP support to pack close-up sprites.'
 command -v flock >/dev/null 2>&1 || fail 'flock is missing; install util-linux before running this script.'
 if [[ "$pack_only" == false ]]; then
   command -v blender >/dev/null 2>&1 || fail 'Blender is missing from PATH.'

@@ -7,6 +7,7 @@ art/blender/review_scenery.py. Baseline defaults to the previous refinement pass
 import argparse,hashlib,json
 from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
+from sprite_sampling import sample,tile_sample
 ROOT=Path(__file__).resolve().parents[1]
 FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 
@@ -55,7 +56,9 @@ def review(before,out):
     for aid in ids:
         a=now['assets'][aid];im=rgba(current/f'{aid}.png');baseline=rgba(before/f'{aid}.png')
         assert im.size==(a['width'],a['height']),aid
-        assert im.tobytes()==rgba(raw/f'{aid}.png').tobytes(),f'{aid}: raw/runtime mismatch'
+        src=rgba(raw/f'{aid}.png')
+        reference=tile_sample(src,im.size,a['anchor']) if aid.startswith('tile-') else sample(src,im.size)
+        assert im.tobytes()==reference.tobytes(),f'{aid}: raw/runtime mismatch'
         assert im.tobytes()!=baseline.tobytes(),f'{aid}: unchanged'
         bounds=im.getchannel('A').point(lambda a:255 if a>32 else 0).getbbox();assert bounds,aid
         margin=min(bounds[0],bounds[1],im.width-bounds[2],im.height-bounds[3])

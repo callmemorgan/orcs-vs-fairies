@@ -16,17 +16,17 @@ RAW = ROOT / "art/blender/raw"
 ASSETS = ROOT / "public/assets"
 RENDERS = ROOT / "work/base-qa/renders"
 sys.path.insert(0, str(ROOT / "art/blender"))
-from companion_ids import UNITS, BUILDINGS, PROPS, LOOPS
+from companion_ids import UNITS, BUILDINGS, PROPS, LOOPS, BANNERS, SEALS
 
 SUPPLEMENTAL = set(UNITS + BUILDINGS + PROPS)
 
 
-def store(path, target, size):
-    """Downsample once, retaining the full transparent canvas and its anchor."""
+def store(path, target, size, scale=4):
+    """Reject stale preview frames and retain the master for both densities."""
     with Image.open(path) as image:
-        if image.size != (size[0] * 2, size[1] * 2):
+        if image.size != (size[0] * scale, size[1] * scale):
             raise ValueError(f"Unexpected render size for {path}: {image.size}")
-        image.convert("RGBA").resize(size, Image.Resampling.BOX).save(target, compress_level=2)
+    shutil.copyfile(path, target)
 
 
 def clips(aid, asset):
@@ -82,15 +82,14 @@ def collect():
                     else:
                         src = RENDERS / (f"{aid}-{index}.png" if index > 1 else f"{aid}.png")
                     if aid in SUPPLEMENTAL:
-                        # pack_companions also extracts high resolution portraits.
-                        shutil.copyfile(src, folder / filename)
+                        store(src, folder / filename, size, 6 if aid in BANNERS + SEALS else 4)
                     else:
                         store(src, folder / f"{state}-{direction}-{i:02}.png", size)
                     total += 1
             start += clip["frames"]
     (environment / "manifest.json").write_text(json.dumps({"assets": entries}, indent=2) + "\n")
     for icon in ("ui-halt.png", "ui-hold.png"):
-        store(RENDERS / icon, ASSETS / icon, (128, 128))
+        store(RENDERS / icon, RAW / icon, (128, 128))
         total += 1
     print(f"Collected {total:,} frames from {len(assets) + 2} saved scenes")
 

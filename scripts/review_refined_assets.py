@@ -12,6 +12,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 from PIL import Image, ImageDraw
+from sprite_sampling import sample
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "art/blender"))
@@ -38,9 +39,9 @@ def raw_frame(aid, asset, state, direction, frame):
         order = ("idle", "walk", "attack", "death") if aid in UNITS else ("idle", "construction", "death", "open")
         start = sum(asset["animations"][k]["frames"] for k in order[:order.index(state)])
         path = raw / "companions" / aid.replace(":", "-") / f"{direction}-{start+int(frame)+1:04}.png"
-        return load(path).resize((asset["width"], asset["height"]), Image.Resampling.BOX)
-    path = raw / (asset["kind"] + "s") / aid / f"{state}-{direction}-{int(frame):02}.png"
-    return load(path)
+    else:
+        path = raw / (asset["kind"] + "s") / aid / f"{state}-{direction}-{int(frame):02}.png"
+    return sample(load(path), (asset["width"], asset["height"]))
 
 
 def fingerprint(folder, manifest):

@@ -88,7 +88,7 @@ def inspect(portraits=False, repair_actions=False, asset_ids=None):
             # details without changing lighting, material, or view direction.
             scene.render.resolution_x*=3;scene.render.resolution_y*=3
             scene.cycles.samples=48
-            C.render(out/f'{aid}.png')
+            C.render_preview(out/f'{aid}.png')
     report={'models':len(rows),'status':'pass','assets':rows}
     (out/'inventory.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({'models':len(rows),'status':'pass'}),flush=True)

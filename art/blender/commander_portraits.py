@@ -10,6 +10,7 @@ BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 from companion_ids import HOUSES
 from field_props import HERALDRY
+from sprite_render import prepare
 import common as C
 
 # A square, eye-level portrait needs individual headroom for horns, wings and crests.
@@ -86,8 +87,6 @@ def portrait(house):
     grip.animation_data_clear()
     grip.rotation_euler.x = {"orcs": 0.057, "fairies": 0.067}.get(house, 0.113)
     scene.render.resolution_x = scene.render.resolution_y = 384
-    scene.render.resolution_percentage = 100
-    scene.cycles.samples = 96
     prefs = bpy.context.preferences.addons["cycles"].preferences
     try:
         prefs.compute_device_type = "OPTIX"
@@ -118,6 +117,7 @@ def portrait(house):
     folder = BASE / "raw" / "companions" / slug
     folder.mkdir(parents=True, exist_ok=True)
     scene.render.filepath = str(folder / "portrait.png")
+    prepare(scene, scale=2)
     bpy.ops.render.render(write_still=True)
 
 

@@ -3,6 +3,7 @@
 import argparse, json, math
 from pathlib import Path
 from PIL import Image, ImageFilter
+from sprite_sampling import SpriteSheets, sample, tile_sample
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -36,7 +37,10 @@ def pack_portraits(source:Path,out:Path,kinds=('units',),asset_ids=None):
         with Image.open(path) as im:
             im=im.convert('RGBA');bounds=im.getchannel('A').getbbox()
             if not bounds:raise ValueError(f'Empty portrait source: {path}')
-            im=im.crop((max(0,bounds[0]-4),max(0,bounds[1]-4),min(im.width,bounds[2]+4),min(im.height,bounds[3]+4)))
+            scale=im.width//json.loads((path.parent/'meta.json').read_text())['width']
+            padding=4*scale
+            im=im.crop((max(0,bounds[0]-padding),max(0,bounds[1]-padding),min(im.width,bounds[2]+padding),min(im.height,bounds[3]+padding)))
+            im.thumbnail((256,256),Image.Resampling.LANCZOS)
             filename=f'portrait-{faction}.png';im.save(out/filename,optimize=True)
             portraits[faction]=f'/assets/{filename}'
     for kind in ('units','buildings'):
@@ -46,7 +50,7 @@ def pack_portraits(source:Path,out:Path,kinds=('units',),asset_ids=None):
             with Image.open(path) as im:
                 im=im.convert('RGBA');bounds=im.getchannel('A').getbbox()
                 if not bounds:raise ValueError(f'Empty selection portrait: {path}')
-                im=im.crop(bounds);im.thumbnail((128,128));im.save(out/f'selection-{path.parent.name}.png',optimize=True)
+                im=im.crop(bounds);im.thumbnail((128,128),Image.Resampling.LANCZOS);im.save(out/f'selection-{path.parent.name}.png',optimize=True)
     return portraits
 
 def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_ids=None):
@@ -85,6 +89,7 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
             if asset!=meta_path.parent.name:raise ValueError(f'Asset ID does not match its directory: {meta_path}')
             w,h=meta['width'],meta['height'];anchor=meta['anchor']
             files=[];animations={};visual_top=h;mounts=None
+            detail=SpriteSheets((w,h))
             for state,info in meta['animations'].items():
                 directions=8 if meta['kind']=='unit' else 1
                 animations[state]={**info,'directions':{}}
@@ -94,7 +99,7 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
                         name=f'{asset}/{state}/{direction}/{i}'
                         path=meta_path.parent/f'{state}-{direction}-{i:02}.png'
                         if not path.exists():raise FileNotFoundError(path)
-                        names.append(name);files.append((name,path))
+                        names.append(name);files.append((name,path,direction))
                     animations[state]['directions'][str(direction)]=names
             cols=max(1,2048//(w+4));rows=max(1,2048//(h+4));capacity=cols*rows;pages=[]
             for offset in range(0,len(files),capacity):
@@ -105,10 +110,9 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
                 used_cols=min(cols,len(batch));used_rows=math.ceil(len(batch)/cols)
                 sheet=Image.new('RGBA',(used_cols*(w+4),used_rows*(h+4)))
                 atlas={'frames':{},'meta':{'image':f'{page}.png','format':'RGBA8888','size':{'w':sheet.width,'h':sheet.height},'scale':'1'}}
-                for j,(name,path) in enumerate(batch):
+                for j,(name,path,direction) in enumerate(batch):
                     with Image.open(path) as img:
-                        img=img.convert('RGBA')
-                        if img.size!=(w,h):raise ValueError(f'{path}: {img.size} != {(w,h)}')
+                        img=detail.add(direction,img)
                         bounds=img.getchannel('A').getbbox()
                         if not bounds:raise ValueError(f'Empty asset frame: {path}')
                         if meta['kind']=='building' and name==f'{asset}/idle/0/0':
@@ -126,6 +130,7 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
                 sheet.save(out/f'{page}.png',optimize=True);(out/f'{page}.json').write_text(json.dumps(atlas,separators=(',',':')))
                 manifest['atlases'].append({'key':page,'image':f'/assets/{page}.png','data':f'/assets/{page}.json'})
             manifest['assets'][asset]={'kind':meta['kind'],'width':w,'height':h,'anchor':anchor,'visualTop':visual_top,'pages':pages,'animations':animations}
+            detail.write(out,asset,manifest['assets'][asset])
             if meta['kind']=='building':
                 if mounts is None:raise ValueError(f'Missing complete building frame for {asset}')
                 manifest['assets'][asset]['mounts']=mounts
@@ -135,10 +140,21 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
         if isinstance(entries,dict):entries=[dict(v,id=k) for k,v in entries.items()]
         for item in entries:
             path=env.parent/item['file'];filename=f"{item['id']}.png"
+            asset={**item,'kind':'environment','image':f'/assets/{filename}'}
+            size=(item['width'],item['height'])
             with Image.open(path) as im:
-                if im.size!=(item['width'],item['height']):raise ValueError(f'{path} wrong dimensions')
-                im.convert('RGBA').save(out/filename,optimize=True)
-            manifest['assets'][item['id']]={**item,'kind':'environment','image':f'/assets/{filename}'}
+                if item['id'].startswith('tile-'):
+                    frame=tile_sample(im,size,item['anchor'])
+                else:
+                    detail=SpriteSheets(size)
+                    frame=detail.add(0,im)
+                    detail.write(out,item['id'],asset)
+                frame.save(out/filename,optimize=True)
+            manifest['assets'][item['id']]=asset
+        for icon in ('ui-halt.png','ui-hold.png'):
+            if (source/icon).exists():
+                with Image.open(source/icon) as im:
+                    sample(im,(128,128)).save(out/icon,optimize=True)
     manifest.setdefault('portraits',{}).update(pack_portraits(source,out,kinds,asset_ids))
     if asset_ids is not None:
         for path,atlas in shared_data.items():

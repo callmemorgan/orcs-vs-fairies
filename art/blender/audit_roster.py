@@ -16,6 +16,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 from companion_ids import UNITS, SEALS, BANNERS, LOOPS, CARTS
+from sprite_render import prepare
 from units import ANIMS, pivot
 
 ROOT = BASE.parents[1]
@@ -26,9 +27,6 @@ def render(scene, name):
     if "--check-only" in sys.argv:
         return
     scene.render.filepath = str(OUT / "renders" / (name + ".png"))
-    scene.cycles.samples = 64 if "--full" in sys.argv else 24
-    scene.cycles.use_denoising = False
-    scene.render.resolution_percentage = 600 if scene.get("asset_id") in SEALS + BANNERS else 200
     bpy.ops.render.render(write_still=True)
 
 
@@ -38,9 +36,6 @@ def render_all_directions(scene, asset, root):
     folder.mkdir(exist_ok=True)
     parent = pivot("Review facing", (0, 0, 0))
     root.parent = parent
-    scene.cycles.samples = 64
-    scene.cycles.use_denoising = False
-    scene.render.resolution_percentage = 200
     assert (scene.frame_start, scene.frame_end) == (1, 24), asset
     for direction in range(8):
         parent.rotation_euler.z = -direction * pi / 4
@@ -240,6 +235,10 @@ def run():
         bpy.ops.wm.open_mainfile(filepath=str(source))
         scene = bpy.context.scene
         scene.cycles.device = "GPU" if any(d.use and d.type == "OPTIX" for d in prefs.devices) else "CPU"
+        if "--check-only" not in sys.argv:
+            preview = "--full" not in sys.argv
+            scale = 6 if asset in SEALS + BANNERS else (2 if preview else 4)
+            prepare(scene, scale=scale, preview=preview)
         objects = [o for o in scene.objects if o.type in ("MESH", "CURVE")]
         assert scene.camera and objects, asset
         if kind != "ui":
