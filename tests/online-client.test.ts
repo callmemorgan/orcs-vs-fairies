@@ -91,6 +91,15 @@ describe('authoritative match connection',()=>{
     vi.mocked(api.ticket).mockRejectedValue(new OnlineRequestError(0,'Could not reach the online server.'));
     await vi.advanceTimersByTimeAsync(60000);await result;expect(connection.pendingCommands).toBe(0);expect(connection.status).toBe('disconnected');
   });
+  it('stops reconnecting when a stored match is suspended on an incompatible server build (409)',async()=>{
+    vi.useFakeTimers();const {connection,api,onStatus}=setup();
+    vi.mocked(api.ticket).mockRejectedValue(new OnlineRequestError(409,'Match m1 requires its original compatible server build and is suspended on this build.'));
+    await connection.connect();
+    expect(connection.status).toBe('disconnected');
+    expect(onStatus).toHaveBeenLastCalledWith('disconnected','Match m1 requires its original compatible server build and is suspended on this build.');
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(api.ticket).toHaveBeenCalledTimes(1);
+  });
   it('keeps initial connection readiness pending until a usable server snapshot arrives',async()=>{
     const {connection}=setup();await connection.connect();const first=connection.waitForSnapshot();sockets[0].receive(hello());
     sockets[0].receive(frame());await expect(first).resolves.toMatchObject({side:1,tick:4});
