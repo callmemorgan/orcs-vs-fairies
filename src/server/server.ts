@@ -3,8 +3,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomBytes, randomUUID, createHash, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { readFile, stat } from 'node:fs/promises';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep } from 'node:path';
 import { isIP } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -15,6 +13,7 @@ import type { GameState, Side, MatchConfig as CoreMatchConfig, MatchPlayerConfig
 import { PROTOCOL_VERSION, TICK_RATE } from '../online/protocol';
 import type { Account, CommandAck, LobbyObservation, LobbySettings, LobbyPlayerSettings, LobbySeat, ServerMessage, PlayerObservation } from '../online/protocol';
 import { ServerStore, type StoredLobby, type StoredCommand, type StoredFrame } from './store';
+import { compatibilityFingerprint } from './compatibility';
 import { OnlineView } from './views';
 import { teamObservation } from './team-view';
 import { createTournamentService } from '../tournament/service';
@@ -46,14 +45,6 @@ function jsonHash(value:unknown):string {
 function record(value:unknown):value is Record<string,unknown>{return !!value&&typeof value==='object'&&!Array.isArray(value);}
 function keys(value:Record<string,unknown>,allowed:string[]){return Object.keys(value).every(key=>allowed.includes(key));}
 function integer(value:unknown,min=0,max=Number.MAX_SAFE_INTEGER):value is number{return Number.isSafeInteger(value)&&(value as number)>=min&&(value as number)<=max;}
-function compatibilityFingerprint(){
-  const hash=createHash('sha256'),ownFile=fileURLToPath(import.meta.url),coreDirectory=resolve(ownFile,'../../core');
-  if(existsSync(coreDirectory)){
-    for(const directory of [coreDirectory,resolve(ownFile,'..')])for(const filename of readdirSync(directory).filter(filename=>filename.endsWith('.ts')).sort())hash.update(`${directory.endsWith('core')?'core':'server'}/${filename}`).update(readFileSync(resolve(directory,filename)));
-    hash.update(readFileSync(resolve(ownFile,'../../online/protocol.ts')));
-  }else hash.update(readFileSync(ownFile)); // Production bundle contains the complete core and server.
-  return hash.digest('hex');
-}
 class HttpError extends Error {constructor(readonly status:number,message:string){super(message);}}
 interface Ticket {account:Account;matchId:string;role:'player'|'spectator';side:Side;expires:number;perspective:'player'|'team'}
 interface Peer extends Ticket {socket:WebSocket;generation:number;lastFrameTick:number;messages:number;rateAt:number}
@@ -75,6 +66,11 @@ interface ActiveMatch {
   generations:number[];pending:Pending[];receipts:Map<string,StoredCommand>;
   peers:Set<Peer>;lastSeq:number[];failed:boolean;finishedAt?:number;
   eventBuffers:Array<PlayerObservation['events']>;
+}
+interface ArchivedMatch {
+  id:string;lobbyId:string;tick:number;finished:boolean;
+  engineHash:string;reason:'incompatible-build'|'recovery-failed';
+  detail:string;
 }
 export interface ServerOptions {
   host?:string;port?:number;dataDir:string;staticDir?:string;origin?:string;
@@ -104,31 +100,48 @@ export async function createRtsServer(options:ServerOptions){
   if(!Number.isFinite(interval)||interval<1||interval>1000){store.close();throw new Error('Tick interval must be 1–1000ms.');}
   const lobbies=new Map<string,StoredLobby>(store.lobbies().map(lobby=>{const normalized=settings(lobby.settings),draft=lobby.draft?validateDraftState(lobby.draft,normalized.players!.map((p,id)=>({...p,id:id as Side})),normalizeMatchRules(normalized.rules)):createDraft(normalized.players!.map((p,id)=>({...p,id:id as Side})),normalizeMatchRules(normalized.rules));return [lobby.id,{...lobby,draft,settings:normalized,seats:roster(normalized,lobby.seats,undefined,false)}];}));
   const matches=new Map<string,ActiveMatch>();
+  const archivedMatches=new Map<string,ArchivedMatch>();
   const tickets=new Map<string,Ticket>();
   const attempts=new Map<string,{count:number;at:number}>();
   let closing=false,campaignClaimBusy=false;
 
   try{for(const saved of store.matches()){
-    if(saved.engineHash!==store.engineHash)throw new Error(`Stored match ${saved.id} needs its original compatible server build. Keep its data and deploy that build.`);
-    const state=store.restore(saved),sides=playerSides(state),views=sides.map(side=>new OnlineView(side,saved.memory[side]));
-    const receipts=new Map<string,StoredCommand>(),lastSeq=sides.map(()=>0);
-    const records=store.commands(saved.id);
-    for(const entry of records){receipts.set(`${entry.side}:${entry.clientSeq}`,entry);lastSeq[entry.side]=Math.max(lastSeq[entry.side],entry.clientSeq);}
-    const pendingReplay=records.filter(entry=>entry.appliedTick>saved.checkpointTick);
-    let cursor=0;const eventBuffers:Array<PlayerObservation['events']>=sides.map(()=>[]);
-    while(state.tick<saved.tick){
-      const targetTick=state.tick+1;
-      while(cursor<pendingReplay.length&&pendingReplay[cursor].appliedTick===targetTick){
-        const entry=pendingReplay[cursor++];
-        if(entry.ack.accepted&&!applyInput(state,entry.side,entry.command))throw new Error(`Stored match ${saved.id} diverged at tick ${targetTick}.`);
-      }
-      stepGame(state,1/TICK_RATE);views.forEach((view,side)=>eventBuffers[side].push(...view.observe(state).events));
-      if(state.tick%4===0)eventBuffers.forEach(events=>{events.length=0;});
-      if(isGameOver(state)&&state.tick<saved.tick)throw new Error(`Stored match ${saved.id} ended before its journal.`);
+    if(saved.engineHash!==store.engineHash){
+      const savedHash=saved.engineHash||'unknown';
+      archivedMatches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,tick:saved.tick,finished:saved.finished,engineHash:saved.engineHash,reason:'incompatible-build',detail:`Stored match ${saved.id} requires server engine ${savedHash} (current: ${store.engineHash}).`});
+      if(saved.finished)console.log(`[startup] Archived finished match ${saved.id} (tick ${saved.tick}) from earlier engine ${savedHash.slice(0,12)}; data preserved.`);
+      else console.warn(`[startup] Suspended unfinished match ${saved.id} (tick ${saved.tick}) from earlier engine ${savedHash.slice(0,12)} (current ${store.engineHash.slice(0,12)}); data preserved for its compatible build.`);
+      continue;
     }
-    store.verifyRecovery(saved,state,views.map(view=>view.snapshot()));
-    matches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,state,views,frames:store.frames(saved.id,Math.max(0,state.tick-delayTicks-80)),generations:saved.generation,pending:[],receipts,lastSeq,peers:new Set(),eventBuffers,failed:false,finishedAt:saved.finished?Date.now():undefined});
+    try{
+      const state=store.restore(saved),sides=playerSides(state),views=sides.map(side=>new OnlineView(side,saved.memory[side]));
+      const receipts=new Map<string,StoredCommand>(),lastSeq=sides.map(()=>0);
+      const records=store.commands(saved.id);
+      for(const entry of records){receipts.set(`${entry.side}:${entry.clientSeq}`,entry);lastSeq[entry.side]=Math.max(lastSeq[entry.side],entry.clientSeq);}
+      const pendingReplay=records.filter(entry=>entry.appliedTick>saved.checkpointTick);
+      let cursor=0;const eventBuffers:Array<PlayerObservation['events']>=sides.map(()=>[]);
+      while(state.tick<saved.tick){
+        const targetTick=state.tick+1;
+        while(cursor<pendingReplay.length&&pendingReplay[cursor].appliedTick===targetTick){
+          const entry=pendingReplay[cursor++];
+          if(entry.ack.accepted&&!applyInput(state,entry.side,entry.command))throw new Error(`Stored match ${saved.id} diverged at tick ${targetTick}.`);
+        }
+        stepGame(state,1/TICK_RATE);views.forEach((view,side)=>eventBuffers[side].push(...view.observe(state).events));
+        if(state.tick%4===0)eventBuffers.forEach(events=>{events.length=0;});
+        if(isGameOver(state)&&state.tick<saved.tick)throw new Error(`Stored match ${saved.id} ended before its journal.`);
+      }
+      store.verifyRecovery(saved,state,views.map(view=>view.snapshot()));
+      matches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,state,views,frames:store.frames(saved.id,Math.max(0,state.tick-delayTicks-80)),generations:saved.generation,pending:[],receipts,lastSeq,peers:new Set(),eventBuffers,failed:false,finishedAt:saved.finished?Date.now():undefined});
+    }catch(error){
+      const detail=error instanceof Error?error.message:String(error);
+      archivedMatches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,tick:saved.tick,finished:saved.finished,engineHash:saved.engineHash,reason:'recovery-failed',detail});
+      console.error(`[startup] Suspended match ${saved.id} (tick ${saved.tick}) after recovery failure: ${detail}. Data preserved.`);
+    }
   }}catch(error){store.close();throw error;}
+  if(archivedMatches.size){
+    const suspended=[...archivedMatches.values()].filter(match=>!match.finished).length;
+    console.warn(`[startup] Set aside ${archivedMatches.size} stored match(es) (${suspended} unfinished suspended, ${archivedMatches.size-suspended} finished archived); all database records preserved.`);
+  }
 
   function publicLobby(lobby:StoredLobby):LobbyObservation{
     return {id:lobby.id,hostId:lobby.hostId,revision:lobby.revision,settings:lobby.settings,seats:lobby.seats,matchId:lobby.matchId,...(lobby.ranked?{ranked:true}:{}),...(lobby.dailyDate?{dailyDate:lobby.dailyDate}:{}),draft:lobby.draft?{...structuredClone(lobby.draft),remainingTicks:lobby.draftDeadlineAt?Math.max(1,Math.ceil((lobby.draftDeadlineAt-Date.now())/(1000/TICK_RATE))):lobby.draft.remainingTicks}:undefined};
@@ -220,6 +233,7 @@ export async function createRtsServer(options:ServerOptions){
   function resetDraft(lobby:StoredLobby){lobby.draft=createDraft(lobby.settings.players!.map((p,id)=>({...p,id:id as Side})),normalizeMatchRules(lobby.settings.rules));delete lobby.draftDeadlineAt;if(!lobby.seats.some(seat=>seat.controller==='human'&&!seat.account)&&lobby.draft.status==='drafting')lobby.draftDeadlineAt=Date.now()+lobby.draft.remainingTicks*1000/TICK_RATE;}
   function changed(lobby:StoredLobby){lobby.revision++;store.saveLobby(lobby);lobbies.set(lobby.id,lobby);}
   function matchSummary(match:ActiveMatch){return {id:match.id,lobbyId:match.lobbyId,tick:match.state.tick,finished:isGameOver(match.state),failed:match.failed};}
+  function archivedMatchSummary(match:ArchivedMatch){return {id:match.id,lobbyId:match.lobbyId,tick:match.tick,finished:match.finished,failed:false,archived:true,reason:match.reason};}
   const tournaments=options.tournaments?createTournamentService({cwd:options.tournaments.cwd,configs:options.tournaments.configs,outputRoot:options.tournaments.outputRoot??resolve(options.dataDir,'tournaments'),authorize:req=>!!session(req),principal:req=>session(req)?.id}):undefined;
   function launchMatch(lobby:StoredLobby,configuration:CoreMatchConfig,competition?:CompetitionEntry){
     const state=createMatch(configuration),sides=playerSides(state),id=randomUUID(),views=sides.map(side=>new OnlineView(side));
@@ -233,7 +247,14 @@ export async function createRtsServer(options:ServerOptions){
   async function route(req:IncomingMessage,res:ServerResponse){
     const url=new URL(req.url??'/',`http://${req.headers.host??'localhost'}`),path=url.pathname;
     if(req.method!=='GET'&&!allowedOrigin(req))throw new HttpError(403,'Origin is not allowed.');
-    if(req.method==='GET'&&path==='/api/health'){respond(res,200,{ok:!closing,revision:process.env.RTS_REVISION,protocolVersion:PROTOCOL_VERSION,tickRate:TICK_RATE,activeMatches:[...matches.values()].filter(match=>!isGameOver(match.state)&&!match.failed).length});return;}
+    if(req.method==='GET'&&path==='/api/health'){
+      const live=[...matches.values()];
+      const activeMatches=live.filter(match=>!isGameOver(match.state)&&!match.failed).length;
+      const pausedMatches=live.filter(match=>match.failed).length;
+      const incompatibleMatches=archivedMatches.size;
+      const suspendedMatches=[...archivedMatches.values()].filter(match=>!match.finished).length;
+      respond(res,200,{ok:!closing,revision:process.env.RTS_REVISION,engineHash:store.engineHash,protocolVersion:PROTOCOL_VERSION,tickRate:TICK_RATE,activeMatches,pausedMatches,storedMatches:matches.size+archivedMatches.size,incompatibleMatches,suspendedMatches});return;
+    }
     if(req.method==='GET'&&path==='/api/session'){respond(res,200,{account:session(req)??null});return;}
     if(req.method==='GET'&&path==='/api/ranked/seasons'){
       const current=store.competitions.season(competitionNow());respond(res,200,{current,seasons:store.competitions.seasons(),rules:RANKED_RULES});return;
@@ -306,7 +327,11 @@ export async function createRtsServer(options:ServerOptions){
       if(req.method==='POST'&&path==='/api/challenges/daily/start'){
         const value=await body(req);if(!keys(value,[]))throw new HttpError(400,'The server chooses all daily challenge settings.');
         const challenge=store.competitions.challenge(competitionNow());
-        const active=[...lobbies.values()].find(lobby=>lobby.dailyDate===challenge.date&&lobby.hostId===user.id&&lobby.matchId&&!isGameOver(matches.get(lobby.matchId)!.state));
+        const active=[...lobbies.values()].find(lobby=>{
+          if(lobby.dailyDate!==challenge.date||lobby.hostId!==user.id||!lobby.matchId)return false;
+          const live=matches.get(lobby.matchId);
+          return !!live&&!isGameOver(live.state)&&!live.failed;
+        });
         if(active){respond(res,200,{lobby:publicLobby(active),challenge});return;}
         const players:LobbyPlayerSettings[]=challenge.config.players.map(player=>({factionId:player.factionId,teamId:player.teamId,controller:player.controller==='ai'?'ai':'human'}));
         const configuration:LobbySettings={mapSize:'small',factions:players.map(player=>player.factionId),players,sharedVision:true,startingAge:1};
@@ -316,10 +341,12 @@ export async function createRtsServer(options:ServerOptions){
       }
       const resultRoute=/^\/api\/competitions\/results\/([^/]+)$/.exec(path);
       if(req.method==='GET'&&resultRoute){
-        const match=matches.get(resultRoute[1]);if(!match)throw new HttpError(404,'Match not found.');
-        if(!lobbies.get(match.lobbyId)?.seats.some(seat=>seat.account?.id===user.id))throw new HttpError(403,'This result belongs to the match participants.');
-        const result=store.competitions.result(match.id);
-        respond(res,200,{result,finished:result!==null,failed:match.failed});return;
+        const match=matches.get(resultRoute[1]),archived=match?undefined:archivedMatches.get(resultRoute[1]);
+        if(!match&&!archived)throw new HttpError(404,'Match not found.');
+        const lobbyId=match?match.lobbyId:archived!.lobbyId,matchId=match?match.id:archived!.id;
+        if(!lobbies.get(lobbyId)?.seats.some(seat=>seat.account?.id===user.id))throw new HttpError(403,'This result belongs to the match participants.');
+        const result=store.competitions.result(matchId);
+        respond(res,200,{result,finished:result!==null,failed:match?match.failed:false,...(archived?{archived:true}:{})});return;
       }
       if(req.method==='GET'&&path==='/api/lobbies'){respond(res,200,{lobbies:[...lobbies.values()].map(publicLobby)});return;}
       if(req.method==='POST'&&path==='/api/lobbies'){
@@ -372,10 +399,13 @@ export async function createRtsServer(options:ServerOptions){
         respond(res,200,{lobby:publicLobby(lobby)});return;
       }
       if(req.method==='GET'&&path==='/api/matches'){
-        respond(res,200,{matches:[...matches.values()].filter(match=>lobbies.get(match.lobbyId)?.seats.some(seat=>seat.account?.id===user.id)).map(matchSummary)});return;
+        const own=(lobbyId:string)=>lobbies.get(lobbyId)?.seats.some(seat=>seat.account?.id===user.id);
+        respond(res,200,{matches:[...[...matches.values()].filter(match=>own(match.lobbyId)).map(matchSummary),...[...archivedMatches.values()].filter(match=>own(match.lobbyId)).map(archivedMatchSummary)]});return;
       }
       const matchRoute=/^\/api\/matches\/([^/]+)\/ticket$/.exec(path);
       if(req.method==='POST'&&matchRoute){
+        const archived=archivedMatches.get(matchRoute[1]);
+        if(archived)throw new HttpError(409,archived.finished?`Match ${archived.id} finished on an earlier server build and is archived. Its data is preserved.`:`Match ${archived.id} requires its original compatible server build and is suspended on this build. Its data is preserved.`);
         const match=matches.get(matchRoute[1]);if(!match)throw new HttpError(404,'Match not found.');
         const value=await body(req);if(!keys(value,['role','perspective','view'])||!['player','spectator'].includes(value.role as string)||(value.perspective!==undefined&&!integer(value.perspective,0,match.state.players.length-1))||(value.view!==undefined&&!['player','team'].includes(value.view as string)))throw new HttpError(400,'Expected a player/spectator role and a valid player/team perspective.');
         const seat=lobbies.get(match.lobbyId)!.seats.find(seat=>seat.account?.id===user.id);
@@ -414,7 +444,8 @@ export async function createRtsServer(options:ServerOptions){
     const ticket=token?tickets.get(token):undefined,user=session(req);
     if(url.pathname!=='/ws'||!allowedOrigin(req)||!ticket||ticket.expires<Date.now()||user?.id!==ticket.account.id){socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     tickets.delete(token!);
-    const match=matches.get(ticket.matchId)!;
+    const match=matches.get(ticket.matchId);
+    if(!match){socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     websocket.handleUpgrade(req,socket,head,ws=>{
       let generation=0;
       if(ticket.role==='player'){

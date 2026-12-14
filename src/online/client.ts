@@ -126,7 +126,7 @@ export class OnlineMatchConnection {
     }catch(error) {
       if(this.disposed||attempt!==this.generation)return;
       const message=error instanceof Error?error.message:'Match connection failed.';
-      if(error instanceof OnlineRequestError&&(error.status===401||error.status===403||error.status===404))this.stop(message);
+      if(error instanceof OnlineRequestError&&(error.status===401||error.status===403||error.status===404||error.status===409))this.stop(message);
       else if(message.includes('unsupported protocol'))this.stop(message);
       else this.scheduleReconnect(message);
     }

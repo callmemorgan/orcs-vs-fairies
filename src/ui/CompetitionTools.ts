@@ -69,7 +69,7 @@ export function mountCompetitionTools(root:HTMLElement,options:CompetitionToolsO
     for(const button of Array.from(host.querySelectorAll<HTMLButtonElement>('[data-lobby]')))button.onclick=()=>void run(async()=>{const lobby=await api.lobby(button.dataset.lobby!);current=await api.changeLobby(lobby,'join');await refresh();});
     const history=user?(await api.myMatches()).matches:[];if(disposed)return;
     paint('.competition-history',lobbies.filter(lobby=>lobby.matchId&&lobby.seats.some(seat=>seat.account?.id===user?.id)).map(lobby=>{
-      const status=history.find(match=>match.id===lobby.matchId);return `<li><span>${escape(lobby.matchId!)} · ${status?.failed?'paused after server failure':status?.finished?'finished':'in progress'}</span> <button type="button" data-rejoin="${escape(lobby.matchId!)}">${status?.finished&&!status?.failed?'Inspect ranked result':'Rejoin ranked match'}</button></li>`;
+      const status=history.find(match=>match.id===lobby.matchId);return `<li><span>${escape(lobby.matchId!)} · ${status?.failed?'paused after server failure':status?.archived&&!status.finished?'suspended (older server build)':status?.finished?'finished':'in progress'}</span> <button type="button" data-rejoin="${escape(lobby.matchId!)}">${status?.finished&&!status?.failed?'Inspect ranked result':'Rejoin ranked match'}</button></li>`;
     }).join(''));
     for(const button of Array.from(host.querySelectorAll<HTMLButtonElement>('[data-rejoin]')))button.onclick=()=>void run(()=>enter(button.dataset.rejoin!));
     drawLobby();controls();
