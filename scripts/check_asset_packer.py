@@ -66,6 +66,25 @@ with tempfile.TemporaryDirectory(prefix='ovf-packer-') as temp:
         else:raise AssertionError('missing targeted metadata accepted')
         assert manifest_path.read_bytes()==snapshot
     print('PASS: targeted replacement preserves unrelated assets, page order, portraits and bytes; rejects unknown and empty selections')
+    # A compact atlas may hold another actor even when its raw files are absent.
+    atlas_path=root/'out/test-unit-0.json'
+    atlas=json.loads(atlas_path.read_text())
+    other='untouched/idle/0/0'
+    atlas['frames'][other]=record
+    atlas_path.write_text(json.dumps(atlas))
+    revised['assets']['untouched']['pages']=['test-unit-0']
+    manifest_path.write_text(json.dumps(revised))
+    shared_pixels=(root/'out/test-unit-0.png').read_bytes()
+    split=pack(root/'raw',root/'out',asset_ids=['test-unit'])
+    assert json.loads(atlas_path.read_text())['frames']=={other:record}
+    assert (root/'out/test-unit-0.png').read_bytes()==shared_pixels
+    assert split['assets']['untouched']['pages']==['test-unit-0']
+    assert not set(split['assets']['test-unit']['pages']) & set(split['assets']['untouched']['pages'])
+    assert len({p['key'] for p in split['atlases']})==len(split['atlases'])
+    assert pack(root/'raw',root/'out',asset_ids=['test-unit'])==split
+    assert json.loads(atlas_path.read_text())['frames']=={other:record}
+    assert (root/'out/test-unit-0.png').read_bytes()==shared_pixels
+    print('PASS: rebuilding one actor in a shared atlas preserves the other actors and avoids duplicate frame names')
     # Missing frames must fail, not produce a partial final asset silently.
     (asset/'idle-7-01.png').unlink()
     try:pack(root/'raw',root/'bad-output')

@@ -278,7 +278,12 @@ for (const atlas of manifest.atlases) {
 const byFaction = new Map();
 for (const [assetId, asset] of Object.entries(manifest.assets)) {
   if (asset.kind === 'environment') continue;
-  const faction = assetId.split('-')[0];
+  // Keep the supplemental pages independent so a later Blender export
+  // can replace them without disturbing the six original faction sheets.
+  const faction = assetId.startsWith('lantern:') ? 'retinue-lantern'
+    : assetId.startsWith('core:') && assetId !== 'core:field-barricade'
+    ? `retinue-${assetId.slice(5).split('-')[0]}`
+    : /^(world-|economy:|core:field-barricade$)/.test(assetId) ? 'retinue-shared' : assetId.split('-')[0];
   if (!byFaction.has(faction)) byFaction.set(faction, []);
   byFaction.get(faction).push([assetId, asset]);
 }
@@ -310,7 +315,8 @@ for (const [faction, assetEntries] of [...byFaction.entries()].sort((a, b) => a[
     }
   }
   totalFrames += frameItems.length;
-  const pages = packIntoPages(frameItems, MAX_WIDTH, MAX_HEIGHT, GUTTER);
+  const supplemental = faction.startsWith('retinue-');
+  const pages = packIntoPages(frameItems, supplemental ? 2048 : MAX_WIDTH, supplemental ? 2048 : MAX_HEIGHT, GUTTER);
   for (let p = 0; p < pages.length; p++) {
     const pageKey = `${faction}-${p}`;
     newKeys.add(pageKey);
