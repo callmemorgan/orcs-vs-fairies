@@ -3,12 +3,12 @@ import bpy,sys,os,math,random,json,argparse
 from pathlib import Path
 sys.path.insert(0,os.path.dirname(__file__))
 from common import *
-from scenery_forms import branch, blade, frond, fissure, leafy_cluster
+from scenery_forms import branch, blade, frond, fissure, leafy_cluster, meadow, forest_floor, weathered_stone, broken_spiral
 ROOT=Path(__file__).resolve().parent;OUT=ROOT/'raw/environment';SCENES=ROOT/'scenes'
 R=random.Random(47)
 
 def palette():
- return {k:material(k,c) for k,c in {'bark':'59472c','barkLight':'87704a','wood':'be9961','grass':'475c42','grassLight':'6c7c54','moss':'506548','leaf':'326955','leafLight':'53846a','leafDark':'234d43','pine':'37573b','pineLight':'587346','stone':'85877c','stoneLight':'adb0a0','stoneDark':'585f59','ore':'d39743','flower':'ad9aba','earth':'887a50','earthLight':'a5976b','grassDark':'364b35','barkDark':'3b3023','flowerLight':'d6b9cf'}.items()}
+ return {k:material(k,c) for k,c in {'bark':'59472c','barkLight':'87704a','wood':'be9961','grass':'4b5937','grassLight':'6b7847','moss':'506548','leaf':'326955','leafLight':'53846a','leafDark':'234d43','pine':'37573b','pineLight':'587346','stone':'85877c','stoneLight':'adb0a0','stoneDark':'585f59','ore':'d39743','flower':'ad9aba','earth':'887a50','earthLight':'a5976b','grassDark':'364b35','barkDark':'3b3023','flowerLight':'d6b9cf'}.items()}
 
 def leaf(name,loc,length,width,mat,angle=0):
  # Raised midrib catches a wide highlight; asymmetry keeps clusters irregular.
@@ -68,6 +68,7 @@ def oak(m):
  for j in range(6):
   a=j*2.4;x,y=math.cos(a)*.56,math.sin(a)*.56
   for k in range(4):frond('root fern frond',(x,y,.04),a+k*.8,.28,.065,m['moss'])
+ forest_floor(m,R,.655)
 
 def pine(m):
  roots(m,.65)
@@ -92,6 +93,7 @@ def pine(m):
  for j in range(5):
   a=j*2.4;x,y=math.cos(a)*.55,math.sin(a)*.55
   cone('fallen pine cone',(x,y,.055),.055,.018,.11,m['barkLight'],8)
+ forest_floor(m,R,.577,cones=True)
 
 def ore(m):
  m=dict(m);m['stone']=material('ore dark slate','555e58');m['stoneLight']=material('ore split face','6c766c');m['stoneDark']=material('ore deep face','414b47')
@@ -102,14 +104,15 @@ def ore(m):
    av,bv,cv=[o.data.vertices[v].co.copy()+o.location for v in list(face.vertices)[:3]]
    normal=(bv-av).cross(cv-av).normalized()*.003
    def point(u,v):return av+(bv-av)*u+(cv-av)*v+normal
-   seam=[point(.18,.18),point(.43,.21),point(.50,.12),point(.72,.13),point(.71,.15),point(.50,.15),point(.44,.245),point(.18,.21)]
+   seam=[point(.18,.18),point(.43,.21),point(.50,.12),point(.72,.13),point(.71,.187),point(.50,.197),point(.44,.301),point(.18,.253)]
    mesh('flush jagged mineral vein',seam,[(0,1,6,7),(1,2,5,6),(2,3,4,5)],m['ore'])
   for k in range(2):
    q=rock('fractured ore shard',(x+.14*k,y-.20,h*.15),(.10,.08,.24),m['ore']);q.rotation_euler.y=.25*(k+1)
   for j in range(3):
-   a=j*2.2+i;rock('exposed warm ore',(x+math.cos(a)*.2,y+math.sin(a)*.2,h*.23+j*.14),(.065,.05,.16),m['ore'])
+   a=j*2.2+i;rock('exposed warm ore',(x+math.cos(a)*.2,y+math.sin(a)*.2,h*(.17+j*.131)),(.065,.05,min(.16,h*.29)),m['ore'])
  for j in range(8):
   a=R.random()*math.tau;rock('ore chips',(math.cos(a)*.8,math.sin(a)*.65,0),(.07,.05,.09),m['stone'])
+ weathered_stone(m,R,.828)
 
 def stump(m):
  roots(m,.58)
@@ -124,6 +127,7 @@ def stump(m):
  for x,y in ((.27,-.12),(.30,-.04)):
   beam('shelf mushroom stem',(x,y,.13),(x+.035,y,.19),.018,m['wood'])
   uv('shelf mushroom cap',(x+.035,y,.2),(.10,.065,.03),m['wood'])
+ forest_floor(m,R,.417)
 
 def ruin(m):
  box('sunken pillar footing',(0,0,.06),(.72,.72,.12),m['stoneDark'],.035)
@@ -142,8 +146,10 @@ def ruin(m):
   for sign in (-1,1):
    o=leaf('ivy on masonry',(p[0]+sign*.065,p[1]-.025,p[2]+.045),.16,.12,m['moss'],sign*.65);o.rotation_euler.x=.9
 
+ weathered_stone(m,R,.463)
 
 def ruin_ring(m):
+ broken_spiral(m)
  for i in range(22):
   if i in (3,4,14):continue
   a=i*math.tau/22;r=1.9+R.uniform(-.07,.07)
@@ -157,6 +163,7 @@ def ruin_ring(m):
   b=box('inner spiral stones',(math.cos(a)*r,math.sin(a)*r,.025),(.31,.24,.06),m['stoneDark'] if i%3 else m['stone'],.02);b.rotation_euler.z=a
  for j in range(18):
   a=R.random()*math.tau;r=R.uniform(1.5,2.2);leaf('moss between paving',(math.cos(a)*r,math.sin(a)*r,.115),.28,.16,m['moss'],a)
+ weathered_stone(m,R,1.73)
 
 def tile(m,kind):
  base=m['grass'] if 'grass' in kind else m['earth'] if 'dirt' in kind else m['stoneDark']
@@ -167,21 +174,18 @@ def tile(m,kind):
     x=-.325+col*.325;y=-.325+row*.325
     verts=[(x-.15,y-.13,.01),(x-.10,y-.155,.01),(x+.145,y-.14,.01),(x+.153,y+.09,.01),(x+.10,y+.145,.01),(x-.145,y+.14,.01)]
     mesh('chipped flagstone',verts,[(0,1,2,3,4,5)],m['stoneLight'] if (row+col)%3==0 else m['stone'])
+    if (row+col)%2==1:
+     blade('lichen on paving',[(x+.031,y-.124,.012),(x+.094,y-.113,.017),(x+.129,y-.046,.012)],[0,.029,0],m['moss'])
     if (row+col)%2==0:fissure('flagstone hairline',[(x-.14,y+.04,.013),(x-.02,y,.013),(x+.07,y-.14,.013)],m['stoneDark'],.003)
  else:
-  for j in range(24):
-   x,y=R.uniform(-.41,.41),R.uniform(-.41,.41)
-   if 'grass' in kind:
-    leaf('clover ground cover',(x,y,.002),R.uniform(.05,.10),.035,m['grassLight'] if j%3 else m['moss'],R.random()*math.tau)
-    if j%4==0:
-     for k in range(3):
-      a=k*2.4+j;h=R.uniform(.025,.07)
-      blade('folded grass blade',[(x,y,.003),(x+math.cos(a)*.014,y+math.sin(a)*.014,h*.65),(x+math.cos(a)*.04,y+math.sin(a)*.04,h)],[.007,.008,0],m['grassLight'] if k==0 else m['grassDark'])
-   else:rock('embedded soil pebble',(x,y,.001),(.025,.019,.013),m['earthLight'] if j%2 else m['stoneDark'])
+  meadow(m,kind,R)
   if 'dirt' in kind:
-   for j in range(3):
-    y=-.24+j*.22
-    fissure('shallow weathered soil groove',[(-.32,y,.003),(-.10,y+.045,.003),(.13,y+.035,.003),(.31,y+.06,.003)],m['earthLight'],.005)
+   for j in range(12):
+    x,y=R.uniform(-.41,.41),R.uniform(-.41,.41)
+    rock('embedded soil pebble',(x,y,.001),(.028,.021,.011),m['earthLight'] if j%3 else m['barkLight'])
+   for j in range(2):
+    y=R.uniform(-.28,.25)
+    fissure('shallow weathered soil groove',[(-.28,y,.003),(-.10,y+.045,.003),(.13,y+.035,.003),(.29,y+.06,.003)],m['earthLight'],.004)
 
 def flowers(m):
  for j in range(11):
@@ -194,7 +198,9 @@ def flowers(m):
    a=k*math.tau/6
    blade('cupped flower petal',[(x,y,h-.012),(x+math.cos(a)*.042,y+math.sin(a)*.042,h+.015),(x+math.cos(a)*.072,y+math.sin(a)*.072,h+.028)],[.005,.028,.009],m['flowerLight'] if j%3 else m['flower'])
   uv('pollen heart',(x,y,h+.008),(.023,.023,.016),m['ore'],12,6)
-  if j%3==0:uv('unopened flower bud',(x-.07,y+.015,h*.73),(.022,.023,.037),m['flower'],12,6)
+  if j%3==0:uv('unopened flower bud',(x-.07,y+.015,h*.73),(.029,.032,.047),m['flower'],12,6)
+  a=j*2.4
+  blade('basal leaf',[(x-.05,y,0),(x+.11*math.cos(a),y+.11*math.sin(a),.071),(x+.19*math.cos(a),y+.19*math.sin(a),.054)],[.012,.063,.001],m['grassLight'])
 
 ENTRIES={**{f'tile-grass-{i}':(64,32,[32,16]) for i in range(4)},**{f'tile-dirt-{i}':(64,32,[32,16]) for i in range(3)},'tile-stone':(64,32,[32,16]),'tree-oak':(192,256,[96,208]),'tree-pine':(192,256,[96,208]),'ore':(128,128,[64,100]),'stump':(96,96,[48,70]),'ruin-pillar':(128,160,[64,128]),'flowers':(96,96,[48,70]),'ruin-ring':(256,160,[128,104])}
 

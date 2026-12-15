@@ -82,18 +82,20 @@ export class SceneSprites {
       canvasTex.add(name, 0, x, y, w, h);
     };
 
-    const drawFilledEllipse = (name: string, x: number, y: number, ew: number, eh: number, color: string) => {
-      const pad = 4;
-      const fw = Math.ceil((ew + pad * 2) * SUPERSAMPLE);
-      const fh = Math.ceil((eh + pad * 2) * SUPERSAMPLE);
-      ctx.save();
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.ellipse(x + fw / 2, y + fh / 2, (ew / 2) * SUPERSAMPLE, (eh / 2) * SUPERSAMPLE, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      addFrame(name, x, y, fw, fh);
-    };
+    // One feathered contact shadow in the existing batch. Scale it to each
+    // footprint without increasing the atlas size or touching sprite alpha.
+    ctx.save();
+    ctx.translate(80, 40);
+    ctx.scale(76, 36);
+    const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    shadow.addColorStop(0, '#101b17');
+    shadow.addColorStop(.42, '#101b17e0');
+    shadow.addColorStop(.76, '#101b1750');
+    shadow.addColorStop(1, '#101b1700');
+    ctx.fillStyle = shadow;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+    addFrame('contact', 0, 0, 160, 80);
 
     const drawStrokedEllipse = (name: string, x: number, y: number, ew: number, eh: number, lw: number, color: string) => {
       const pad = Math.ceil(lw) + 4;
@@ -108,10 +110,6 @@ export class SceneSprites {
       ctx.restore();
       addFrame(name, x, y, fw, fh);
     };
-
-    // Row 1: Shadows
-    drawFilledEllipse('shadow-unit', 0, 0, 27, 12, '#14201c');
-    drawFilledEllipse('shadow-building', 80, 0, 70, 30, '#14201c');
 
     // Row 2: Selection rings
     drawStrokedEllipse('sel-outer-unit', 0, 84, 39, 21, 5, '#111a20');
@@ -265,8 +263,8 @@ export class SceneSprites {
     }
   }
 
-  addShadow(x: number, y: number, building: boolean): void {
-    this.acquire(this.pools.shadow, building ? 'shadow-building' : 'shadow-unit', x + 4, y + 4, INV_SS, 0xffffff, 0.38);
+  addShadow(x: number, y: number, width: number): void {
+    this.acquire(this.pools.shadow, 'contact', x + width * .045, y + width * .034, width / 152, 0xffffff, .56);
   }
 
   addSelection(x: number, y: number, building: boolean, outlineColor: number): void {

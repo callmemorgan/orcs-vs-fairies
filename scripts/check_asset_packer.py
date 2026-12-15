@@ -4,6 +4,7 @@ import json,tempfile
 from pathlib import Path
 from PIL import Image
 from pack_assets import pack
+from sprite_sampling import tile_sample
 with tempfile.TemporaryDirectory(prefix='ovf-packer-') as temp:
     root=Path(temp);asset=root/'raw/units/test-unit';asset.mkdir(parents=True)
     (asset/'meta.json').write_text(json.dumps({'id':'test-unit','kind':'unit','width':32,'height':40,'anchor':[16,32],'animations':{'idle':{'frames':2,'fps':5,'loop':True}}}))
@@ -66,6 +67,25 @@ with tempfile.TemporaryDirectory(prefix='ovf-packer-') as temp:
         else:raise AssertionError('missing targeted metadata accepted')
         assert manifest_path.read_bytes()==snapshot
     print('PASS: targeted replacement preserves unrelated assets, page order, portraits and bytes; rejects unknown and empty selections')
+    # A compact atlas may hold another actor even when its raw files are absent.
+    atlas_path=root/'out/test-unit-0.json'
+    atlas=json.loads(atlas_path.read_text())
+    other='untouched/idle/0/0'
+    atlas['frames'][other]=record
+    atlas_path.write_text(json.dumps(atlas))
+    revised['assets']['untouched']['pages']=['test-unit-0']
+    manifest_path.write_text(json.dumps(revised))
+    shared_pixels=(root/'out/test-unit-0.png').read_bytes()
+    split=pack(root/'raw',root/'out',asset_ids=['test-unit'])
+    assert json.loads(atlas_path.read_text())['frames']=={other:record}
+    assert (root/'out/test-unit-0.png').read_bytes()==shared_pixels
+    assert split['assets']['untouched']['pages']==['test-unit-0']
+    assert not set(split['assets']['test-unit']['pages']) & set(split['assets']['untouched']['pages'])
+    assert len({p['key'] for p in split['atlases']})==len(split['atlases'])
+    assert pack(root/'raw',root/'out',asset_ids=['test-unit'])==split
+    assert json.loads(atlas_path.read_text())['frames']=={other:record}
+    assert (root/'out/test-unit-0.png').read_bytes()==shared_pixels
+    print('PASS: rebuilding one actor in a shared atlas preserves the other actors and avoids duplicate frame names')
     # Missing frames must fail, not produce a partial final asset silently.
     (asset/'idle-7-01.png').unlink()
     try:pack(root/'raw',root/'bad-output')
@@ -77,3 +97,57 @@ with tempfile.TemporaryDirectory(prefix='ovf-packer-') as temp:
     else:raise AssertionError('missing targeted frame accepted')
     assert {p.name:p.read_bytes() for p in (root/'out').iterdir()}==snapshot
     print('PASS: 16 trimmed frames reconstruct exact RGBA pixels; source dimensions, anchors, alpha hit coordinates, faint edges, and missing-frame rejection preserved')
+
+# Supersampled input must supply both resolutions without changing the logical
+# canvas. Exercise both moving crops and a partial export from an older tool.
+with tempfile.TemporaryDirectory(prefix="ovf-detail-") as temp:
+    base = Path(temp)
+    folder = base / "raw/units/figure"
+    folder.mkdir(parents=True)
+    (folder / "meta.json").write_text(json.dumps({
+        "id": "figure", "kind": "unit", "width": 32, "height": 40, "anchor": [16, 32],
+        "animations": {"idle": {"frames": 2, "fps": 5, "loop": True}},
+    }))
+    for direction in range(8):
+        for frame in range(2):
+            image = Image.new("RGBA", (128, 160))
+            x, y = 17 + 4 * direction, 23 + frame * 17
+            image.paste((157, 94, 72, 255), (x, y, x + 52, y + 64))
+            image.paste((0, 0, 0, 0), (x + 16, y + 12, x + 32, y + 28))
+            image.save(folder / f"idle-{direction}-{frame:02}.png")
+    dest = base / "out"
+    asset = pack(base / "raw", dest)["assets"]["figure"]
+    assert (asset["width"], asset["height"], asset["anchor"]) == (32, 40, [16, 32])
+    assert len(asset["detail"]) == 8
+    for direction, grid in enumerate(asset["detail"]):
+        x, y, w, h, cols = [grid[key] for key in ("x", "y", "w", "h", "cols")]
+        with Image.open(dest / grid["image"].removeprefix("/assets/")) as sheet:
+            assert sheet.format == "WEBP" and sheet.mode == "RGBA"
+            for i in range(2):
+                sx, sy = i % cols * w, i // cols * h
+                crop = sheet.crop((sx, sy, sx + w, sy + h))
+                restored = Image.new("RGBA", (64, 80))
+                restored.paste(crop, (x, y))
+                left, top = (17 + direction * 4) // 2, (23 + i * 17) // 2
+                assert restored.getpixel((left + 4, top + 4))[3] == 255
+                assert restored.getpixel((left + 12, top + 10))[3] == 0
+                assert restored.getpixel((left, top))[3] in range(1, 255)
+    image.resize((32, 40)).save(folder / "idle-7-01.png")
+    mixed = pack(base / "raw", dest, asset_ids=["figure"])
+    assert "detail" not in mixed["assets"]["figure"]
+    print("PASS: 4x masters produce aligned 2x crops and mixed-density updates drop stale detail")
+
+# Test an actual 2:1 tile edge with partial coverage. Two semi-transparent
+# edges blended together would otherwise show the ground layer underneath.
+diamond = Image.new("RGBA", (256, 128))
+for y in range(128):
+    radius = 128 - abs(2 * (y - 64) + 1)
+    diamond.paste((110, 140, 80, 255), (128 - radius, y, 128 + radius, y + 1))
+tile = tile_sample(diamond, (64, 32), (32, 16))
+surface = Image.new("RGBA", (192, 96))
+for x in range(3):
+    for y in range(3):
+        surface.alpha_composite(tile, (64 + 32 * (x - y), 16 * (x + y)))
+assert surface.crop((64, 32, 128, 64)).getchannel("A").getextrema() == (255, 255)
+assert tile.getpixel((0, 0))[3] == 0
+print("PASS: adjacent ground tiles leave no gaps along the isometric grid")

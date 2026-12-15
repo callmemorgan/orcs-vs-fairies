@@ -7,6 +7,7 @@ from pathlib import Path
 from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import common as C
+from rig_motion import plant_feet, settle, save_playback
 BASE=Path(__file__).resolve().parent
 IDS=['orc-worker','orc-melee','orc-ranged','orc-special','fairy-worker','fairy-melee','fairy-ranged','fairy-special']
 ANIMS={'idle':{'frames':4,'fps':5,'loop':True},'walk':{'frames':8,'fps':10,'loop':True},'attack':{'frames':6,'fps':10,'loop':False},'death':{'frames':6,'fps':6,'loop':False}}
@@ -35,6 +36,16 @@ def profile(name,points,thickness,mat):
 
 def parent_keep(o,parent):
     bpy.context.view_layer.update();m=o.matrix_world.copy();o.parent=parent;o.matrix_world=m
+
+def attach_offhand(rig,asset):
+    # Do this only on the final infantry rig. Mounts and specialists replace
+    # the entire equipment group when reusing a faction's base anatomy.
+    if 'arm1' not in rig:return
+    for obj in list(rig['weapon'].children):
+        if 'shield' in obj.name or obj.name.startswith(('resource crate','stored shard')):
+            parent_keep(obj,rig['arm1'])
+            # Keep the knuckles behind the front face of the shield.
+            obj.location.x+={'dwarf-melee':.20,'tideborn-melee':.265}.get(asset,0)
 
 def pivot(name,loc,parent=None):
     o=bpy.data.objects.new(name,None);bpy.context.collection.objects.link(o);o.location=loc;o.empty_display_size=.12;o.empty_display_type='ARROWS'
@@ -170,6 +181,9 @@ def make_orc(asset,m):
                 a=j*math.pi/5;C.beam('drum tension lacing',(.26,.365*math.sin(a),.69+.365*math.cos(a)),(.66,.365*math.sin(a+.2),.69+.365*math.cos(a+.2)),.012,m['gold'])
             C.beam('drum shoulder harness',(.10,-.30,1.27),(.45,-.33,.77),.04,m['red'])
     rig['equipment']=group('POSE carried equipment',(0,0,.9),rig['torso'],equipment)
+    if asset=='orc-ranged':
+        for part in list(rig['equipment'].children):
+            if part.name.startswith(('back bolt quiver','spare bolt')):parent_keep(part,rig['torso'])
     if heavy:root.scale=(1.07,1.07,1.07)
     return rig
 
@@ -259,10 +273,6 @@ def make_fairy(asset,m):
             if caster:
                 for j in range(3):C.uv('floating spell mote',(hand[0]+.055+j*.012,hand[1]+(j-1)*.055,hand[2]+.13+(.055 if j==1 else 0)),(.026,.023,.04),m['magic'])
                 C.curve('spell crescent',[(hand[0]+.02,hand[1]-.085,hand[2]+.12),(hand[0]+.03,hand[1],hand[2]+.10),(hand[0]+.02,hand[1]+.085,hand[2]+.12)],.009,m['vein'])
-            if s==-1 and asset=='fairy-melee':
-                C.beam('long spear shaft',(.23,s*.33,.25),(.23,s*.33,2.08),.019,m['wood'])
-                tip=profile('leaf spear blade',[(.23,2.35),(.12,2.10),(.23,1.98),(.34,2.10)],.025,m['gold']);tip.location.y=s*.33
-                C.beam('spear blade spine',(.23,s*.35,2.02),(.23,s*.35,2.28),.010,m['ivory'])
             if s==-1 and asset=='fairy-ranged':
                 C.curve('carved tall bow',[(.23,s*.33,.40),(.41,s*.33,.60),(.46,s*.33,.9),(.40,s*.33,1.22),(.22,s*.33,1.43)],.023,m['gold'])
                 C.beam('taut bow string',(.23,s*.33,.40),(.22,s*.33,1.43),.006,m['ivory']);C.beam('nocked arrow',(.04,s*.33,.92),(.77,s*.33,.92),.009,m['wood'])
@@ -272,6 +282,12 @@ def make_fairy(asset,m):
                 else:
                     C.uv('watering pitcher',(.25,s*.33,.70),(.12,.09,.12),m['gold']);C.curve('pitcher spout',[(.31,s*.33,.72),(.43,s*.33,.76),(.47,s*.33,.82)],.025,m['gold']);C.curve('pitcher loop handle',[(.18,s*.33,.79),(.10,s*.33,.82),(.10,s*.33,.69),(.17,s*.33,.66)],.015,m['gold'])
         rig['arm'+str(s)]=group('POSE '+str(s)+' arm',(-.015,s*.20,1.29),rig['torso'],arm)
+    if asset=='fairy-melee':
+        def carried_leaf():
+            C.beam('long spear shaft',(.23,-.33,.25),(.23,-.33,2.08),.019,m['wood'])
+            tip=profile('leaf spear blade',[(.23,2.35),(.12,2.10),(.23,1.98),(.34,2.10)],.025,m['gold']);tip.location.y=-.33
+            C.beam('spear blade spine',(.23,-.35,2.02),(.23,-.35,2.28),.010,m['ivory'])
+        rig['wrist']=group('POSE leaf guard wrist',(.23,-.33,.85),rig['arm-1'],carried_leaf)
     return rig
 
 def pose(rig,asset,state,f,n,direction=0,key=False):
@@ -281,6 +297,9 @@ def pose(rig,asset,state,f,n,direction=0,key=False):
         if '_base' not in o:o['_base']=list(o.location)
         o.location=o['_base']
     root=rig['root'];root.rotation_euler.z=-direction*math.pi/4
+    if asset=='fairy-melee':
+        # Cant the leaf away from her eyes, with the hand as its origin.
+        rig['wrist'].rotation_euler.x=.31
     if state=='idle':
         rig['torso'].scale=(1,1,1+.012*math.sin(phase));rig['head'].rotation_euler.y=.025*math.sin(phase)
     else:rig['torso'].scale=(1,1,1)
@@ -300,11 +319,13 @@ def pose(rig,asset,state,f,n,direction=0,key=False):
         elif asset=='orc-special':
             for s in (-1,1):rig['arm'+str(s)].rotation_euler.y=-swing*(1 if s<0 else .75)
         elif asset=='fairy-melee':
-            rig['arm-1'].rotation_euler.y=-.3+swing*.5;rig['arm-1'].location.x+=.2 if f==2 else 0
+            rig['arm-1'].rotation_euler.y=[.02,.12,-.65,-.51,-.18,0][f]
+            rig['wrist'].rotation_euler.y=[-.12,-.36,1.7,1.42,.53,0][f]
+            rig['torso'].rotation_euler.z=.32*math.sin(math.pi*t)
         elif asset=='fairy-special':
             for s in (-1,1):rig['arm'+str(s)].rotation_euler.x=s*(.2+.5*math.sin(math.pi*t));rig['arm'+str(s)].rotation_euler.y=-.2
         else:
-            rig['arm1'].rotation_euler.z=.35*math.sin(math.pi*t);rig['arm1'].location.x-=.16*math.sin(math.pi*t)
+            rig['arm1'].rotation_euler.z=.35*math.sin(math.pi*t);rig['arm1'].rotation_euler.y=.28*math.sin(math.pi*t)
             rig['torso'].rotation_euler.y=-.08 if f==2 else .03
             if 'equipment' in rig:rig['equipment'].location.x-=.09 if f==2 else 0
     for s in (-1,1):
@@ -315,8 +336,10 @@ def pose(rig,asset,state,f,n,direction=0,key=False):
         rig['arm-1'].rotation_euler.x=-.5*t;rig['arm1'].rotation_euler.x=.4*t
         for s in (-1,1):
             if 'wing'+str(s) in rig:rig['wing'+str(s)].rotation_euler.x=s*.35*t
+        settle(root)
     for o in bpy.context.scene.objects:
         if o.name.startswith(('nocked arrow','loaded quarrel')):o.hide_render=(state=='attack' and 2<=f<5)
+    if state!='death':plant_feet(rig,phase if state=='walk' else None)
     if key:
         for o in rig.values():
             for prop in ('location','rotation_euler','scale'):o.keyframe_insert(data_path=prop,frame=f+1,group=state)
@@ -332,7 +355,7 @@ def bake_actions(rig,asset):
     pose(rig,asset,'idle',0,4)
 
 def render_frame(path):
-    # Shared renderer owns 2x supersampling and linear alpha-aware reduction.
+    # Keep the supersampled master for both game densities.
     C.render(str(path))
 
 def main():
@@ -341,9 +364,11 @@ def main():
     if not (args.sample or args.all or args.asset or args.models_only):p.error('choose --sample, --all, --asset or --models-only')
     for asset in ids:
         C.reset_scene();m=palette();rig=make_orc(asset,m) if asset.startswith('orc') else make_fairy(asset,m)
+        from unit_finish import finish
+        finish(asset,rig)
         width=192 if asset.startswith('fairy') else 160; height=192; anchor=[width//2,144]
         scene=C.setup_render(width,height,anchor,samples=32);scene['asset_id']=asset;scene['generator']='units.py sculpted v1';scene['animation_contract']=json.dumps(ANIMS);scene['neutral_forward']='+X'
-        bake_actions(rig,asset);C.save(str(BASE/'scenes'/('unit-'+asset+'.blend')))
+        bake_actions(rig,asset);save_playback(rig,asset,ANIMS,BASE/'scenes'/f'unit-{asset}.blend')
         out=BASE/'raw/units'/asset;out.mkdir(parents=True,exist_ok=True)
         (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'unit','width':width,'height':height,'anchor':anchor,'animations':ANIMS},indent=2))
         if args.models_only:continue

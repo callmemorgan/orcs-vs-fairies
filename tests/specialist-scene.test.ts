@@ -131,3 +131,53 @@ it('recovers a visible ground marker, draws veteran rank and experience, and red
   state.terrain[0] = 'bridge'; scene.update(16, 16); expect(art.ground).toHaveBeenCalledTimes(2);
   scene.update(32, 16); expect(art.ground).toHaveBeenCalledTimes(2); scene.events.emit('shutdown');
 });
+
+it('drops field art when its tile becomes hidden and suppresses pickups in photo mode', () => {
+  const { state, scene, show } = setup();
+  const pos = {x: 14.5, y: 17.5};
+  const item = createArtifact(state, 'core:iron-aegis', pos);
+  state.corpses.push({...pos, id: 123, expires: 100});
+  show(pos.x, pos.y);
+  const art = (scene as any).art;
+  const environment = vi.spyOn(art, 'environment');
+  const end = vi.spyOn(art, 'end');
+  const keys = () => environment.mock.calls.map(call => call[0]);
+  scene.update(0, 16);
+  expect(keys()).toContain(`artifact:${item.id}`);
+  expect(keys()).toContain('remains:123');
+  expect(end.mock.invocationCallOrder.at(-1)).toBeGreaterThan(environment.mock.invocationCallOrder.at(-1)!);
+  environment.mockClear();
+  scene.setPhotoMode(true);
+  expect(keys()).not.toContain(`artifact:${item.id}`);
+  expect(keys()).not.toContain('remains:123');
+  scene.setPhotoMode(false);
+  expect(keys()).toContain(`artifact:${item.id}`);
+  environment.mockClear();
+  state.visible[0].delete(17*state.width+14);
+  scene.update(16, 16);
+  expect(keys()).not.toContain(`artifact:${item.id}`);
+  expect(keys()).not.toContain('remains:123');
+  scene.events.emit('shutdown');
+});
+
+it('never draws a carried relic at coordinates masked by the objective view', () => {
+  const { state, scene, show } = setup();
+  const enemy = state.entities.find(e => e.side === 1 && e.kind === 'unit')!;
+  state.rules.mode = 'relic';
+  state.objectives.relics = [{id: 1, x: enemy.x, y: enemy.y, heldTeam: null, carrierId: enemy.id}];
+  const environment = vi.spyOn((scene as any).art, 'environment');
+  const seen = () => environment.mock.calls.some(call => call[0] === 'objective:relic:1');
+  state.visible[0].delete(Math.floor(enemy.y)*state.width+Math.floor(enemy.x));
+  scene.update(0, 16);
+  expect(seen()).toBe(false);
+  show(enemy.x,enemy.y);
+  scene.update(16, 16);
+  expect(seen()).toBe(true);
+  // Online snapshots may withhold the carrier even on a locally visible tile.
+  (scene as any).remoteFrame = {resourceMemory: [], objectiveView:{rules:state.rules,
+    objectives:{...state.objectives, relics:[{id:1, x:null, y:null, heldTeam:null, carrierId:null}]}}};
+  environment.mockClear();
+  scene.update(32, 16);
+  expect(seen()).toBe(false);
+  scene.events.emit('shutdown');
+});

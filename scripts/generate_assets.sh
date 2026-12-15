@@ -4,29 +4,38 @@ set -euo pipefail
 
 usage() {
   cat <<'HELP'
-Usage: scripts/generate_assets.sh [--pack-only] [--help]
+Usage: scripts/generate_assets.sh [--from-scenes | --pack-only] [--help]
 
 Default: render all environment, building and unit assets sequentially in Blender,
 then pack every asset kind and validate the resulting public/assets manifest.
 
+  --from-scenes  Render the saved .blend files using the existing asset manifest.
+                 Keeps manual Blender edits and checks every timeline.
   --pack-only  Reuse complete art/blender/raw output; skip all Blender work.
   --help       Print this help without checking dependencies or changing files.
 
-Requires Bash, flock, Blender (except --pack-only), and .venv/bin/python with Pillow.
-Run from any directory. Sources and existing .blend files remain in the repository;
-generated frames, .blend files, atlases and manifest are overwritten in place.
+Requires Bash, flock, Blender (except --pack-only), and Pillow with WebP in .venv.
+With Node available the original six faction sheets are compacted and verified.
+Run from any directory. The default command regenerates .blend files from Python.
+All modes replace the packed atlases and manifest in place.
 Logs go to work/asset-generation/. Do not run other generators concurrently.
 HELP
 }
 
 pack_only=false
+from_scenes=false
 for arg in "$@"; do
   case "$arg" in
     --help|-h) usage; exit 0 ;;
     --pack-only) pack_only=true ;;
+    --from-scenes) from_scenes=true ;;
     *) printf 'Unknown argument: %s\n' "$arg" >&2; usage >&2; exit 2 ;;
   esac
 done
+if [[ "$pack_only" == true && "$from_scenes" == true ]]; then
+  printf '%s\n' 'Choose either --from-scenes or --pack-only.' >&2
+  exit 2
+fi
 
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd -- "$project_root"
@@ -34,15 +43,21 @@ python_bin="$project_root/.venv/bin/python"
 fail() { printf 'Asset generation failed: %s\n' "$1" >&2; exit 1; }
 [[ -x "$python_bin" ]] || fail 'Missing .venv/bin/python. See docs/REGENERATING_ASSETS.md for setup.'
 "$python_bin" -c 'from PIL import Image' >/dev/null 2>&1 || fail 'Pillow is missing from .venv. Run .venv/bin/python -m pip install -r requirements-assets.txt.'
+"$python_bin" -c 'from PIL import features; raise SystemExit(not features.check("webp"))' || fail 'Pillow needs WebP support to pack close-up sprites.'
 command -v flock >/dev/null 2>&1 || fail 'flock is missing; install util-linux before running this script.'
 if [[ "$pack_only" == false ]]; then
   command -v blender >/dev/null 2>&1 || fail 'Blender is missing from PATH.'
-  for generator in environment buildings units expansion world_expansion ui_orders progression fortifications; do
+  for generator in environment buildings units expansion world_expansion ui_orders progression fortifications companions commander_portraits; do
     [[ -f "art/blender/$generator.py" ]] || fail "Missing art/blender/$generator.py."
   done
   [[ -f art/blender/common.py ]] || fail 'Missing art/blender/common.py.'
 fi
-for script in pack_assets validate_assets; do
+if [[ "$from_scenes" == true ]]; then
+  for file in public/assets/manifest.json art/blender/audit_roster.py scripts/collect_scene_renders.py; do
+    [[ -f "$file" ]] || fail "Missing $file for the saved scene export."
+  done
+fi
+for script in pack_assets pack_companions validate_assets; do
   [[ -f "scripts/$script.py" ]] || fail "Missing scripts/$script.py."
 done
 
@@ -54,14 +69,28 @@ trap 'printf "Asset generation stopped at line %s; inspect %s.\n" "$LINENO" "$lo
 
 if [[ "$pack_only" == false ]]; then
   blender --version | tee "$log_dir/blender-version.log"
-  for generator in environment buildings units expansion world_expansion ui_orders progression fortifications; do
-    printf 'Generating %s assets...\n' "$generator"
+  if [[ "$from_scenes" == true ]]; then
     blender --background --factory-startup --python-exit-code 1 \
-      --python "art/blender/$generator.py" -- --all 2>&1 | tee "$log_dir/$generator.log"
-  done
+      --python art/blender/audit_roster.py -- --full 2>&1 | tee "$log_dir/scenes.log"
+    "$python_bin" scripts/collect_scene_renders.py 2>&1 | tee "$log_dir/collect.log"
+    blender --background --factory-startup --python-exit-code 1 \
+      --python art/blender/commander_portraits.py 2>&1 | tee "$log_dir/commander_portraits.log"
+  else
+    for generator in environment buildings units expansion world_expansion ui_orders progression fortifications companions commander_portraits; do
+      printf 'Generating %s assets...\n' "$generator"
+      blender --background --factory-startup --python-exit-code 1 \
+        --python "art/blender/$generator.py" -- --all 2>&1 | tee "$log_dir/$generator.log"
+    done
+  fi
 fi
 printf 'Packing all asset kinds...\n'
 "$python_bin" scripts/pack_assets.py --kinds units buildings environment 2>&1 | tee "$log_dir/pack.log"
+if command -v node >/dev/null 2>&1; then
+  node scripts/repack-atlases.mjs 2>&1 | tee "$log_dir/compact.log"
+else
+  printf 'Node is unavailable. Keeping the larger, per-actor pages.\n'
+fi
+"$python_bin" scripts/pack_companions.py 2>&1 | tee "$log_dir/companions-pack.log"
 printf 'Validating packed assets...\n'
 "$python_bin" scripts/validate_assets.py 2>&1 | tee "$log_dir/validate.log"
 printf 'Generation and structural validation finished. Browser and visual review remain separate.\n'

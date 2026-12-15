@@ -6,6 +6,9 @@ from pathlib import Path
 from PIL import Image
 
 ROOT=Path(__file__).resolve().parents[2]
+import sys
+sys.path.insert(0,str(ROOT/'scripts'))
+from sprite_sampling import sample
 
 def check(packed=False):
     raw=ROOT/'art/blender/raw/units';out=ROOT/'public/assets'
@@ -15,8 +18,9 @@ def check(packed=False):
         for role in ('spear','cavalry','siege'):
             aid=f'{faction}-{role}';asset=raw/aid
             frames={};sheets={}
+            meta=json.loads((asset/'meta.json').read_text())
             if packed:
-                meta=json.loads((asset/'meta.json').read_text());entry=manifest['assets'][aid]
+                entry=manifest['assets'][aid]
                 for field in ('width','height','anchor'):
                     assert meta[field]==entry[field],f'{aid}: {field} mismatch'
                 for page in entry['pages']:
@@ -31,7 +35,7 @@ def check(packed=False):
                         path=asset/f'{state}-{direction}-{frame:02}.png'
                         if not path.exists():missing.append(str(path));continue
                         with Image.open(path) as source:
-                            im=source.convert('RGBA')
+                            im=sample(source,(meta['width'],meta['height']))
                         box=im.getchannel('A').point(lambda a:255 if a>32 else 0).getbbox()
                         margin=min(box[0],box[1],im.width-box[2],im.height-box[3]) if box else 0
                         minimum=min(minimum,margin);count+=1

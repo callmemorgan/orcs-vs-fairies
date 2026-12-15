@@ -15,6 +15,7 @@ BASE=Path(__file__).resolve().parent
 ROOT=BASE.parents[1]
 sys.path.insert(0,str(BASE))
 import common as C
+from companion_ids import UNITS as COMPANION_UNITS
 
 
 def inspect(portraits=False, repair_actions=False, asset_ids=None):
@@ -23,7 +24,7 @@ def inspect(portraits=False, repair_actions=False, asset_ids=None):
     files=[]
     for aid,asset in manifest['assets'].items():
         prefix={'unit':'unit','building':'building','environment':'environment'}[asset['kind']]
-        files.append((aid,BASE/'scenes'/f'{prefix}-{aid}.blend',asset['kind']))
+        files.append((aid,BASE/'scenes'/f"{prefix}-{aid.replace(':','-')}.blend",asset['kind']))
     files.extend((f'ui-{name}',ROOT/'art/models'/f'ui-{name}.blend','ui') for name in ('halt','hold'))
     if asset_ids:
         unknown=set(asset_ids)-{aid for aid,_,_ in files}
@@ -44,7 +45,28 @@ def inspect(portraits=False, repair_actions=False, asset_ids=None):
         from refinement import finish_scene
         finish_scene()
         assert before=={o.name for o in scene.objects},f'Finish pass duplicates geometry: {aid}'
-        if kind=='unit':
+        if aid in COMPANION_UNITS:
+            assert scene.get('asset_id')==aid,aid
+            # New rigs play a continuous timeline with one bound action per pivot.
+            foreign=[]
+            assert {m.name:m.frame for m in scene.timeline_markers}=={'idle':1,'walk':5,'attack':13,'death':19},aid
+            root=scene.objects['Facing | clockwise eighth turns']
+            assert set(meshes+curves).issubset(root.children_recursive),f'Detached geometry: {aid}'
+            pivots=[o for o in root.children_recursive if o.animation_data and o.animation_data.action]
+            assert len(pivots)==len(bpy.data.actions)>0,aid
+            for pivot in pivots:
+                action=pivot.animation_data.action
+                assert action.name.startswith(aid+' / timeline / '),action.name
+                channels=[f for layer in action.layers for strip in layer.strips for bag in strip.channelbags for f in bag.fcurves]
+                assert len(channels)==9 and all(len(f.keyframe_points)==24 for f in channels),action.name
+            for start,end in [(1,4),(5,12),(13,18),(19,24)]:
+                poses=set()
+                for frame in range(start,end+1):
+                    scene.frame_set(frame)
+                    poses.add(tuple(round(c,5) for o in pivots for row in o.matrix_world for c in row))
+                assert len(poses)>1,f'Frozen clip: {aid}/{start}'
+            scene.frame_set(1)
+        elif kind=='unit':
             foreign=[a for a in bpy.data.actions if not a.name.startswith(aid+' / ')]
             if repair_actions:
                 for action in foreign:
@@ -66,7 +88,7 @@ def inspect(portraits=False, repair_actions=False, asset_ids=None):
             # details without changing lighting, material, or view direction.
             scene.render.resolution_x*=3;scene.render.resolution_y*=3
             scene.cycles.samples=48
-            C.render(out/f'{aid}.png')
+            C.render_preview(out/f'{aid}.png')
     report={'models':len(rows),'status':'pass','assets':rows}
     (out/'inventory.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({'models':len(rows),'status':'pass'}),flush=True)

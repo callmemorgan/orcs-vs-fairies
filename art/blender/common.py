@@ -4,12 +4,20 @@ from mathutils import Vector
 from bpy_extras.object_utils import world_to_camera_view
 
 def reset_scene():
-    bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
+    # Construction scaffolds, rubble and released props can be hidden at
+    # frame one. Selecting the visible objects leaves those in the next file.
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    scene=bpy.context.scene
+    scene.timeline_markers.clear()
+    scene.frame_start=1;scene.frame_end=250;scene.frame_set(1);scene.render.fps=24
+    for key in ('asset_id','animations','generator','reference'):
+        if key in scene:del scene[key]
     # Saved unit actions use fake users. Clear the previous model's actions
     # along with its objects before building another independent asset.
     for action in list(bpy.data.actions):bpy.data.actions.remove(action)
-    for m in list(bpy.data.materials):
-        if m.users==0:bpy.data.materials.remove(m)
+    # Unlinked meshes still own their materials until the orphan data is purged.
+    bpy.data.orphans_purge(do_recursive=True)
 
 def material(name,color,roughness=.8,metallic=0,emission=0):
     if isinstance(color,str):
@@ -108,6 +116,19 @@ def setup_render(width,height,anchor,samples=32):
     return s
 
 def render(path):
+    """Keep one supersampled master. Pillow makes both game sizes during packing."""
+    from sprite_render import prepare
+    scene = bpy.context.scene
+    # setup_render resets the percentage before each new model. Apply the
+    # export treatment only after saving that model, once for its whole clip.
+    if scene.render.resolution_percentage == 100:
+        prepare(scene)
+    scene.render.filepath = os.path.abspath(path)
+    os.makedirs(os.path.dirname(scene.render.filepath), exist_ok=True)
+    bpy.ops.render.render(write_still=True)
+
+
+def render_preview(path):
     """Render 2x and reduce with alpha-weighted box filtering in linear color."""
     from array import array
     path=os.path.abspath(path);os.makedirs(os.path.dirname(path),exist_ok=True)
@@ -144,7 +165,7 @@ def calibration_image(path):
     m=material('calibration white',(1,1,1),emission=1)
     mesh('exact one tile square',[(-.5,-.5,0),(.5,-.5,0),(.5,.5,0),(-.5,.5,0)],[(0,1,2,3)],m)
     s=setup_render(64,32,(32,16),samples=8);s.cycles.use_denoising=False
-    render(path)
+    render_preview(path)
     im=bpy.data.images.load(os.path.abspath(path),check_existing=False)
     w,h=im.size;pixels=list(im.pixels);coords=[(i%w,i//w) for i,a in enumerate(pixels[3::4]) if a>.1]
     bounds=(min(x for x,y in coords),min(y for x,y in coords),max(x for x,y in coords),max(y for x,y in coords))

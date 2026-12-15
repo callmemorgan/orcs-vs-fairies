@@ -240,7 +240,18 @@ export function upgradesFor(state:FactionContentContext,side:Side):Record<Upgrad
 export function upgradeFor(state:GameState,side:Side,id:UpgradeId):UpgradeDef{const reg=registry(state),factionId=state.players[side]?.faction;if(!factionId||!reg.factions[factionId])throw new Error('Faction is absent from pinned match content.');const d=reg.upgradesByFaction[factionId][id];if(!d)throw new Error(`Research ${id} is absent from faction content.`);return d;}
 export function queuedUnitFor(state:GameState,producer:Entity,index:number):UnitDef{return unitFor(state,producer.side,producer.queue[index],producer.queueDefinitionIds?.[index]);}
 export function svgDataUrl(svg:string):string {const bytes=new TextEncoder().encode(svg),alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';let encoded='';for(let i=0;i<bytes.length;i+=3){const value=(bytes[i]<<16)|((bytes[i+1]??0)<<8)|(bytes[i+2]??0);encoded+=alphabet[(value>>>18)&63]+alphabet[(value>>>12)&63]+(i+1<bytes.length?alphabet[(value>>>6)&63]:'=')+(i+2<bytes.length?alphabet[value&63]:'=');}return `data:image/svg+xml;base64,${encoded}`;}
-export function contentAssetUrl(state:GameState,id:string):string{const def=Object.values(contentFactions(state.content)).flatMap(f=>[...(f.unitDefinitions??Object.values(f.units)),...(f.buildingDefinitions??Object.values(f.buildings))]).find(d=>d.id===id),artId=def?.artId??id,art=contentArt(state.content)[artId];return art?svgDataUrl(art.svg):`/assets/thumb-${artId}.png`;}
+// Package contents, including their portable SVGs, stay pinned for replays.
+// Only the exact bundled edition gets the matching local Blender export.
+const LANTERN_ART_HASH='4990360f2ca64c5235f67ac69f91bf43b101bb05e9ef90eb47bb0e6aee98f2be';
+export function hasBundledArt(content:ContentBundle|undefined,id:string):boolean{
+  return id.startsWith('core:')||id.startsWith('economy:')||
+    (id.startsWith('lantern:')&&!!content?.packages.some(p=>p.id==='lantern'&&p.hash===LANTERN_ART_HASH));
+}
+export function contentAssetUrl(state:GameState,id:string):string{
+  // Built-in SVGs remain in the content hash for save and replay compatibility.
+  if(hasBundledArt(state.content,id))return `/assets/selection-${id.replace(':','-')}.png`;
+  const def=Object.values(contentFactions(state.content)).flatMap(f=>[...(f.unitDefinitions??Object.values(f.units)),...(f.buildingDefinitions??Object.values(f.buildings))]).find(d=>d.id===id),artId=def?.artId??id,art=contentArt(state.content)[artId];return art?svgDataUrl(art.svg):`/assets/selection-${artId}.png`;
+}
 export class ContentLibrary {
   private installed:ContentPackage[]=[];
   list():ContentPackage[]{return [...this.installed];}

@@ -13,7 +13,11 @@ export function cosmeticSvg(item:Cosmetic):string{
   const backdrop=item.slot==='banner'?`<path d="M18 10h60v65L48 90 18 75z" fill="${color}" stroke="${accent}" stroke-width="3"/>`:item.slot==='decoration'?`<circle cx="48" cy="48" r="39" fill="#162a27" stroke="${accent}" stroke-width="5"/><path d="m13 72 5 15 14-9m51-6-5 15-14-9" stroke="${accent}" fill="none" stroke-width="5"/>`:`<rect x="8" y="8" width="80" height="80" rx="14" fill="#172628" stroke="${accent}" stroke-width="3"/><path d="M22 82q2-29 26-29t26 29" fill="${color}"/><circle cx="48" cy="39" r="20" fill="${accent}"/><path d="M28 38V22l20-9 20 9v16l-8-10H36z" fill="${color}"/><path d="M37 40h5m12 0h5m-17 12h12" stroke="#101c20" stroke-width="3"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><title>${item.name}</title>${backdrop}${item.slot==='portrait'?'':`<g fill="${accent}">${emblems[item.factionId]}</g>`}</svg>`;
 }
-export const cosmeticImage=(item:Cosmetic)=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(cosmeticSvg(item));
+export function cosmeticImage(item:Cosmetic):string {
+  const local=COSMETICS.find(c=>c.id===item.id&&c.factionId===item.factionId&&c.slot===item.slot);
+  if(local)return `/assets/cosmetic-${local.id}.png`;
+  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(cosmeticSvg(item));
+}
 
 /** Phaser Graphics implements this interface. The caller must already enforce building visibility. */
 export interface CosmeticGraphics {

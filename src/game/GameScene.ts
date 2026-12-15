@@ -38,6 +38,8 @@ const TERRAIN_COLORS:Record<string,number> = {
   rock:0x697980,bridge:0x95734e,sand:0xc3a568,snow:0xc8d9db,forest:0x2e4931,ice:0x94c9d9,
 };
 const RANK_COLORS = [0xc4bc9f, 0xdca676, 0xc9dbe3, 0xf4d77f] as const;
+// Public objective markers render above fog but below selection and health UI.
+const MARKER_DEPTH = 100000.5;
 const ARTIFACT_COLORS = { weapon: 0xf6a55b, armor: 0xbdcddd, trinket: 0x83e2bc } as const;
 export function project(x:number,y:number) { return {x:OX+(x-y)*TILE_W/2,y:OY+(x+y)*TILE_H/2}; }
 export function unproject(x:number,y:number) { return {x:((x-OX)/32+(y-OY)/16)/2,y:((y-OY)/16-(x-OX)/32)/2}; }
@@ -89,28 +91,34 @@ export default class GameScene extends Phaser.Scene {
   private visibleEntities:Entity[]=[];
   private hasSelectedSiege=false;
   private lastCursor='';
-  public setViewLevel(level:number){if(!Number.isInteger(level)||level<0||level>=(this.state.world?.levels.length??1))throw new Error('Unknown map level.');if(this.viewLevel===level)return;this.viewLevel=level;this.select([]);if(this.ground){this.drawGround();this.drawActors();this.drawFog();}this.events.emit('viewlevel',level);}
+  public setViewLevel(level:number){if(!Number.isInteger(level)||level<0||level>=(this.state.world?.levels.length??1))throw new Error('Unknown map level.');if(this.viewLevel===level)return;this.viewLevel=level;this.select([]);if(this.ground){this.drawGround();this.drawSceneObjects();this.drawFog();}this.events.emit('viewlevel',level);}
   private _photoMode=false;
   private photoPreviousPause=false;
   private art!:ArtRuntime;
   private sprites?:SceneSprites;
-  private economyShapes=new Map<string,Phaser.GameObjects.Graphics>();
-  private economyShapePool:Phaser.GameObjects.Graphics[]=[];
-  private economySeen=new Set<string>();
+  private worldShapes=new Map<string,Phaser.GameObjects.Graphics>();
+  private worldShapePool:Phaser.GameObjects.Graphics[]=[];
+  private worldSeen=new Set<string>();
   private playerView=new PlayerView(0);
   private audio?:GameAudio;
   private resultSoundPlayed=false;
   public get muted(){return this.audio?.muted??false;}
   public toggleMuted(){return this.audio?.toggleMuted()??false;}
   public get audioStatus(){return this.audio?.status??{state:'locked',muted:false};}
-  public get artStatus(){return {enabled:this.art?.enabled??false,loaded:this.art?.loaded??false,assets:this.art?.assetCount??0,loadedAtlasPages:this.art?.loadedAtlasPages??0,decodedAtlasMiB:this.art?.decodedAtlasMiB??0,renderedUnits:this.art?.renderedUnits??0};}
+  public get artStatus(){
+    return {
+      enabled:this.art?.enabled??false,loaded:this.art?.loaded??false,assets:this.art?.assetCount??0,
+      loadedAtlasPages:this.art?.loadedAtlasPages??0,decodedAtlasMiB:this.art?.decodedAtlasMiB??0,
+      detailSheets:this.art?.detailSheets??0,detailMiB:this.art?.detailMiB??0,renderedUnits:this.art?.renderedUnits??0,
+    };
+  }
   private ground!:Phaser.GameObjects.Graphics;
   private terrainDetails!:Phaser.GameObjects.Graphics;
   private actors!:Phaser.GameObjects.Graphics;
   private cosmeticLayer!:Phaser.GameObjects.Graphics;
   private cosmeticLoadouts=new Map<Side,CosmeticLoadout>();
   private decoratedBuildings:number[]=[];
-  public setCosmeticLoadouts(loadouts:ReadonlyMap<Side,CosmeticLoadout>){this.cosmeticLoadouts=new Map([...loadouts].filter(([side])=>!!this.state.players[side]).map(([side,loadout])=>[side,Object.fromEntries(Object.entries(loadout).filter(([,item])=>item?.factionId===this.state.players[side].faction))]));if(this.cosmeticLayer)this.drawCosmetics();}
+  public setCosmeticLoadouts(loadouts:ReadonlyMap<Side,CosmeticLoadout>){this.cosmeticLoadouts=new Map([...loadouts].filter(([side])=>!!this.state.players[side]).map(([side,loadout])=>[side,Object.fromEntries(Object.entries(loadout).filter(([,item])=>item?.factionId===this.state.players[side].faction))]));if(this.cosmeticLayer)this.drawSceneObjects();}
   public getCosmetics(side:Side):CosmeticLoadout{return this.cosmeticLoadouts.get(side)??{};}
   public get cosmeticStatus(){return {players:[...this.cosmeticLoadouts].map(([side,loadout])=>({side,...Object.fromEntries(Object.entries(loadout).map(([slot,item])=>[slot,item?.id]))})),buildings:[...this.decoratedBuildings]};}
   private fog!:Phaser.GameObjects.Graphics;
@@ -163,14 +171,14 @@ export default class GameScene extends Phaser.Scene {
     this.blueprintPlacement=undefined;pending.point({x:pending.role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y:pending.role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,level:this.viewLevel});return true;
   }
   public get viewSide(){return this._viewSide;}
-  public set viewSide(side:Side){if(!Number.isInteger(side)||!this.state.players[side])throw new Error('Perspective must identify a player in this match.');if(this._viewSide===side)return;this._viewSide=side;this.playerView=new PlayerView(side);this.groups={};this.select([]);if(this.fog)this.drawFog();}
+  public set viewSide(side:Side){if(!Number.isInteger(side)||!this.state.players[side])throw new Error('Perspective must identify a player in this match.');if(this._viewSide===side)return;this._viewSide=side;this.playerView=new PlayerView(side);this.groups={};this.select([]);if(this.fog){this.drawSceneObjects();this.drawFog();}}
   public get photoMode(){return this._photoMode;}
   public setPhotoMode(enabled:boolean){
     if(this._photoMode===enabled)return;
     if(enabled){this.photoPreviousPause=this.paused;this.paused=true;this.setBuildRole(null);this.drag=null;this.pan=null;}
     else this.paused=this.photoPreviousPause;
     this._photoMode=enabled;this.options.onPhotoMode?.(enabled);this.options.onPause?.(this.paused);this.events.emit('photomode',enabled);
-    if(this.actors){this.drawActors();this.drawOverlay();}
+    if(this.actors){this.drawSceneObjects();}
   }
   public togglePause(){if(this.remote){this.options.onNotice('The online match clock keeps running.');return;}if(this.photoMode||this.state.winner!==null||this.state.draw)return;this.paused=!this.paused;this.options.onPause?.(this.paused);}
   public command(command:Command):boolean {if(!this.canCommand)return false;if(command.type==='stop'||command.type==='hold')this.setBuildRole(null);return this.options.onCommand?.(this.viewSide,command)??issueCommand(this.state,this.viewSide,command);}
@@ -280,8 +288,8 @@ export default class GameScene extends Phaser.Scene {
       for(const type of ['mousedown','mouseup','touchstart','touchend'])canvas.removeEventListener(type,captureQueue,true);
       clearPointerDrag();this.controllerCursor=null;this.gamepadConnected=false;audio.dispose();
       this.sprites?.dispose();this.sprites=undefined;
-      for(const g of this.economyShapes.values())g.destroy();this.economyShapes.clear();
-      for(const g of this.economyShapePool)g.destroy();this.economyShapePool.length=0;
+      for(const g of this.worldShapes.values())g.destroy();this.worldShapes.clear();
+      for(const g of this.worldShapePool)g.destroy();this.worldShapePool.length=0;
       this.cancelBlueprintPlacement();this.blueprints=[];
       if(this.photoMode){this._photoMode=false;this.paused=this.photoPreviousPause;this.options.onPhotoMode?.(false);this.options.onPause?.(this.paused);}
     };
@@ -555,7 +563,7 @@ export default class GameScene extends Phaser.Scene {
     }
     beginActiveIndex(this.state);
     try{
-      this.drawActors();this.drawOverlay();
+      this.drawSceneObjects();
     }finally{endActiveIndex(this.state);}
     const vRev=visibilityRevision(this.state),vSize=this.state.visible[this.viewSide].size,eSize=this.state.explored[this.viewSide].size;
     if(vRev!==this.lastFogVisRev||vSize!==this.lastFogVisSize||eSize!==this.lastFogExpSize||this.viewLevel!==this.lastFogLevel||this.viewSide!==this.lastFogSide){
@@ -676,20 +684,38 @@ export default class GameScene extends Phaser.Scene {
     if(!view||!(view.width>0)||!(view.height>0))return null;
     return {left:view.left-140,right:view.right+140,top:view.top-140,bottom:view.bottom+140};
   }
+  private drawSceneObjects(){
+    // Collect actors and world-space overlays together. End the frame only
+    // after all visible sprites have been claimed, including after a view change.
+    this.art.begin();
+    this.drawActors();
+    this.drawCosmetics();
+    this.drawOverlay();
+    this.art.end();
+  }
+  private shadowWidth(e:Entity) {
+    const def=entityDefinition(this.state,e);
+    if('size' in def)return def.size*TILE_W+44;
+    const id=def.artId??def.id;
+    if(id==='economy:caravan'||id==='core:undead-corpse-wagon')return 144;
+    if(def.role==='siege'||def.role==='cavalry'||id==='automata-special')return 113;
+    if(id==='dwarf-special')return 94;
+    return e.hp<=0?78:52;
+  }
   private drawActors(){
-    const g=this.actors;g.clear();this.art.begin();
+    const g=this.actors;g.clear();
     const useSprites=!!this.sprites?.enabled;
     if(useSprites)this.sprites!.beginActors();
     const bounds=this.cameraBounds();
     const inView=(wx:number,wy:number)=>!bounds||(wx>=bounds.left&&wx<=bounds.right&&wy>=bounds.top&&wy<=bounds.bottom);
-    const economySeen=this.economySeen;economySeen.clear();
+    const worldSeen=this.worldSeen;worldSeen.clear();
     const shape=(id:string,depth:number)=>{
-      economySeen.add(id);
-      let graphic=this.economyShapes.get(id);
+      worldSeen.add(id);
+      let graphic=this.worldShapes.get(id);
       if(!graphic){
-        graphic=this.economyShapePool.pop()??this.add.graphics();
+        graphic=this.worldShapePool.pop()??this.add.graphics();
         graphic.setVisible(true);
-        this.economyShapes.set(id,graphic);
+        this.worldShapes.set(id,graphic);
       }else if(!graphic.visible){graphic.setVisible(true);}
       graphic.clear();
       if(graphic.depth!==depth)graphic.setDepth(depth);
@@ -708,7 +734,10 @@ export default class GameScene extends Phaser.Scene {
         return;
       }
       const environment=r.kind==='crystal'?'crystal':r.kind==='ore'?'ore':r.id%3===0?'tree-oak':'tree-pine';
-      if(this.art.environment(`resource:${r.id}`,environment,wx,wy,vis))return;
+      if(this.art.environment(`resource:${r.id}`,environment,wx,wy,vis)){
+        if(vis&&useSprites)this.sprites!.addShadow(wx,wy,r.kind==='wood'?107:r.kind==='ore'?102:82);
+        return;
+      }
       if(!vis)return;
       g.fillStyle(0x142a22,.3).fillEllipse(wx+4,wy+4,41,17);
       if(r.kind==='wood'){g.fillStyle(0x634d34).fillRect(wx-3,wy-25,6,28);g.fillStyle(0x274b3b).fillTriangle(wx-22,wy-17,wx,wy-67,wx+22,wy-17);g.fillStyle(0x3d6950).fillTriangle(wx-18,wy-28,wx-2,wy-68,wx+12,wy-28);g.fillStyle(0x71915b).fillTriangle(wx-13,wy-44,wx-2,wy-68,wx+7,wy-44);}
@@ -760,20 +789,21 @@ export default class GameScene extends Phaser.Scene {
       const alpha=dead?.35:e.illusion&&e.side===this.playerView.side?.5:1;
       if(vis){
         if(useSprites){
-          this.sprites!.addShadow(wx,wy,building);
+          this.sprites!.addShadow(wx,wy,this.shadowWidth(e));
           if(selected)this.sprites!.addSelection(wx,wy,building,style.outline);
         }else{
           g.fillStyle(0x14201c,.38).fillEllipse(wx+4,wy+4,building?70:27,building?30:12);
           if(selected){const w=building?86:39,h=building?43:21;g.lineStyle(5,0x111a20,1).strokeEllipse(wx,wy+2,w,h);g.lineStyle(2.5,style.outline,1).strokeEllipse(wx,wy+2,w,h);}
         }
       }
+      if(this.art.entity(e,this.state,wx,wy,this.playerView.side,vis,rAnim))continue;
       if(e.definitionId?.startsWith('economy:')){
         if(!vis)continue;
         const eg=shape(`entity:${e.id}`,wy);
         if(building){
           this.diamond(eg,wx,wy,76,38,0x4e5042,alpha);eg.fillStyle(0x7c7157,alpha).fillRect(wx-25,wy-38,50,36);
           if(e.definitionId==='economy:warehouse'){eg.fillStyle(0x443923,alpha).fillTriangle(wx-32,wy-35,wx,wy-59,wx+32,wy-35);eg.fillStyle(0xbf9660,alpha).fillRect(wx-20,wy-19,17,16).fillRect(wx+1,wy-23,18,20);eg.lineStyle(2,0x533f2b,alpha).strokeRect(wx-20,wy-19,17,16).strokeRect(wx+1,wy-23,18,20);}
-          else if(e.definitionId==='economy:extractor'){eg.fillStyle(0x92d7df,alpha).fillTriangle(wx-12,wy-29,wx,wy-68,wx+12,wy-29);eg.lineStyle(3,0xd8e8cd,alpha).lineBetween(wx-23,wy-5,wx-15,wy-42).lineBetween(wx+23,wy-5,wx+15,wy-42);const over=(this.remoteFrame?.economy??this.state.economy)?.structures.some(item=>item.entityId===e.id&&item.overcharge);if(over)eg.lineStyle(3,0xffb75e,.8).strokeCircle(wx,wy-36,23);}
+          else if(e.definitionId==='economy:extractor'){eg.fillStyle(0x92d7df,alpha).fillTriangle(wx-12,wy-29,wx,wy-68,wx+12,wy-29);eg.lineStyle(3,0xd8e8cd,alpha).lineBetween(wx-23,wy-5,wx-15,wy-42).lineBetween(wx+23,wy-5,wx+15,wy-42);}
           else{eg.fillStyle(0x171d1c,alpha).fillEllipse(wx,wy-14,37,18);eg.lineStyle(4,0xb19c65,alpha).lineBetween(wx-23,wy-4,wx-15,wy-49).lineBetween(wx+23,wy-4,wx+15,wy-49).lineBetween(wx-15,wy-49,wx+15,wy-49);}
           eg.fillStyle(color,alpha).fillRect(wx+22,wy-48,12,10);
         }else{
@@ -781,7 +811,6 @@ export default class GameScene extends Phaser.Scene {
         }
         continue;
       }
-      if(this.art.entity(e,this.state,wx,wy,this.playerView.side,vis,rAnim))continue;
       if(!vis)continue;
       const faction=this.state.players[e.side].faction,orc=faction==='orcs';
       if(building){
@@ -827,6 +856,7 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,grove.x,grove.y,grove.level??0))continue;
         const wx=OX+(grove.x-grove.y)*32,wy=OY+(grove.x+grove.y)*16;
         if(!inView(wx,wy))continue;
+        if(this.art.environment(`grove:${grove.id}`,'sapling',wx,wy))continue;
         const eg=shape(`grove:${grove.id}`,wy);
         eg.lineStyle(3,0x987141).lineBetween(wx,wy,wx,wy-15);eg.fillStyle(0x92bf65).fillEllipse(wx-5,wy-14,13,7).fillEllipse(wx+5,wy-20,13,7);
       }
@@ -836,6 +866,10 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,market.x,market.y,market.level??0))continue;
         const wx=OX+(market.x-market.y)*32,wy=OY+(market.x+market.y)*16;
         if(!inView(wx,wy))continue;
+        if(this.art.environment(`market:${market.id}`,'market',wx,wy)){
+          if(useSprites)this.sprites!.addShadow(wx,wy,94);
+          continue;
+        }
         const eg=shape(`market:${market.id}`,wy);
         eg.fillStyle(0x5e466f,.8).fillRect(wx-20,wy-22,40,18);eg.fillStyle(0xd8be83).fillTriangle(wx-25,wy-21,wx,wy-37,wx+25,wy-21);eg.lineStyle(2,0xb29562).strokeEllipse(wx,wy,42,20);
       }
@@ -845,20 +879,19 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,salvage.x,salvage.y,salvage.level??0))continue;
         const wx=OX+(salvage.x-salvage.y)*32,wy=OY+(salvage.x+salvage.y)*16;
         if(!inView(wx,wy))continue;
+        if(this.art.environment(`salvage:${salvage.id}`,salvage.kind==='cargo'?'cargo':'salvage',wx,wy))continue;
         const eg=shape(`salvage:${salvage.id}`,wy);
         eg.fillStyle(salvage.kind==='cargo'?0xc4a469:0x8e9995).fillRect(wx-9,wy-12,18,12);eg.lineStyle(2,0x392d22).strokeRect(wx-9,wy-12,18,12).lineBetween(wx-9,wy-12,wx+9,wy);
       }
     }
-    for(const [id,graphic] of this.economyShapes){
-      if(economySeen.has(id))continue;
+    if(this.state.world)this.drawWorldObjects(g,shape);
+    for(const [id,graphic] of this.worldShapes){
+      if(worldSeen.has(id))continue;
       graphic.clear().setVisible(false);
-      this.economyShapes.delete(id);
-      if(this.economyShapePool.length<64)this.economyShapePool.push(graphic);else graphic.destroy();
+      this.worldShapes.delete(id);
+      if(this.worldShapePool.length<64)this.worldShapePool.push(graphic);else graphic.destroy();
     }
-    if(this.state.world)this.drawWorldObjects(g);
-    this.art.end();
     if(useSprites)this.sprites!.endActors();
-    this.drawCosmetics();
   }
   private drawCosmetics(){
     if(!this.cosmeticLoadouts.size){
@@ -873,16 +906,32 @@ export default class GameScene extends Phaser.Scene {
       if(entity.kind!=='building'||entity.hp<=0||entity.progress<1)continue;
       if(checkVis&&!this.visible(entity))continue;
       const loadout=this.getCosmetics(entity.side);if(!loadout.banner&&!loadout.decoration)continue;
-      const point=project(entity.x,entity.y);drawCosmeticBuilding(g,loadout,point,this.art.top(`entity:${entity.id}`)??point.y-89);this.decoratedBuildings.push(entity.id);
+      const point=project(entity.x,entity.y),roof=this.art.top(`entity:${entity.id}`)??point.y-89;
+      const def=buildingFor(this.state,entity),size=def.size;
+      const mounts=this.art.manifest?.assets[def.artId??def.id]?.mounts;
+      const scale=size===1 ? .55 : .77;
+      const [bx,by]=mounts?.banner??[size===1?19:31,Math.min(-3,roof-point.y+53*scale)];
+      const [sx,sy]=mounts?.seal??[0,Math.min(-6,roof-point.y+28)];
+      const banner=loadout.banner&&this.art.environment(`banner:${entity.id}`,loadout.banner.id,
+        point.x+bx,point.y+by,true,
+        {depth:99999,time:this.renderTime,scale});
+      const seal=loadout.decoration&&this.art.environment(`seal:${entity.id}`,loadout.decoration.id,
+        point.x+sx,point.y+sy,true,{depth:99999,scale:size===1 ? .49 : .65});
+      if(loadout.banner&&!banner||loadout.decoration&&!seal){
+        drawCosmeticBuilding(g,{banner:banner?undefined:loadout.banner,decoration:seal?undefined:loadout.decoration},point,roof);
+      }
+      this.decoratedBuildings.push(entity.id);
     }
   }
   private drawElevation(){
     const g=this.terrainDetails;if(!g)return;g.clear();const heights=this.state.world?.levels[this.viewLevel]?.elevation;if(!heights)return;
     for(let tile=0;tile<heights.length;tile++){const height=heights[tile],key=this.viewLevel*this.state.width*this.state.height+tile;if(!height||!this.state.explored[this.viewSide].has(key))continue;const p=project(tile%this.state.width+.5,Math.floor(tile/this.state.width)+.5);g.lineStyle(1.5,0xe7d29c,.75);for(let tier=0;tier<height;tier++){g.lineBetween(p.x-18,p.y+6-tier*3,p.x,p.y+14-tier*3);g.lineBetween(p.x,p.y+14-tier*3,p.x+18,p.y+6-tier*3);}}
   }
-  private drawWorldObjects(g:Phaser.GameObjects.Graphics){
+  private drawWorldObjects(g:Phaser.GameObjects.Graphics,graphic:(id:string,depth:number)=>Phaser.GameObjects.Graphics){
     const world=this.state.world;if(!world)return;const visible=(p:{x:number;y:number;level:number})=>p.level===this.viewLevel&&this.state.visible[this.viewSide].has(fogKey(this.state,p));
-    for(const transition of world.transitions)for(const entrance of [transition.from,transition.to])if(visible(entrance)){const p=project(entrance.x,entrance.y);g.fillStyle(0x2a2233,.9).fillEllipse(p.x,p.y-4,36,22);g.lineStyle(3,0xb8d7e0).strokeEllipse(p.x,p.y-4,36,22);g.lineBetween(p.x-12,p.y-5,p.x+12,p.y-5);}
+    for(const transition of world.transitions)for(const entrance of [transition.from,transition.to])if(visible(entrance)){const p=project(entrance.x,entrance.y);
+      if(this.art.environment(`passage:${transition.id}:${entrance===transition.from?'from':'to'}`,'passage',p.x,p.y))continue;
+      g.fillStyle(0x2a2233,.9).fillEllipse(p.x,p.y-4,36,22);g.lineStyle(3,0xb8d7e0).strokeEllipse(p.x,p.y-4,36,22);g.lineBetween(p.x-12,p.y-5,p.x+12,p.y-5);}
     for(const site of world.sites)if(visible(site)){
       const p=project(site.x,site.y),color=site.owner===null?0xe6d38a:ownershipStyle(site.owner,this.viewSide,this.appearance.current,this.state.teams).color,ruin=ruinGeometry(site);
       if(ruin){
@@ -892,12 +941,47 @@ export default class GameScene extends Phaser.Scene {
           g.fillStyle(0x92978d).fillTriangle(stone.x-10,stone.y-49,stone.x-3,stone.y-58,stone.x+10,stone.y-47);
           g.lineStyle(2,0x424b48).lineBetween(stone.x+2,stone.y-43,stone.x-3,stone.y-32).lineBetween(stone.x-3,stone.y-32,stone.x+4,stone.y-24);
         }
-        g.fillStyle(color).fillTriangle(p.x-9,p.y-78,p.x,p.y-109,p.x+9,p.y-78);g.lineStyle(2,0xf1efd8).strokeCircle(p.x,p.y-91,8);
+        if(!this.art.environment(`ruin-jewel:${site.id}`,'objective-relic',p.x,p.y-72,true,
+          {depth:p.y+1,time:this.renderTime,tint:color})){
+          g.fillStyle(color).fillTriangle(p.x-9,p.y-78,p.x,p.y-109,p.x+9,p.y-78);g.lineStyle(2,0xf1efd8).strokeCircle(p.x,p.y-91,8);
+        }
+      }else if(this.art.environment(`site:${site.id}`,site.kind==='village'?'village':'monster-den',p.x,p.y)){
+        if(this.sprites?.enabled)this.sprites.addShadow(p.x,p.y,site.kind==='village'?118:99);
+        if(site.kind==='village'&&!this.art.environment(`village-banner:${site.id}`,'objective-banner',
+          p.x-12,p.y-39,true,{depth:p.y+1,time:this.renderTime,tint:color,scale:.61})){
+          const flag=graphic(`village-owner:${site.id}`,p.y+1);
+          flag.lineStyle(2,0x402d20).lineBetween(p.x-12,p.y-43,p.x-12,p.y-69);
+          flag.fillStyle(color).fillTriangle(p.x-12,p.y-69,p.x+7,p.y-62,p.x-12,p.y-55);
+        }
       }else if(site.kind==='village'){g.fillStyle(0x7b6550).fillRect(p.x-22,p.y-28,44,27);g.fillStyle(color).fillTriangle(p.x-30,p.y-28,p.x,p.y-49,p.x+30,p.y-28);}else{g.fillStyle(0x3a2b26).fillEllipse(p.x,p.y-8,50,34);g.lineStyle(3,0xa99576).strokeEllipse(p.x,p.y-8,50,34);}
-      if(site.progress>0){const barY=p.y+(ruin?22:4);g.fillStyle(0x182b2a).fillRect(p.x-24,barY,48,5);g.fillStyle(color).fillRect(p.x-24,barY,48*site.progress,5);}
+      if(site.progress>0){
+        const barY=p.y+22, bar=graphic(`site-progress:${site.id}`,p.y+1);
+        bar.fillStyle(0x182b2a).fillRect(p.x-24,barY,48,5);
+        bar.fillStyle(color).fillRect(p.x-24,barY,48*site.progress,5);
+      }
     }
-    for(const creature of world.creatures)if(creature.hp>0&&visible(creature)){const p=project(creature.x,creature.y);g.fillStyle(0x914e42).fillEllipse(p.x,p.y-13,25,24);g.fillStyle(0xd0b78d).fillTriangle(p.x-12,p.y-18,p.x-9,p.y-34,p.x-4,p.y-19);g.fillTriangle(p.x+4,p.y-19,p.x+9,p.y-34,p.x+12,p.y-18);if(!this.photoMode){g.fillStyle(0x182b2a).fillRect(p.x-16,p.y-40,32,4);g.fillStyle(0xd47760).fillRect(p.x-16,p.y-40,32*creature.hp/creature.maxHp,4);}}
-    for(const fire of world.fires)if(visible(fire)){const p=project(fire.x,fire.y),sway=Math.sin(this.renderTime*9+fire.x)*3;g.fillStyle(0xd45327,.8).fillTriangle(p.x-14,p.y+5,p.x+sway,p.y-34,p.x+14,p.y+5);g.fillStyle(0xf4cf65).fillTriangle(p.x-7,p.y+4,p.x-sway,p.y-22,p.x+7,p.y+4);}
+    for(const creature of world.creatures)if(visible(creature)){
+      const p=project(creature.x,creature.y);
+      const monster=world.sites.find(site=>site.id===creature.site)?.kind==='monster';
+      const rendered=this.art.creature(creature.id,monster,p.x,p.y,this.renderTime,creature.cooldown,creature.hp<=0);
+      if(rendered&&this.sprites?.enabled)this.sprites.addShadow(p.x,p.y,86);
+      if(creature.hp<=0)continue;
+      if(!rendered){g.fillStyle(0x914e42).fillEllipse(p.x,p.y-13,25,24);g.fillStyle(0xd0b78d).fillTriangle(p.x-12,p.y-18,p.x-9,p.y-34,p.x-4,p.y-19);g.fillTriangle(p.x+4,p.y-19,p.x+9,p.y-34,p.x+12,p.y-18);}
+      if(!this.photoMode){
+        const y=(this.art.top(`creature:${creature.id}`)??p.y-34)-6;
+        const bar=graphic(`creature-hp:${creature.id}`,p.y+1);
+        bar.fillStyle(0x182b2a).fillRect(p.x-16,y,32,4);
+        bar.fillStyle(0xd47760).fillRect(p.x-16,y,32*creature.hp/creature.maxHp,4);
+      }
+    }
+    for(const fire of world.fires)if(visible(fire)){
+      const p=project(fire.x,fire.y);
+      if(this.art.environment(`fire:${fogKey(this.state,fire)}`,'world-fire',p.x,p.y,true,
+        {time:this.renderTime+fire.x*.38+fire.y*.22,depth:p.y+1}))continue;
+      const sway=Math.sin(this.renderTime*9+fire.x)*3;
+      g.fillStyle(0xd45327,.8).fillTriangle(p.x-14,p.y+5,p.x+sway,p.y-34,p.x+14,p.y+5);
+      g.fillStyle(0xf4cf65).fillTriangle(p.x-7,p.y+4,p.x-sway,p.y-22,p.x+7,p.y+4);
+    }
   }
   private drawFog(){
     this.lastFogVisRev=visibilityRevision(this.state);
@@ -936,8 +1020,28 @@ export default class GameScene extends Phaser.Scene {
     const mode=this.remoteFrame?.objectiveView?.rules?.mode??this.state.rules?.mode;
     if(mode==='hill'||mode==='relic'){
       const objectives=this.remoteFrame?.objectiveView??{rules:this.state.rules,objectives:publicObjectives(this.state,this.viewSide)};
-      if(mode==='hill'&&objectives.objectives&&levelOf(objectives.objectives.hill)===this.viewLevel){const hill=objectives.objectives.hill,q=project(hill.x,hill.y),color=hill.contested?0xe68c72:hill.ownerTeam===null?0xe2c987:ownershipStyle(this.state.teams.findIndex(team=>team===hill.ownerTeam) as Side,this.viewSide,this.appearance.current,this.state.teams).color;g.lineStyle(3,color,.9).strokeEllipse(q.x,q.y,objectives.rules.hill.radius*64,objectives.rules.hill.radius*32);g.lineBetween(q.x,q.y,q.x,q.y-50);g.fillStyle(color,.9).fillTriangle(q.x,q.y-50,q.x+27,q.y-43,q.x,q.y-34);}
-      if(mode==='relic')for(const relic of objectives.objectives?.relics??[]){if(relic.x===null||relic.y===null||levelOf(relic)!==this.viewLevel)continue;const q=project(relic.x,relic.y),color=relic.heldTeam===null?0xe2c987:ownershipStyle(this.state.teams.findIndex(team=>team===relic.heldTeam) as Side,this.viewSide,this.appearance.current,this.state.teams).color;g.lineStyle(2,color,.95).strokeEllipse(q.x,q.y,26,13);g.fillStyle(color,.95).fillTriangle(q.x,q.y-32,q.x-8,q.y-19,q.x+8,q.y-19);g.fillTriangle(q.x,q.y-6,q.x-8,q.y-19,q.x+8,q.y-19);}
+      const teamColor=(id:number|null)=>id===null?0xe2c987:ownershipStyle(
+        this.state.teams.findIndex(team=>team===id) as Side,this.viewSide,this.appearance.current,this.state.teams).color;
+      if(mode==='hill'&&objectives.objectives&&levelOf(objectives.objectives.hill)===this.viewLevel){
+        const hill=objectives.objectives.hill,q=project(hill.x,hill.y);
+        const color=hill.contested?0xe68c72:teamColor(hill.ownerTeam);
+        g.lineStyle(3,color,.9).strokeEllipse(q.x,q.y,objectives.rules.hill.radius*64,objectives.rules.hill.radius*32);
+        if(!this.art.environment('objective:hill','objective-banner',q.x,q.y,inView(q.x,q.y),
+          {time:this.renderTime,tint:color,depth:MARKER_DEPTH})){
+          g.lineBetween(q.x,q.y,q.x,q.y-50);g.fillStyle(color,.9).fillTriangle(q.x,q.y-50,q.x+27,q.y-43,q.x,q.y-34);
+        }
+      }
+      if(mode==='relic')for(const relic of objectives.objectives?.relics??[]){
+        if(relic.x===null||relic.y===null||levelOf(relic)!==this.viewLevel)continue;
+        const q=project(relic.x,relic.y),color=teamColor(relic.heldTeam);
+        g.lineStyle(2,color,.95).strokeEllipse(q.x,q.y,26,13);
+        const carrierTop=relic.carrierId===null?null:this.art.top(`entity:${relic.carrierId}`);
+        if(!this.art.environment(`objective:relic:${relic.id}`,'objective-relic',q.x,
+          carrierTop===null?q.y:carrierTop-15,inView(q.x,q.y),{time:this.renderTime,tint:color,depth:MARKER_DEPTH})){
+          g.fillStyle(color,.95).fillTriangle(q.x,q.y-32,q.x-8,q.y-19,q.x+8,q.y-19);
+          g.fillTriangle(q.x,q.y-6,q.x-8,q.y-19,q.x+8,q.y-19);
+        }
+      }
     }
     const corpses=this.state.corpses;
     for(let i=0;i<corpses.length;i++){
@@ -945,6 +1049,7 @@ export default class GameScene extends Phaser.Scene {
       if(levelOf(corpse)!==this.viewLevel||!isVisible(this.state,this.viewSide,corpse.x,corpse.y,levelOf(corpse)))continue;
       const cx=OX+(corpse.x-corpse.y)*32,cy=OY+(corpse.x+corpse.y)*16;
       if(!inView(cx,cy))continue;
+      if(this.art.environment(`remains:${corpse.id}`,'remains',cx,cy,true,{depth:cy-.5}))continue;
       g.lineStyle(2,0xbbb79f,.6).lineBetween(cx-5,cy-2,cx+5,cy+2);g.lineBetween(cx-5,cy+2,cx+5,cy-2);
     }
     if(this.blueprintSide===this.viewSide&&this.blueprints.length)for(const blueprint of this.blueprints){
@@ -957,6 +1062,14 @@ export default class GameScene extends Phaser.Scene {
       for(const item of observedArtifacts(this.state,this.viewSide)){
         if(!item.position||!this.visibleArtifact(item.position))continue;
         const c=project(item.position.x,item.position.y),color=ARTIFACT_COLORS[ARTIFACTS[item.definitionId].slot];
+        const model='artifact-'+item.definitionId.slice('core:'.length);
+        if(this.art.environment(`artifact:${item.id}`,model,c.x,c.y+2,inView(c.x,c.y),
+          {depth:MARKER_DEPTH,time:this.renderTime+item.id*.19,scale:.78})){
+          // The circle matches the interaction target used by recoverArtifactAt.
+          g.lineStyle(3,0x28241c,.8).strokeCircle(c.x,c.y-12,14);
+          g.lineStyle(1.5,0xfff1ba,.95).strokeCircle(c.x,c.y-12,14);
+          continue;
+        }
         this.diamond(g,c.x,c.y-12,22,22,color,.85);g.lineStyle(2,0xfff1ba,.95).strokeCircle(c.x,c.y-12,14);g.fillStyle(0x172720,1).fillRect(c.x-2,c.y-14,4,4);
       }
     }
@@ -990,6 +1103,9 @@ export default class GameScene extends Phaser.Scene {
         }
         if(!ready)g.fillStyle(0xedc675,.8).fillRect(cx-16,cy+14,32*Math.min(1,(this.state.time-unit.entrenchedAt)/3),3);
       }
+      if(unit.definitionId==='economy:extractor'&&(this.remoteFrame?.economy??this.state.economy)?.structures.some(item=>item.entityId===unit.id&&item.overcharge)){
+        g.lineStyle(3,0xffb75e,.8).strokeCircle(cx,cy-49,28);
+      }
       if(unit.raised)g.lineStyle(1,0x82dec8,.7).strokeEllipse(cx,cy,28,13);
       if(!building&&!unit.illusion&&!unit.raised&&unit.veteran){
         const rank=unit.veteran.rank,color=RANK_COLORS[rank];
@@ -1013,8 +1129,12 @@ export default class GameScene extends Phaser.Scene {
       if(building&&unit.side===this.viewSide&&unit.rally&&sel.has(unit.id)){
         const to=project(unit.rally.x,unit.rally.y);
         g.lineStyle(1,0xe4c578,.55).lineBetween(cx,cy,to.x,to.y);
-        g.lineStyle(2,0xe4c578,1).strokeEllipse(to.x,to.y,22,11).lineBetween(to.x,to.y,to.x,to.y-32);
-        g.fillStyle(0xe4c578,1).fillTriangle(to.x,to.y-32,to.x+18,to.y-26,to.x,to.y-20);
+        g.lineStyle(2,0xe4c578,1).strokeEllipse(to.x,to.y,22,11);
+        if(!this.art.environment(`rally:${unit.id}`,'objective-banner',to.x,to.y,inView(to.x,to.y),
+          {time:this.renderTime,tint:0xe4c578,scale:.64,depth:MARKER_DEPTH})){
+          g.lineBetween(to.x,to.y,to.x,to.y-32);
+          g.fillStyle(0xe4c578,1).fillTriangle(to.x,to.y-32,to.x+18,to.y-26,to.x,to.y-20);
+        }
       }
     }
     const hover=this.hasSelectedSiege&&world?this.hit(world.x,world.y,false):undefined;

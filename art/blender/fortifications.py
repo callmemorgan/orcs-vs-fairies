@@ -1,7 +1,6 @@
 """Faction-built walls and gates with staged construction and moving gatework."""
-import bpy, math, sys, json, argparse
+import bpy, math, sys, argparse
 from pathlib import Path
-from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import common as C
 from progression import COLORS
@@ -83,15 +82,8 @@ def crown(faction,x,y,z,m):
         C.cone('prismatic battlement',(x,y,z+.19),.18,.10,.30,m['stone'],4).rotation_euler.z=math.pi/4
 
 
-def build(faction,role,state,frame,m):
+def build(faction,role,m):
     gate=role=='gate'
-    if state=='death':
-        for i in range(13):
-            a=i*2.399;r=.22+(i%4)*.22
-            o=C.box('broken faction masonry',(math.cos(a)*r,math.sin(a)*r,.10+(i%3)*.04),(.34,.29,.20),m['stone']);o.rotation_euler=(.1*(i%3),.1*(i%2),a)
-        for i in (-1,1):C.beam('fallen gate brace',(i*.65,-.55,.09),(-i*.30,.48,.17),.07,m['trim'])
-        emblem(faction,.25,-.30,.18,m,.5)
-        return
     width=1.0 if not gate else 2.02
     C.box('stepped foundation',(0,0,.08),(width+.12,1.08 if not gate else 1.9,.16),m['stone'])
     if gate:
@@ -135,10 +127,6 @@ def build(faction,role,state,frame,m):
             C.box('gate cross rail',(0,-.81,z),(1.09,.09,.065),m['trim'],.012)
             for x in (-.43,0,.43):C.uv('gate rail rivet',(x,-.868,z),(.026,.019,.026),m['ivory'])
         for obj in set(bpy.context.scene.objects)-before:obj.parent=gate_root
-        gate_root.location.z=.96 if state=='open' else 0
-        # The raised lattice stays within the tower's height and preserves the
-        # existing separate open frame used by the simulation.
-        if state=='open':gate_root.scale.z=.68
     else:
         masonry('wall',(0,0,.75),(.96,.96,1.34),m)
         for x in (-.30,.30):crown(faction,x,0,1.51,m)
@@ -154,10 +142,11 @@ def build(faction,role,state,frame,m):
             C.curve('root buttress',[(x+side*.14,-.64,.02),(x,-.55,.38),(x,-.52,1.32),(x-side*.16,-.45,1.74)],.065,m['wood'])
             for j in range(3):
                 z=.50+j*.31
+                C.beam('ivy stem',(x,-.522,z),(x+side*.126,-.634,z+.034),.021,m['wood'])
                 C.mesh('ivy broad leaf',[(x,-.60,z),(x+side*.20,-.61,z+.20),(x+side*.24,-.64,z+.02),(x+side*.08,-.64,z-.07)],[(0,1,2,3)],m['leaf'])
     elif faction=='dwarf':
         for x in ((-.98,.98) if gate else (-.38,.38)):
-            C.box('buttress iron shoe',(x,-.66,.32),(.22,.35,.5),m['trim'],.04)
+            C.box('buttress iron shoe',(x,-.819 if gate else -.626,.32),(.22,.35,.5),m['trim'],.04)
     elif faction=='undead':
         for side in (-1,1):
             x=side*(.98 if gate else .44)
@@ -171,27 +160,20 @@ def build(faction,role,state,frame,m):
         for x in ((-.79,.79) if gate else (-.31,.31)):
             C.box('recessed conduit',(x,-.84 if gate else -.50,.56),(.045,.045,.50),m['dark'],.008)
             C.box('conduit light',(x,-.87 if gate else -.53,.56),(.017,.012,.37),m['light'],.004)
-    if state=='construction':
-        bpy.context.view_layer.update();limit=.48+frame*.60
-        for obj in list(bpy.context.scene.objects):
-            if obj.type in ('MESH','CURVE') and min((obj.matrix_world@Vector(c)).z for c in obj.bound_box)>limit:obj.hide_render=True
-        for x in (-width*.40,width*.40):
-            C.beam('scaffold upright',(x,-.94,.05),(x,-.94,limit+.22),.038,m['wood'])
-        C.beam('scaffold cross tie',(-width*.40,-.94,limit),(width*.40,-.94,limit),.04,m['wood'])
-        C.beam('scaffold diagonal',(-width*.4,-.94,.10),(width*.4,-.94,limit),.026,m['wood'])
+    from architecture_details import battlements
+    battlements(faction,gate,m)
 
 
 def export(asset):
-    faction,role=asset.split('-');w=256;anchor=[128,288];out=BASE/'raw/buildings'/asset;out.mkdir(parents=True,exist_ok=True)
-    jobs=[('idle',0),('construction',0),('construction',1),('construction',2),('death',0)]+([('open',0)] if role=='gate' else [])
-    for state,frame in jobs:
-        C.reset_scene();build(faction,role,state,frame,palette(faction))
-        scene=C.setup_render(w,384,anchor,samples=32);scene['asset_id']=asset;scene['generator']='fortifications.py'
-        if state=='idle':C.save(BASE/'scenes'/f'building-{asset}.blend')
-        C.render(out/f'{state}-0-{frame:02}.png')
-    animations={'idle':{'frames':1,'fps':1,'loop':True},'construction':{'frames':3,'fps':1,'loop':False},'death':{'frames':1,'fps':1,'loop':False}}
-    if role=='gate':animations['open']={'frames':1,'fps':1,'loop':True}
-    (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'building','width':w,'height':384,'anchor':anchor,'animations':animations},indent=2))
+    from building_timeline import publish
+
+    faction,role=asset.split('-')
+    C.reset_scene()
+    build(faction,role,palette(faction))
+    scene=C.setup_render(256,384,[128,288],samples=32)
+    scene['generator']='fortifications.py'
+    publish(scene,asset)
+
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--asset',choices=[f'{f}-{r}' for f in COLORS for r in ('wall','gate')]);p.add_argument('--all',action='store_true');a=p.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])

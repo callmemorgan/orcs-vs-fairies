@@ -6,7 +6,8 @@ import bpy, math, sys, json, argparse
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import common as C
-from units import group, pivot, loft, profile, ANIMS, parent_keep
+from rig_motion import clearance, plant_feet, settle, save_playback, rest_piece
+from units import attach_offhand, group, pivot, loft, profile, ANIMS, parent_keep
 BASE=Path(__file__).resolve().parent
 UNITS=[f'{f}-{r}' for f in ('dwarf','undead') for r in ('worker','melee','ranged','special')]
 BUILDINGS=[f'{f}-{r}' for f in ('dwarf','undead') for r in ('hq','depot','barracks','tower')]
@@ -31,15 +32,17 @@ def unit(asset,m):
     if dwarf and role=='special':
         def carriage():
             C.box('oak gun carriage',(-.1,0,.4),(1.45,.65,.22),m['wood'])
-            for s in (-1,1):
-                wheel=C.cone('iron-rimmed wheel',(-.25,s*.52,.4),.4,.4,.13,m['steel'],16);wheel.rotation_euler.x=math.pi/2
-                hub=C.cone('brass hub',(-.25,s*.60,.4),.14,.14,.06,m['brass'],12);hub.rotation_euler.x=math.pi/2
-                for a in range(8):C.beam('wheel spoke',(-.25,s*.61,.4),(-.25+math.cos(a*math.pi/4)*.31,s*.61,.4+math.sin(a*math.pi/4)*.31),.027,m['brass'])
             C.beam('trail',(-.4,0,.4),(-1.03,0,.12),.12,m['wood'])
             for sign in (-1,1):
                 C.beam('folded stabilizer',(-.1,sign*.28,.4),(-.75,sign*.42,.22),.05,m['brass'])
                 C.box('stabilizer foot',(-.75,sign*.42,.19),(.24,.22,.08),m['steel'])
         rig['body']=group('POSE carriage',(0,0,0),root,carriage)
+        for s in (-1,1):
+            def rolling_parts():
+                wheel=C.cone('iron-rimmed wheel',(-.25,s*.52,.4),.4,.4,.13,m['steel'],16);wheel.rotation_euler.x=math.pi/2
+                hub=C.cone('brass hub',(-.25,s*.60,.4),.14,.14,.06,m['brass'],12);hub.rotation_euler.x=math.pi/2
+                for a in range(8):C.beam('wheel spoke',(-.25,s*.61,.4),(-.25+math.cos(a*math.pi/4)*.31,s*.61,.4+math.sin(a*math.pi/4)*.31),.027,m['brass'])
+            rig[f'wheel{s}']=group(f'POSE wheel {s}',(-.25,s*.52,.4),root,rolling_parts)
         def gun():
             C.beam('long cast barrel',(-.48,0,.75),(.92,0,.92),.20,m['steel'],16)
             muzzle=C.cone('heavy muzzle',(.94,0,.925),.245,.245,.16,m['brass'],16);muzzle.rotation_euler.y=math.pi/2
@@ -132,7 +135,7 @@ def unit(asset,m):
             if role=='worker':
                 C.beam('tool haft',(.30,y,.30),(.30,y,1.32),.038,m['wood'])
                 if dwarf:C.beam('pick head',(.05,y,1.25),(.58,y,1.30),.07,m['steel'])
-                else:C.box('grave shovel blade',(.30,y,.22),(.30,.07,.36),m['steel'])
+                else:C.box('grave shovel blade',(.30,y,.27),(.30,.07,.36),m['steel'])
             elif role=='melee':
                 C.beam('weapon grip',(.32,y,h-.20),(.32,y,h+.20),.04,m['wood'])
                 if dwarf:
@@ -166,7 +169,9 @@ def pose(rig,asset,state,f,count,direction=0,key=False):
     cannon=asset=='dwarf-special'
     if state=='idle':rig['body'].location.z+=.008*math.sin(phase)
     if state=='walk':
-        if cannon:rig['body'].location.z+=.015*abs(math.sin(phase))
+        if cannon:
+            for sign in (-1,1):rig[f'wheel{sign}'].rotation_euler.y=phase*3/8
+            rig['body'].location.z+=.015*abs(math.sin(phase))
         else:
             for sign in (-1,1):rig['leg'+str(sign)].rotation_euler.y=sign*.35*math.sin(phase);rig['arm'+str(sign)].rotation_euler.y=-sign*.16*math.sin(phase)
             rig['body'].location.z+=.025*abs(math.sin(phase))
@@ -176,19 +181,39 @@ def pose(rig,asset,state,f,count,direction=0,key=False):
         elif asset=='undead-special':
             for sign in (-1,1):rig['arm'+str(sign)].rotation_euler.x=sign*.55*math.sin(math.pi*t)
         else:rig['weapon'].location.x-=[0,.01,.13,.08,.03,0][f]
-    if state=='death':root.rotation_euler.y=-1.46*t;root.location.z=.12*t;root.location.x=.35*t*math.cos(-direction*math.pi/4);root.location.y=.35*t*math.sin(-direction*math.pi/4)
+    if state=='death':
+        if cannon:
+            root.rotation_euler.x=.59*t
+            root.rotation_euler.y=.14*t
+            for sign in (-1,1):
+                wheel=rig[f'wheel{sign}']
+                wheel.rotation_euler.x=sign*t*.83
+                wheel.location.y+=sign*.18*t
+            rig['body'].location.z-=.16*t
+            rig['weapon'].location.z-=.16*t
+        else:
+            root.rotation_euler.y=-1.46*t
+            root.location.x=.35*t*math.cos(-direction*math.pi/4)
+            root.location.y=.35*t*math.sin(-direction*math.pi/4)
+        if cannon:
+            # The loose wheels can no longer support the tipping carriage.
+            bpy.context.view_layer.update()
+            root.location.z-=clearance(rig['body'])*min(1,t*5)
+            bpy.context.view_layer.update()
+            for sign in (-1,1):rest_piece(rig[f'wheel{sign}'])
+        else:settle(root)
+    if asset=='undead-ranged':
+        for item in rig['weapon'].children:
+            if item.name.startswith('nocked arrow'):item.hide_render=state=='attack' and 2<=f<5
+    if state!='death':plant_feet(rig,phase if state=='walk' else None)
     if key:
         for o in rig.values():
             for prop in ('location','rotation_euler','scale'):o.keyframe_insert(data_path=prop,frame=f+1,group=state)
     bpy.context.view_layer.update()
 
-def building(asset,m,state='idle',frame=0):
+def building(asset,m):
     dwarf=asset.startswith('dwarf');role=asset.split('-')[1];wide=role in ('hq','barracks');s=1.28 if wide else .83
     C.box('stone foundation',(0,0,.10),(s*2+.25,s*2+.25,.2),m['stone' if dwarf else 'dark'])
-    if state=='death':
-        for i in range(12):
-            a=i*2.399;C.box('fallen masonry',(math.cos(a)*s*.75,math.sin(a)*s*.75,.2+(i%3)*.1),(.45,.35,.28),m['stone' if dwarf else 'bone'])
-        return
     if dwarf:
         height=1.55 if wide else .65 if role=='depot' else 1.8
         # Courses and buttresses preserve a stone silhouette at gameplay scale.
@@ -256,7 +281,11 @@ def building(asset,m,state='idle',frame=0):
         elif role=='barracks':
             roof=C.cone('forge pitched roof',(0,.0,1.98),1.7,.2,.8,m['steel'],4);roof.rotation_euler.z=math.pi/4
             for j in range(5):
-                C.beam('roof copper band',(-1.08+j*.54,-1.10,1.75),(-1.08+j*.54,0,2.5),.035,m['brass'])
+                # End each strap at the hip of the four-sided roof.
+                x=-.96+j*.48
+                extent=max(.142,abs(x))
+                top=2.38-(extent-.14142)*.8/1.06066
+                C.beam('roof copper band',(x,-1.10,1.66),(x,-extent,top+.013),.035,m['brass'])
             C.box('chimney collar',(-.7,.5,2.68),(.55,.55,.13),m['brass'])
             C.box('chimney soot mouth',(-.7,.5,2.77),(.32,.32,.03),m['black'])
         elif role=='tower':
@@ -274,7 +303,7 @@ def building(asset,m,state='idle',frame=0):
         for i in range(4):C.box('tomb steps',(0,-s-.10-i*.14,.10+(3-i)*.07),(.90,.25,.13+(3-i)*.07),m['stone'])
         # Tall recessed arch and skull over the entrance.
         C.curve('bone entry arch',[(-.38,-s*.94,.3),(-.38,-s*.94,1.04),(0,-s*.94,1.36),(.38,-s*.94,1.04),(.38,-s*.94,.3)],.055,m['bone'])
-        head=group('door skull',(0,0,0),None,lambda:skull((0,-s-.07,1.32),.55,m))
+        head=group('door skull',(0,-s-.07,1.32),None,lambda:skull((0,-s-.07,1.32),.55,m))
         head.rotation_euler.z=-math.pi/2
         for x in (-s*.91,s*.91):
             for yy in (-s*.45,s*.45):
@@ -294,23 +323,22 @@ def building(asset,m,state='idle',frame=0):
             for sign in (-1,1):C.curve('great soul cage',[(sign*.7,0,.16),(sign*.95,0,1.1),(sign*.63,0,2.5),(0,0,3.35)],.085,m['bone'])
         else:
             for i in range(5):skull((-.55+i*.26,-s-.06,.75),.5,m)
-    if state=='construction':
-        bpy.context.view_layer.update();limit=(1.0,1.8,2.5)[frame]
-        for o in bpy.context.scene.objects:
-            if o.type in ('MESH', 'CURVE') and min((o.matrix_world @ __import__('mathutils').Vector(c)).z for c in o.bound_box)>limit:o.hide_render=True
-        for x in (-s,s):
-            for y in (-s,s):C.beam('construction upright',(x,y,.1),(x,y,limit+.15),.04,m['wood'])
-        for y in (-s,s):C.beam('construction crossbar',(-s,y,limit),(s,y,limit),.04,m['wood'])
+
+    from architecture_details import deepforge, ashen
+    (deepforge if dwarf else ashen)(role,s,height,m)
+
 
 def export_unit(asset,sample=False):
-    C.reset_scene();rig=unit(asset,palette());w=192;h=192;anchor=[96,144]
+    C.reset_scene();rig=unit(asset,palette());attach_offhand(rig,asset);w=192;h=192;anchor=[96,144]
+    from unit_finish import finish
+    finish(asset,rig)
     scene=C.setup_render(w,h,anchor,samples=24);scene['asset_id']=asset;scene['generator']='expansion.py';scene['animation_contract']=json.dumps(ANIMS)
     for state,cfg in ANIMS.items():
         for o in rig.values():
             o.animation_data_clear();o.animation_data_create();o.animation_data.action=bpy.data.actions.new(asset+' / '+state+' / '+o.name);o.animation_data.action.use_fake_user=True
         for f in range(cfg['frames']):pose(rig,asset,state,f,cfg['frames'],key=True)
     for o in rig.values():o.animation_data_clear()
-    pose(rig,asset,'idle',0,4);C.save(BASE/'scenes'/f'unit-{asset}.blend')
+    pose(rig,asset,'idle',0,4);save_playback(rig,asset,ANIMS,BASE/'scenes'/f'unit-{asset}.blend')
     out=BASE/'raw/units'/asset;out.mkdir(parents=True,exist_ok=True)
     (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'unit','width':w,'height':h,'anchor':anchor,'animations':ANIMS},indent=2))
     jobs=[('idle',0,0),('attack',1,2),('death',0,5)] if sample else [(st,d,f) for st,cfg in ANIMS.items() for d in range(8) for f in range(cfg['frames'])]
@@ -318,14 +346,16 @@ def export_unit(asset,sample=False):
     print('UNIT COMPLETE',asset,len(jobs),flush=True)
 
 def export_building(asset,sample=False):
-    w=384 if asset.endswith(('hq','barracks')) else 256;anchor=[w//2,288];out=BASE/'raw/buildings'/asset;out.mkdir(parents=True,exist_ok=True)
-    jobs=[('idle',0)] if sample else [('idle',0),('construction',0),('construction',1),('construction',2),('death',0)]
-    for state,f in jobs:
-        C.reset_scene();building(asset,palette(),state,f);scene=C.setup_render(w,384,anchor,samples=24);scene['asset_id']=asset;scene['generator']='expansion.py'
-        if state=='idle':C.save(BASE/'scenes'/f'building-{asset}.blend')
-        C.render(out/f'{state}-0-{f:02}.png')
-    (out/'meta.json').write_text(json.dumps({'id':asset,'kind':'building','width':w,'height':384,'anchor':anchor,'animations':{'idle':{'frames':1,'fps':1,'loop':True},'construction':{'frames':3,'fps':1,'loop':False},'death':{'frames':1,'fps':1,'loop':False}}},indent=2))
+    from building_timeline import publish
+
+    C.reset_scene()
+    building(asset,palette())
+    w=384 if asset.endswith(('hq','barracks')) else 256
+    scene=C.setup_render(w,384,[w//2,288],samples=24)
+    scene['generator']='expansion.py'
+    publish(scene,asset,sample)
     print('BUILDING COMPLETE',asset,flush=True)
+
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--sample',action='store_true');p.add_argument('--all',action='store_true');p.add_argument('--asset',choices=UNITS+BUILDINGS);args=p.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
