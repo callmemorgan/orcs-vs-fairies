@@ -44,7 +44,7 @@ const ARTIFACT_COLORS = { weapon: 0xf6a55b, armor: 0xbdcddd, trinket: 0x83e2bc }
 export function project(x:number,y:number) { return {x:OX+(x-y)*TILE_W/2,y:OY+(x+y)*TILE_H/2}; }
 export function unproject(x:number,y:number) { return {x:((x-OX)/32+(y-OY)/16)/2,y:((y-OY)/16-(x-OX)/32)/2}; }
 export interface GameSceneOptions {
-  pixelDensity?:number;state:GameState;onSelection:(ids:number[])=>void;onNotice:(text:string)=>void;onReady?:()=>void;viewBounds?:()=>{top:number;bottom:number};
+  pixelDensity?:number;state:GameState;onSelection:(ids:number[])=>void;onNotice:(text:string)=>void;onReady?:()=>void;onLoadProgress?:(progress:number)=>void;prefetchedManifest?:unknown;viewBounds?:()=>{top:number;bottom:number};
   controls?:ControlProfiles;appearance?:AppearancePreferences;viewSide?:Side;readOnly?:boolean;simulationEnabled?:boolean;remoteFrame?:OnlineRenderState;
   onCommand?:(side:Side,command:Command)=>boolean;onStep?:(state:GameState)=>void;onPhotoMode?:(enabled:boolean)=>void;onPause?:(paused:boolean)=>void;onActionSlot?:(slot:number)=>void;
 }
@@ -204,19 +204,52 @@ export default class GameScene extends Phaser.Scene {
   }
   private get pixelDensity(){return this.options.pixelDensity??1;}
   private get dragThreshold(){return 6*this.pixelDensity;}
-  preload(){this.art=new ArtRuntime(this,new URLSearchParams(location.search).get('art')!=='placeholder');this.art.preload(this.state.players.map(p=>p.faction),this.state.content);
+  private onProgress?:(progress:number)=>void;
+  private immediateAssetIds():Set<string>{
+    const ids=new Set<string>();
+    for(const e of this.state.entities){
+      if(e.hp<=0)continue;
+      const def=entityDefinition(this.state,e);
+      ids.add(def.artId??def.id);
+    }
+    const visible=this.state.visible[this.viewSide];
+    const world=this.state.world;
+    if(world){
+      for(const c of world.creatures){
+        if(c.hp>0&&visible?.has(fogKey(this.state,c))){
+          const monster=world.sites.find(site=>site.id===c.site)?.kind==='monster';
+          ids.add(monster?'world-monster':'world-guardian');
+        }
+      }
+    }
+    return ids;
+  }
+  preload(){
+    this.art=new ArtRuntime(this,new URLSearchParams(location.search).get('art')!=='placeholder');
+    if(this.options.onLoadProgress&&typeof this.load.on==='function'){
+      this.onProgress=(progress:number)=>this.options.onLoadProgress?.(progress);
+      this.load.on('progress',this.onProgress);
+    }
+    this.art.preload(this.state.players.map(p=>p.faction),this.state.content,{
+      immediateIds:this.immediateAssetIds(),
+      deferSupplemental:true,
+      manifest:this.options.prefetchedManifest,
+    });
     const releaseArt=()=>{
       this.events.off(Phaser.Scenes.Events.SHUTDOWN,releaseArt);
       this.events.off(Phaser.Scenes.Events.DESTROY,releaseArt);
+      if(this.onProgress){this.load.off('progress',this.onProgress);this.onProgress=undefined;}
       this.art.dispose();
     };
     this.events.once(Phaser.Scenes.Events.SHUTDOWN,releaseArt);
     this.events.once(Phaser.Scenes.Events.DESTROY,releaseArt);
   }
   create() {
+    if(this.onProgress){this.load.off('progress',this.onProgress);this.onProgress=undefined;}
     const audio=this.audio=new GameAudio(),canvas=this.game.canvas,lifecycle=this.events;
     this.art.ready();
     if(this.art.enabled&&!this.art.loaded)this.options.onNotice('Artwork could not load. Check that the local server is running, then restart the match.');
+    if(typeof this.art.loadDeferred==='function')this.art.loadDeferred();
     this.cameras.main.setBackgroundColor('#131f22');
     this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);
     this.sprites=new SceneSprites(this,OX,OY);

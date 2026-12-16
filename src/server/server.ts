@@ -2,9 +2,11 @@ import { normalizeMatchRules, createDraft, applyDraftChoice, legalDraftChoices, 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, randomUUID, createHash, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { isIP } from 'node:net';
+import { brotliCompress, constants as zlibConstants, createBrotliCompress, createGzip, gzip } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { FACTIONS } from '../core/content';
 import { isPlayerCommand, validateCommand } from '../core/commands';
@@ -25,6 +27,38 @@ import { CosmeticRequestError } from './cosmetics';
 import { CampaignVerificationError, type CampaignVictoryVerifier } from './campaign-verification';
 
 const scrypt=promisify(scryptCallback);
+const compressBrotli=promisify(brotliCompress);
+const compressGzip=promisify(gzip);
+const STATIC_TYPES:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.ico':'image/x-icon'};
+const COMPRESSIBLE_EXT=new Set(['.html','.js','.mjs','.css','.json','.svg']);
+const HASHED_ASSET_RE=/^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|mjs|css)$/;
+const MIN_COMPRESS_BYTES=1024;
+const MAX_CACHEABLE_RAW_BYTES=4*1024*1024;
+const MAX_COMPRESSED_CACHE_BYTES=16*1024*1024;
+function preferredEncoding(header:string|string[]|undefined):'br'|'gzip'|null {
+  const raw=Array.isArray(header)?header.join(','):(header??'');
+  if(!raw)return null;
+  let brQ=0,gzipQ=0;
+  for(const part of raw.split(',')){
+    const [encRaw,...params]=part.trim().toLowerCase().split(';');
+    const enc=encRaw?.trim();
+    if(enc!=='br'&&enc!=='gzip')continue;
+    let q=1;
+    for(const param of params){const match=/^q=([0-9.]+)$/.exec(param.trim());if(match)q=Number(match[1]);}
+    if(!Number.isFinite(q)||q<=0)continue;
+    if(enc==='br')brQ=Math.max(brQ,q);
+    else gzipQ=Math.max(gzipQ,q);
+  }
+  if(brQ>0&&brQ>=gzipQ)return 'br';
+  if(gzipQ>0)return 'gzip';
+  return null;
+}
+function etagMatches(header:string|string[]|undefined,etag:string):boolean {
+  const raw=Array.isArray(header)?header.join(','):(header??'');
+  if(!raw)return false;
+  const normalized=etag.replace(/^W\//,'');
+  return raw.split(',').some(item=>{const trimmed=item.trim();return trimmed==='*'||trimmed.replace(/^W\//,'')===normalized;});
+}
 const SESSION_LIFETIME=7*24*60*60*1000;
 const MAX_BODY_BYTES=64*1024;
 const MAP_SIZES=['small','medium','large','huge'];
@@ -103,7 +137,37 @@ export async function createRtsServer(options:ServerOptions){
   const archivedMatches=new Map<string,ArchivedMatch>();
   const tickets=new Map<string,Ticket>();
   const attempts=new Map<string,{count:number;at:number}>();
+  const compressedCache=new Map<string,Buffer>();
+  const compressing=new Map<string,Promise<Buffer>>();
+  let compressedCacheBytes=0;
   let closing=false,campaignClaimBusy=false;
+
+  async function getCompressedStatic(filename:string,cacheKey:string,encoding:'br'|'gzip'):Promise<Buffer> {
+    const cached=compressedCache.get(cacheKey);
+    if(cached){compressedCache.delete(cacheKey);compressedCache.set(cacheKey,cached);return cached;}
+    let pending=compressing.get(cacheKey);
+    if(!pending){
+      pending=(async()=>{
+        const raw=await readFile(filename);
+        const compressed=encoding==='br'
+          ?(await compressBrotli(raw,{params:{[zlibConstants.BROTLI_PARAM_QUALITY]:4}})) as Buffer
+          :(await compressGzip(raw,{level:6})) as Buffer;
+        if(compressed.length<=MAX_COMPRESSED_CACHE_BYTES){
+          while(compressedCacheBytes+compressed.length>MAX_COMPRESSED_CACHE_BYTES&&compressedCache.size>0){
+            const oldestKey=compressedCache.keys().next().value!;
+            compressedCacheBytes-=compressedCache.get(oldestKey)!.length;
+            compressedCache.delete(oldestKey);
+          }
+          compressedCache.set(cacheKey,compressed);
+          compressedCacheBytes+=compressed.length;
+        }
+        return compressed;
+      })();
+      compressing.set(cacheKey,pending);
+      void pending.finally(()=>compressing.delete(cacheKey));
+    }
+    return await pending;
+  }
 
   try{for(const saved of store.matches()){
     if(saved.engineHash!==store.engineHash){
@@ -246,7 +310,7 @@ export async function createRtsServer(options:ServerOptions){
 
   async function route(req:IncomingMessage,res:ServerResponse){
     const url=new URL(req.url??'/',`http://${req.headers.host??'localhost'}`),path=url.pathname;
-    if(req.method!=='GET'&&!allowedOrigin(req))throw new HttpError(403,'Origin is not allowed.');
+    if(req.method!=='GET'&&req.method!=='HEAD'&&!allowedOrigin(req))throw new HttpError(403,'Origin is not allowed.');
     if(req.method==='GET'&&path==='/api/health'){
       const live=[...matches.values()];
       const activeMatches=live.filter(match=>!isGameOver(match.state)&&!match.failed).length;
@@ -419,13 +483,54 @@ export async function createRtsServer(options:ServerOptions){
       }
       throw new HttpError(404,'API endpoint not found.');
     }
-    if(req.method!=='GET')throw new HttpError(405,'Use GET.');
+    if(req.method!=='GET'&&req.method!=='HEAD')throw new HttpError(405,'Use GET.');
     if(!options.staticDir)throw new HttpError(404,'Build the browser or configure RTS_STATIC_DIR.');
-    const directory=resolve(options.staticDir);let filename=resolve(directory,`.${decodeURIComponent(path)}`);
+    let decodedPath:string;
+    try{decodedPath=decodeURIComponent(path);}catch{throw new HttpError(400,'Invalid file path.');}
+    const directory=resolve(options.staticDir);let filename=resolve(directory,`.${decodedPath}`);
     if(filename!==directory&&!filename.startsWith(directory+sep))throw new HttpError(403,'Invalid file path.');
-    try{if((await stat(filename)).isDirectory())filename=resolve(filename,'index.html');await stat(filename);}catch{if(extname(path))throw new HttpError(404,'File not found.');filename=resolve(directory,'index.html');}
-    const data=await readFile(filename),types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.ico':'image/x-icon'};
-    res.writeHead(200,{'Content-Type':types[extname(filename)]??'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':extname(filename)==='.html'?'no-cache':'public,max-age=3600'});res.end(data);
+    let info;
+    try{
+      info=await stat(filename);
+      if(info.isDirectory()){filename=resolve(filename,'index.html');info=await stat(filename);}
+      if(!info.isFile())throw new Error('Not a file.');
+    }catch{
+      if(extname(decodedPath))throw new HttpError(404,'File not found.');
+      filename=resolve(directory,'index.html');
+      try{info=await stat(filename);}catch{throw new HttpError(404,'File not found.');}
+    }
+    const ext=extname(filename).toLowerCase();
+    const isManifest=decodedPath==='/assets/manifest.json';
+    const cacheControl=ext==='.html'||isManifest?'no-cache':HASHED_ASSET_RE.test(decodedPath)?'public, max-age=31536000, immutable':'public, max-age=86400';
+    const etag=`W/"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}"`;
+    const compressible=COMPRESSIBLE_EXT.has(ext)&&info.size>=MIN_COMPRESS_BYTES;
+    const baseHeaders:Record<string,string>={'Content-Type':STATIC_TYPES[ext]??'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':cacheControl,'ETag':etag,...(compressible?{'Vary':'Accept-Encoding'}:{})};
+    if(etagMatches(req.headers['if-none-match'],etag)){res.writeHead(304,baseHeaders);res.end();return;}
+    const encoding=compressible?preferredEncoding(req.headers['accept-encoding']):null;
+    if(encoding&&info.size<=MAX_CACHEABLE_RAW_BYTES){
+      const cacheKey=`${filename}:${info.size}:${Math.trunc(info.mtimeMs)}:${encoding}`;
+      const compressed=await getCompressedStatic(filename,cacheKey,encoding);
+      res.writeHead(200,{...baseHeaders,'Content-Encoding':encoding,'Content-Length':String(compressed.length)});
+      if(req.method==='HEAD'){res.end();return;}
+      res.end(compressed);return;
+    }
+    if(encoding){
+      res.writeHead(200,{...baseHeaders,'Content-Encoding':encoding});
+      if(req.method==='HEAD'){res.end();return;}
+      const source=createReadStream(filename);
+      const zipper=encoding==='br'?createBrotliCompress({params:{[zlibConstants.BROTLI_PARAM_QUALITY]:4}}):createGzip({level:6});
+      const cleanup=()=>{source.destroy();zipper.destroy();};
+      res.once('close',cleanup);
+      source.once('error',()=>{cleanup();if(!res.writableEnded)res.destroy();});
+      zipper.once('error',()=>{cleanup();if(!res.writableEnded)res.destroy();});
+      source.pipe(zipper).pipe(res);return;
+    }
+    res.writeHead(200,{...baseHeaders,'Content-Length':String(info.size)});
+    if(req.method==='HEAD'){res.end();return;}
+    const stream=createReadStream(filename);
+    res.once('close',()=>stream.destroy());
+    stream.once('error',()=>{stream.destroy();if(!res.writableEnded)res.destroy();});
+    stream.pipe(res);
   }
   const http=createServer((req,res)=>{void route(req,res).catch(error=>{if(res.headersSent){res.destroy();return;}const known=error instanceof HttpError||error instanceof CommunityPackageError||error instanceof CosmeticRequestError||error instanceof CampaignVerificationError;respond(res,known?error.status:500,{error:known?error.message:'Server request failed.'});});});
   const websocket=new WebSocketServer({noServer:true,maxPayload:MAX_BODY_BYTES,perMessageDeflate:false});

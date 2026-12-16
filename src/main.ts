@@ -3,12 +3,12 @@ import { observeEconomy } from './core/economy';
 import { isVisible } from './core/simulation';
 import { mountTacticsTools } from './ui/TacticsTools';
 import { mountFactionTools } from './ui/FactionTools';
-import Phaser from 'phaser';
-import GameScene, { project, unproject } from './game/GameScene';
+import type Phaser from 'phaser';
+import type GameScene from './game/GameScene';
 import { createPerformanceGame, countPerformanceUnits, FrameCollector, PERFORMANCE_CENTER } from './qa/performance';
 import { alliedAiStatus, createGame, createMatch, issueCommand, isGameOver } from './core/simulation';
 import { createScenario, scenarioSessionForState } from './core/scenarios';
-import { ScenarioOverlay } from './game/ScenarioOverlay';
+import type { ScenarioOverlay } from './game/ScenarioOverlay';
 import { ScenarioCampaignHost } from './ui/ScenarioCampaignHost';
 import { ContentLibrary, productionQueueKey, upgradeFor, factionFor, createContentBundle, decodeContentPackage } from './core/content-registry';
 import { mountModLibrary } from './ui/ModLibrary';
@@ -58,6 +58,20 @@ import './ui/style.css';
 declare const __OVF_BUILD_ID__:string;
 
 const editedPackages=new WeakMap<GameState,{packageHash:string;worldHash:string;label?:string}>();
+type EngineRuntime=typeof import('./game/engine-runtime');
+let engineRuntime:EngineRuntime|undefined;
+let enginePromise:Promise<EngineRuntime>|undefined;
+let prefetchedManifest:unknown;
+let manifestPromise:Promise<unknown>|undefined;
+function loadEngineRuntime():Promise<EngineRuntime>{
+  if(engineRuntime)return Promise.resolve(engineRuntime);
+  return (enginePromise??=import('./game/engine-runtime').then(mod=>{engineRuntime=mod;return mod;},error=>{enginePromise=undefined;throw error;}));
+}
+function prefetchManifest():Promise<unknown>{
+  if(prefetchedManifest!==undefined)return Promise.resolve(prefetchedManifest);
+  if(typeof fetch!=='function'||new URLSearchParams(location.search).get('art')==='placeholder')return Promise.resolve(undefined);
+  return (manifestPromise??=fetch('/assets/manifest.json').then(r=>r.ok?r.json():undefined).then(data=>{if(data&&typeof data==='object')prefetchedManifest=data;return prefetchedManifest;}).catch(()=>{manifestPromise=undefined;return undefined;}));
+}
 let game:Phaser.Game|undefined;
 let scene:GameScene|undefined;
 let scenarioOverlay:ScenarioOverlay|undefined;
@@ -142,7 +156,7 @@ const callbacks:HudCallbacks={
  center:(x,y,level)=>{if(level!==undefined)scene?.setViewLevel(level);scene?.centerOn(x,y);},
  groups:()=>scene?.controlGroups()??{},
  recallGroup:group=>scene?.recallGroup(group),
- cameraCorners:()=>{if(!scene?.cameras?.main)return [];const c=scene.cameras.main;const {top,bottom}=shell.battlefieldBounds();return [[0,top],[innerWidth,top],[innerWidth,bottom],[0,bottom]].map(([x,y])=>{const p=c.getWorldPoint(x*renderDensity,y*renderDensity);return unproject(p.x,p.y);});}
+ cameraCorners:()=>{if(!scene?.cameras?.main||!engineRuntime)return [];const c=scene.cameras.main;const {top,bottom}=shell.battlefieldBounds();return [[0,top],[innerWidth,top],[innerWidth,bottom],[0,bottom]].map(([x,y])=>{const p=c.getWorldPoint(x*renderDensity,y*renderDensity);return engineRuntime!.unproject(p.x,p.y);});}
 
 };
 function closeOnline(){onlineConnecting?.dispose();onlineConnecting=undefined;onlineConnection?.dispose();onlineConnection=undefined;onlineRender=undefined;}
@@ -178,12 +192,12 @@ function retireGame(onDestroyed?:()=>void){
  resetCoach();
  scenarioOverlay?.destroy();scenarioOverlay=undefined;
  objectives.close();
- if(retiring){retiring.events.once(Phaser.Core.Events.DESTROY,()=>onDestroyed?.());return;}
+ if(retiring){retiring.events.once('destroy',()=>onDestroyed?.());return;}
  if(!game){updatePackageBadge();syncReplayTimer();onDestroyed?.();return;}
  if(scene){scene.paused=true;scene.input.keyboard?.removeAllListeners('keydown');}
  const previous=game;game=undefined;scene=undefined;retiring=previous;
  updatePackageBadge();syncReplayTimer();
- previous.events.once(Phaser.Core.Events.DESTROY,()=>{if(retiring===previous)retiring=undefined;onDestroyed?.();});
+ previous.events.once('destroy',()=>{if(retiring===previous)retiring=undefined;onDestroyed?.();});
  previous.destroy(true);
 }
 function start(next:FactionId,nextOpponent:FactionId=opponent,mapSize:MapSize="medium",seed=4127){
@@ -202,22 +216,36 @@ export function launchAuthoredScenario(definition:unknown,label?:string):GameSta
 function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,remote?:{connection:OnlineMatchConnection;render:OnlineRenderState},generation=replacementGeneration,planningData?:SessionPlanning,inspectionReason?:string){
  if(generation!==replacementGeneration){remote?.connection.dispose();playback?.dispose();return;}
  if(game||retiring){retireGame(()=>launch(state,history,playback,remote,generation,planningData,inspectionReason));return;}
+ const human=state.controllers.findIndex(c=>c==='human'),external=state.controllers.findIndex(c=>c==='external');
+ const side=(remote?remote.render.localSide:playback?replayPerspective:human>=0?human:external>=0?external:0) as Side;
+ if(!engineRuntime){
+  shell.showGame(state.players[side]?.faction??state.players[0].faction);
+  shell.setLoadingProgress(0,'Loading game engine…');
+  void Promise.all([loadEngineRuntime(),prefetchManifest()]).then(()=>{
+   if(generation!==replacementGeneration){remote?.connection.dispose();playback?.dispose();return;}
+   launch(state,history,playback,remote,generation,planningData,inspectionReason);
+  },()=>{
+   remote?.connection.dispose();playback?.dispose();
+   if(generation===replacementGeneration){shell.showMenu();shell.notice('Could not load the game engine. Check your connection and try again.');}
+  });
+  return;
+ }
+ const {Phaser,GameScene,project,ScenarioOverlay}=engineRuntime;
  if(onlineConnection!==remote?.connection){onlineConnection?.dispose();onlineConnection=remote?.connection;onlineRender=remote?.render;}
  if(remote&&onlineConnecting===remote.connection)onlineConnecting=undefined;
  tacticTools.close();factionTools.close();
  recorder?.dispose();replay?.dispose();replay=playback;recorder=playback||remote||inspectionReason?undefined:new MatchRecorder(state,history);
  faction=state.players[0].faction;opponent=state.players[1]?.faction??faction;lastAutosaveTime=state.time;autosaveFailure=false;
  replayPlaying=false;replayAccumulated=0;replayClock=performance.now();syncReplayTimer();
- const human=state.controllers.findIndex(c=>c==='human'),external=state.controllers.findIndex(c=>c==='external');
- const side=(remote?remote.render.localSide:playback?replayPerspective:human>=0?human:external>=0?external:0) as Side;
  shell.showGame(state.players[side]?.faction??faction);
+ shell.setLoadingProgress(0);
  if(benchmark){collector=new FrameCollector();benchmarkCentered=false;}
  // Phaser scales the canvas in CSS; use a physical-pixel game size and
  // matching camera zoom so high-DPI displays do not stretch a low-res buffer.
  renderDensity=Math.min(2,Math.max(1,window.devicePixelRatio||1));
- scene=new GameScene({state,controls,viewSide:side,readOnly:!!playback||!!inspectionReason||remote?.render.role==='spectator',simulationEnabled:!playback&&!remote&&!inspectionReason,remoteFrame:remote?.render,pixelDensity:renderDensity,
+ scene=new GameScene({state,controls,viewSide:side,readOnly:!!playback||!!inspectionReason||remote?.render.role==='spectator',simulationEnabled:!playback&&!remote&&!inspectionReason,remoteFrame:remote?.render,pixelDensity:renderDensity,prefetchedManifest,
   onCommand:(side,command)=>!sessionModal&&dispatchCommand(side,command),
-  onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onReady:()=>{shell.ready();if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
+  onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onLoadProgress:progress=>shell.setLoadingProgress(progress),onReady:()=>{shell.ready();if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
   onStep:()=>{campaignHost.step();planning.update({blocked:planningBlocked()});maybeAutosave();},onPhotoMode:enabled=>{root.classList.toggle('photo-mode',enabled);photoControls.hidden=!enabled;campaignHost.update({photo:enabled});planning.update({blocked:planningBlocked()});},
   onPause:()=>{if(scene){if(replay){replayPlaying=!scene.paused;syncReplayTimer();}shell.update(scene.state,scene.selected,callbacks);}},onActionSlot:slot=>{shell.activateActionSlot(slot);},
   viewBounds:()=>{const b=shell.battlefieldBounds();return {top:b.top*renderDensity,bottom:b.bottom*renderDensity};}});
@@ -508,13 +536,22 @@ if(benchmark){
 
 if(import.meta.env.DEV && !benchmark && location.hostname==='127.0.0.1' && new URLSearchParams(location.search).get('lab')==='1'){
   void launchDevelopmentMatch();
+}else if(!benchmark){
+  const warmRuntime=()=>{
+    if((navigator as Navigator&{connection?:{saveData?:boolean}}).connection?.saveData)return;
+    void loadEngineRuntime().catch(()=>{});
+    void prefetchManifest();
+  };
+  const win=window as Window&{requestIdleCallback?:(cb:()=>void,opts?:{timeout:number})=>number};
+  if(typeof win.requestIdleCallback==='function')win.requestIdleCallback(warmRuntime,{timeout:1500});
+  else setTimeout(warmRuntime,800);
 }
 
 async function launchDevelopmentMatch(){
   const generation=++replacementGeneration;
   root.inert=true;
   try {
-    const {parseScenario,prepareTakeover}=await import('./qa/scenario');
+    const [{parseScenario,prepareTakeover}]=await Promise.all([import('./qa/scenario'),loadEngineRuntime(),prefetchManifest()]);
     const scenario=parseScenario(new URLSearchParams(location.search));
     shell.showGame(scenario.faction);
     const state=await prepareTakeover(scenario,()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
