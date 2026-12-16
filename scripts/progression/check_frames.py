@@ -13,6 +13,7 @@ from sprite_sampling import sample
 def check(packed=False):
     raw=ROOT/'art/blender/raw/units';out=ROOT/'public/assets'
     manifest=json.loads((out/'manifest.json').read_text()) if packed else None
+    atlas_images={a['key']:Path(a['image']).name for a in manifest['atlases']} if manifest else {}
     count=0;minimum=999;bad=[];missing=[];mismatched=[];reconstructed=0
     for faction in ('orc','fairy','dwarf','undead','tideborn','automata'):
         for role in ('spear','cavalry','siege'):
@@ -24,7 +25,7 @@ def check(packed=False):
                 for field in ('width','height','anchor'):
                     assert meta[field]==entry[field],f'{aid}: {field} mismatch'
                 for page in entry['pages']:
-                    with Image.open(out/f'{page}.png') as image:sheets[page]=image.convert('RGBA')
+                    with Image.open(out/atlas_images.get(page,f'{page}.png')) as image:sheets[page]=image.convert('RGBA')
                     atlas=json.loads((out/f'{page}.json').read_text())
                     for name,record in atlas['frames'].items():
                         assert name not in frames,f'Duplicate frame: {name}'

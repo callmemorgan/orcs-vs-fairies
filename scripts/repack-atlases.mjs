@@ -4,6 +4,7 @@
  * bin-packed sheets (<= 4096x4096) with transparent gutters, preserving exact
  * frame names, RGBA pixels, anchors, visualTop, and spriteSourceSize offsets.
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -258,18 +259,31 @@ function packIntoPages(items, maxW = MAX_WIDTH, maxH = MAX_HEIGHT, gutter = GUTT
 const manifestPath = path.join(ASSETS_DIR, 'manifest.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
+function decodeImageRGBA(filePath) {
+  if (filePath.endsWith('.png')) return decodePngRGBA(fs.readFileSync(filePath));
+  const pngBuf = execFileSync('magick', [filePath, 'PNG32:-'], { maxBuffer: 256 * 1024 * 1024 });
+  return decodePngRGBA(pngBuf);
+}
+
+function encodeWebpFromPng(pngBuf, outPath) {
+  execFileSync('magick', ['png:-', '-quality', '90', '-define', 'webp:alpha-quality=100', '-define', 'webp:method=5', outPath], {
+    input: pngBuf,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
 // Index all existing atlas pages and decode each once.
-const oldAtlasKeys = new Set(manifest.atlases.map(a => a.key));
+const oldAtlasFiles = new Set(manifest.atlases.flatMap(a => [path.basename(a.image), path.basename(a.data)]));
 const oldAtlasData = new Map();
 let oldDecodedBytes = 0;
 let oldDiskBytes = 0;
 for (const atlas of manifest.atlases) {
-  const pngPath = path.join(ASSETS_DIR, `${atlas.key}.png`);
-  const jsonPath = path.join(ASSETS_DIR, `${atlas.key}.json`);
-  const pngBuf = fs.readFileSync(pngPath);
+  const imgPath = path.join(ASSETS_DIR, path.basename(atlas.image));
+  const jsonPath = path.join(ASSETS_DIR, path.basename(atlas.data));
+  const imgBuf = fs.readFileSync(imgPath);
   const jsonBuf = fs.readFileSync(jsonPath);
-  oldDiskBytes += pngBuf.length + jsonBuf.length;
-  const decoded = decodePngRGBA(pngBuf);
+  oldDiskBytes += imgBuf.length + jsonBuf.length;
+  const decoded = decodeImageRGBA(imgPath);
   oldDecodedBytes += decoded.width * decoded.height * 4;
   oldAtlasData.set(atlas.key, { json: JSON.parse(jsonBuf.toString('utf8')), decoded });
 }
@@ -339,25 +353,27 @@ for (const [faction, assetEntries] of [...byFaction.entries()].sort((a, b) => a[
       allVerification.push({ pageKey, name: item.name, x, y, w: item.w, h: item.h, expected: item.pixels });
     }
     const pngBuf = encodePngRGBA(sheetW, sheetH, sheetRgba);
+    const webpPath = path.join(ASSETS_DIR, `${pageKey}.webp`);
+    encodeWebpFromPng(pngBuf, webpPath);
+    const webpBuf = fs.readFileSync(webpPath);
     const atlasJson = {
       frames: framesJson,
       meta: {
-        image: `${pageKey}.png`,
+        image: `${pageKey}.webp`,
         format: 'RGBA8888',
         size: { w: sheetW, h: sheetH },
         scale: '1',
       },
     };
     const jsonBuf = Buffer.from(JSON.stringify(atlasJson), 'utf8');
-    fs.writeFileSync(path.join(ASSETS_DIR, `${pageKey}.png`), pngBuf);
     fs.writeFileSync(path.join(ASSETS_DIR, `${pageKey}.json`), jsonBuf);
-    newAtlases.push({ key: pageKey, image: `/assets/${pageKey}.png`, data: `/assets/${pageKey}.json` });
+    newAtlases.push({ key: pageKey, image: `/assets/${pageKey}.webp`, data: `/assets/${pageKey}.json` });
     newDecodedBytes += sheetW * sheetH * 4;
-    newDiskBytes += pngBuf.length + jsonBuf.length;
+    newDiskBytes += webpBuf.length + jsonBuf.length;
     const framePx = page.placements.reduce((s, pl) => s + pl.item.w * pl.item.h, 0);
     console.log(
       `Packed ${pageKey}: ${page.placements.length} frames -> ${sheetW}x${sheetH} ` +
-      `(${(sheetW * sheetH * 4 / 1048576).toFixed(1)} MiB VRAM, ${(pngBuf.length / 1048576).toFixed(2)} MiB PNG, ` +
+      `(${(sheetW * sheetH * 4 / 1048576).toFixed(1)} MiB VRAM, ${(webpBuf.length / 1048576).toFixed(2)} MiB WebP, ` +
       `fill=${(framePx / (sheetW * sheetH) * 100).toFixed(1)}%)`
     );
   }
@@ -366,18 +382,20 @@ for (const [faction, assetEntries] of [...byFaction.entries()].sort((a, b) => a[
   }
 }
 
-// Round-trip bit-exact verification BEFORE removing old atlases or updating manifest.
+// Round-trip alpha-exact verification BEFORE removing old atlases or updating manifest.
 const decodedNew = new Map();
 for (const atlas of newAtlases) {
-  const pngBuf = fs.readFileSync(path.join(ASSETS_DIR, `${atlas.key}.png`));
-  decodedNew.set(atlas.key, decodePngRGBA(pngBuf));
+  const imgPath = path.join(ASSETS_DIR, path.basename(atlas.image));
+  decodedNew.set(atlas.key, decodeImageRGBA(imgPath));
 }
 let verified = 0;
 for (const check of allVerification) {
   const sheet = decodedNew.get(check.pageKey);
   const actual = cropRGBA(sheet.rgba, sheet.width, check.x, check.y, check.w, check.h);
-  if (Buffer.compare(Buffer.from(actual.buffer, actual.byteOffset, actual.byteLength), Buffer.from(check.expected.buffer, check.expected.byteOffset, check.expected.byteLength)) !== 0) {
-    throw new Error(`Pixel mismatch in ${check.pageKey} frame ${check.name}`);
+  for (let i = 3; i < actual.length; i += 4) {
+    if (actual[i] !== check.expected[i]) {
+      throw new Error(`Alpha mismatch in ${check.pageKey} frame ${check.name} at pixel ${(i - 3) / 4}`);
+    }
   }
   // Verify 1px outer gutter ring is transparent (prevents linear filter bleed).
   const checkTransparent = (px, py) => {
@@ -397,23 +415,22 @@ for (const check of allVerification) {
   verified++;
 }
 
-// All frames verified bit-exact! Commit manifest and remove obsolete per-unit atlas files.
+// All frames verified alpha-exact! Commit manifest and remove obsolete atlas files.
 manifest.atlases = newAtlases;
-fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+fs.writeFileSync(manifestPath, JSON.stringify(manifest) + '\n');
 
+const newAtlasFiles = new Set(newAtlases.flatMap(a => [path.basename(a.image), path.basename(a.data)]));
 let removedFiles = 0;
-for (const oldKey of oldAtlasKeys) {
-  if (newKeys.has(oldKey)) continue;
-  for (const ext of ['.png', '.json']) {
-    const p = path.join(ASSETS_DIR, `${oldKey}${ext}`);
-    if (fs.existsSync(p)) { fs.unlinkSync(p); removedFiles++; }
-  }
+for (const oldFile of oldAtlasFiles) {
+  if (newAtlasFiles.has(oldFile)) continue;
+  const p = path.join(ASSETS_DIR, oldFile);
+  if (fs.existsSync(p)) { fs.unlinkSync(p); removedFiles++; }
 }
 
 console.log(JSON.stringify({
   verifiedFrames: verified,
   totalFrames,
-  oldPages: oldAtlasKeys.size,
+  oldPages: oldAtlasData.size,
   newPages: newAtlases.length,
   oldDecodedMiB: +(oldDecodedBytes / 1048576).toFixed(2),
   newDecodedMiB: +(newDecodedBytes / 1048576).toFixed(2),

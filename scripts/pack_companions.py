@@ -56,15 +56,15 @@ def save_pages(manifest, group, items):
     for key, sheet, frames in pages:
         w, h = sheet.getbbox()[2:]
         sheet = sheet.crop((0, 0, w + 2, h + 2))
-        sheet.save(OUT / f"{key}.png")
+        sheet.save(OUT / f"{key}.webp", quality=90, alpha_quality=100, method=5)
         atlas = dict(
             frames=frames,
             meta=dict(
-                image=f"{key}.png", format="RGBA8888", size=dict(w=sheet.width, h=sheet.height), scale="1"
+                image=f"{key}.webp", format="RGBA8888", size=dict(w=sheet.width, h=sheet.height), scale="1"
             ),
         )
         (OUT / f"{key}.json").write_text(json.dumps(atlas, separators=(",", ":")))
-        manifest["atlases"].append(dict(key=key, image=f"/assets/{key}.png", data=f"/assets/{key}.json"))
+        manifest["atlases"].append(dict(key=key, image=f"/assets/{key}.webp", data=f"/assets/{key}.json"))
 
 
 def pack():
@@ -152,7 +152,7 @@ def pack():
             src.convert("RGBA").resize((160, 160), Image.Resampling.LANCZOS).save(
                 OUT / f"cosmetic-{house}-commander.png"
             )
-    (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (OUT / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
     print(f"Packed {sum(map(len, groups.values()))} actor frames and {len(PROPS)} environment images")
 
 

@@ -1,0 +1,102 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { createRtsServer } from '../../src/server/server';
+
+function rawRequest(url: string, options: { method?: string; headers?: Record<string, string> } = {}) {
+  return new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>((resolve, reject) => {
+    const req = httpRequest(url, { method: options.method ?? 'GET', headers: options.headers }, res => {
+      const chunks: Buffer[] = [];
+      res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('static asset HTTP delivery', () => {
+  it('compresses text/JSON/JS with br or gzip, streams raw WebP, supports HEAD, ETag 304, and smart Cache-Control', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ovf-static-'));
+    const dataDir = join(root, 'data');
+    const staticDir = join(root, 'dist');
+    try {
+      await mkdir(join(staticDir, 'assets'), { recursive: true });
+      const html = '<!doctype html><html><body>' + 'a'.repeat(2048) + '</body></html>';
+      const hashedJs = 'export const payload = ' + JSON.stringify('x'.repeat(8192)) + ';\n';
+      const manifest = JSON.stringify({ schemaVersion: 1, assets: {}, atlases: [], pad: 'm'.repeat(4096) });
+      const webp = await readFile('public/assets/orc-0.webp');
+      await writeFile(join(staticDir, 'index.html'), html);
+      await writeFile(join(staticDir, 'assets/main-AbCd1234.js'), hashedJs);
+      await writeFile(join(staticDir, 'assets/manifest.json'), manifest);
+      await writeFile(join(staticDir, 'assets/orc-0.webp'), webp);
+
+      const server = await createRtsServer({ dataDir, staticDir, port: 0 });
+      try {
+        // Brotli compression + immutable cache on Vite-hashed JS bundle
+        const brRes = await rawRequest(`${server.url}/assets/main-AbCd1234.js`, {
+          headers: { 'Accept-Encoding': 'gzip, deflate, br' },
+        });
+        expect(brRes.status).toBe(200);
+        expect(brRes.headers['content-encoding']).toBe('br');
+        expect(brRes.headers['vary']).toBe('Accept-Encoding');
+        expect(brRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(Number(brRes.headers['content-length'])).toBe(brRes.body.length);
+        expect(brRes.body.length).toBeLessThan(hashedJs.length / 4);
+        expect(brotliDecompressSync(brRes.body).toString('utf8')).toBe(hashedJs);
+
+        // Respects q=0 for br and falls back to gzip
+        const gzRes = await rawRequest(`${server.url}/assets/manifest.json`, {
+          headers: { 'Accept-Encoding': 'br;q=0, gzip;q=1' },
+        });
+        expect(gzRes.status).toBe(200);
+        expect(gzRes.headers['content-encoding']).toBe('gzip');
+        expect(gzRes.headers['cache-control']).toBe('no-cache');
+        expect(gzRes.headers['etag']).toBeTruthy();
+        expect(gunzipSync(gzRes.body).toString('utf8')).toBe(manifest);
+
+        // ETag conditional request returns 304 Not Modified with empty body
+        const notModified = await rawRequest(`${server.url}/assets/manifest.json`, {
+          headers: { 'If-None-Match': String(gzRes.headers['etag']), 'Accept-Encoding': 'br' },
+        });
+        expect(notModified.status).toBe(304);
+        expect(notModified.body.length).toBe(0);
+
+        // Binary WebP atlas is streamed uncompressed with Content-Length and 24h cache
+        const webpRes = await rawRequest(`${server.url}/assets/orc-0.webp`, {
+          headers: { 'Accept-Encoding': 'br, gzip' },
+        });
+        expect(webpRes.status).toBe(200);
+        expect(webpRes.headers['content-type']).toBe('image/webp');
+        expect(webpRes.headers['content-encoding']).toBeUndefined();
+        expect(webpRes.headers['cache-control']).toBe('public, max-age=86400');
+        expect(Number(webpRes.headers['content-length'])).toBe(webp.length);
+        expect(webpRes.body.equals(webp)).toBe(true);
+
+        // HEAD returns metadata + Content-Length with empty body
+        const headRes = await rawRequest(`${server.url}/assets/orc-0.webp`, { method: 'HEAD' });
+        expect(headRes.status).toBe(200);
+        expect(Number(headRes.headers['content-length'])).toBe(webp.length);
+        expect(headRes.body.length).toBe(0);
+
+        // HTML uses no-cache and supports compression
+        const htmlRes = await rawRequest(`${server.url}/`, { headers: { 'Accept-Encoding': 'br' } });
+        expect(htmlRes.status).toBe(200);
+        expect(htmlRes.headers['cache-control']).toBe('no-cache');
+        expect(htmlRes.headers['content-encoding']).toBe('br');
+        expect(brotliDecompressSync(htmlRes.body).toString('utf8')).toBe(html);
+
+        // Malformed URI encoding returns 400 cleanly
+        const badUri = await rawRequest(`${server.url}/%E0%A4%A`);
+        expect(badUri.status).toBe(400);
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

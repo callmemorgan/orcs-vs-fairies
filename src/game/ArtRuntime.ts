@@ -30,6 +30,15 @@ interface Asset {
 
 interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number }
 
+export interface ArtPreloadOptions {
+  /** Actor art IDs already present on the battlefield at launch. */
+  immediateIds?: ReadonlySet<string>;
+  /** Defer optional retinue atlases not present at launch until create(). */
+  deferSupplemental?: boolean;
+  /** Already-fetched manifest JSON to avoid an extra preload round-trip. */
+  manifest?: unknown;
+}
+
 interface Manifest {
   schemaVersion: number;
   assets: Record<string, Asset>;
@@ -38,6 +47,8 @@ interface Manifest {
 
 const MANIFEST_KEY = 'rts-manifest';
 const MANIFEST_LOADED = 'filecomplete-json-rts-manifest';
+const LOADER_COMPLETE = 'complete';
+const LOADER_FILE_COMPLETE = 'filecomplete';
 const ENVIRONMENT_IDS = [
   'tile-grass-0', 'tile-grass-1', 'tile-grass-2', 'tile-grass-3', 'tile-dirt-0', 'tile-dirt-1', 'tile-dirt-2',
   'tile-stone', 'tree-pine', 'tree-oak', 'ore', 'stump', 'ruin-pillar', 'ruin-ring', 'flowers', 'crystal', 'reeds',
@@ -153,6 +164,8 @@ export default class ArtRuntime {
   private atlasBytes = 0;
   private assetsInManifest = 0;
   private requiredIds = new Set<string>();
+  private deferredPages = new Set<string>();
+  private deferredLoading = false;
   public renderedUnits = 0;
   private readonly detail: SpriteDetail;
   constructor(private scene: Phaser.Scene, public enabled = true) {
@@ -167,12 +180,33 @@ export default class ArtRuntime {
     callback?.();
   };
 
+  private readonly onDeferredFileComplete = (key: string) => {
+    if (!this.deferredPages.has(key) || !this.scene.textures.exists(key)) return;
+    this.deferredPages.delete(key);
+    this.indexAtlas(key);
+  };
+
+  private readonly onDeferredComplete = () => {
+    this.deferredLoading = false;
+    this.scene.load.off(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
+    for (const key of [...this.deferredPages]) {
+      if (this.scene.textures.exists(key)) {
+        this.deferredPages.delete(key);
+        this.indexAtlas(key);
+      }
+    }
+    this.deferredPages.clear();
+  };
+
+  private preloadOptions?: ArtPreloadOptions;
   private readonly loadManifest = (_key: string, _type: string, data: unknown) => this.loadAssets(data);
 
   private customArt: Record<string, ContentArt> = {};
-  preload(factions: FactionId[], content?: ContentBundle) {
+  preload(factions: FactionId[], content?: ContentBundle, options?: ArtPreloadOptions) {
     this.customArt = Object.fromEntries(Object.entries(contentArt(content)).filter(([id]) => !hasBundledArt(content, id)));
     this.requiredIds = assetIds(factions, content);
+    this.deferredPages.clear();
+    this.preloadOptions = options;
     if (!this.enabled) return;
     for (const id of this.requiredIds) {
       const art = this.customArt[id];
@@ -183,6 +217,10 @@ export default class ArtRuntime {
       this.loadAssets(cached);
       return;
     }
+    if (options?.manifest !== undefined) {
+      this.loadAssets(options.manifest);
+      return;
+    }
     this.scene.load.once(MANIFEST_LOADED, this.loadManifest);
     this.scene.load.json(MANIFEST_KEY, '/assets/manifest.json');
   }
@@ -191,10 +229,24 @@ export default class ArtRuntime {
     const manifest = this.manifest = parseManifest(data);
     this.assetsInManifest = manifest ? Object.keys(manifest.assets).length : 0;
     if (!manifest) return;
-    const pages = new Set([...this.requiredIds].flatMap(id => this.customArt[id] ? [] : manifest.assets[id]?.pages ?? []));
+    const options = this.preloadOptions;
+    const immediatePages = new Set<string>();
+    const pages = new Set<string>();
+    for (const id of this.requiredIds) {
+      if (this.customArt[id]) continue;
+      const assetPages = manifest.assets[id]?.pages ?? [];
+      const isImmediate = !options?.deferSupplemental || !!options.immediateIds?.has(id);
+      for (const page of assetPages) {
+        pages.add(page);
+        if (isImmediate || !page.startsWith('retinue-')) immediatePages.add(page);
+      }
+    }
     for (const atlas of manifest.atlases) {
-      if (pages.has(atlas.key) && !this.scene.textures.exists(atlas.key)) {
+      if (!pages.has(atlas.key) || this.scene.textures.exists(atlas.key)) continue;
+      if (immediatePages.has(atlas.key)) {
         this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
+      } else {
+        this.deferredPages.add(atlas.key);
       }
     }
     for (const [id, asset] of Object.entries(manifest.assets)) {
@@ -220,6 +272,20 @@ export default class ArtRuntime {
     }
   }
 
+  private indexAtlas(key: string): boolean {
+    if (!this.scene.textures.exists(key)) return true;
+    const texture = this.scene.textures.get(key);
+    let unique = true;
+    this.pagesLoaded++;
+    for (const source of texture.source) this.atlasBytes += source.width * source.height * 4;
+    for (const name of texture.getFrameNames()) {
+      const existing = this.frames.get(name);
+      if (existing && existing !== key) unique = false;
+      this.frames.set(name, key);
+    }
+    return unique;
+  }
+
   ready() {
     this.scene.load.off(MANIFEST_LOADED, this.loadManifest);
     this.frames.clear();
@@ -230,18 +296,40 @@ export default class ArtRuntime {
     let unique = true;
     for (const atlas of manifest.atlases) {
       if (!this.scene.textures.exists(atlas.key)) continue;
-      const texture = this.scene.textures.get(atlas.key);
-      this.pagesLoaded++;
-      for (const source of texture.source) this.atlasBytes += source.width * source.height * 4;
-      for (const name of texture.getFrameNames()) {
-        if (this.frames.has(name)) unique = false;
-        this.frames.set(name, atlas.key);
-      }
+      this.deferredPages.delete(atlas.key);
+      if (!this.indexAtlas(atlas.key)) unique = false;
     }
     this.complete = unique && ENVIRONMENT_IDS.every(id => this.hasEnvironment(id)) &&
-      [...this.requiredIds].every(id => this.customArt[id] ? this.scene.textures.exists(`mod:${id}`) : this.hasAnimationFrames(manifest.assets[id])) &&
+      [...this.requiredIds].every(id => {
+        if (this.customArt[id]) return this.scene.textures.exists(`mod:${id}`);
+        const asset = manifest.assets[id];
+        if (asset?.pages?.length && asset.pages.every(page => this.deferredPages.has(page))) return true;
+        return this.hasAnimationFrames(asset);
+      }) &&
       Object.entries(manifest.assets).every(([id, asset]) => asset.kind !== 'environment' ||
         this.hasEnvironment(id) && (!asset.frames || this.scene.textures.get(`env:${id}`).getFrameNames().length === asset.frames));
+  }
+
+  /** Stream deferred supplemental atlases after the battlefield is playable. */
+  loadDeferred() {
+    if (!this.enabled || !this.manifest || !this.deferredPages.size || this.deferredLoading) return;
+    if (typeof this.scene.load.start !== 'function') return;
+    let queued = 0;
+    for (const atlas of this.manifest.atlases) {
+      if (!this.deferredPages.has(atlas.key)) continue;
+      if (this.scene.textures.exists(atlas.key)) {
+        this.deferredPages.delete(atlas.key);
+        this.indexAtlas(atlas.key);
+        continue;
+      }
+      this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
+      queued++;
+    }
+    if (!queued) return;
+    this.deferredLoading = true;
+    this.scene.load.on(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
+    this.scene.load.once(LOADER_COMPLETE, this.onDeferredComplete);
+    this.scene.load.start();
   }
 
   /** Reuse cached artwork and request any missing pages for an in-place match restart. */
@@ -285,7 +373,8 @@ export default class ArtRuntime {
   }
   begin() {
     const camera = this.scene.cameras?.main;
-    this.detail.begin(camera?.zoom ?? 1, camera?.worldView);
+    if (this.deferredPages.size > 0) this.detail.begin(0, camera?.worldView);
+    else this.detail.begin(camera?.zoom ?? 1, camera?.worldView);
     this.seen.clear();
     this.renderedUnits = 0;
   }
@@ -331,7 +420,11 @@ export default class ArtRuntime {
   }
   dispose() {
     this.scene.load.off(MANIFEST_LOADED, this.loadManifest);
-    this.scene.load.off(Phaser.Loader.Events.COMPLETE, this.onFactionsLoaded);
+    this.scene.load.off(LOADER_COMPLETE, this.onFactionsLoaded);
+    this.scene.load.off(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
+    this.scene.load.off(LOADER_COMPLETE, this.onDeferredComplete);
+    this.deferredPages.clear();
+    this.deferredLoading = false;
     this.factionsReady = undefined;
     this.reset();
     this.destroyTerrain();

@@ -160,7 +160,7 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
         for path,atlas in shared_data.items():
             path.write_text(json.dumps(atlas,separators=(',',':')))
         manifest['atlases'].sort(key=lambda page:atlas_order.get(page['key'],len(atlas_order)))
-    (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    (out/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
     print(json.dumps({'assets':len(manifest['assets']),'atlasPages':len(manifest['atlases']),'output':str(out)}))
     return manifest
 if __name__=='__main__':

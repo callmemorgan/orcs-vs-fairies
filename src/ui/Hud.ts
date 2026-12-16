@@ -142,7 +142,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         <section class="command-panel panel"><div class="panel-label">ORDERS <span id="command-hint">SELECT A UNIT</span><nav id="command-tabs" aria-label="Command category" hidden><button data-mode="build">Build</button><button data-mode="recruit">Recruit</button><button data-mode="orders">Orders</button></nav></div><div id="action-buttons"></div><div class="command-note"><span id="order-hint">Right-click to give orders</span> <span><kbd>Esc</kbd> Cancel</span></div></section>
       </footer>
     </section>
-    <div class="loading-battle" role="status" hidden><span>Preparing the battlefield…</span></div>
+    <div class="loading-battle" role="status" hidden><div class="loading-card"><span id="loading-label">Preparing the battlefield…</span><div class="loading-track" hidden><i id="loading-fill"></i></div></div></div>
     <section class="game-overlay" hidden><div class="overlay-card panel"><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><button id="resume-button" class="primary">Return to battle</button><button id="overlay-restart" class="small-button">New skirmish</button></div></section>
   </main>`;
   const tree=technologyTree(root,(id,building)=>callbacks?.research(id,building));
@@ -151,7 +151,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   root.querySelector<HTMLButtonElement>('#technology-button')!.onclick=()=>{if(!hud.inert&&menu.hidden)tree.open();};
   const el=<T extends HTMLElement=HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
   const tooltip=createTooltip(root);
-  const menu=el('.war-menu'),hud=el('.war-hud'),overlay=el('.game-overlay'),loadingBattle=el('.loading-battle'),noticeEl=el('.notice');
+  const menu=el('.war-menu'),hud=el('.war-hud'),overlay=el('.game-overlay'),loadingBattle=el('.loading-battle'),loadingLabel=el('#loading-label'),loadingTrack=el('.loading-track'),loadingFill=el('#loading-fill'),noticeEl=el('.notice');
   const resourceBar=el('.resource-bar'),tacticalBar=el('.tactical-bar'),selectionPanel=el('.selection-panel');
   const bannerPortrait=el<HTMLImageElement>('#banner-portrait'),cosmeticBanner=el('.cosmetic-banner'),factionNameEl=el('#faction-name');
   const woodEl=el('#wood'),oreEl=el('#ore'),crystalEl=el('#crystal'),supplyLabelEl=el('#supply-label'),populationEl=el('#population'),populationTile=populationEl.parentElement!.parentElement!;
@@ -184,8 +184,15 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     setNodeText(factionNameEl,known.name);
     bannerPortrait.src=`/assets/portrait-${id}.png`;
   };
+  const setLoadingProgress=(progress?:number,label?:string)=>{
+    const pct=progress===undefined?undefined:Math.max(0,Math.min(100,Math.round(progress*100)));
+    const text=label??(pct!==undefined&&pct>0?`Preparing the battlefield… ${pct}%`:'Preparing the battlefield…');
+    setNodeText(loadingLabel,text);
+    if(pct===undefined){loadingTrack.hidden=true;loadingFill.style.width='0%';}
+    else{loadingTrack.hidden=false;loadingFill.style.width=`${pct}%`;}
+  };
   const notice=(text:string)=>{setNodeText(noticeEl,text);noticeEl.hidden=false;noticeUntil=performance.now()+4500;};
-  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;noticeUntil=0;noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;paused=false;overlay.hidden=true;actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
+  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;noticeUntil=0;noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;setLoadingProgress();paused=false;overlay.hidden=true;actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
   factionCards.forEach(button=>button.addEventListener('click',()=>{
     faction=button.dataset.faction as FactionId;
     setNodeText(bannerBriefName,FACTIONS[faction].name);setNodeText(bannerBriefDesc,FACTIONS[faction].description);
@@ -329,7 +336,8 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     openDisplaySettings:()=>display.open(),
     showMenu:()=>{tree.close();reset();delete root.dataset.uiFaction;menu.hidden=false;hud.hidden=true;invalidateLayout();},
     showGame:(id:FactionId=faction)=>{reset();applyFaction(id);menu.hidden=true;hud.hidden=false;hud.inert=true;loadingBattle.hidden=false;invalidateLayout();},
-    ready:()=>{hud.inert=false;loadingBattle.hidden=true;invalidateLayout();},
+    setLoadingProgress,
+    ready:()=>{hud.inert=false;loadingBattle.hidden=true;setLoadingProgress();invalidateLayout();},
     battlefieldBounds:()=>{
       if(!cachedBounds){
         const top=resourceBar.getBoundingClientRect().bottom,bottom=tacticalBar.getBoundingClientRect().top;
