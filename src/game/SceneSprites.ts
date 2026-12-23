@@ -52,7 +52,7 @@ interface SpritePool {
 export class SceneSprites {
   private readonly supported: boolean;
   private atlasReady = false;
-  private readonly pools: Record<'shadow' | 'markFill' | 'markRing' | 'ownBadgeFill' | 'ownBadgeStroke' | 'badgeFill' | 'badgeStroke' | 'barBg' | 'barFg' | 'fxSq' | 'fxRing', SpritePool>;
+  private readonly pools: Record<'shadow' | 'markFill' | 'markRing' | 'ownBadgeFill' | 'ownBadgeStroke' | 'badgeFill' | 'badgeStroke' | 'barBg' | 'barFg', SpritePool>;
   private fogTexture: Phaser.Textures.CanvasTexture | null = null;
   private fogImageData: ImageData | null = null;
   private fogContainer: Phaser.GameObjects.Container | null = null;
@@ -74,8 +74,6 @@ export class SceneSprites {
       badgeStroke: { depth: 100000.5, items: [], used: 0 },
       barBg: { depth: 100000.6, items: [], used: 0 },
       barFg: { depth: 100000.7, items: [], used: 0 },
-      fxSq: { depth: 100000.8, items: [], used: 0 },
-      fxRing: { depth: 100000.85, items: [], used: 0 },
     };
     if (this.supported) this.ensureAtlas();
   }
@@ -199,7 +197,6 @@ export class SceneSprites {
     // Solid white texels for batched health/progress bars and projectile squares.
     frame('px', 2, 2, () => { ctx.fillStyle = '#ffffff'; ctx.fillRect(-1, -1, 2, 2); });
     // Impact ring for combat effects.
-    frame('impact-ring', 24, 20, () => { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, 8, 6, 0, 0, Math.PI * 2); ctx.stroke(); });
 
     canvasTex.refresh();
     this.atlasReady = true;
@@ -276,8 +273,6 @@ export class SceneSprites {
     this.pools.badgeStroke.used = 0;
     this.pools.barBg.used = 0;
     this.pools.barFg.used = 0;
-    this.pools.fxSq.used = 0;
-    this.pools.fxRing.used = 0;
   }
 
   endOverlay(): void {
@@ -285,8 +280,6 @@ export class SceneSprites {
     this.hideUnused(this.pools.badgeStroke);
     this.hideUnused(this.pools.barBg);
     this.hideUnused(this.pools.barFg);
-    this.hideUnused(this.pools.fxSq);
-    this.hideUnused(this.pools.fxRing);
   }
 
   private hideUnused(pool: SpritePool): void {
@@ -332,14 +325,6 @@ export class SceneSprites {
     this.acquireRect(this.pools.barBg, x, y, w, h, bgColor, bgAlpha);
     const fw = w * Math.max(0, Math.min(1, ratio));
     if (fw > 0) this.acquireRect(this.pools.barFg, x, y, fw, h, fillColor, 1);
-  }
-
-  addEffectSquare(x: number, y: number, size: number, color: number, alpha: number): void {
-    this.acquireRect(this.pools.fxSq, x - size, y - size, size * 2, size * 2, color, alpha);
-  }
-
-  addImpactRing(x: number, y: number, color: number, alpha: number): void {
-    this.acquire(this.pools.fxRing, 'impact-ring', x, y, INV_SS, color, alpha);
   }
 
   /** Draws fog as one image, rotated 45 degrees and squashed to half height to match the map. */
