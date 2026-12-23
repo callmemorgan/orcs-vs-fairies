@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { build, stop } from 'esbuild';
+import { revealTools } from '../ui-tools.mjs';
 
 // Build and drive the actual cwd. No substitute server, main entry, dashboard mount, or replay callback.
 const source = process.cwd(), argument = process.argv[2];
@@ -135,8 +136,8 @@ try {
   await page.locator('.begin-match').click(); await page.waitForFunction(() => window.rts?.mode === 'local' && window.rts.state.tick > 0 && window.rts.art.loaded && window.rts.fps > 0);
   assert.equal(await page.locator('#game-canvas > canvas').count(), 1); const localListeners = await page.evaluate(() => window.__tournamentVerification.listenerCounts());
   const launch = page.locator('[data-tournament-tool="dashboard"]'), dialog = page.getByRole('dialog', { name: 'Tournament dashboard', exact: true });
-  await launch.waitFor({ state: 'visible' });
-  const open = async () => { await launch.focus(); await launch.click(); await dialog.waitFor({ state: 'visible' }); await page.waitForFunction(() => window.rts?.paused); };
+  await revealTools(page); await launch.waitFor({ state: 'visible' });
+  const open = async () => { await revealTools(page); await launch.focus(); await launch.click(); await dialog.waitFor({ state: 'visible' }); await page.waitForFunction(() => window.rts?.paused); };
   const read = () => page.evaluate(() => ({ mode: window.rts.mode, tick: window.rts.state.tick, paused: window.rts.paused, camera: window.rts.camera, readOnly: window.rts.readOnly, simulationEnabled: window.rts.simulationEnabled, side: window.rts.viewSide }));
   await open(); assert.equal(await launch.getAttribute('aria-expanded'), 'true'); assert(await dialog.getByRole('button', { name: 'Close tournament dashboard', exact: true }).evaluate(node => node === document.activeElement));
   const frozen = await read(); await page.keyboard.down('ArrowRight'); await sleep(350); await page.keyboard.up('ArrowRight'); await page.keyboard.press('p'); assert.deepEqual(await read(), frozen);
@@ -145,7 +146,7 @@ try {
   await page.locator('#pause-button').click(); await page.waitForFunction(() => window.rts.paused); await open(); const paused = await read(); await page.keyboard.press('Escape'); await sleep(200); assert.deepEqual(await read(), paused); await page.locator('#resume-button').click(); await page.waitForFunction(() => !window.rts.paused);
   record('the actual main toolbar traps focus, blocks battlefield input, and restores both running and previously paused local matches');
   await page.locator('[data-session-tool="replay"]').click(); await page.waitForFunction(() => document.querySelector('[data-tournament-tool="dashboard"]').disabled); await page.getByRole('button', { name: 'Close session tools', exact: true }).click(); await page.waitForFunction(() => !document.querySelector('[data-tournament-tool="dashboard"]').disabled);
-  await page.locator('[data-session-tool="photo"]').click(); await launch.waitFor({ state: 'hidden' }); await page.keyboard.press('Escape'); await launch.waitFor({ state: 'visible' }); record('another session modal blocks tournament launch and photo mode hides its toolbar');
+  await page.locator('[data-session-tool="photo"]').click(); await launch.waitFor({ state: 'hidden' }); await page.keyboard.press('Escape'); await page.waitForSelector('.photo-mode', { state: 'detached' }); await revealTools(page); await launch.waitFor({ state: 'visible' }); record('another session modal blocks tournament launch and photo mode hides its toolbar');
   await open(); await dialog.getByLabel('Tournament configuration', { exact: true }).selectOption(smoke.id);
   const startResponse = page.waitForResponse(response => response.url() === base + '/api/tournaments' && response.request().method() === 'POST'); await dialog.getByRole('button', { name: 'Start tournament', exact: true }).click(); const launched = await startResponse; assert.equal(launched.status(), 202); const completeId = (await launched.json()).id;
   await page.waitForFunction(() => document.querySelector('.tournament-notice')?.textContent === 'Report verified. Every recorded replay passed verification.', null, { timeout: 120000 });

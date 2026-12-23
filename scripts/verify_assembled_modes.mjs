@@ -3,6 +3,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {prepareProof,observePage,finishProof,verifyBugReport} from './controls-proof/browser-common.mjs';
 import {preparedInputs,modeProvenance,servedChunks} from './modes/proof-common.mjs';
+import { openAdvancedOptions } from './ui-tools.mjs';
 
 const sourcePin=process.argv[3],proofRoot=process.env.OVF_MODES_PROOF_ROOT;
 assert(sourcePin&&proofRoot,'Use scripts/modes/run.mjs with a frozen prepared proof root');
@@ -38,7 +39,7 @@ async function exportNative(page){await page.locator('[data-session-tool="saves"
 
 try{
  const local=await profile('local-custom-hill'),page=local.page;
- phase='custom rules through normal menu';await page.locator('.mod-library > summary').click();await page.getByRole('button',{name:'Install Lantern Keepers example',exact:true}).click();await page.locator('#map-size').selectOption('small');await page.getByLabel('Enable team match setup',{exact:true}).check();await page.getByLabel('Victory mode',{exact:true}).selectOption('hill');await page.getByLabel('Hill capture seconds',{exact:true}).fill('3');await page.getByLabel('Hill hold seconds',{exact:true}).fill('60');await page.locator('.skirmish-roster [data-rule-group="draft"] > summary').click();await page.getByLabel('Enable army draft',{exact:true}).check();await page.getByLabel('Draft ban rounds',{exact:true}).fill('0');await page.getByLabel('Draft pick rounds',{exact:true}).fill('1');await page.getByLabel('Draft turn seconds',{exact:true}).fill('60');
+ phase='custom rules through normal menu';await openAdvancedOptions(page);await page.locator('.mod-library > summary').click();await page.getByRole('button',{name:'Install Lantern Keepers example',exact:true}).click();await page.locator('#map-size').selectOption('small');await page.getByLabel('Enable team match setup',{exact:true}).check();await page.getByLabel('Victory mode',{exact:true}).selectOption('hill');await page.getByLabel('Hill capture seconds',{exact:true}).fill('3');await page.getByLabel('Hill hold seconds',{exact:true}).fill('60');await page.locator('.skirmish-roster [data-rule-group="draft"] > summary').click();await page.getByLabel('Enable army draft',{exact:true}).check();await page.getByLabel('Draft ban rounds',{exact:true}).fill('0');await page.getByLabel('Draft pick rounds',{exact:true}).fill('1');await page.getByLabel('Draft turn seconds',{exact:true}).fill('60');
  await page.getByRole('button',{name:'Play Lantern Keepers',exact:true}).click();await waitBattle(page,'local');await page.waitForSelector('.objective-overlay:not([hidden])');
  const beforeDraft=await page.evaluate(()=>({tick:window.rts.state.tick,selected:window.rts.selected,paused:window.rts.paused}));await page.keyboard.press('F2');assert.deepEqual(await page.evaluate(()=>window.rts.selected),beforeDraft.selected);await page.waitForFunction(tick=>window.rts.state.tick>tick+2,beforeDraft.tick,{timeout:10000});assert.equal(await page.evaluate(()=>window.rts.paused),false);record('Open objectives blocks battlefield selection while local draft ticks advance',beforeDraft);
  await page.getByRole('button',{name:'Pick Lantern Duelist',exact:true}).click();await page.waitForFunction(()=>window.rts.state.draft.status==='complete',{},{timeout:15000});

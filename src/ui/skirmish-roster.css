@@ -3,11 +3,12 @@
   width: min(1040px, 100%);
   min-width: 0;
   margin: 18px auto 24px;
-  padding: 16px;
-  border: 1px solid var(--line, #73634a);
-  background: #101d1bdd;
-  color: #eee6cf;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  background: var(--surface-sunken);
+  color: var(--ink);
   text-align: left;
+  border-radius: var(--radius-control);
 }
 
 .skirmish-roster *,
@@ -25,16 +26,22 @@
   min-width: 0;
 }
 
+.skirmish-roster-header p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
 .skirmish-roster-header h2,
 .skirmish-roster-header h3 {
   margin: 0;
   font-size: 23px;
-  color: #e6d3a9;
+  color: var(--accent);
 }
 
 .skirmish-roster label {
   min-width: 0;
-  color: #c7cbbd;
+  color: var(--ink-soft);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -93,16 +100,16 @@ label.skirmish-roster-enable,
   max-width: none;
   margin: 0;
   padding: 9px;
-  border: 1px solid #797052;
-  border-radius: 0;
-  background: #111e1b;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
   color: #eee2c5;
   font-size: 13px;
   line-height: 1.25;
 }
 
 .skirmish-roster :is(input, select, button, summary):focus-visible {
-  outline: 2px solid #ffe0a0;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -124,9 +131,10 @@ label.skirmish-roster-enable,
   gap: 12px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid #59614d;
+  border: 1px solid var(--edge-soft);
   border-left: 4px solid var(--player-color, #c3a66c);
-  background: #1a2924;
+  background: var(--surface);
+  border-radius: var(--radius-control);
 }
 
 .skirmish-roster-player-heading {
@@ -135,7 +143,7 @@ label.skirmish-roster-enable,
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
-  color: #eee4c8;
+  color: var(--ink);
   font-size: 15px;
   line-height: 1.3;
 }
@@ -147,11 +155,11 @@ label.skirmish-roster-enable,
   flex: 0 0 26px;
   width: 26px;
   height: 26px;
-  border: 1px solid #ffffff80;
-  border-radius: 3px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
   background: var(--player-color, #c3a66c);
   color: #101b1a;
-  font: 700 13px Arial, Helvetica, sans-serif;
+  font: 700 13px var(--font-body);
 }
 
 .skirmish-roster-player-heading :is(h3, h4, strong) {
@@ -162,7 +170,7 @@ label.skirmish-roster-enable,
 .skirmish-roster-ai {
   min-width: 0;
   padding-top: 10px;
-  border-top: 1px solid #59614d;
+  border-top: 1px solid var(--edge-soft);
 }
 
 .skirmish-roster-ai .skirmish-options {
@@ -181,7 +189,7 @@ label.skirmish-roster-enable,
 
 .skirmish-roster-ai p {
   margin: 8px 0 0;
-  color: #b6c3ae;
+  color: var(--ink-soft);
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -190,11 +198,11 @@ label.skirmish-roster-enable,
 .skirmish-roster-handicap {
   min-width: 0;
   padding-top: 10px;
-  border-top: 1px solid #59614d;
+  border-top: 1px solid var(--edge-soft);
 }
 
 .skirmish-roster-handicap > summary {
-  color: #d6bc86;
+  color: var(--accent);
   font-size: 12px;
   line-height: 1.5;
   cursor: pointer;
@@ -214,14 +222,14 @@ label.skirmish-roster-enable,
 }
 
 .skirmish-roster-summary {
-  color: #b6c3ae;
+  color: var(--ink-soft);
 }
 
 .skirmish-roster-error {
   padding: 9px 10px;
-  border: 1px solid #b77768;
-  background: #502b2366;
-  color: #ffcfbc;
+  border: 1px solid var(--bad-edge);
+  background: var(--bad-surface);
+  color: var(--bad-ink);
 }
 
 .skirmish-roster-error:empty {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { worldSourceProof, checkCurrentSession, downloadWorldBuildReport, sha } from './world/proof-common.mjs';
+import { revealTools } from './ui-tools.mjs';
 const { chromium } = await import(process.env.OVF_PLAYWRIGHT_MODULE ?? 'playwright');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,7 +37,7 @@ const a = await publisher.newPage(), b = await receiver.newPage(), results = [],
 let failure, servedBuild;
 for (const page of [a, b]) page.on('pageerror', error => errors.push(error.message));
 function checked(name, data = {}) { results.push({ name, ...data }); process.stdout.write(`PASS ${name}\n`); }
-async function openCommunity(page) { await page.getByRole('button', { name: 'Community packages', exact: true }).click(); await page.getByRole('dialog', { name: 'Community packages', exact: true }).waitFor(); }
+async function openCommunity(page) { await revealTools(page); await page.getByRole('button', { name: 'Community packages', exact: true }).click(); await page.getByRole('dialog', { name: 'Community packages', exact: true }).waitFor(); }
 async function register(page, name) {
   await page.getByLabel('Community username', { exact: true }).fill(name);
   await page.getByLabel('Community password', { exact: true }).fill('Browser proof password');
@@ -109,7 +110,7 @@ try {
   await b.screenshot({ path: path.join(evidence, 'community-map-in-play.png'), fullPage: true });
   await b.getByRole('button', { name: 'Pause', exact: true }).click();
 
-  await a.getByRole('button', { name: 'Close community', exact: true }).click(); await a.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
+  await a.getByRole('button', { name: 'Close community', exact: true }).click(); await revealTools(a); await a.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
   const download = a.waitForEvent('download'); await a.getByRole('button', { name: 'Export map package', exact: true }).click(); await (await download).saveAs(path.join(evidence, 'editor-map-v1.json'));
   assert.deepEqual(JSON.parse(await readFile(path.join(evidence, 'editor-map-v1.json'), 'utf8')), first.pkg);
   await a.getByLabel('Map title', { exact: true }).fill('Community river pass revised'); await paint(a, 'grass');

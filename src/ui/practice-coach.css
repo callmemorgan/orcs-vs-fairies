@@ -1,22 +1,29 @@
-.practice-coach { position:absolute; z-index:35; left:16px; top:128px; width:min(330px,calc(100vw - 32px)); max-height:min(440px,calc(100dvh - 330px)); overflow:auto; box-sizing:border-box; padding:12px; background:#12221bed; border:1px solid #80916e; border-radius:5px; color:#e7eadc; font:12px/1.45 system-ui,sans-serif; pointer-events:auto; overscroll-behavior:contain; }
-.practice-coach[hidden],.practice-coach [hidden] { display:none!important; }
-.photo-mode .practice-coach { display:none!important; }
-.practice-coach header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.practice-coach h3 { margin:0; font-size:15px; }
-.practice-coach header label { display:flex; align-items:center; gap:6px; }
-.practice-coach input[type=checkbox] { accent-color:#d5bd7d; }
-.practice-coach-settings { margin-top:8px; }
-.practice-coach-settings summary { cursor:pointer; color:#d5bd7d; }
-.practice-coach-settings label { display:grid; gap:5px; margin-top:8px; }
-.practice-coach select { width:100%; box-sizing:border-box; min-width:0; background:#0d1812; border:1px solid #829174; border-radius:3px; color:inherit; padding:6px; font:inherit; }
-.practice-coach p { margin:6px 0; overflow-wrap:anywhere; }
-.practice-coach-list { list-style:none; margin:8px 0 0; padding:0; }
-.practice-coach-list li { padding:10px 0; border-top:1px solid #4b634d; }
-.practice-coach-list h4 { margin:0; font-size:13px; color:#efdfb8; }
-.practice-coach-actions { display:flex; flex-wrap:wrap; gap:6px; }
-.practice-coach button { padding:4px 9px; font:inherit; background:#253c2b; border:1px solid #6c8465; border-radius:3px; color:inherit; cursor:pointer; }
-.practice-coach button:hover { background:#34563b; }
-.practice-coach button:disabled { opacity:.6; cursor:default; }
-.practice-coach :is(button,input,select,summary):focus-visible { outline:2px solid #ffe2a1; outline-offset:3px; }
-.practice-coach-notice { color:#f3d3a9; }
-@media(max-width:600px) { .practice-coach { top:var(--tool-panel-top,145px); left:8px; width:min(300px,calc(100vw - 16px)); max-height:calc(100dvh - var(--tool-panel-top,145px) - 215px); } }
+/* A compact card under the objective line. Only the first tip is written out in full. */
+.practice-coach { position: absolute; z-index: 35; left: 15px; top: 92px; width: min(300px, calc(100vw - 32px)); max-height: calc(100dvh - 350px); overflow: auto; box-sizing: border-box; padding: 6px 10px; background: color-mix(in srgb, var(--surface) 93%, transparent); border: 1px solid var(--edge); border-left: 3px solid var(--accent); border-radius: var(--radius-control); box-shadow: var(--shadow-float); color: var(--ink); font: 12px/1.4 var(--font-body); pointer-events: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.practice-coach[hidden], .practice-coach [hidden] { display: none !important; }
+.photo-mode .practice-coach { display: none !important; }
+.practice-coach header { display: flex; align-items: center; height: 24px; padding-right: 26px; }
+.practice-coach h3 { margin: 0; font: 600 12px var(--font-body); color: var(--accent); }
+.practice-coach header label { display: flex; align-items: center; gap: 5px; margin-left: auto; font-size: 11px; color: var(--ink-soft); cursor: pointer; }
+.practice-coach header input { width: 14px; height: 14px; margin: 0; }
+.practice-coach-settings > summary { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; overflow: hidden; font-size: 0; list-style: none; cursor: pointer; color: var(--ink-soft); border-radius: var(--radius-control); }
+.practice-coach-settings > summary::before { content: ''; position: absolute; inset: 2px; background: currentColor; mask: var(--gear) center / contain no-repeat; --gear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5'/%3E%3C/svg%3E"); }
+.practice-coach-settings > summary:hover, .practice-coach-settings[open] > summary { color: var(--accent); }
+.practice-coach-settings label { display: grid; gap: 5px; margin-top: 6px; }
+.practice-coach select { width: 100%; min-width: 0; box-sizing: border-box; padding: 6px; background: var(--surface-sunken); border: 1px solid var(--edge); border-radius: var(--radius-control); color: inherit; font: inherit; }
+.practice-coach p { margin: 3px 0; overflow-wrap: anywhere; }
+.practice-coach-list { list-style: none; margin: 0; padding: 0; }
+.practice-coach-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; padding: 5px 0; border-top: 1px solid var(--edge-soft); }
+.practice-coach-list h4 { margin: 0; font: 600 12px var(--font-body); color: var(--ink); }
+.practice-coach-list p { grid-column: 1 / -1; grid-row: 2; color: var(--ink-soft); }
+.practice-coach-list li:not(:first-child, :hover, :focus-within) p { display: none; }
+.practice-coach-actions { display: flex; gap: 4px; }
+.practice-coach button { padding: 2px 7px; font: 11px var(--font-body); background: var(--control); border: 1px solid var(--edge-soft); border-radius: 3px; color: inherit; cursor: pointer; }
+.practice-coach button:hover { background: var(--control-hover); border-color: var(--accent); }
+.practice-coach button:disabled { opacity: .6; cursor: default; }
+.practice-coach-actions button:last-child { width: 22px; padding: 2px 0; font-size: 0; }
+.practice-coach-actions button:last-child::before { content: '×' / ''; font-size: 15px; line-height: 15px; }
+/* With nothing to say the card shrinks to its header; the status stays available to screen readers. */
+.practice-coach-empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.practice-coach-notice { color: var(--accent); }
+@media (max-width: 700px) { .practice-coach { width: min(300px, calc(100vw - 90px)); } .practice-coach-list li:not(:first-child) { display: none; } }

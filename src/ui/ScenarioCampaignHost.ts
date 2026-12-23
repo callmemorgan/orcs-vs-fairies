@@ -47,6 +47,7 @@ export class ScenarioCampaignHost {
   private readonly status = node('p');
   private readonly missionTools: ScenarioTools;
   private readonly realmTools: ConquestTools;
+  private previousFocus: HTMLElement | null = null;
   private readonly saveCampaign = node('button', 'Save campaign profile');
   private readonly resumeCampaign = node('button', 'Resume saved campaign');
   private readonly claimReward = node('button', 'Claim campaign cosmetic reward');
@@ -122,7 +123,14 @@ export class ScenarioCampaignHost {
     if (request !== this.campaignImportGeneration) return;
     this.run(() => this.restoreCampaign(input));
   }
-  private setOpen(open: boolean): void { this.panel.hidden = !open; this.callbacks.visibility(open); if (open) { this.refreshSaveFlags(); this.update(); } }
+  private setOpen(open: boolean): void {
+    const wasOpen = !this.panel.hidden, active = this.panel.ownerDocument.activeElement;
+    if (open && !wasOpen) this.previousFocus = active as HTMLElement | null;
+    this.panel.hidden = !open; this.callbacks.visibility(open);
+    // The pause overlay takes focus when a match stops, so the panel claims it afterwards.
+    if (open) { this.refreshSaveFlags(); this.update(); this.panel.querySelector<HTMLElement>('.scenario-host-close')?.focus(); }
+    else if (wasOpen) { this.previousFocus?.focus(); this.previousFocus = null; }
+  }
   private persist(): void {
     if (!this.owner) return;
     const key = this.owner.kind === 'campaign' ? campaignKey : realmKey;

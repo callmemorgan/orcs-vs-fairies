@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { worldSourceProof, checkCurrentSession, downloadWorldBuildReport, sha } from './world/proof-common.mjs';
+import { revealTools } from './ui-tools.mjs';
 const { chromium } = await import(process.env.OVF_PLAYWRIGHT_MODULE ?? 'playwright');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -87,12 +88,12 @@ try {
   await page.screenshot({ path: path.join(evidence, 'scenario-success.png'), fullPage: true });
   assert.equal(await page.locator('#overlay-description').innerText(), diagnostics.scenario.runtime.reason);
   assert(!await page.locator('#overlay-description').innerText().then(text => text.includes('stronghold')));
-  await page.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
+  await revealTools(page); await page.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
   await page.getByRole('tab', { name: 'Scenario editor', exact: true }).click();
   await page.getByRole('button', { name: 'Play scenario', exact: true }).click();
   await page.waitForFunction(() => window.editorDiagnostics?.()?.scenario?.runtime.outcome === 'playing');
   checked('authored scenario relaunches through its native editor play control');
-  await page.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
+  await revealTools(page); await page.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
   await page.getByRole('tab', { name: 'Scenario editor', exact: true }).click();
   await fold('Initial actors'); await page.getByLabel('Actor 1 custom health', { exact: true }).check(); await fill('Actor 1 health', 1);
   await page.getByRole('button', { name: 'Add initial actor', exact: true }).click();

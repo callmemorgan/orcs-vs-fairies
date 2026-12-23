@@ -16,5 +16,5 @@ export function mountTeamAITools(root:HTMLElement,options:{toolbar:HTMLElement;c
   const first=inputs[0],last=inputs.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
  }},true);
  for(const type of ['keydown','keyup','pointerdown','pointerup','mousedown','mouseup','click','contextmenu','wheel'])overlay.addEventListener(type,event=>event.stopPropagation());
- return {update(view:AllyDirectivesView,context:{blocked:boolean}){lastView=view;blocked=context.blocked;const disabled=blocked||!view.allies.length,wasOpen=opened;if(button.disabled!==disabled)button.disabled=disabled;if(disabled)close();if(opened||wasOpen)requests.update(view);},close,destroy(){close();requests.destroy();button.remove();overlay.remove();}};
+ return {update(view:AllyDirectivesView,context:{blocked:boolean}){lastView=view;blocked=context.blocked;const disabled=blocked||!view.allies.length,wasOpen=opened;if(button.disabled!==disabled)button.disabled=disabled;if(button.hidden!==!view.allies.length)button.hidden=!view.allies.length;if(disabled)close();if(opened||wasOpen)requests.update(view);},close,destroy(){close();requests.destroy();button.remove();overlay.remove();}};
 }

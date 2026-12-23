@@ -1,0 +1,52 @@
+/* Shared interface tokens. Panels take colour, type, radius and focus from here;
+   factionChrome.css repoints the same tokens at the active faction during a match. */
+:root {
+  --font-body: 'Segoe UI', system-ui, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, 'Times New Roman', serif;
+  --body-font: var(--font-body);
+
+  --surface: #16231e;
+  --surface-raised: #1d2d26;
+  --surface-sunken: #0c1613;
+  --scrim: #060d0bd9;
+  --control: #24372e;
+  --control-hover: #34503f;
+  --control-active: #4b5636;
+  --edge: #857a58;
+  --edge-soft: #45574a;
+  --accent: #e6c88a;
+  --ink: #f3ecd9;
+  --ink-soft: #c2cdbf;
+  --good-surface: #22402a;
+  --good-edge: #7eab77;
+  --bad-surface: #482720;
+  --bad-edge: #df8c79;
+  --bad-ink: #ffc9b8;
+
+  --radius-control: 4px;
+  --radius-panel: 8px;
+  --shadow-panel: 0 18px 60px #000a;
+  --shadow-float: 0 4px 16px #0008;
+  --focus-ring: 2px solid #ffe2a3;
+
+  /* Edges reserved for the resource strip and the tool rail while a match runs. */
+  --hud-top: 58px;
+  --rail-size: 34px;
+  --rail-offset: calc(var(--rail-size) + 32px);
+  --tool-panel-top: 94px;
+}
+@media (max-height: 800px) {
+  :root { --rail-size: 30px; }
+}
+
+:where(button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+:where(select, input, textarea) { color-scheme: dark; }
+:where(input[type='checkbox'], input[type='radio'], progress, input[type='range']) { accent-color: var(--accent); }
+option, optgroup { background: var(--surface); color: var(--ink); }
+
+::file-selector-button { margin-right: 10px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: 3px; background: var(--control); color: var(--ink); font: inherit; cursor: pointer; }
+::placeholder { color: var(--ink-soft); opacity: .8; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

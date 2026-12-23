@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worldSourceProof, checkCurrentSession, downloadWorldBuildReport, freshWorldOutput, verifyWorldPreparation } from './world/proof-common.mjs';
+import { openAdvancedOptions } from './ui-tools.mjs';
 const {chromium}=await import(process.env.OVF_PLAYWRIGHT_MODULE??'playwright');
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 process.chdir(root);
@@ -27,7 +28,7 @@ async function point(x,y){return page.evaluate(({x,y})=>{const c=window.rts.came
 async function clickEntity(entity,{right=false}={}){const p=await point(entity.x,entity.y);await page.mouse.click(p.x,p.y-30,{button:right?'right':'left'});}
 async function snapshot(){return page.evaluate(()=>({tick:window.rts.state.tick,players:window.rts.state.players,entities:window.rts.state.entities,contentHash:window.rts.state.content.hash,art:window.rts.art,selected:window.rts.selected}));}
 try{
- await page.goto(base);const pageBuild=await page.evaluate(()=>({moduleScripts:[...document.querySelectorAll('script[type=module]')].map(el=>el.src),stylesheets:[...document.querySelectorAll('link[rel=stylesheet]')].map(el=>el.href)}));evidence.pageBuild=pageBuild;await page.locator('.mod-library > summary').click();
+ await page.goto(base);const pageBuild=await page.evaluate(()=>({moduleScripts:[...document.querySelectorAll('script[type=module]')].map(el=>el.src),stylesheets:[...document.querySelectorAll('link[rel=stylesheet]')].map(el=>el.href)}));evidence.pageBuild=pageBuild;await openAdvancedOptions(page);await page.locator('.mod-library > summary').click();
  await page.getByLabel('Choose mod package JSON').setInputFiles(`${fixtures}/lantern.json`);await page.getByRole('button',{name:'Import package',exact:true}).click();await page.waitForSelector('.mod-library-card');const packageValue=JSON.parse(await readFile(`${fixtures}/lantern.json`,'utf8'));assert((await page.locator('.mod-library-card').innerText()).includes(packageValue.hash));evidence.importPinsManifestHash=true;
  await page.getByRole('button',{name:'Play Lantern Keepers',exact:true}).click();await waitReady();assert.equal((await snapshot()).players[0].faction,'lantern:keepers');evidence.normalModLaunch=true;
  await page.locator('[data-session-tool="saves"]').click();await page.getByLabel('Import save JSON',{exact:true}).setInputFiles(`${fixtures}/scenario.json`);await page.getByRole('button',{name:'Import save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.session-notice')?.textContent.includes('Save loaded'));await waitReady();await page.getByRole('button',{name:'Close session tools',exact:true}).click();
