@@ -8,7 +8,7 @@ The Technologies button opens the technology tree. Its age columns show availabl
 
 Settlement troops include workers, melee infantry, ranged troops and pikes. Town Age adds faction specialists and mounted raiders, walls, gates and expansion headquarters. Citadel Age adds siege engines. Pikes deal triple damage to cavalry; cavalry deals 70% extra damage to ranged troops. Siege has long range, slow movement and attacks, and quadruple damage against buildings. It needs a screening army.
 
-Harvest Drills and Courier Training improve the economy. Forged Weapons and Tempered Armor improve melee damage and armor in Town Age. Veteran Arms requires Citadel Age and Forged Weapons. Players can invest in these technologies or spend the same resources on more troops and faster advancement.
+Harvest Drills and Courier Training improve the economy. Forged Weapons and Tempered Armor improve melee damage and armor in Town Age. Veteran Arms requires Citadel Age and Forged Weapons. Ranged Arms and Cavalry Barding arrive in Town Age, and Siege Gears in Citadel Age. Also in Citadel Age, ranged troops can take either Focused Volleys for damage or Skirmish Drills for speed; one locks the other. Players can invest in these technologies or spend the same resources on more troops and faster advancement.
 
 Walls can join without the normal building clearance. Gates are controlled explicitly: select one and choose Open gate or Close gate. Open gates admit both sides, and gates cannot close on a unit. The final completed headquarters determines defeat, so an established expansion keeps a player alive after losing the starting base. Unfinished foundations do not prevent defeat.
 

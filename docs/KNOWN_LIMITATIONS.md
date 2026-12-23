@@ -12,9 +12,9 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 
 ## Rules and balance
 
-- The factions are not equal. In the latest computer-player sample their share of wins ran from 38% (Automata) to 61% (Wild Court), and it differs by map size. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
+- The factions are not equal. In the latest computer-player sample, under the final 4.2.0 rules, their share of wins ran from 36% (Ironclad) to 61% (Tideborn), and it differs by map size. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
 - Pikes, cavalry and siege engines share their base statistics across factions. They differ in name, artwork, cavalry and siege abilities, and the Automata cavalry's shield.
-- The barracks technologies improve melee infantry only. No technology excludes another, so choices are about order and spending.
+- Pikes, faction specialists and buildings have no technologies of their own. The only exclusive choice is between Focused Volleys and Skirmish Drills for ranged troops.
 - An open gate lets both sides through.
 - Walls are placed one segment at a time.
 - There are no ships.
