@@ -11,7 +11,7 @@ describe('configurable controls',()=>{
   });
   it('keeps every keyboard action in one registry including all action slots and group keys',()=>{
     const controls=new ControlProfiles(null);
-    expect(CONTROL_ACTIONS).toHaveLength(42);
+    expect(CONTROL_ACTIONS).toHaveLength(45);
     for(let i=0;i<10;i++){
       expect(controls.matchKeyboard({code:`Digit${i}`},playing)).toBe(`groupRecall${i}`);
       expect(controls.matchKeyboard({code:`Digit${i}`,metaKey:true},playing)).toBe(`groupAssign${i}`);
@@ -54,6 +54,21 @@ describe('configurable controls',()=>{
     expect(controls.bindingsFor('hold')).toEqual(['KeyH']);
     expect(controls.setBinding('hold',['KeyR','KeyR']).ok).toBe(true);
     expect(controls.bindingsFor('hold')).toEqual(['KeyR']);
+  });
+  it('keeps an older profile whose keys clash with a newly added action',()=>{
+    const store=storage();
+    store.setItem(CONTROL_STORAGE_KEY,JSON.stringify({version:1,active:'Mine',profiles:{Mine:{stop:['KeyE'],hold:['KeyH']}}}));
+    const reload=new ControlProfiles(store);
+    expect(reload.activeProfile).toBe('Mine');
+    expect(reload.matchKeyboard({code:'KeyE'},playing)).toBe('stop');
+    expect(reload.bindingsFor('lastAlert')).toEqual([]);
+    expect(reload.bindingsFor('selectIdleWorker')).toEqual(['Period']);
+  });
+  it('remembers edge scrolling, which starts off',()=>{
+    const store=storage(),controls=new ControlProfiles(store);
+    expect(controls.edgeScroll).toBe(false);controls.setEdgeScroll(true);
+    expect(new ControlProfiles(store).edgeScroll).toBe(true);
+    controls.setEdgeScroll(false);expect(new ControlProfiles(store).edgeScroll).toBe(false);
   });
   it('rejects invalid data, prototype profile names and conflicting stored profiles',()=>{
     const store=storage(),controls=new ControlProfiles(store);

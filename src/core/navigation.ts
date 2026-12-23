@@ -367,8 +367,16 @@ export function route(s: GameState, from: Vec, to: Vec, reach: number, side?: Si
   return coarse.length ? coarse : routeOnGrid(s, from, to, reach, 0.25, side);
 }
 
+const SETTLE_BUDGET = 3000;
+/** Like route, but an unreachable destination leads as close to it as the ground allows. */
+export function approachRoute(s: GameState, from: Vec, to: Vec, reach: number, side?: Side): Vec[] {
+  if (!Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(to.x) || !Number.isFinite(to.y) || !Number.isFinite(reach) || !sameLevel(from, to)) return [];
+  const coarse = routeOnGrid(s, from, to, reach, 0.5, side);
+  return coarse.length ? coarse : routeOnGrid(s, from, to, reach, 0.25, side, true);
+}
+
 // Refine only failed searches: legal one-tile building gaps can fall between coarse centers.
-function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: number, side?: Side): Vec[] {
+function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: number, side?: Side, settle = false): Vec[] {
   const level = levelOf(from), grid = gridFor(s, CELL, level), { width, height, blocked } = grid;
   const totalCells = width * height;
   const fromX = from.x, fromY = from.y, toX = to.x, toY = to.y;
@@ -428,7 +436,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
       }
     }
   }
-  if (goalCount === 0) return [];
+  if (goalCount === 0 && !settle) return [];
 
   let heapKey = search.heapKey;
   let heapScore = search.heapScore;
@@ -470,8 +478,12 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
   const factionTerrainSpeeds = side !== undefined ? factionFor(s, side).terrainSpeeds : undefined;
   const edges = grid.edges;
   let end = -1;
+  // Moving less than a tile closer is not worth leaving the current position for.
+  let nearest = -1, nearestDistance = length2D(fromX - toX, fromY - toY) - 1;
+  // With no open goal cell the search can only settle. It heads for the goal first, so a bounded one is enough.
+  let budget = goalCount === 0 ? SETTLE_BUDGET : Infinity;
 
-  while (openLen > 0) {
+  while (openLen > 0 && budget-- > 0) {
     const k = heapKey[0];
     openLen--;
     if (openLen > 0) {
@@ -500,6 +512,10 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
     const kxPos = (x + 0.5) * CELL, kyPos = (y + 0.5) * CELL;
     const rowY = y * width;
     const kScore = score[k];
+    if (settle) {
+      const remaining = length2D(kxPos - toX, kyPos - toY);
+      if (remaining < nearestDistance) { nearestDistance = remaining; nearest = k; }
+    }
 
     for (let dir = 0; dir < 8; dir++) {
       const dx = NEIGHBOR_DX[dir], dy = NEIGHBOR_DY[dir];
@@ -530,6 +546,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
     }
   }
 
+  if (end === -1) end = nearest;
   if (end === -1) return [];
   const result: Vec[] = [];
   for (let k = end; k !== -1; k = parent[k]) {

@@ -83,7 +83,8 @@ it.each([3,4,8])('gives all %i opening armies the same gathering distance and in
   }));
  }
  for(const values of distances)for(let worker=0;worker<values.length;worker++)expect(values[worker]).toBeCloseTo(distances[0][worker],10);
- for(let tick=0;tick<400;tick++)stepGame(s,.05);
+ // Sample between deliveries: each worker group lands its seventh load between ticks 396 and 405.
+ for(let tick=0;tick<408;tick++)stepGame(s,.05);
  const incomes=s.players.map(player=>player.wood-420);
  expect(incomes[0]).toBeGreaterThan(0);
  for(const income of incomes)expect(income).toBe(incomes[0]);
