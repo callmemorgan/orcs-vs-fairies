@@ -1,12 +1,30 @@
 import Phaser from 'phaser';
-import { MARKER_SHAPES } from './Appearance';
+import { MARKER_SHAPES, type OwnershipRelation } from './Appearance';
 import { FOG_DETAIL, FOG_MARGIN, FogField } from './FogField';
 import type { GameState, Side } from '../core/types';
 
 const UI_ATLAS_KEY = '__ovf_ui_sprites';
 const FOG_TEX_KEY = '__ovf_fog_grid';
+const ATLAS_WIDTH = 1024, ATLAS_HEIGHT = 512;
 const SUPERSAMPLE = 2;
 const INV_SS = 1 / SUPERSAMPLE;
+/** World width of an ownership mark at scale 1. */
+const UNIT_MARK = 40, BUILDING_MARK = 128;
+const BADGE_RADIUS = 6;
+const DIAMOND = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+
+export interface GroundMark {
+  building: boolean;
+  /** Width of the mark in world pixels. */
+  width: number;
+  relation: OwnershipRelation;
+  teamColor: number;
+  outlineColor: number;
+  /** Whether the preference for relation outlines is on. */
+  outlined: boolean;
+  selected: boolean;
+  hovered: boolean;
+}
 
 interface PoolEntry {
   sprite: Phaser.GameObjects.Image;
@@ -27,14 +45,14 @@ interface SpritePool {
 }
 
 /**
- * Pre-bakes procedural shadows, selection rings, ownership outlines, and faction badges into
+ * Pre-bakes procedural shadows, ownership marks, selection rings, and faction badges into
  * a single CanvasTexture so Phaser batches all decals/markers in BatchHandlerQuad instead of
  * re-running Earcut / StrokePath on Graphics every frame, and renders fog as one rotated WxH quad.
  */
 export class SceneSprites {
   private readonly supported: boolean;
   private atlasReady = false;
-  private readonly pools: Record<'shadow' | 'selOuter' | 'selInner' | 'outOuter' | 'outInner' | 'badgeFill' | 'badgeStroke' | 'barBg' | 'barFg' | 'fxSq' | 'fxRing', SpritePool>;
+  private readonly pools: Record<'shadow' | 'markFill' | 'markRing' | 'ownBadgeFill' | 'ownBadgeStroke' | 'badgeFill' | 'badgeStroke' | 'barBg' | 'barFg' | 'fxSq' | 'fxRing', SpritePool>;
   private fogTexture: Phaser.Textures.CanvasTexture | null = null;
   private fogImageData: ImageData | null = null;
   private fogContainer: Phaser.GameObjects.Container | null = null;
@@ -48,10 +66,10 @@ export class SceneSprites {
       typeof scene.add?.container === 'function';
     this.pools = {
       shadow: { depth: 0, items: [], used: 0 },
-      selOuter: { depth: 0.1, items: [], used: 0 },
-      selInner: { depth: 0.2, items: [], used: 0 },
-      outOuter: { depth: 100000.2, items: [], used: 0 },
-      outInner: { depth: 100000.3, items: [], used: 0 },
+      markFill: { depth: 0.1, items: [], used: 0 },
+      markRing: { depth: 0.2, items: [], used: 0 },
+      ownBadgeFill: { depth: 0.3, items: [], used: 0 },
+      ownBadgeStroke: { depth: 0.4, items: [], used: 0 },
       badgeFill: { depth: 100000.4, items: [], used: 0 },
       badgeStroke: { depth: 100000.5, items: [], used: 0 },
       barBg: { depth: 100000.6, items: [], used: 0 },
@@ -72,101 +90,116 @@ export class SceneSprites {
       this.atlasReady = true;
       return;
     }
-    const W = 512, H = 512;
-    const canvasTex = this.scene.textures.createCanvas(UI_ATLAS_KEY, W, H);
+    const canvasTex = this.scene.textures.createCanvas(UI_ATLAS_KEY, ATLAS_WIDTH, ATLAS_HEIGHT);
     if (!canvasTex) return;
     const ctx = canvasTex.getContext();
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
 
-    const addFrame = (name: string, x: number, y: number, w: number, h: number) => {
-      canvasTex.add(name, 0, x, y, w, h);
-    };
-
-    // One feathered contact shadow in the existing batch. Scale it to each
-    // footprint without increasing the atlas size or touching sprite alpha.
-    ctx.save();
-    ctx.translate(80, 40);
-    ctx.scale(76, 36);
-    const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    shadow.addColorStop(0, '#101b17');
-    shadow.addColorStop(.42, '#101b17e0');
-    shadow.addColorStop(.76, '#101b1750');
-    shadow.addColorStop(1, '#101b1700');
-    ctx.fillStyle = shadow;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
-    addFrame('contact', 0, 0, 160, 80);
-
-    const drawStrokedEllipse = (name: string, x: number, y: number, ew: number, eh: number, lw: number, color: string) => {
-      const pad = Math.ceil(lw) + 4;
-      const fw = Math.ceil((ew + pad * 2) * SUPERSAMPLE);
-      const fh = Math.ceil((eh + pad * 2) * SUPERSAMPLE);
+    // Pack frames onto shelves, left to right. Each callback draws around its own origin at 2x size.
+    let shelfX = 0, shelfY = 0, shelfHeight = 0;
+    const frame = (name: string, width: number, height: number, draw: () => void) => {
+      const w = Math.ceil(width * SUPERSAMPLE), h = Math.ceil(height * SUPERSAMPLE);
+      if (shelfX + w > ATLAS_WIDTH) { shelfX = 0; shelfY += shelfHeight + 2; shelfHeight = 0; }
       ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lw * SUPERSAMPLE;
-      ctx.beginPath();
-      ctx.ellipse(x + fw / 2, y + fh / 2, (ew / 2) * SUPERSAMPLE, (eh / 2) * SUPERSAMPLE, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.translate(shelfX + w / 2, shelfY + h / 2);
+      ctx.scale(SUPERSAMPLE, SUPERSAMPLE);
+      draw();
       ctx.restore();
-      addFrame(name, x, y, fw, fh);
+      canvasTex.add(name, 0, shelfX, shelfY, w, h);
+      shelfX += w + 2;
+      shelfHeight = Math.max(shelfHeight, h);
     };
-
-    // Row 2: Selection rings
-    drawStrokedEllipse('sel-outer-unit', 0, 84, 39, 21, 5, '#111a20');
-    drawStrokedEllipse('sel-inner-unit', 120, 84, 39, 21, 2.5, '#ffffff');
-    drawStrokedEllipse('sel-outer-building', 240, 84, 86, 43, 5, '#111a20');
-    drawStrokedEllipse('sel-inner-building', 0, 198, 86, 43, 2.5, '#ffffff');
-
-    // Row 3: Ownership outlines
-    drawStrokedEllipse('outline-outer-unit', 220, 198, 32, 15, 4, '#111a20');
-    drawStrokedEllipse('outline-inner-unit', 320, 198, 32, 15, 1.5, '#ffffff');
-    drawStrokedEllipse('outline-outer-building', 0, 312, 78, 36, 4, '#111a20');
-    drawStrokedEllipse('outline-inner-building', 200, 312, 78, 36, 1.5, '#ffffff');
-
-    // Row 4 & 5: 8 Faction badge shapes (radius 6 at 2x supersample => 32x32 cells)
-    const badgeCell = 36;
-    const badgeRadius = 6 * SUPERSAMPLE;
-    for (let s = 0; s < MARKER_SHAPES.length; s++) {
-      const pts = MARKER_SHAPES[s];
-      const bx = s * badgeCell;
-      const byFill = 420;
-      const byStroke = 460;
-      const trace = (cx: number, cy: number) => {
-        ctx.beginPath();
-        for (let i = 0; i < pts.length; i++) {
-          const px = cx + pts[i][0] * badgeRadius;
-          const py = cy + pts[i][1] * badgeRadius;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-      };
-      ctx.save();
-      ctx.fillStyle = '#ffffff';
-      trace(bx + badgeCell / 2, byFill + badgeCell / 2);
-      ctx.fill();
-      ctx.restore();
-      addFrame(`badge-fill-${s}`, bx, byFill, badgeCell, badgeCell);
-
-      ctx.save();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.5 * SUPERSAMPLE;
+    const strokeCased = (path: () => void, width: number) => {
+      // The dark casing is part of the frame: tinting leaves it dark and colors the white line.
       ctx.lineJoin = 'round';
-      trace(bx + badgeCell / 2, byStroke + badgeCell / 2);
-      ctx.stroke();
-      ctx.restore();
-      addFrame(`badge-stroke-${s}`, bx, byStroke, badgeCell, badgeCell);
+      for (const [color, extra] of [['#0c1412b0', 2], ['#ffffff', 0]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width + extra;
+        path();
+      }
+    };
+
+    // Feathered contact shadow, scaled to each footprint.
+    frame('contact', 80, 40, () => {
+      ctx.scale(38, 18);
+      const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      shadow.addColorStop(0, '#101b17');
+      shadow.addColorStop(.42, '#101b17e0');
+      shadow.addColorStop(.76, '#101b1750');
+      shadow.addColorStop(1, '#101b1700');
+      ctx.fillStyle = shadow;
+      ctx.fillRect(-1, -1, 2, 2);
+    });
+
+    // Marks under units are ellipses, marks under buildings follow the diamond footprint.
+    // Each relation has its own outline form as well as its own color: a plain line for
+    // your own, a broken line for allies, and outward spikes for enemies.
+    for (const shape of ['unit', 'building'] as const) {
+      const rx = shape === 'unit' ? UNIT_MARK / 2 : BUILDING_MARK / 2, ry = rx / 2, pad = shape === 'unit' ? 6 : 9;
+      const outline = (from: number, to: number) => {
+        ctx.beginPath();
+        if (shape === 'unit') ctx.ellipse(0, 0, rx, ry, 0, from * Math.PI * 2, to * Math.PI * 2);
+        else for (let i = 0; i <= 12; i++) {
+          // Walk the diamond's perimeter, starting at its right corner.
+          const t = (from + (to - from) * i / 12) * 4, side = Math.floor(t) % 4, f = t - Math.floor(t);
+          const [ax, ay] = DIAMOND[side], [bx, by] = DIAMOND[(side + 1) % 4];
+          ctx.lineTo((ax + (bx - ax) * f) * rx, (ay + (by - ay) * f) * ry);
+        }
+      };
+      const add = (name: string, draw: () => void) => frame(`${name}-${shape}`, rx * 2 + pad * 2, ry * 2 + pad * 2, draw);
+      add('fill', () => {
+        ctx.scale(rx, ry);
+        const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        glow.addColorStop(0, '#ffffff70');
+        glow.addColorStop(.7, '#ffffffb0');
+        glow.addColorStop(1, shape === 'unit' ? '#ffffffff' : '#ffffff90');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        if (shape === 'unit') ctx.arc(0, 0, 1, 0, Math.PI * 2);
+        else for (const [x, y] of DIAMOND) ctx.lineTo(x, y);
+        ctx.fill();
+      });
+      const line = shape === 'unit' ? 1.5 : 2;
+      const whole = () => { outline(0, 1); ctx.closePath(); ctx.stroke(); };
+      add('own', () => strokeCased(whole, line));
+      add('ally', () => strokeCased(() => { for (let i = 0; i < 4; i++) { outline(i / 4 + .045, i / 4 + .205); ctx.stroke(); } }, line + 1));
+      add('enemy', () => {
+        strokeCased(whole, line);
+        const size = shape === 'unit' ? 5 : 7;
+        for (let i = 0; i < 4; i++) {
+          // Units carry spikes on the diagonals, buildings halfway along each wall.
+          const angle = (i + .5) * Math.PI / 2, reach = shape === 'unit' ? 1 : Math.SQRT1_2;
+          const x = Math.cos(angle) * rx * reach, y = Math.sin(angle) * ry * reach, dx = Math.sign(x) * .89, dy = Math.sign(y) * .45;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(x - dy * size, y + dx * size * .5);
+          ctx.lineTo(x + dx * size, y + dy * size);
+          ctx.lineTo(x + dy * size, y - dx * size * .5);
+          ctx.fill();
+        }
+      });
+      add('selected', () => {
+        ctx.strokeStyle = '#ffffff48';
+        ctx.lineWidth = pad * 1.7;
+        whole();
+        strokeCased(whole, shape === 'unit' ? 3 : 4);
+      });
     }
 
-    // Solid white 4x4 texel for batched health/progress bars and projectile squares
-    ctx.save();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(440, 0, 4, 4);
-    ctx.restore();
-    addFrame('px', 440, 0, 4, 4);
+    MARKER_SHAPES.forEach((points, shape) => {
+      const trace = () => {
+        ctx.beginPath();
+        for (const [x, y] of points) ctx.lineTo(x * BADGE_RADIUS, y * BADGE_RADIUS);
+        ctx.closePath();
+      };
+      frame(`badge-fill-${shape}`, 18, 18, () => { ctx.fillStyle = '#ffffff'; trace(); ctx.fill(); });
+      frame(`badge-stroke-${shape}`, 18, 18, () => { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; trace(); ctx.stroke(); });
+    });
 
-    // Impact ring for combat effects (16x12 ellipse, lineWidth 2)
-    drawStrokedEllipse('impact-ring', 360, 420, 16, 12, 2, '#ffffff');
+    // Solid white texels for batched health/progress bars and projectile squares.
+    frame('px', 2, 2, () => { ctx.fillStyle = '#ffffff'; ctx.fillRect(-1, -1, 2, 2); });
+    // Impact ring for combat effects.
+    frame('impact-ring', 24, 20, () => { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, 8, 6, 0, 0, Math.PI * 2); ctx.stroke(); });
 
     canvasTex.refresh();
     this.atlasReady = true;
@@ -224,19 +257,21 @@ export class SceneSprites {
 
   beginActors(): void {
     this.pools.shadow.used = 0;
-    this.pools.selOuter.used = 0;
-    this.pools.selInner.used = 0;
+    this.pools.markFill.used = 0;
+    this.pools.markRing.used = 0;
+    this.pools.ownBadgeFill.used = 0;
+    this.pools.ownBadgeStroke.used = 0;
   }
 
   endActors(): void {
     this.hideUnused(this.pools.shadow);
-    this.hideUnused(this.pools.selOuter);
-    this.hideUnused(this.pools.selInner);
+    this.hideUnused(this.pools.markFill);
+    this.hideUnused(this.pools.markRing);
+    this.hideUnused(this.pools.ownBadgeFill);
+    this.hideUnused(this.pools.ownBadgeStroke);
   }
 
   beginOverlay(): void {
-    this.pools.outOuter.used = 0;
-    this.pools.outInner.used = 0;
     this.pools.badgeFill.used = 0;
     this.pools.badgeStroke.used = 0;
     this.pools.barBg.used = 0;
@@ -246,8 +281,6 @@ export class SceneSprites {
   }
 
   endOverlay(): void {
-    this.hideUnused(this.pools.outOuter);
-    this.hideUnused(this.pools.outInner);
     this.hideUnused(this.pools.badgeFill);
     this.hideUnused(this.pools.badgeStroke);
     this.hideUnused(this.pools.barBg);
@@ -267,22 +300,26 @@ export class SceneSprites {
     this.acquire(this.pools.shadow, 'contact', x + width * .045, y + width * .034, width / 152, 0xffffff, .56);
   }
 
-  addSelection(x: number, y: number, building: boolean, outlineColor: number): void {
-    this.acquire(this.pools.selOuter, building ? 'sel-outer-building' : 'sel-outer-unit', x, y + 2, INV_SS, 0xffffff, 1);
-    this.acquire(this.pools.selInner, building ? 'sel-inner-building' : 'sel-inner-unit', x, y + 2, INV_SS, outlineColor, 1);
+  /** Marks ownership on the ground, beneath every sprite. Selection is the only mark at full strength. */
+  addMark(x: number, y: number, mark: GroundMark): void {
+    const shape = mark.building ? 'building' : 'unit', scale = mark.width / (mark.building ? BUILDING_MARK : UNIT_MARK) * INV_SS;
+    const active = mark.selected || mark.hovered, own = mark.relation === 'own';
+    this.acquire(this.pools.markFill, `fill-${shape}`, x, y, scale, mark.teamColor, active ? .5 : own ? .3 : .45);
+    if (mark.selected) this.acquire(this.pools.markRing, `selected-${shape}`, x, y, scale, mark.outlineColor, 1);
+    else if (mark.outlined || mark.hovered) this.acquire(this.pools.markRing, `${mark.relation}-${shape}`, x, y, scale, mark.outlineColor, mark.hovered ? 1 : own ? .4 : .95);
   }
 
-  addOutline(x: number, y: number, building: boolean, outlineColor: number): void {
-    this.acquire(this.pools.outOuter, building ? 'outline-outer-building' : 'outline-outer-unit', x, y + 2, INV_SS, 0xffffff, 0.95);
-    this.acquire(this.pools.outInner, building ? 'outline-inner-building' : 'outline-inner-unit', x, y + 2, INV_SS, outlineColor, 0.95);
+  /** Status ring at a unit's feet, outside its ownership mark. */
+  addGroundRing(x: number, y: number, width: number, color: number, alpha: number): void {
+    this.acquire(this.pools.markRing, 'own-unit', x, y, width / UNIT_MARK * INV_SS, color, alpha);
   }
 
-  addBadge(x: number, y: number, building: boolean, shape: number, fillColor: number, strokeColor: number): void {
+  /** Your own badges lie on the ground. Those of other players stay visible above the sprites. */
+  addBadge(x: number, y: number, building: boolean, shape: number, fillColor: number, strokeColor: number, onGround = false): void {
     const s = ((Math.trunc(shape) % 8) + 8) % 8;
     const scale = building ? INV_SS : INV_SS * (4 / 6);
-    const by = y + (building ? 22 : 12);
-    this.acquire(this.pools.badgeFill, `badge-fill-${s}`, x, by, scale, fillColor, 1);
-    this.acquire(this.pools.badgeStroke, `badge-stroke-${s}`, x, by, scale, strokeColor, 1);
+    this.acquire(onGround ? this.pools.ownBadgeFill : this.pools.badgeFill, `badge-fill-${s}`, x, y, scale, fillColor, 1);
+    this.acquire(onGround ? this.pools.ownBadgeStroke : this.pools.badgeStroke, `badge-stroke-${s}`, x, y, scale, strokeColor, 1);
   }
 
   addHealthBar(cx: number, y: number, w: number, ratio: number, fillColor: number): void {

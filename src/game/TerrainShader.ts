@@ -4,7 +4,7 @@ import { MIST_DARK, MIST_FINE, MIST_LIGHT, MIST_WIDE } from './TerrainNoise';
 export const SHEET = { cell: 72, columns: 8, width: 576, height: 228, centerX: 36, centerY: 48, meanY: 216, meanSize: 12 } as const;
 export const SHEET_SLOTS = {
   water: 0, shallows: 1, ice: 2, mud: 3, road: 4, sand: 5, rock: 6, snow: 7, grass: 8, forest: 9,
-  grass1: 10, grass2: 11, grass3: 12, road1: 13, road2: 14, stones: 15, bridge: 16,
+  grass1: 10, grass2: 11, grass3: 12, road1: 13, road2: 14, stones: 15, bridge: 16, thicket: 17,
 } as const;
 
 const vec3 = (rgb: readonly number[]) => `vec3(${rgb.map(v => (v / 255).toFixed(5)).join(',')})`;
@@ -61,6 +61,7 @@ vec3 land(float code, float variant, float motif, vec2 local, vec3 grain) {
   if (same(code, 4.0) > 0.5 && variant > 1.5) slot = 11.0 + variant;
   vec3 plain = mean(code);
   if (same(code, 6.0) > 0.5) return plain * (0.72 + grain.r * 0.42);
+  if (same(code, 9.0) > 0.5) return mix(plain, sheet(slot, local).rgb, motif) * 0.84;
   // Fade the repeated motif by a different amount in each tile.
   return mix(plain * (0.95 + grain.g * 0.1), sheet(slot, local).rgb, motif);
 }
@@ -112,17 +113,17 @@ void main() {
   float patches = noise(m + 5.0, 33.0).g;
   float grassy = dot(weight, step(7.5, code)), icy = dot(weight, step(1.5, code) - step(2.5, code));
   ground *= mix(vec3(0.93, 0.95, 0.97), vec3(1.06, 1.04, 1.01), drift);
-  ground *= mix(vec3(1.0), mix(vec3(0.80, 0.93, 0.80), vec3(1.17, 1.07, 0.84), smoothstep(0.2, 0.8, drift)), grassy);
+  ground *= mix(vec3(1.0), mix(vec3(0.84, 0.95, 0.84), vec3(1.12, 1.07, 0.88), smoothstep(0.2, 0.8, drift)), grassy);
   ground *= 0.94 + patches * 0.12;
 
   // Terraces: a lit rim on the far side and a shaded bank facing the viewer.
   float h = dot(weight, height);
   if (max(max(height.x, height.y), max(height.z, height.w)) > 0.5) {
     float dx = mix(height.y - height.x, height.w - height.z, f.y), dy = mix(height.z - height.x, height.w - height.y, f.x);
-    float facing = clamp(-(dx + dy), -1.0, 1.0), band = 1.0 - smoothstep(0.06, 0.34, abs(fract(h) - 0.5 + (fine.r - 0.5) * 0.2));
+    float facing = clamp(-(dx + dy), -1.0, 1.0), band = 1.0 - smoothstep(0.04, 0.30, abs(fract(h) - 0.5 + (fine.r - 0.5) * 0.2));
     float bank = band * step(0.02, abs(dx) + abs(dy));
     ground *= 1.0 + h * 0.055;
-    ground = mix(ground, ground * vec3(0.50, 0.46, 0.44), bank * (0.35 + 0.55 * max(facing, 0.0)) * step(-0.35, facing));
+    ground = mix(ground, ground * vec3(0.56, 0.52, 0.50), bank * (0.3 + 0.55 * max(facing, 0.0)) * step(-0.35, facing));
     ground += vec3(0.13, 0.12, 0.07) * bank * max(-facing, 0.0);
   }
 
@@ -141,11 +142,11 @@ void main() {
     float ripple = 1.0 - smoothstep(0.0, 0.055, abs(noise(m * vec2(1.0, 1.35) + 9.0, 13.0).r - 0.5));
     sea += ripple * mix(0.075, 0.035, deepShare);
     float foam = smoothstep(0.475, 0.525, shore) * (1.0 - smoothstep(0.55, 0.64 + grain.r * 0.08, shore));
-    sea = mix(sea, vec3(0.90, 0.96, 0.92), foam * (0.35 + 0.5 * smoothstep(0.35, 0.65, fine.g)));
+    sea = mix(sea, vec3(0.90, 0.96, 0.92), foam * (0.16 + 0.62 * smoothstep(0.30, 0.62, fine.g)));
     ground = mix(ground, sea, smoothstep(0.46, 0.51, shore));
   }
 
-  // Standing stones and bridge decks overlap the tiles behind them, back to front.
+  // Boulders, thickets and bridge decks overlap the tiles behind them, back to front.
   for (int i = 0; i < 6; i++) {
     vec2 step_ = i == 0 ? vec2(-1.0, 0.0) : i == 1 ? vec2(0.0, -1.0) : i == 2 ? vec2(0.0) : i == 3 ? vec2(1.0, 0.0) : i == 4 ? vec2(0.0, 1.0) : vec2(1.0);
     vec2 at = home + step_;
@@ -153,16 +154,17 @@ void main() {
     vec4 tile = cell(at);
     float overlay = mod(tile.g, 4.0);
     vec2 p = rel - center(at);
-    if (overlay > 0.5 && overlay < 1.5) {
+    if (overlay < 0.5) continue;
+    bool deck = overlay > 1.5 && overlay < 2.5;
+    if (!deck) {
       float size = 0.94 + 0.24 * fract(tile.b * 0.213);
       p = vec2(mod(tile.b, 2.0) > 0.5 ? -p.x : p.x, p.y) / size;
       p.x += fract(tile.b * 0.391) * 8.0 - 4.0;
-      vec4 stone = sheet(15.0, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
-      if (stone.a > 0.0) ground = mix(ground, stone.rgb / stone.a * (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2), stone.a);
-    } else if (overlay > 1.5) {
-      vec4 deck = sheet(16.0, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
-      if (deck.a > 0.0) ground = mix(ground, deck.rgb / deck.a, deck.a);
     }
+    vec4 object = sheet(deck ? 16.0 : overlay < 1.5 ? 15.0 : 17.0, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
+    if (object.a <= 0.0) continue;
+    float shade = deck ? 1.0 : (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2);
+    ground = mix(ground, object.rgb / object.a * shade, object.a);
   }
 
   float clear_ = smoothstep(0.0, 1.0, clamp(edge / 1.15, 0.0, 1.0) * (0.65 + coarse.r * 0.8));

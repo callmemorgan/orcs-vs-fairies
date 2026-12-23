@@ -4,7 +4,9 @@ import type { TerrainKind } from '../core/types';
 export const TERRAIN_CODES: Record<Exclude<TerrainKind, 'bridge'>, number> = {
   water: 0, shallows: 1, ice: 2, mud: 3, road: 4, sand: 5, rock: 6, snow: 7, grass: 8, forest: 9,
 };
-const OVERLAY_ROCK = 1, OVERLAY_BRIDGE = 2, MAX_DEPTH = 7;
+/** Objects drawn over the blended ground. Codes match the shader's overlay loop. */
+const OVERLAYS: Partial<Record<TerrainKind, number>> = { rock: 1, bridge: 2, forest: 3 };
+const MAX_DEPTH = 7;
 
 export interface TerrainInput { width: number; height: number; terrain: readonly TerrainKind[]; elevation?: readonly number[] }
 export interface PixelRect { x: number; y: number; width: number; height: number }
@@ -49,7 +51,7 @@ function waterDepth(map: TerrainInput): Uint8Array {
 export function packTerrain(map: TerrainInput, seed: number): Uint8ClampedArray {
   const { width, height, terrain, elevation } = map, out = new Uint8ClampedArray(width * height * 4), depth = waterDepth(map);
   for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
-    const kind = terrain[i], overlay = kind === 'rock' ? OVERLAY_ROCK : kind === 'bridge' ? OVERLAY_BRIDGE : 0;
+    const overlay = OVERLAYS[terrain[i]] ?? 0;
     const key = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ seed;
     out[i * 4] = groundUnder(map, x, y) + 16 * Math.min(15, Math.max(0, elevation?.[i] ?? 0));
     out[i * 4 + 1] = overlay + 4 * depth[i];

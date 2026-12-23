@@ -11,8 +11,12 @@ const MAX_CHUNK = 4096;
 const SHEET_IMAGES: Record<keyof typeof SHEET_SLOTS, string> = {
   water: 'tile-water', shallows: 'tile-shallows', ice: 'tile-ice', mud: 'tile-mud', road: 'tile-dirt-0', sand: 'tile-sand',
   rock: 'tile-rock', snow: 'tile-snow', grass: 'tile-grass-0', forest: 'tile-forest', grass1: 'tile-grass-1', grass2: 'tile-grass-2',
-  grass3: 'tile-grass-3', road1: 'tile-dirt-1', road2: 'tile-dirt-2', stones: 'tile-rock', bridge: 'tile-bridge',
+  grass3: 'tile-grass-3', road1: 'tile-dirt-1', road2: 'tile-dirt-2', stones: 'tile-rock', bridge: 'tile-bridge', thicket: 'tree-pine',
 };
+/** The visible part of tree-pine.png, down to the foot of its trunk. */
+const PINE = { x: 38, y: 53, width: 109, height: 155 };
+/** Small conifers, back to front as [x, foot y, height] around the tile center. They mark forest as impassable. */
+const THICKET = [[-3, -5, 25], [12, -1, 23], [-15, 1, 24], [1, 5, 26], [16, 6, 19], [-9, 10, 21], [7, 12, 20]] as const;
 
 interface Chunk extends PixelRect { surface: Phaser.GameObjects.RenderTexture }
 
@@ -105,7 +109,7 @@ export class TerrainPainter {
 
   private prepare(): boolean {
     const { textures } = this.scene, renderer = this.scene.game?.renderer;
-    if (this.failed || renderer?.type !== Phaser.WEBGL || typeof this.scene.make?.shader !== 'function') return false;
+    if (this.failed || !renderer || renderer.type !== Phaser.WEBGL || typeof this.scene.make?.shader !== 'function') return false;
     if (Object.values(SHEET_IMAGES).some(id => !textures.exists(`env:${id}`))) return false;
     return (textures.exists(NOISE_KEY) || this.buildNoise()) && (textures.exists(SHEET_KEY) || this.buildSheet());
   }
@@ -128,7 +132,16 @@ export class TerrainPainter {
     if (!pen || !texture) return false;
     const sheet = texture.getContext();
     for (const [name, slot] of Object.entries(SHEET_SLOTS) as [keyof typeof SHEET_SLOTS, number][]) {
+      const sheetX = slot % SHEET.columns * SHEET.cell, sheetY = Math.floor(slot / SHEET.columns) * SHEET.cell;
       const source = this.scene.textures.get(`env:${SHEET_IMAGES[name]}`).getSourceImage() as HTMLImageElement;
+      if (name === 'thicket') {
+        sheet.imageSmoothingQuality = 'high';
+        for (const [x, foot, height] of THICKET) {
+          const width = height * PINE.width / PINE.height;
+          sheet.drawImage(source, PINE.x, PINE.y, PINE.width, PINE.height, sheetX + SHEET.centerX + x - width / 2, sheetY + SHEET.centerY + foot - height, width, height);
+        }
+        continue;
+      }
       const objects = name === 'stones' || name === 'bridge';
       // Flat tiles are 64×32 around their center; the older 64×64 images leave room above.
       const left = SHEET.centerX - 32, top = SHEET.centerY - (source.height > source.width / 2 ? 44 : 16), height = source.height * 64 / source.width;
@@ -143,7 +156,7 @@ export class TerrainPainter {
         pen.fill();
         pen.globalCompositeOperation = 'source-over';
       }
-      sheet.drawImage(scratch, slot % SHEET.columns * SHEET.cell, Math.floor(slot / SHEET.columns) * SHEET.cell);
+      sheet.drawImage(scratch, sheetX, sheetY);
       if (slot > 9) continue;
       const core = pen.getImageData(SHEET.centerX - 14, SHEET.centerY - 7, 28, 14).data, sum = [0, 0, 0];
       for (let i = 0; i < core.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += core[i + c];
@@ -186,7 +199,8 @@ export class TerrainPainter {
           uBounds: [bounds.x, bounds.y, bounds.width, bounds.height], uRect: [0, 0, 1, 1],
         },
       },
-    } as Phaser.Types.GameObjects.Shader.ShaderConfig, false).setOrigin(0, 0).setTextures([MAP_KEY, SHEET_KEY, NOISE_KEY]);
+    } as Phaser.Types.GameObjects.Shader.ShaderConfig, false).setOrigin(0, 0);
+    this.shader.setTextures([MAP_KEY, SHEET_KEY, NOISE_KEY]);
   }
 
   private draw(area: PixelRect): void {
