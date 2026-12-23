@@ -20,6 +20,8 @@ export interface LobbyObservation {
   id:string; hostId:string; revision:number; settings:LobbySettings;
   seats:LobbySeat[]; matchId:string|null; draft?:DraftState;
   ranked?:boolean; dailyDate?:string;
+  /** The match is over. A rematch may already be waiting in another lobby. */
+  finished?:boolean; rematchId?:string;
 }
 type CoreObservation=ReturnType<PlayerView['observe']>;
 export type PlayerObservation=Omit<CoreObservation,'map'|'entities'|'events'> & {

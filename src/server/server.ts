@@ -5,7 +5,6 @@ import { promisify } from 'node:util';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
-import { isIP } from 'node:net';
 import { brotliCompress, constants as zlibConstants, createBrotliCompress, createGzip, gzip } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { FACTIONS } from '../core/content';
@@ -24,6 +23,7 @@ import { CommunityPackageError } from './community-packages';
 import { rankedEligibility, RANKED_RULES, type CompetitionEntry } from '../online/competitions';
 import { COSMETICS } from '../online/cosmetics';
 import { CosmeticRequestError } from './cosmetics';
+import { SERVER_LIMITS, RETENTION, RateLimiter, clientAddressReader, type Retention } from './limits';
 import { CampaignVerificationError, type CampaignVictoryVerifier } from './campaign-verification';
 
 const scrypt=promisify(scryptCallback);
@@ -83,7 +83,7 @@ function keys(value:Record<string,unknown>,allowed:string[]){return Object.keys(
 function integer(value:unknown,min=0,max=Number.MAX_SAFE_INTEGER):value is number{return Number.isSafeInteger(value)&&(value as number)>=min&&(value as number)<=max;}
 class HttpError extends Error {constructor(readonly status:number,message:string){super(message);}}
 interface Ticket {account:Account;matchId:string;role:'player'|'spectator';side:Side;expires:number;perspective:'player'|'team'}
-interface Peer extends Ticket {socket:WebSocket;generation:number;lastFrameTick:number;messages:number;rateAt:number}
+interface Peer extends Ticket {socket:WebSocket;generation:number;lastFrameTick:number;messages:number;rateAt:number;alive:boolean}
 interface Pending {side:Side;clientSeq:number;payload:string;command:unknown;socket:WebSocket;generation:number}
 function isSurrender(value:unknown):value is {type:'surrender'}{return record(value)&&keys(value,['type'])&&value.type==='surrender';}
 function applyInput(state:GameState,side:Side,command:unknown):boolean {
@@ -101,17 +101,24 @@ interface ActiveMatch {
   id:string;lobbyId:string;state:GameState;views:OnlineView[];frames:StoredFrame[];
   generations:number[];pending:Pending[];receipts:Map<string,StoredCommand>;
   peers:Set<Peer>;lastSeq:number[];failed:boolean;finishedAt?:number;
+  /** The last time anyone was connected. An unattended match pauses, then leaves memory. */
+  attendedAt:number;
   eventBuffers:Array<PlayerObservation['events']>;
 }
 interface ArchivedMatch {
   id:string;lobbyId:string;tick:number;finished:boolean;
-  engineHash:string;reason:'incompatible-build'|'recovery-failed';
+  engineHash:string;reason:'incompatible-build'|'recovery-failed'|'finished'|'abandoned';
   detail:string;
 }
 export interface ServerOptions {
   host?:string;port?:number;dataDir:string;staticDir?:string;origin?:string;
   secureCookie?:boolean;spectatorDelaySeconds?:number;
+  /** Believe X-Forwarded-For from a proxy on this machine. */
   trustProxy?:boolean;
+  /** Further proxy addresses or CIDR ranges to believe, for example a cluster's pod network. */
+  trustedProxies?:string[];
+  limits?:Partial<typeof SERVER_LIMITS>;
+  retention?:Partial<Retention>;
   /** Configurations are supplied by the server operator, never by an HTTP request. */
   tournaments?:{cwd:string;configs:unknown[];outputRoot?:string};
   /** Trusted host clock for UTC season/day boundaries; clients cannot supply it. */
@@ -129,6 +136,8 @@ export async function createRtsServer(options:ServerOptions){
   const delayTicks=Math.ceil(delaySeconds*TICK_RATE);
   const externalOrigin=options.origin?.trim()||undefined;
   if(externalOrigin){const parsed=new URL(externalOrigin);if(parsed.origin!==externalOrigin||!['http:','https:'].includes(parsed.protocol))throw new Error('RTS_ORIGIN must be an exact HTTP(S) origin without a trailing slash.');}
+  const limits={...SERVER_LIMITS,...options.limits},retention={...RETENTION,...options.retention};
+  const clientAddress=clientAddressReader(options.trustedProxies??[],options.trustProxy);
   const store=new ServerStore(options.dataDir,compatibilityFingerprint());
   const communityHttp=createCommunityHttp(store.db);
   const competitionNow=options.competitionNow??Date.now;
@@ -138,7 +147,9 @@ export async function createRtsServer(options:ServerOptions){
   const matches=new Map<string,ActiveMatch>();
   const archivedMatches=new Map<string,ArchivedMatch>();
   const tickets=new Map<string,Ticket>();
-  const attempts=new Map<string,{count:number;at:number}>();
+  const authAttempts=new RateLimiter(limits.authAttemptsPerMinute),writes=new RateLimiter(limits.writesPerMinute);
+  // When a member last changed or looked at an unstarted lobby.
+  const lobbySeen=new Map<string,number>();
   const compressedCache=new Map<string,Buffer>();
   const compressing=new Map<string,Promise<Buffer>>();
   let compressedCacheBytes=0;
@@ -166,7 +177,7 @@ export async function createRtsServer(options:ServerOptions){
         return compressed;
       })();
       compressing.set(cacheKey,pending);
-      void pending.finally(()=>compressing.delete(cacheKey));
+      void pending.catch(()=>{}).finally(()=>compressing.delete(cacheKey));
     }
     return await pending;
   }
@@ -197,7 +208,7 @@ export async function createRtsServer(options:ServerOptions){
         if(isGameOver(state)&&state.tick<saved.tick)throw new Error(`Stored match ${saved.id} ended before its journal.`);
       }
       store.verifyRecovery(saved,state,views.map(view=>view.snapshot()));
-      matches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,state,views,frames:store.frames(saved.id,Math.max(0,state.tick-delayTicks-80)),generations:saved.generation,pending:[],receipts,lastSeq,peers:new Set(),eventBuffers,failed:false,finishedAt:saved.finished?Date.now():undefined});
+      matches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,state,views,frames:store.frames(saved.id,Math.max(0,state.tick-delayTicks-80)),generations:saved.generation,pending:[],receipts,lastSeq,peers:new Set(),eventBuffers,failed:false,finishedAt:saved.finished?Date.now():undefined,attendedAt:Date.now()});
     }catch(error){
       const detail=error instanceof Error?error.message:String(error);
       archivedMatches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,tick:saved.tick,finished:saved.finished,engineHash:saved.engineHash,reason:'recovery-failed',detail});
@@ -210,7 +221,7 @@ export async function createRtsServer(options:ServerOptions){
   }
 
   function publicLobby(lobby:StoredLobby):LobbyObservation{
-    return {id:lobby.id,hostId:lobby.hostId,revision:lobby.revision,settings:lobby.settings,seats:lobby.seats,matchId:lobby.matchId,...(lobby.ranked?{ranked:true}:{}),...(lobby.dailyDate?{dailyDate:lobby.dailyDate}:{}),draft:lobby.draft?{...structuredClone(lobby.draft),remainingTicks:lobby.draftDeadlineAt?Math.max(1,Math.ceil((lobby.draftDeadlineAt-Date.now())/(1000/TICK_RATE))):lobby.draft.remainingTicks}:undefined};
+    return {id:lobby.id,hostId:lobby.hostId,revision:lobby.revision,settings:lobby.settings,seats:lobby.seats,matchId:lobby.matchId,...(lobbyFinished(lobby)?{finished:true}:{}),...(lobby.rematchId&&lobbies.has(lobby.rematchId)?{rematchId:lobby.rematchId}:{}),...(lobby.ranked?{ranked:true}:{}),...(lobby.dailyDate?{dailyDate:lobby.dailyDate}:{}),draft:lobby.draft?{...structuredClone(lobby.draft),remainingTicks:lobby.draftDeadlineAt?Math.max(1,Math.ceil((lobby.draftDeadlineAt-Date.now())/(1000/TICK_RATE))):lobby.draft.remainingTicks}:undefined};
   }
   function send(socket:WebSocket,message:ServerMessage){
     if(socket.readyState===WebSocket.OPEN){
@@ -247,12 +258,23 @@ export async function createRtsServer(options:ServerOptions){
     return {username:value.username,password:value.password};
   }
   function authLimit(req:IncomingMessage){
-    const address=req.socket.remoteAddress??'unknown';
-    const forwarded=typeof req.headers['x-forwarded-for']==='string'?req.headers['x-forwarded-for'].split(',').at(-1)?.trim():undefined;
-    const key=options.trustProxy&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address)&&forwarded&&isIP(forwarded)?forwarded:address;
-    const now=Date.now();let entry=attempts.get(key);
-    if(!entry||now-entry.at>60000){entry={count:0,at:now};attempts.set(key,entry);}
-    if(++entry.count>30)throw new HttpError(429,'Too many sign-in attempts. Try again in a minute.');
+    if(!authAttempts.allow(clientAddress(req)))throw new HttpError(429,'Too many sign-in attempts. Try again in a minute.');
+  }
+  function lobbyFinished(lobby:StoredLobby){
+    if(!lobby.matchId)return false;
+    const match=matches.get(lobby.matchId);
+    return match?isGameOver(match.state):!!archivedMatches.get(lobby.matchId)?.finished;
+  }
+  const seated=(lobby:StoredLobby,user:Account)=>lobby.seats.some(seat=>seat.account?.id===user.id);
+  const running=(match:ActiveMatch)=>!match.failed&&!isGameOver(match.state)&&!unattended(match,retention.idleMatchPauseMs);
+  function unattended(match:ActiveMatch,forMs:number){return !match.peers.size&&Date.now()-match.attendedAt>=forMs;}
+  /** Creating a lobby or starting a match must leave room for everyone else. */
+  function lobbyCapacity(user:Account){
+    if([...lobbies.values()].filter(lobby=>!lobby.matchId&&lobby.hostId===user.id).length>=limits.openLobbiesPerAccount)throw new HttpError(429,'You host too many open lobbies. Start or leave one first.');
+  }
+  function matchCapacity(user:Account){
+    if([...matches.values()].filter(running).length>=limits.runningMatches)throw new HttpError(503,'The server is running as many matches as it can. Try again shortly.');
+    if([...matches.values()].filter(match=>!isGameOver(match.state)&&seated(lobbies.get(match.lobbyId)!,user)).length>=limits.unfinishedMatchesPerAccount)throw new HttpError(429,'You have too many unfinished matches. Rejoin one and finish or surrender it first.');
   }
   function settings(value:unknown):LobbySettings{
     if(!record(value)||!keys(value,['mapSize','factions','players','sharedVision','startingAge','rules'])||!MAP_SIZES.includes(value.mapSize as string))throw new HttpError(400,'Expected a supported map size and player roster.');
@@ -297,21 +319,44 @@ export async function createRtsServer(options:ServerOptions){
   function getLobby(id:string){const result=lobbies.get(id);if(!result)throw new HttpError(404,'Lobby not found.');return result;}
   function editLobby(lobby:StoredLobby,value:Record<string,unknown>){if(value.expectedRevision!==lobby.revision)throw new HttpError(409,'Lobby changed. Refresh its current revision.');if(lobby.matchId)throw new HttpError(409,'The match has started.');}
   function resetDraft(lobby:StoredLobby){lobby.draft=createDraft(lobby.settings.players!.map((p,id)=>({...p,id:id as Side})),normalizeMatchRules(lobby.settings.rules));delete lobby.draftDeadlineAt;if(!lobby.seats.some(seat=>seat.controller==='human'&&!seat.account)&&lobby.draft.status==='drafting')lobby.draftDeadlineAt=Date.now()+lobby.draft.remainingTicks*1000/TICK_RATE;}
-  function changed(lobby:StoredLobby){lobby.revision++;store.saveLobby(lobby);lobbies.set(lobby.id,lobby);}
+  function changed(lobby:StoredLobby){lobby.revision++;lobbySeen.set(lobby.id,Date.now());store.saveLobby(lobby);lobbies.set(lobby.id,lobby);}
   function matchSummary(match:ActiveMatch){return {id:match.id,lobbyId:match.lobbyId,tick:match.state.tick,finished:isGameOver(match.state),failed:match.failed};}
   function archivedMatchSummary(match:ArchivedMatch){return {id:match.id,lobbyId:match.lobbyId,tick:match.tick,finished:match.finished,failed:false,archived:true,reason:match.reason};}
   const tournaments=options.tournaments?createTournamentService({cwd:options.tournaments.cwd,configs:options.tournaments.configs,outputRoot:options.tournaments.outputRoot??resolve(options.dataDir,'tournaments'),authorize:req=>!!session(req),principal:req=>session(req)?.id}):undefined;
+  /** The first player to ask opens a lobby with the same settings. The others join it by asking too. */
+  function rematch(previous:StoredLobby,user:Account):StoredLobby{
+    const former=previous.seats.find(seat=>seat.account?.id===user.id);
+    if(!former)throw new HttpError(403,'Only the players of a match can ask for a rematch.');
+    if(previous.dailyDate)throw new HttpError(409,'Start another daily challenge run from Competitions.');
+    if(!lobbyFinished(previous))throw new HttpError(409,'Finish this match before asking for a rematch.');
+    const existing=previous.rematchId?lobbies.get(previous.rematchId):undefined;
+    if(!existing||existing.matchId&&!seated(existing,user)){
+      lobbyCapacity(user);
+      const lobby:StoredLobby={id:randomUUID(),hostId:user.id,revision:1,settings:previous.settings,seed:randomBytes(4).readUInt32LE(),
+        seats:previous.seats.map(seat=>({...seat,account:seat===former?user:null,ready:false})),matchId:null,...(previous.ranked?{ranked:true}:{})};
+      resetDraft(lobby);store.saveLobby(lobby);lobbies.set(lobby.id,lobby);lobbySeen.set(lobby.id,Date.now());
+      const linked={...previous,rematchId:lobby.id};store.saveLobby(linked);lobbies.set(linked.id,linked);
+      return lobby;
+    }
+    if(seated(existing,user))return existing;
+    const lobby=structuredClone(existing),open=lobby.seats.filter(seat=>seat.controller==='human'&&!seat.account);
+    const seat=open.find(seat=>seat.side===former.side)??open[0];
+    if(!seat)throw new HttpError(409,'The rematch lobby is full.');
+    seat.account=user;if(!lobby.hostId)lobby.hostId=user.id;lobby.seats.forEach(entry=>{entry.ready=false;});resetDraft(lobby);changed(lobby);
+    return lobby;
+  }
   function launchMatch(lobby:StoredLobby,configuration:CoreMatchConfig,competition?:CompetitionEntry){
     const state=createMatch(configuration),sides=playerSides(state),id=randomUUID(),views=sides.map(side=>new OnlineView(side));
     const frame={tick:0,views:views.map(view=>view.observe(state))},generations=sides.map(()=>0);
     const started={...lobby,matchId:id,revision:lobby.revision+1};
     store.startMatch(started,state,views.map(view=>view.snapshot()),generations,frame,configuration,competition);
-    matches.set(id,{id,lobbyId:lobby.id,state,views,frames:[frame],generations,pending:[],receipts:new Map(),lastSeq:sides.map(()=>0),peers:new Set(),eventBuffers:sides.map(()=>[]),failed:false});
+    matches.set(id,{id,lobbyId:lobby.id,state,views,frames:[frame],generations,pending:[],receipts:new Map(),lastSeq:sides.map(()=>0),peers:new Set(),eventBuffers:sides.map(()=>[]),failed:false,attendedAt:Date.now()});
     lobbies.set(lobby.id,started);return started;
   }
 
   async function route(req:IncomingMessage,res:ServerResponse){
-    const url=new URL(req.url??'/',`http://${req.headers.host??'localhost'}`),path=url.pathname;
+    let url:URL;try{url=new URL(req.url??'/',`http://${req.headers.host??'localhost'}`);}catch{throw new HttpError(400,'Invalid request address.');}
+    const path=url.pathname;
     if(req.method!=='GET'&&req.method!=='HEAD'&&!allowedOrigin(req))throw new HttpError(403,'Origin is not allowed.');
     if(req.method==='GET'&&path==='/api/health'){
       const live=[...matches.values()];
@@ -368,6 +413,7 @@ export async function createRtsServer(options:ServerOptions){
     }
     if(path.startsWith('/api/')){
       const user=account(req);
+      if(req.method!=='GET'&&!writes.allow(user.id))throw new HttpError(429,'Too many requests. Try again in a minute.');
       if(await communityHttp({req,res,url,user,body,respond}))return;
       if(tournaments&&await tournaments.handle(req,res))return;
       if(req.method==='GET'&&path==='/api/cosmetics'){respond(res,200,{account:user,catalog:COSMETICS,profile:store.cosmetics.profile(user.id),rules:'Earn faction cosmetics through verified victories: banner after 1 win, building decoration after 3 wins and commander portrait after 5 wins. Equipment changes appearance only.'});return;}
@@ -399,6 +445,7 @@ export async function createRtsServer(options:ServerOptions){
           return !!live&&!isGameOver(live.state)&&!live.failed;
         });
         if(active){respond(res,200,{lobby:publicLobby(active),challenge});return;}
+        matchCapacity(user);
         const players:LobbyPlayerSettings[]=challenge.config.players.map(player=>({factionId:player.factionId,teamId:player.teamId,controller:player.controller==='ai'?'ai':'human'}));
         const configuration:LobbySettings={mapSize:'small',factions:players.map(player=>player.factionId),players,sharedVision:true,startingAge:1};
         const lobby:StoredLobby={id:randomUUID(),hostId:user.id,revision:1,settings:configuration,seed:challenge.seed,seats:roster(configuration,[],user),matchId:null,dailyDate:challenge.date};
@@ -414,20 +461,31 @@ export async function createRtsServer(options:ServerOptions){
         const result=store.competitions.result(matchId);
         respond(res,200,{result,finished:result!==null,failed:match?match.failed:false,...(archived?{archived:true}:{})});return;
       }
-      if(req.method==='GET'&&path==='/api/lobbies'){respond(res,200,{lobbies:[...lobbies.values()].map(publicLobby)});return;}
+      if(req.method==='GET'&&path==='/api/lobbies'){
+        // A finished match is of interest only to those who played it. The newest entries come last.
+        const own:StoredLobby[]=[],open:StoredLobby[]=[];
+        for(const lobby of lobbies.values()){
+          if(seated(lobby,user)){own.push(lobby);if(!lobby.matchId)lobbySeen.set(lobby.id,Date.now());}
+          else if(!lobby.matchId||matches.has(lobby.matchId)&&!lobbyFinished(lobby))open.push(lobby);
+        }
+        const listed=new Set([...own.slice(-limits.listedOwnMatches),...open.slice(-limits.listedLobbies)]);
+        respond(res,200,{lobbies:[...lobbies.values()].filter(lobby=>listed.has(lobby)).map(publicLobby)});return;
+      }
       if(req.method==='POST'&&path==='/api/lobbies'){
         const value=await body(req);if(!keys(value,['settings','seed','ranked'])||(value.seed!==undefined&&!integer(value.seed,0,0xffffffff))||(value.ranked!==undefined&&typeof value.ranked!=='boolean'))throw new HttpError(400,'Invalid lobby fields.');
         const configuration=settings(value.settings??{mapSize:'medium',factions:['orcs','fairies']});
         if(value.ranked){const reason=rankedEligibility(configuration);if(reason)throw new HttpError(400,reason);if(value.seed!==undefined)throw new HttpError(400,'The server chooses ranked map seeds.');}
+        lobbyCapacity(user);
         const lobby:StoredLobby={id:randomUUID(),hostId:user.id,revision:1,settings:configuration,seed:(value.seed as number|undefined)??randomBytes(4).readUInt32LE(),seats:roster(configuration,[],user),matchId:null,...(value.ranked?{ranked:true}:{})};
-        resetDraft(lobby);store.saveLobby(lobby);lobbies.set(lobby.id,lobby);respond(res,201,{lobby:publicLobby(lobby)});return;
+        resetDraft(lobby);store.saveLobby(lobby);lobbies.set(lobby.id,lobby);lobbySeen.set(lobby.id,Date.now());respond(res,201,{lobby:publicLobby(lobby)});return;
       }
-      const lobbyRoute=/^\/api\/lobbies\/([^/]+)(?:\/(join|settings|ready|start|leave|draft))?$/.exec(path);
+      const lobbyRoute=/^\/api\/lobbies\/([^/]+)(?:\/(join|settings|ready|start|leave|draft|rematch))?$/.exec(path);
       if(lobbyRoute){
         const action=lobbyRoute[2];
-        if(req.method==='GET'&&!action){respond(res,200,{lobby:publicLobby(getLobby(lobbyRoute[1]))});return;}
+        if(req.method==='GET'&&!action){const lobby=getLobby(lobbyRoute[1]);if(!lobby.matchId&&seated(lobby,user))lobbySeen.set(lobby.id,Date.now());respond(res,200,{lobby:publicLobby(lobby)});return;}
         if(req.method!=='POST')throw new HttpError(405,'Use POST.');
         const value=await body(req);
+        if(action==='rematch'){if(!keys(value,['expectedRevision']))throw new HttpError(400,'Unknown rematch field.');respond(res,200,{lobby:publicLobby(rematch(getLobby(lobbyRoute[1]),user))});return;}
         // Read the revision after the asynchronous body read. Overlapping starts cannot use a stale clone.
         const lobby=structuredClone(getLobby(lobbyRoute[1]));editLobby(lobby,value);
         const own=lobby.seats.find(seat=>seat.account?.id===user.id);
@@ -458,6 +516,7 @@ export async function createRtsServer(options:ServerOptions){
           if(!keys(value,['expectedRevision']))throw new HttpError(400,'Unknown start field.');
           if(lobby.seats.some(seat=>seat.controller==='human'&&(!seat.account||!seat.ready)))throw new HttpError(409,'All human players must be present and ready.');
           if(lobby.draft?.status==='drafting')throw new HttpError(409,'Finish the draft before launching.');
+          matchCapacity(user);
           let competition:CompetitionEntry|undefined;
           if(lobby.ranked){const reason=rankedEligibility(lobby.settings);if(reason)throw new HttpError(400,reason);competition={kind:'ranked',seasonId:store.competitions.season(competitionNow()).id,participants:lobby.seats.map(seat=>seat.account!) as [Account,Account]};}
           Object.assign(lobby,launchMatch(lobby,matchConfig(lobby),competition));
@@ -471,11 +530,12 @@ export async function createRtsServer(options:ServerOptions){
       const matchRoute=/^\/api\/matches\/([^/]+)\/ticket$/.exec(path);
       if(req.method==='POST'&&matchRoute){
         const archived=archivedMatches.get(matchRoute[1]);
-        if(archived)throw new HttpError(409,archived.finished?`Match ${archived.id} finished on an earlier server build and is archived. Its data is preserved.`:`Match ${archived.id} requires its original compatible server build and is suspended on this build. Its data is preserved.`);
+        if(archived)throw new HttpError(409,archived.reason==='finished'?'This match has finished and can no longer be watched.':archived.reason==='abandoned'?'This match was left unattended for too long and is closed.':archived.finished?`Match ${archived.id} finished on an earlier server build and is archived. Its data is preserved.`:`Match ${archived.id} requires its original compatible server build and is suspended on this build. Its data is preserved.`);
         const match=matches.get(matchRoute[1]);if(!match)throw new HttpError(404,'Match not found.');
         const value=await body(req);if(!keys(value,['role','perspective','view'])||!['player','spectator'].includes(value.role as string)||(value.perspective!==undefined&&!integer(value.perspective,0,match.state.players.length-1))||(value.view!==undefined&&!['player','team'].includes(value.view as string)))throw new HttpError(400,'Expected a player/spectator role and a valid player/team perspective.');
         const seat=lobbies.get(match.lobbyId)!.seats.find(seat=>seat.account?.id===user.id);
         if(value.role==='player'&&!seat)throw new HttpError(403,'You do not own a seat.');
+        if(value.role==='spectator'&&spectatorsFull(match))throw new HttpError(409,'This match has no spectator places left.');
         const role=value.role as 'player'|'spectator',competitionLobby=lobbies.get(match.lobbyId);
         const side=role==='player'?seat!.side:(value.perspective??((competitionLobby?.ranked||competitionLobby?.dailyDate)&&seat?seat.side:0)) as Side;
         if(role==='spectator'&&seat&&(competitionLobby?.ranked||competitionLobby?.dailyDate)&&(!isGameOver(match.state)||match.failed)&&side!==seat.side)throw new HttpError(403,'Competition participants may only inspect their own perspective during the match.');
@@ -547,21 +607,26 @@ export async function createRtsServer(options:ServerOptions){
   const http=createServer((req,res)=>{void route(req,res).catch(error=>{if(res.headersSent){res.destroy();return;}const known=error instanceof HttpError||error instanceof CommunityPackageError||error instanceof CosmeticRequestError||error instanceof CampaignVerificationError;respond(res,known?error.status:500,{error:known?error.message:'Server request failed.'});});});
   const websocket=new WebSocketServer({noServer:true,maxPayload:MAX_BODY_BYTES,perMessageDeflate:false});
 
+  function spectatorsFull(match:ActiveMatch){return [...match.peers].filter(peer=>peer.role==='spectator').length>=limits.spectatorsPerMatch;}
   function deliver(peer:Peer,match:ActiveMatch){
     const effectiveTick=match.state.tick+(match.finishedAt===undefined?0:Math.floor((Date.now()-match.finishedAt)/1000*TICK_RATE));
     const cutoff=peer.role==='spectator'?effectiveTick-delayTicks:match.state.tick;
-    const frame=[...match.frames].reverse().find(frame=>frame.tick<=cutoff);
+    let index=match.frames.length-1;while(index>=0&&match.frames[index].tick>cutoff)index--;
+    const frame=match.frames[index];
     if(!frame){if(peer.lastFrameTick<0){send(peer.socket,{kind:'waiting',availableAtTick:delayTicks,currentTick:effectiveTick});peer.lastFrameTick=-2;}return;}
     if(frame.tick<=peer.lastFrameTick)return;
     send(peer.socket,{kind:'snapshot',matchId:match.id,frameSeq:frame.tick,tick:frame.tick,view:peer.perspective==='team'?teamObservation(frame.views,peer.side):frame.views[peer.side]});peer.lastFrameTick=frame.tick;
   }
   http.on('upgrade',(req,socket,head)=>{
+    // Node hands the socket over without an error handler. A reset here would otherwise end the process.
+    socket.on('error',()=>socket.destroy());
     try{
     const url=new URL(req.url??'/',`http://${req.headers.host??'localhost'}`),token=url.searchParams.get('ticket');
     const ticket=token?tickets.get(token):undefined,user=session(req);
     if(url.pathname!=='/ws'||!allowedOrigin(req)||!ticket||ticket.expires<Date.now()||user?.id!==ticket.account.id){socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     tickets.delete(token!);
     const match=matches.get(ticket.matchId);
+    if(match&&ticket.role==='spectator'&&spectatorsFull(match)){socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     if(!match){socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     websocket.handleUpgrade(req,socket,head,ws=>{
       let generation=0;
@@ -574,9 +639,10 @@ export async function createRtsServer(options:ServerOptions){
         match.pending=match.pending.filter(entry=>entry.side!==ticket.side);
         for(const peer of match.peers)if(peer.role==='player'&&peer.side===ticket.side)peer.socket.close(4001,'Connection replaced');
       }
-      const peer:Peer={...ticket,socket:ws,generation,lastFrameTick:-1,messages:0,rateAt:Date.now()};match.peers.add(peer);
+      const peer:Peer={...ticket,socket:ws,generation,lastFrameTick:-1,messages:0,rateAt:Date.now(),alive:true};match.peers.add(peer);match.attendedAt=Date.now();
       send(ws,{kind:'hello',protocolVersion:PROTOCOL_VERSION,matchId:match.id,role:peer.role,side:peer.side,generation,perspective:peer.perspective,lastClientSeq:peer.role==='player'?match.lastSeq[peer.side]:0,delayTicks:peer.role==='spectator'?delayTicks:0});deliver(peer,match);
-      ws.on('message',data=>{
+      ws.on('pong',()=>{peer.alive=true;});
+      ws.on('message',data=>{try{
         if(peer.role==='player'&&peer.generation!==match.generations[peer.side]){fail(ws,'replaced','This connection was replaced.');return;}
         const now=Date.now();if(now-peer.rateAt>1000){peer.messages=0;peer.rateAt=now;}
         if(++peer.messages>100){ws.close(4008,'Command rate exceeded');return;}
@@ -600,8 +666,9 @@ export async function createRtsServer(options:ServerOptions){
           match.receipts.set(key,entry);match.lastSeq[peer.side]=value.clientSeq;send(ws,ack);return;
         }
         match.pending.push({side:peer.side,clientSeq:value.clientSeq,payload,command,socket:ws,generation:peer.generation});
-      });
-      ws.on('close',()=>match.peers.delete(peer));ws.on('error',()=>match.peers.delete(peer));
+      }catch{ws.close(1011,'Message handling failed');}});
+      const left=()=>{if(match.peers.delete(peer))match.attendedAt=Date.now();};
+      ws.on('close',left);ws.on('error',left);
     });
     }catch{socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');socket.destroy();}
   });
@@ -609,6 +676,7 @@ export async function createRtsServer(options:ServerOptions){
   function advance(match:ActiveMatch){
     if(match.failed)return;
     if(isGameOver(match.state)){for(const peer of match.peers)deliver(peer,match);return;}
+    if(unattended(match,retention.idleMatchPauseMs))return;
     const appliedTick=match.state.tick+1,entries:StoredCommand[]=[];
     const pending=match.pending.splice(0);
     // Receive order is authoritative and recorded; each receipt is durable before delivery.
@@ -641,19 +709,49 @@ export async function createRtsServer(options:ServerOptions){
     for(const peer of match.peers)deliver(peer,match);
   }
   function advanceDrafts(){for(const lobby of lobbies.values()){if(lobby.matchId||lobby.draft?.status!=='drafting'||!lobby.draftDeadlineAt)continue;const turn=lobby.draft.order[lobby.draft.turn];if(lobby.seats[turn.side].controller!=='ai'&&Date.now()<lobby.draftDeadlineAt)continue;const next=structuredClone(lobby),rules=normalizeMatchRules(next.settings.rules),players=next.settings.players!.map((p,id)=>({...p,id:id as Side}));for(const id of legalDraftChoices(next.draft!,players,turn.side))if(applyDraftChoice(next.draft!,rules,players,turn.side,id))break;next.draftDeadlineAt=next.draft!.status==='drafting'?Date.now()+next.draft!.remainingTicks*1000/TICK_RATE:undefined;next.seats.forEach(seat=>{seat.ready=false;});changed(next);}}
+  /** Removes what nobody uses any more. Match records and results stay in the database. */
+  function reclaim(){
+    const now=Date.now();
+    authAttempts.prune(now);writes.prune(now);
+    for(const match of matches.values()){
+      const finished=isGameOver(match.state);
+      if(!unattended(match,finished?retention.finishedMatchMs:retention.idleMatchUnloadMs))continue;
+      if(finished)store.dropFrames(match.id,match.state.tick);
+      matches.delete(match.id);
+      archivedMatches.set(match.id,{id:match.id,lobbyId:match.lobbyId,tick:match.state.tick,finished,engineHash:store.engineHash,reason:finished?'finished':'abandoned',detail:finished?'Finished and unwatched.':'Unattended.'});
+    }
+    for(const lobby of lobbies.values()){
+      if(lobby.matchId){lobbySeen.delete(lobby.id);continue;}
+      const seenAt=lobbySeen.get(lobby.id);
+      if(seenAt===undefined)lobbySeen.set(lobby.id,now);
+      else if(now-seenAt>=retention.idleLobbyMs){store.deleteLobby(lobby.id);lobbies.delete(lobby.id);lobbySeen.delete(lobby.id);}
+    }
+  }
+  /** A vanished client stops answering pings long before TCP reports it. */
+  function heartbeat(){
+    for(const match of matches.values())for(const peer of match.peers){
+      if(!peer.alive){peer.socket.terminate();continue;}
+      peer.alive=false;try{peer.socket.ping();}catch{peer.socket.terminate();}
+    }
+  }
+  function maintain(){try{heartbeat();reclaim();store.pruneSessions(Date.now());}catch(error){console.error('[maintenance]',error);}}
+  try{store.pruneSessions(Date.now());}catch(error){store.close();throw error;}
+  const maintenance=setInterval(maintain,retention.heartbeatMs);
   const timer=setInterval(()=>{try{advanceDrafts();}catch{}for(const match of matches.values()){try{advance(match);}catch{match.failed=true;for(const peer of match.peers)fail(peer.socket,'match-failure','The match paused after an internal error.');}}const now=Date.now();for(const [token,ticket] of tickets)if(ticket.expires<now)tickets.delete(token);},interval);
   try{await new Promise<void>((resolveListening,reject)=>{http.once('error',reject);http.listen(port,host,()=>{http.off('error',reject);resolveListening();});});}
-  catch(error){clearInterval(timer);await tournaments?.dispose();websocket.close();store.close();throw error;}
+  catch(error){clearInterval(timer);clearInterval(maintenance);await tournaments?.dispose();websocket.close();store.close();throw error;}
   const address=http.address();if(!address||typeof address==='string')throw new Error('No server address.');
   return {
     url:`http://${host==='0.0.0.0'?'127.0.0.1':host}:${address.port}`,
     port:address.port,
     async close(){
-      if(closing)return;closing=true;clearInterval(timer);
+      if(closing)return;closing=true;clearInterval(timer);clearInterval(maintenance);
       await tournaments?.dispose();
       for(const match of matches.values())for(const peer of match.peers)peer.socket.terminate();
       await new Promise<void>(resolveClosed=>websocket.close(()=>resolveClosed()));
-      await new Promise<void>(resolveClosed=>http.close(()=>resolveClosed()));store.close();
+      // A stalled download must not hold up a restart.
+      const impatient=setTimeout(()=>http.closeAllConnections(),2000);
+      await new Promise<void>(resolveClosed=>http.close(()=>resolveClosed()));clearTimeout(impatient);store.close();
     }
   };
 }

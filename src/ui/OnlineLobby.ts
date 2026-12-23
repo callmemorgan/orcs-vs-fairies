@@ -45,7 +45,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
           <details class="online-configure-details"><summary>Lobby settings</summary><form class="online-configure" aria-label="Configure online lobby"><label>Map size<select aria-label="Current lobby map size"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option><option value="huge">Huge</option></select></label>
             <label>Players<select aria-label="Current lobby player count">${playerCountOptions}</select></label><label>Starting age<select aria-label="Current lobby starting age"><option value="1">Settlement</option><option value="2">Town</option><option value="3">Citadel</option></select></label>
             <label class="online-check"><input aria-label="Current lobby shared vision" type="checkbox" checked>Share vision with allies</label><div class="online-player-settings"></div><button type="submit">Apply lobby settings</button></form></details>
-          <div class="online-actions"><button type="button" data-online="ready">Ready</button><button type="button" data-online="start">Start match</button><button type="button" data-online="leave">Leave lobby</button><button type="button" data-online="rejoin" hidden>Rejoin match</button></div>
+          <div class="online-actions"><button type="button" data-online="ready">Ready</button><button type="button" data-online="start">Start match</button><button type="button" data-online="leave">Leave lobby</button><button type="button" data-online="rejoin" hidden>Rejoin match</button><button type="button" data-online="rematch" hidden>Rematch</button><button type="button" data-online="back" hidden>Back to lobbies</button></div>
         </section>
         <form class="online-spectate" aria-label="Spectate online match"><label>Match ID<input aria-label="Spectator match ID" required maxlength="128"></label><label>Perspective<select aria-label="Spectator perspective">${Array.from({length:8},(_,index)=>`<option value="${index}">Player ${index+1}</option>`).join('')}</select></label>
           <label>View<select aria-label="Spectator view"><option value="player">Player</option><option value="team">Team</option></select></label><button type="submit">Spectate match</button></form>
@@ -114,13 +114,13 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     for(const lobby of lobbies) {
       const row=document.createElement('li'),description=document.createElement('span');
       const occupied=lobby.seats.filter(seat=>seat.account||seat.controller==='ai'||lobby.settings.players?.[seat.side]?.controller==='ai').length;
-      description.textContent=`${lobby.id.slice(0,8)} · ${lobby.settings.mapSize} · ${MATCH_MODE_NAMES[lobby.settings.rules?.mode??'annihilation']} · ${occupied}/${lobby.seats.length} players${lobby.matchId?' · Match started':''}`;
+      description.textContent=`${lobby.id.slice(0,8)} · ${lobby.settings.mapSize} · ${MATCH_MODE_NAMES[lobby.settings.rules?.mode??'annihilation']} · ${occupied}/${lobby.seats.length} players${lobby.finished?' · Match finished':lobby.matchId?' · Match started':''}`;
       row.append(description);
       const button=document.createElement('button');button.type='button';
-      button.textContent=ownsSeat(lobby)?(lobby.matchId?'Rejoin match':'View lobby'):'Join lobby';
+      button.textContent=ownsSeat(lobby)?(lobby.matchId&&!lobby.finished?'Rejoin match':'View lobby'):'Join lobby';
       button.setAttribute('aria-label',`${button.textContent} ${lobby.id}`);button.disabled=busy||!!lobby.matchId&&!ownsSeat(lobby);
       button.onclick=()=>void run(async()=>{
-        if(lobby.matchId){await enterMatch({matchId:lobby.matchId,role:'player'});return;}
+        if(lobby.matchId&&!lobby.finished){await enterMatch({matchId:lobby.matchId,role:'player'});return;}
         current=ownsSeat(lobby)?await api.lobby(lobby.id):await api.changeLobby(lobby,'join');configDirty=false;render();
       });row.append(button);
       if(lobby.matchId){const spectate=document.createElement('button');spectate.textContent='Spectate';spectate.type='button';spectate.disabled=busy;
@@ -150,7 +150,9 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     const ready=element<HTMLButtonElement>('[data-online="ready"]');ready.hidden=started;ready.disabled=busy||!own||current.draft?.status==='drafting';ready.textContent=own?.ready?'Not ready':'Ready';ready.setAttribute('aria-pressed',String(!!own?.ready));
     const start=element<HTMLButtonElement>('[data-online="start"]');start.hidden=!hosted||started;start.disabled=busy||current.draft?.status==='drafting'||current.seats.some(seat=>settings.players?.[seat.side]?.controller!=='ai'&&(!seat.account||!seat.ready));
     element<HTMLButtonElement>('[data-online="leave"]').hidden=started;
-    element<HTMLButtonElement>('[data-online="rejoin"]').hidden=!started||!own;
+    element<HTMLButtonElement>('[data-online="rejoin"]').hidden=!started||!own||!!current.finished;
+    const rematch=element<HTMLButtonElement>('[data-online="rematch"]');rematch.hidden=!current.finished||!own||!!current.dailyDate;rematch.textContent=current.rematchId?'Join rematch':'Rematch';
+    element<HTMLButtonElement>('[data-online="back"]').hidden=!started;
   }
   async function refresh() {
     if(!account||disposed)return;
@@ -234,6 +236,9 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
   element<HTMLButtonElement>('[data-online="start"]').onclick=()=>{if(current)void run(async()=>{current=await api.changeLobby(current!,'start');await enterMatch({matchId:current.matchId!,role:'player'});});};
   element<HTMLButtonElement>('[data-online="leave"]').onclick=()=>{if(current)void run(async()=>{await api.changeLobby(current!,'leave');current=null;configDirty=false;message('Left the lobby.');await refresh();});};
   element<HTMLButtonElement>('[data-online="rejoin"]').onclick=()=>{if(current?.matchId)void run(()=>enterMatch({matchId:current!.matchId!,role:'player'}));};
+  // The first player to choose this opens the lobby. The others then join the same one.
+  element<HTMLButtonElement>('[data-online="rematch"]').onclick=()=>{if(current)void run(async()=>{current=await api.changeLobby(current!,'rematch');configDirty=false;message('Rematch lobby ready. It has the same settings and a new map.');await refresh();});};
+  element<HTMLButtonElement>('[data-online="back"]').onclick=()=>{current=null;configDirty=false;render();};
   element<HTMLFormElement>('.online-spectate').onsubmit=event=>{event.preventDefault();if(!element<HTMLFormElement>('.online-spectate').reportValidity())return;
     void run(()=>enterMatch({matchId:element<HTMLInputElement>('[aria-label="Spectator match ID"]').value.trim(),role:'spectator',perspective:Number(element<HTMLSelectElement>('[aria-label="Spectator perspective"]').value) as Side,
       view:element<HTMLSelectElement>('[aria-label="Spectator view"]').value as 'player'|'team'}));};

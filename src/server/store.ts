@@ -12,7 +12,7 @@ import { CosmeticStore } from './cosmetics';
 export interface StoredLobby {
   id:string; hostId:string; revision:number; settings:LobbySettings;
   seats:LobbySeat[]; seed:number; matchId:string|null; draft?:DraftState; draftDeadlineAt?:number;
-  ranked?:boolean; dailyDate?:string;
+  ranked?:boolean; dailyDate?:string; rematchId?:string;
 }
 export interface MatchConfig extends LobbySettings { seed:number; matchConfig?:CoreMatchConfig; competition?:CompetitionEntry; participants?:Array<{side:Side;account:Account}> }
 export interface StoredMatch {
@@ -58,6 +58,10 @@ export class ServerStore {
   }
   addSession(token:string,userId:string,expires:number){this.db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)').run(token,userId,expires);}
   deleteSession(token:string){this.db.prepare('DELETE FROM sessions WHERE token=?').run(token);}
+  pruneSessions(now:number){this.db.prepare('DELETE FROM sessions WHERE expires<=?').run(now);}
+  deleteLobby(id:string){this.db.prepare('DELETE FROM lobbies WHERE id=?').run(id);}
+  /** Frames exist for delayed spectators. The final one still shows the result. */
+  dropFrames(matchId:string,beforeTick:number){this.db.prepare('DELETE FROM frames WHERE match_id=? AND tick<?').run(matchId,beforeTick);}
   saveLobby(lobby:StoredLobby){this.db.prepare('INSERT INTO lobbies(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(lobby.id,JSON.stringify(lobby));}
   lobbies():StoredLobby[]{return this.db.prepare('SELECT data FROM lobbies').all().map(row=>JSON.parse(row.data as string) as StoredLobby);}
   addMatch(id:string,lobbyId:string,config:MatchConfig,state:GameState,memory:ResourceMemory[],generation:number[]){

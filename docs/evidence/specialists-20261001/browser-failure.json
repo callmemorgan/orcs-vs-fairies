@@ -1,0 +1,589 @@
+{
+  "source": {
+    "commit": "e7c3e38e52579e31b4b4c35082d01538eeadcd20",
+    "status": "M docs/evidence/competitions-browser/cosmetics-applied.png\n M docs/evidence/competitions-browser/daily-challenge.png\n M docs/evidence/competitions-browser/ranked-standings.png\n M docs/evidence/competitions-browser/result.json\n M src/online/protocol.ts\n M src/server/main.ts\n M src/server/server.ts\n M src/server/store.ts\n?? scripts/verify-browser/\n?? src/server/limits.ts",
+    "htmlSha256": "6a5b7a7785d1fd9f30028da0f0f03d0404ff542824dcd0fa5fc252aed4fc3ab9",
+    "startedAt": "2026-12-23T11:18:29.328Z",
+    "base": "http://127.0.0.1:32887"
+  },
+  "error": "Error: ENOENT: no such file or directory, stat 'work/hundred-features/specialists/orcs.json'",
+  "errors": [],
+  "evidence": {},
+  "actions": [],
+  "state": {
+    "tick": 9,
+    "time": 0.44999999999999996,
+    "players": [
+      {
+        "faction": "orcs",
+        "wood": 420,
+        "ore": 220,
+        "crystal": 0,
+        "population": 6,
+        "cap": 12,
+        "upgrades": []
+      },
+      {
+        "faction": "fairies",
+        "wood": 210,
+        "ore": 170,
+        "crystal": 0,
+        "population": 6,
+        "cap": 12,
+        "upgrades": []
+      }
+    ],
+    "entities": [
+      {
+        "id": 1,
+        "side": 0,
+        "kind": "building",
+        "role": "hq",
+        "x": 8.5,
+        "y": 8.5,
+        "hp": 1800,
+        "maxHp": 1800,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": []
+      },
+      {
+        "id": 2,
+        "side": 0,
+        "kind": "unit",
+        "role": "worker",
+        "x": 6.5,
+        "y": 11.5,
+        "hp": 85,
+        "maxHp": 85,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 3,
+        "side": 0,
+        "kind": "unit",
+        "role": "worker",
+        "x": 7.35,
+        "y": 11.5,
+        "hp": 85,
+        "maxHp": 85,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 4,
+        "side": 0,
+        "kind": "unit",
+        "role": "worker",
+        "x": 8.2,
+        "y": 11.5,
+        "hp": 85,
+        "maxHp": 85,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 5,
+        "side": 0,
+        "kind": "unit",
+        "role": "worker",
+        "x": 9.05,
+        "y": 11.5,
+        "hp": 85,
+        "maxHp": 85,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 6,
+        "side": 0,
+        "kind": "unit",
+        "role": "worker",
+        "x": 9.9,
+        "y": 11.5,
+        "hp": 85,
+        "maxHp": 85,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 7,
+        "side": 0,
+        "kind": "unit",
+        "role": "melee",
+        "x": 11.5,
+        "y": 9.5,
+        "hp": 175,
+        "maxHp": 175,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 8,
+        "side": 1,
+        "kind": "building",
+        "role": "hq",
+        "x": 39.5,
+        "y": 39.5,
+        "hp": 1650,
+        "maxHp": 1650,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [
+          "worker"
+        ],
+        "trainProgress": 0.0375,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": []
+      },
+      {
+        "id": 9,
+        "side": 1,
+        "kind": "unit",
+        "role": "worker",
+        "x": 40.58507620397822,
+        "y": 35.912733736436245,
+        "hp": 65,
+        "maxHp": 65,
+        "order": {
+          "type": "build",
+          "target": 53
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 4,
+        "animation": "walk",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [
+          {
+            "x": 39.75,
+            "y": 35.75
+          }
+        ],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 10,
+        "side": 1,
+        "kind": "unit",
+        "role": "worker",
+        "x": 41.53519457114448,
+        "y": 36.27824585520741,
+        "hp": 65,
+        "maxHp": 65,
+        "order": {
+          "type": "gather",
+          "target": 16
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 7,
+        "animation": "walk",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [
+          {
+            "x": 42.25,
+            "y": 35.75
+          }
+        ],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 11,
+        "side": 1,
+        "kind": "unit",
+        "role": "worker",
+        "x": 38.928408933904,
+        "y": 36.779858473346316,
+        "hp": 65,
+        "maxHp": 65,
+        "order": {
+          "type": "gather",
+          "target": 24
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 4,
+        "animation": "walk",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [
+          {
+            "x": 38.25,
+            "y": 36.75
+          },
+          {
+            "x": 37.75,
+            "y": 36.75
+          },
+          {
+            "x": 37.25,
+            "y": 37.25
+          },
+          {
+            "x": 36.75,
+            "y": 37.75
+          },
+          {
+            "x": 36.25,
+            "y": 38.25
+          },
+          {
+            "x": 35.75,
+            "y": 38.25
+          },
+          {
+            "x": 35.25,
+            "y": 38.75
+          },
+          {
+            "x": 34.75,
+            "y": 39.25
+          }
+        ],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 12,
+        "side": 1,
+        "kind": "unit",
+        "role": "worker",
+        "x": 39.772315318048555,
+        "y": 36.234848402296265,
+        "hp": 65,
+        "maxHp": 65,
+        "order": {
+          "type": "gather",
+          "target": 18
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 7,
+        "animation": "walk",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [
+          {
+            "x": 40.25,
+            "y": 35.75
+          },
+          {
+            "x": 40.75,
+            "y": 35.25
+          },
+          {
+            "x": 41.25,
+            "y": 34.75
+          }
+        ],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 13,
+        "side": 1,
+        "kind": "unit",
+        "role": "worker",
+        "x": 37.3087384742434,
+        "y": 37.26862749259076,
+        "hp": 65,
+        "maxHp": 65,
+        "order": {
+          "type": "gather",
+          "target": 24
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 3,
+        "animation": "walk",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [
+          {
+            "x": 36.75,
+            "y": 37.75
+          },
+          {
+            "x": 36.25,
+            "y": 38.25
+          },
+          {
+            "x": 35.75,
+            "y": 38.75
+          },
+          {
+            "x": 35.25,
+            "y": 38.75
+          },
+          {
+            "x": 34.75,
+            "y": 39.25
+          }
+        ],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 14,
+        "side": 1,
+        "kind": "unit",
+        "role": "melee",
+        "x": 36.5,
+        "y": 38.5,
+        "hp": 140,
+        "maxHp": 140,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 1,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": [],
+        "tactics": {
+          "morale": 100,
+          "recentLoss": 0
+        }
+      },
+      {
+        "id": 53,
+        "side": 1,
+        "kind": "building",
+        "role": "barracks",
+        "x": 37.5,
+        "y": 34.5,
+        "hp": 80,
+        "maxHp": 800,
+        "order": {
+          "type": "idle"
+        },
+        "cooldown": 0,
+        "progress": 0,
+        "queue": [],
+        "trainProgress": 0,
+        "researchProgress": 0,
+        "facing": 2,
+        "animation": "idle",
+        "animTime": 0.44999999999999996,
+        "momentum": 0,
+        "illusion": false,
+        "expires": 0,
+        "carried": 0,
+        "carriedKind": "wood",
+        "path": []
+      }
+    ],
+    "selected": [],
+    "art": {
+      "enabled": true,
+      "loaded": true,
+      "assets": 164,
+      "loadedAtlasPages": 6,
+      "decodedAtlasMiB": 50.38470458984375,
+      "detailSheets": 0,
+      "detailMiB": 0,
+      "renderedUnits": 6
+    },
+    "paused": true
+  },
+  "hud": "YOUR FACTION\nIronclad\nWOOD\n420\nORE\n220\nCRYSTAL\n0\nSUPPLY\n6 / 12\n00:00\nDisplay\nTechnologies\nMute sound\nResume\nRestart\nSettlement Age · Destroy all enemy strongholds · medium · seed 4127\nELDERWOOD\nTACTICAL MAP\nSELECTION\nNO UNITS\nYour command awaits\n\nSelect a worker to gather resources or raise your first buildings.\n\nF2 Army\n. Idle worker\nE Last alert\nSpace Home\nCtrl + 1–9 Set group\nORDERS\nSELECT A UNIT\nRight-click to give orders\nEsc Cancel"
+}
