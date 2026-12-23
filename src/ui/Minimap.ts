@@ -44,11 +44,16 @@ function splineWeights(count: number, size: number) {
   return { center, weights };
 }
 
+/** A rectangle that includes its first column and row and stops before `right` and `bottom`. */
+interface Area { left: number; top: number; right: number; bottom: number }
+
 /**
  * Terrain with curved borders instead of square tiles. Each pixel takes the terrain that weighs most among
  * the nine nearest tiles, and a narrow blend between the two strongest keeps the border smooth.
+ * `pixels` holds only `area` of the `columns` by `rows` picture.
  */
-export function paintTerrain(tiles: Uint8Array, width: number, height: number, pixels: Uint8ClampedArray, columns: number, rows: number): void {
+export function paintTerrain(tiles: Uint8Array, width: number, height: number, pixels: Uint8ClampedArray, columns: number, rows: number,
+  area: Area = { left: 0, top: 0, right: columns, bottom: rows }): void {
   const across = splineWeights(columns, width), down = splineWeights(rows, height), totals = new Float32Array(TERRAIN.length);
   const clampX = (x: number) => Math.max(0, Math.min(width - 1, x)), clampY = (y: number) => Math.max(0, Math.min(height - 1, y));
   // Most tiles sit inside one kind of ground and need no weighing.
@@ -58,8 +63,8 @@ export function paintTerrain(tiles: Uint8Array, width: number, height: number, p
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (tiles[clampY(y + dy) * width + clampX(x + dx)] !== tiles[y * width + x]) same = 0;
     uniform[y * width + x] = same;
   }
-  for (let py = 0; py < rows; py++) for (let px = 0; px < columns; px++) {
-    const x = across.center[px], y = down.center[py], at = (py * columns + px) * 4;
+  for (let py = area.top; py < area.bottom; py++) for (let px = area.left; px < area.right; px++) {
+    const x = across.center[px], y = down.center[py], at = ((py - area.top) * (area.right - area.left) + px - area.left) * 4;
     let first = tiles[y * width + x], second = first, blend = 1;
     if (!uniform[y * width + x]) {
       totals.fill(0);
@@ -101,6 +106,8 @@ export class Minimap {
   private level = -1;
   private side = -1;
   private terrain = new Uint8Array(0);
+  /** The terrain last seen on each level, so a look at another level forgets nothing. */
+  private readonly terrainByLevel = new Map<number, Uint8Array<ArrayBuffer>>();
   /** 0 unexplored, 1 remembered, 2 in sight. */
   private sight = new Uint8Array(0);
   private fogStamp = '';
@@ -144,8 +151,12 @@ export class Minimap {
   }
 
   private reset(s: GameState, view: MinimapView) {
+    if (this.state !== s || this.side !== view.side) this.terrainByLevel.clear();
+    // Only explored ground is worth remembering. The rest is read again on return.
+    else for (let tile = 0; tile < this.sight.length; tile++) if (!this.sight[tile]) this.terrain[tile] = UNSEEN;
     this.state = s; this.level = view.level; this.side = view.side;
-    this.terrain = new Uint8Array(s.width * s.height).fill(UNSEEN);
+    this.terrain = this.terrainByLevel.get(view.level) ?? new Uint8Array(s.width * s.height).fill(UNSEEN);
+    this.terrainByLevel.set(view.level, this.terrain);
     this.sight = new Uint8Array(s.width * s.height);
     this.fog.width = s.width; this.fog.height = s.height;
     this.fogContext.fillStyle = FOG_UNEXPLORED; this.fogContext.fillRect(0, 0, s.width, s.height);
@@ -159,29 +170,41 @@ export class Minimap {
     if (stamp === this.fogStamp) return false;
     this.fogStamp = stamp;
     const area = s.width * s.height, first = view.level * area;
-    let fogChanged = false, terrainChanged = false;
+    let fogChanged = false;
+    const changed: Area = { left: s.width, top: s.height, right: 0, bottom: 0 };
     for (let tile = 0; tile < area; tile++) {
       const key = first + tile, next = visible.has(key) ? 2 : explored.has(key) ? 1 : 0;
       const x = tile % s.width, y = Math.floor(tile / s.width);
-      if (next === 2 || this.terrain[tile] === UNSEEN) {
+      // An online match sends placeholder terrain for a tile until the player has explored it.
+      if (next === 2 || next === 1 && this.sight[tile] === 0 && !reset || this.terrain[tile] === UNSEEN) {
         const terrain = TERRAIN_INDEX.get(terrainAt(s, x + .5, y + .5, view.level)) ?? 0;
-        if (this.terrain[tile] !== terrain) { this.terrain[tile] = terrain; terrainChanged = true; }
+        if (this.terrain[tile] !== terrain) {
+          this.terrain[tile] = terrain;
+          changed.left = Math.min(changed.left, x); changed.right = Math.max(changed.right, x + 1);
+          changed.top = Math.min(changed.top, y); changed.bottom = Math.max(changed.bottom, y + 1);
+        }
       }
       if (this.sight[tile] === next) continue;
       this.sight[tile] = next; fogChanged = true;
       this.fogContext.clearRect(x, y, 1, 1);
       if (next < 2) { this.fogContext.fillStyle = next ? FOG_REMEMBERED : FOG_UNEXPLORED; this.fogContext.fillRect(x, y, 1, 1); }
     }
-    if (terrainChanged || reset) this.paintGround();
+    const terrainChanged = changed.right > 0;
+    if (reset) this.paintGround(); else if (terrainChanged) this.paintGround(changed);
     return fogChanged || terrainChanged;
   }
 
-  private paintGround() {
+  /** Paints everything, or only the given tiles and the borders they share with their neighbours. */
+  private paintGround(tiles?: Area) {
     const { width, height } = this.ground, s = this.state;
     if (!s || !this.terrain.length) return;
-    const image = this.groundContext.createImageData(width, height);
-    paintTerrain(this.terrain, s.width, s.height, image.data, width, height);
-    this.groundContext.putImageData(image, 0, 0);
+    const cw = width / s.width, ch = height / s.height, area = tiles ? {
+      left: Math.max(0, Math.floor((tiles.left - 1) * cw)), right: Math.min(width, Math.ceil((tiles.right + 1) * cw)),
+      top: Math.max(0, Math.floor((tiles.top - 1) * ch)), bottom: Math.min(height, Math.ceil((tiles.bottom + 1) * ch)),
+    } : { left: 0, top: 0, right: width, bottom: height };
+    const image = this.groundContext.createImageData(area.right - area.left, area.bottom - area.top);
+    paintTerrain(this.terrain, s.width, s.height, image.data, width, height, area);
+    this.groundContext.putImageData(image, area.left, area.top);
   }
 
   private paintBase(s: GameState, view: MinimapView) {

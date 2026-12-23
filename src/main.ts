@@ -225,8 +225,9 @@ export function launchAuthoredScenario(definition:unknown,label?:string):GameSta
  const session=createScenario(definition);campaignHost.clear();replacementGeneration++;launch(session.state);
  shell.notice(label??session.definition.title);return session.state;
 }
-function loadingScene(state:GameState,side:Side){
- const place=state.scenario?.definition.title??`${state.mapSize[0].toUpperCase()}${state.mapSize.slice(1)} map · seed ${state.seed}`;
+/** An online match does not disclose its seed, so `online` leaves it out. */
+function loadingScene(state:GameState,side:Side,online:boolean){
+ const place=state.scenario?.definition.title??`${state.mapSize[0].toUpperCase()}${state.mapSize.slice(1)} map${online?'':` · seed ${state.seed}`}`;
  return {opponents:state.players.map(player=>player.faction).filter((_,index)=>index!==side),place,keyFor:(action:string)=>callbacks.bindingLabel?.(action).replace('Period','. (period)').replace('Left Shift / Right Shift','Shift')};
 }
 /** The match was recorded in this page, so it needs no second verification before playback. */
@@ -246,7 +247,7 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  const human=state.controllers.findIndex(c=>c==='human'),external=state.controllers.findIndex(c=>c==='external');
  const side=(remote?remote.render.localSide:playback?replayPerspective:human>=0?human:external>=0?external:0) as Side;
  if(!engineRuntime){
-  shell.showGame(state.players[side]?.faction??state.players[0].faction,loadingScene(state,side));
+  shell.showGame(state.players[side]?.faction??state.players[0].faction,loadingScene(state,side,!!remote));
   shell.setLoadingProgress(0,'Loading game engine…');
   void Promise.all([loadEngineRuntime(),prefetchManifest()]).then(()=>{
    if(generation!==replacementGeneration){remote?.connection.dispose();playback?.dispose();return;}
@@ -264,7 +265,7 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  recorder?.dispose();replay?.dispose();replay=playback;recorder=playback||remote||inspectionReason?undefined:new MatchRecorder(state,history);
  faction=state.players[0].faction;opponent=state.players[1]?.faction??faction;lastAutosaveTime=state.time;autosaveFailure=false;
  replayPlaying=false;replayAccumulated=0;replayClock=performance.now();syncReplayTimer();
- shell.showGame(state.players[side]?.faction??faction,loadingScene(state,side));
+ shell.showGame(state.players[side]?.faction??faction,loadingScene(state,side,!!remote));
  shell.setLoadingProgress(0);
  if(benchmark){collector=new FrameCollector();benchmarkCentered=false;}
  // Phaser scales the canvas in CSS; use a physical-pixel game size and

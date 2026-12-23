@@ -20,9 +20,11 @@
 @media(min-width:1600px){.tactical-bar{height:238px;grid-template-columns:238px minmax(400px,1fr) 512px}#minimap{width:220px;height:220px}.selection-panel.has-roster.has-queue .selection-content{height:75px;min-height:75px;padding:4px 10px}.selection-panel.has-roster.has-queue .portrait{width:64px;min-width:64px;height:64px}.selection-panel.has-roster.has-queue .selection-details h2{font-size:23px;margin-bottom:5px}.selection-panel.has-roster.has-queue .selection-details p{font-size:12px;margin-top:4px}.selection-panel.has-roster.has-queue .roster-unit,.selection-panel.has-roster.has-queue .queue-item{width:38px;height:38px;min-width:38px}}
 /* Costs run along the foot of the button, clear of the name. */
 .action-button{justify-content:flex-start;padding-top:8px;padding-bottom:18px;padding-right:0}
-.action-button strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.action-button strong{display:-webkit-box;padding-bottom:2px;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .action-button:not(:has(small)){justify-content:center;padding-bottom:3px}
-.action-button small{position:absolute;left:4px;right:14px;bottom:3px;flex-wrap:nowrap;gap:5px;margin:0}
+.action-button small{position:absolute;left:4px;right:14px;bottom:3px;flex-wrap:nowrap;gap:4px;margin:0}
+/* Three costs share a narrow button with the mark for an unavailable order. */
+@media(max-width:1599px){.action-button small{left:3px;gap:3px;letter-spacing:-.35px}.action-button .cost::before{width:10px;height:10px;margin-right:1px}}
 .action-button strong{font-size:11px;letter-spacing:-.2px}
 @media(min-width:1600px){.action-button strong{font-size:12px;letter-spacing:0}}
 #action-buttons:empty{display:block}

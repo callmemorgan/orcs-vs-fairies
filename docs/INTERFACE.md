@@ -36,7 +36,7 @@ Promotions and artifacts sit at the foot of the orders panel. Each artifact on t
 
 ### Tactical map
 
-`src/ui/Minimap.ts` draws at the display's resolution. Terrain, resources and fog are cached in one layer; terrain is repainted only when a tile in sight changes, so ground in the fog keeps its last seen look. Buildings are framed squares, with a larger one for a headquarters, and troops are small marks. With patterns on, both carry the player's shape. Ore is orange, crystal violet and trees dark green.
+`src/ui/Minimap.ts` draws at the display's resolution. Terrain, resources and fog are cached in one layer; only terrain tiles that change in sight are repainted, so ground in the fog keeps its last seen look on every level. Buildings are framed squares, with a larger one for a headquarters, and troops are small marks. With patterns on, both carry the player's shape. Ore is orange, crystal violet and trees dark green.
 
 ### First battle guide
 
