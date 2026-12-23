@@ -2,7 +2,7 @@
 
 The Node server serves the browser build, HTTP API and WebSocket endpoint from one origin. It uses Node 24's built-in `node:sqlite` and a writable data directory for persistent accounts and service records. `Dockerfile.server` builds the browser and server together; `deploy/server-compose.yml` runs that image with a persistent volume.
 
-The server supports 2–8 player slots with human and computer controllers. Each slot has a faction and team; human participants receive server-assigned seats, and computer slots do not require an account or readiness. This supports 2v2, 3v3, 4v4 and human/AI cooperative rosters. Local build and service tests do not prove that a public deployment exists. Public online acceptance still requires a host, TLS, a durable volume and independent browsers exercising the hosted flows. See [the feature architecture](HUNDRED_FEATURE_ARCHITECTURE.md) for service and game integration requirements.
+The server supports 2–8 player slots with human and computer controllers. Each slot has a faction and team; human participants receive server-assigned seats, and computer slots do not require an account or readiness. This supports 2v2, 3v3, 4v4 and human/AI cooperative rosters. The game is live at [orcs-v-fairies.morganafaye.dev](https://orcs-v-fairies.morganafaye.dev), as described under [production on k3s](#production-on-k3s).
 
 ## Run without Docker
 

@@ -2,7 +2,7 @@ import { decodeContentBundle, contentFactions } from '../core/content-registry';
 import { TERRAIN } from '../core/maps';
 import { SAVE_VERSION } from '../core/saves';
 import { validateScenario } from '../core/scenario-validation';
-import type { ScenarioActor, ScenarioCondition, ScenarioDefinition, ScenarioMap, ScenarioOrder } from '../core/scenario-types';
+import type { ScenarioActor, ScenarioDefinition, ScenarioMap } from '../core/scenario-types';
 import type { BuildingRole, UnitRole } from '../core/types';
 import { decodeEditorMap, decodeMapPackage, validateEditorMap } from './map-package';
 import type { MapPackage } from './map-package';

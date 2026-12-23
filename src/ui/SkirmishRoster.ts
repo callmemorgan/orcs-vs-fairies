@@ -1,7 +1,7 @@
 import { normalizeAiConfig, type AiConfig } from '../core/ai-policy';
 import { contentFactions, type ContentBundle } from '../core/content-registry';
 import { AGE_NAMES } from '../core/progression';
-import type { Age, Cost, FactionId, MatchConfig, MatchRules, MatchPlayerConfig, Side } from '../core/types';
+import type { Age, Cost, FactionId, MatchRules, MatchPlayerConfig, Side } from '../core/types';
 import { MATCH_RULE_DEFAULTS, MatchRulesForm } from './MatchRules';
 import { SkirmishOptions } from './SkirmishOptions';
 import './skirmish-roster.css';
@@ -232,4 +232,3 @@ export class SkirmishRoster {
   }
 }
 
-export function mountSkirmishRoster(root: HTMLElement, onChange?: () => void): SkirmishRoster { return new SkirmishRoster(root, onChange); }

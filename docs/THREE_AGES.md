@@ -1,6 +1,6 @@
 # Three-age skirmishes
 
-The game now has three ages, seven unit roles per faction, military research, expansion headquarters and fortifications. The previous six-faction ladder predates this progression; the new verification record below establishes functional coverage, not competitive balance.
+A skirmish has three ages, seven unit roles per faction, military research, expansion headquarters and fortifications.
 
 Players begin in Settlement Age. Headquarters research Town Age for 260 wood and 180 ore over 65 seconds, then Citadel Age for 420 wood, 320 ore and 60 crystal over 90 seconds. Research runs alongside recruitment, but each building researches only one technology at a time. A technology cannot be purchased concurrently in different buildings.
 
@@ -16,7 +16,9 @@ Huge maps are 88 × 88 tiles. They retain symmetric starting resources and have 
 
 The AI grows its workforce as it advances, researches economic and military technologies, chooses pikes against visible cavalry and cavalry against visible ranged troops, recruits siege in Citadel Age, expands near observed outer deposits, and builds a defensive screen with a gate near its tower. Its observations obey ordinary fog rules.
 
-## Verification
+## Verification record
+
+> **Historical record, 16 September 2026.** Everything below describes the version that introduced the ages. Test counts, frame rates, texture sizes and match results have changed since. See [known limitations](KNOWN_LIMITATIONS.md) for the current state.
 
 The [evidence directory](evidence/three-ages/README.md) preserves results, screenshots, the decision trail and a source fingerprint. The complete suite passed 237 tests in 16 files, including 36 ordinary AI matches covering every ordered faction pairing on medium map seed 4127. After the final HUD change and expansion-delivery test, the 15 focused progression/interface tests passed. Two tests were added after the full run, so this is not a claim that all 239 tests were rerun together.
 
@@ -34,7 +36,7 @@ The full atlas set decodes to 1,448.63 MiB, but matches load only their particip
 
 The observation-only terminal agent completed an Automata–Tideborn small-map game at 7:42. Replaying all 222 logged requests reproduced its simulation hashes. Replay is tied to this simulation version.
 
-## Reproduce
+### Reproduce
 
 Run `npm test`, `npm run build`, and `npm run build:cli`. Bundle `scripts/progression/playtest.ts` using esbuild for additional full matches:
 
@@ -46,6 +48,6 @@ python3 scripts/progression/report.py work/three-ages/regression-matches --out w
 
 The report script summarizes the regression-test format; the playtest script also records timed age milestones and flank-camp visits/extraction. Its preserved bundle contains the simulation that produced the final large-map diagnostic. See [asset regeneration](REGENERATING_ASSETS.md) for Blender rendering and validation. To repeat rendering performance, open `http://127.0.0.1:4173/?qa=1&benchmark=1` at a 1920 × 1080 viewport and leave it foregrounded through completion. This synthetic scene is performance evidence only.
 
-## Limits
+### Limits at the time
 
 Orcs won all ten cross-faction matches in the single-seed sample; Automata and Dwarves each won one. The new roles share base statistics across factions, with distinct names and artwork. The existing faction abilities still differ. Technology choices currently mean spending priorities and prerequisite order; there are no mutually exclusive branches. Military upgrades affect melee infantry. Naval combat, trading, diplomacy, formations, save/load and multiplayer remain outside this build.

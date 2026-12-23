@@ -19,7 +19,6 @@ export interface ActiveEntityIndex {
   closedBuildings: Array<{ e: Entity; level: number; r: number }>;
   liveResources: ResourceNode[];
   shieldBearers: Entity[];
-  obstacleDirty: boolean;
 }
 
 const activeIndices = new WeakMap<GameState, ActiveEntityIndex>();
@@ -115,7 +114,6 @@ export function beginActiveIndex(s: GameState): ActiveEntityIndex {
     closedBuildings,
     liveResources,
     shieldBearers,
-    obstacleDirty: false,
   };
   activeIndices.set(s, index);
   return index;
@@ -148,11 +146,6 @@ export function indexAddedResource(s: GameState, r: ResourceNode): void {
   if (!index) return;
   index.resourceById.set(r.id, r);
   if (r.amount > 0) index.liveResources.push(r);
-}
-
-export function markObstaclesDirty(s: GameState): void {
-  const index = activeIndices.get(s);
-  if (index) index.obstacleDirty = true;
 }
 
 export function endActiveIndex(s: GameState): void {

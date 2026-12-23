@@ -36,7 +36,7 @@ class SceneryReview extends Phaser.Scene {
       const p=project(x,y),path=Math.abs(y-6)<1.5;
       this.add.image(p.x,p.y,`env:${path?'tile-dirt-'+(x%3):'tile-grass-'+((x+y)%4)}`).setOrigin(.5).setDepth(-1000);
     }
-    const props:[string,number,number][]=[['tree-oak',2,3],['tree-pine',4,2],['tree-pine',7,2],['tree-oak',10,3],['tree-pine',11,4],['tree-pine',2,10],['tree-oak',5,10],['tree-pine',9,10],['stump',7,7],['ore',10,7],['crystal',10,9],['flowers',3,7],['ruin-pillar',4,8],['reeds',8,8]];
+    const props:[string,number,number][]=[['tree-oak',2,3],['tree-pine',4,2],['tree-pine',7,2],['tree-oak',10,3],['tree-pine',11,4],['tree-pine',2,10],['tree-oak',5,10],['tree-pine',9,10],['stump',7,7],['ore',10,7],['crystal',10,9],['ruin-pillar',4,8],['reeds',8,8]];
     for(const [i,[id,x,y]] of props.entries()){const p=project(x,y);this.art.environment(`glade:${i}`,id,p.x,p.y);}
     this.art.end();
     this.add.text(28,20,'Forest clearing • native sprite scale',{fontSize:'20px',color:'#eee8d1'}).setDepth(2000);

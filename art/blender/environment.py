@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parent;OUT=ROOT/'raw/environment';SCENES=ROOT/'sce
 R=random.Random(47)
 
 def palette():
- return {k:material(k,c) for k,c in {'bark':'59472c','barkLight':'87704a','wood':'be9961','grass':'4b5937','grassLight':'6b7847','moss':'506548','leaf':'326955','leafLight':'53846a','leafDark':'234d43','pine':'37573b','pineLight':'587346','stone':'85877c','stoneLight':'adb0a0','stoneDark':'585f59','ore':'d39743','flower':'ad9aba','earth':'887a50','earthLight':'a5976b','grassDark':'364b35','barkDark':'3b3023','flowerLight':'d6b9cf'}.items()}
+ return {k:material(k,c) for k,c in {'bark':'59472c','barkLight':'87704a','wood':'be9961','grass':'4b5937','grassLight':'6b7847','moss':'506548','leaf':'326955','leafLight':'53846a','leafDark':'234d43','pine':'37573b','pineLight':'587346','stone':'85877c','stoneLight':'adb0a0','stoneDark':'585f59','ore':'d39743','earth':'887a50','earthLight':'a5976b','grassDark':'364b35','barkDark':'3b3023'}.items()}
 
 def leaf(name,loc,length,width,mat,angle=0):
  # Raised midrib catches a wide highlight; asymmetry keeps clusters irregular.
@@ -187,27 +187,12 @@ def tile(m,kind):
     y=R.uniform(-.28,.25)
     fissure('shallow weathered soil groove',[(-.28,y,.003),(-.10,y+.045,.003),(.13,y+.035,.003),(.29,y+.06,.003)],m['earthLight'],.004)
 
-def flowers(m):
- for j in range(11):
-  x,y=R.uniform(-.45,.45),R.uniform(-.3,.3);h=R.uniform(.18,.4)
-  curve('bending wildflower stem',[(x,y,0),(x+.025,y,h*.55),(x+.05,y-.015,h)],.008,m['moss'])
-  for sign in (-1,1):
-   blade('lanceolate flower leaf',[(x,y,h*.3),(x+sign*.07,y+.03,h*.44),(x+sign*.13,y+.04,h*.43)],[.004,.032,0],m['leaf'])
-  x+=.05;y-=.015
-  for k in range(6):
-   a=k*math.tau/6
-   blade('cupped flower petal',[(x,y,h-.012),(x+math.cos(a)*.042,y+math.sin(a)*.042,h+.015),(x+math.cos(a)*.072,y+math.sin(a)*.072,h+.028)],[.005,.028,.009],m['flowerLight'] if j%3 else m['flower'])
-  uv('pollen heart',(x,y,h+.008),(.023,.023,.016),m['ore'],12,6)
-  if j%3==0:uv('unopened flower bud',(x-.07,y+.015,h*.73),(.029,.032,.047),m['flower'],12,6)
-  a=j*2.4
-  blade('basal leaf',[(x-.05,y,0),(x+.11*math.cos(a),y+.11*math.sin(a),.071),(x+.19*math.cos(a),y+.19*math.sin(a),.054)],[.012,.063,.001],m['grassLight'])
-
-ENTRIES={**{f'tile-grass-{i}':(64,32,[32,16]) for i in range(4)},**{f'tile-dirt-{i}':(64,32,[32,16]) for i in range(3)},'tile-stone':(64,32,[32,16]),'tree-oak':(192,256,[96,208]),'tree-pine':(192,256,[96,208]),'ore':(128,128,[64,100]),'stump':(96,96,[48,70]),'ruin-pillar':(128,160,[64,128]),'flowers':(96,96,[48,70]),'ruin-ring':(256,160,[128,104])}
+ENTRIES={**{f'tile-grass-{i}':(64,32,[32,16]) for i in range(4)},**{f'tile-dirt-{i}':(64,32,[32,16]) for i in range(3)},'tile-stone':(64,32,[32,16]),'tree-oak':(192,256,[96,208]),'tree-pine':(192,256,[96,208]),'ore':(128,128,[64,100]),'stump':(96,96,[48,70]),'ruin-pillar':(128,160,[64,128]),'ruin-ring':(256,160,[128,104])}
 
 def build(asset):
  R.seed(47+sum(map(ord,asset)));reset_scene();m=palette()
  if asset.startswith('tile-'):tile(m,asset)
- else:{'tree-oak':oak,'tree-pine':pine,'ore':ore,'stump':stump,'ruin-pillar':ruin,'flowers':flowers,'ruin-ring':ruin_ring}[asset](m)
+ else:{'tree-oak':oak,'tree-pine':pine,'ore':ore,'stump':stump,'ruin-pillar':ruin,'ruin-ring':ruin_ring}[asset](m)
  w,h,a=ENTRIES[asset];setup_render(w,h,a);save(str(SCENES/f'environment-{asset}.blend'));render(str(OUT/f'{asset}.png'))
 
 if __name__=='__main__':

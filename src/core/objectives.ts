@@ -2,7 +2,6 @@ import { availableUnits, buildingFor } from './content-registry';
 import { DIRECTIONS_32, length2D } from './geometry';
 import { fogKey, levelOf, sameLevel } from './world-map';
 import { walkable } from './navigation';
-import { TERRAIN } from './maps';
 import { isCrewless } from './tactics';
 import type { Command, Entity, GameState, Side, TeamId, UnitRole, Vec } from './types';
 import { definitionAllowed, validateModeRoster, type ObjectiveState } from './match-rules';

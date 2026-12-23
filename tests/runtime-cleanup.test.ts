@@ -283,7 +283,7 @@ describe('benchmark and art runtime edge cases', () => {
     expect(summary.lastMetadata?.drawingBuffer).toEqual({ width: 100, height: 80 });
   });
 
-  it('retries failed same-faction atlas loads and requires fallback facing frames for units', () => {
+  it('is not loaded while a unit lacks its fallback facing frames', () => {
     const load = Object.assign(new EventEmitter(), {
       svg: vi.fn(), json: vi.fn(),
       atlas: vi.fn(),
@@ -316,7 +316,5 @@ describe('benchmark and art runtime edge cases', () => {
     art.preload(['orcs']);
     art.ready();
     expect(art.loaded).toBe(false);
-    art.useFactions(['orcs'], vi.fn());
-    expect(load.start).toHaveBeenCalledOnce();
   });
 });

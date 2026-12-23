@@ -1,5 +1,7 @@
 # RTS interface overhaul
 
+> **Historical record, 13 September 2026.** The first illustrated interface, with its measurements and tests. The interface has changed since; the [interface guide](INTERFACE.md) describes the current one.
+
 The game now uses an illustrated command bar, large selection portraits and a thin resource strip. All six banners fit on one faction-selection screen at 1280 × 720. The local production build is playable at [127.0.0.1:4173](http://127.0.0.1:4173); run `npm run build` and `npm run preview -- --port 4173` to restart it.
 
 ## Before and after

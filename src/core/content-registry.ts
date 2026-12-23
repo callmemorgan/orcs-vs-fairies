@@ -5,7 +5,6 @@ import { ABILITIES, ECONOMY, FACTIONS, UPGRADES } from './content';
 import { ABILITIES as LEGACY_ABILITIES, ECONOMY as LEGACY_ECONOMY, FACTIONS as LEGACY_FACTIONS, UPGRADES as LEGACY_UPGRADES } from './legacy-content-v3';
 import type { BuildingDef, BuildingRole, BuiltinFactionId, Entity, FactionDef, FactionId, GameState, Side, UnitDef, UnitRole, UpgradeDef, UpgradeId, Player } from './types';
 
-export const CONTENT_SCHEMA_VERSION = 1;
 export const CONTENT_ENGINE_VERSION = 3;
 export const MAX_BUNDLE_BYTES = 4 * 1024 * 1024;
 export const MAX_CONTENT_BYTES = 2 * 1024 * 1024;

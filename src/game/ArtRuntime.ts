@@ -54,7 +54,7 @@ const MANIFEST_KEY = 'rts-manifest';
 const MANIFEST_LOADED = 'filecomplete-json-rts-manifest';
 const ENVIRONMENT_IDS = [
   'tile-grass-0', 'tile-grass-1', 'tile-grass-2', 'tile-grass-3', 'tile-dirt-0', 'tile-dirt-1', 'tile-dirt-2',
-  'tile-stone', 'tree-pine', 'tree-oak', 'ore', 'stump', 'ruin-pillar', 'ruin-ring', 'flowers', 'crystal', 'reeds',
+  'tile-stone', 'tree-pine', 'tree-oak', 'ore', 'stump', 'ruin-pillar', 'ruin-ring', 'crystal', 'reeds',
   'tile-ice', 'tile-sand', 'tile-snow', 'tile-forest', 'sapling', 'market', 'cargo', 'salvage', 'village', 'monster-den', 'passage',
   'tile-water', 'tile-shallows', 'tile-mud', 'tile-rock', 'tile-bridge',
   'world-fire', 'remains', 'objective-relic', 'objective-banner',
@@ -191,14 +191,7 @@ export default class ArtRuntime {
     this.detail = new SpriteDetail(scene.textures);
   }
 
-  private factionsReady?: () => void;
   private deferredFailed?: () => void;
-  private readonly onFactionsLoaded = () => {
-    this.ready();
-    const callback = this.factionsReady;
-    this.factionsReady = undefined;
-    callback?.();
-  };
 
   /** Decodes one atlas in the worker and uploads it in strips. Reports false if AtlasStream should try instead. */
   private uploadInStrips(stream: TextureStream, atlas: AtlasFiles, signal: AbortSignal): Promise<boolean> {
@@ -444,20 +437,6 @@ export default class ArtRuntime {
   }
 
   /** Reuse cached artwork and request any missing pages for an in-place match restart. */
-  useFactions(factions: FactionId[], onReady: () => void) {
-    if (!this.enabled) return;
-    const ids = assetIds(factions);
-    if (this.loaded && ids.size === this.requiredIds.size && [...ids].every(id => this.requiredIds.has(id))) return;
-    this.requiredIds = ids;
-    this.ready();
-    if (this.loaded) return;
-    this.factionsReady = onReady;
-    this.scene.load.off(Phaser.Loader.Events.COMPLETE, this.onFactionsLoaded);
-    this.scene.load.once(Phaser.Loader.Events.COMPLETE, this.onFactionsLoaded);
-    this.preload(factions);
-    this.scene.load.start();
-  }
-
   private hasAnimationFrames(asset: Asset | undefined): boolean {
     if (!asset?.animations) return false;
     const requiredFacings = asset.kind === 'unit' ? FACING_STRINGS : ['0'];
@@ -538,7 +517,6 @@ export default class ArtRuntime {
   }
   dispose() {
     this.scene.load.off(MANIFEST_LOADED, this.loadManifest);
-    this.scene.load.off(Phaser.Loader.Events.COMPLETE, this.onFactionsLoaded);
     this.streaming?.abort();
     this.streaming = undefined;
     if (this.opening) this.stopOpening();
@@ -546,7 +524,7 @@ export default class ArtRuntime {
     this.deferredPages.clear();
     this.failedPages.clear();
     this.nextDemandCheck = Infinity;
-    this.factionsReady = this.deferredFailed = undefined;
+    this.deferredFailed = undefined;
     if (this.stream) this.scene.game.renderer.off(Phaser.Renderer.Events.RESTORE_WEBGL, this.restoreStreamed);
     this.reset();
     this.stream?.dispose();

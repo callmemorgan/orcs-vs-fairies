@@ -24,7 +24,6 @@ export interface ObjectiveState {
  relicHoldTicks:number[];
  survival:{wave:number;nextWaveTick:number;spawnedIds:number[];phase:'waiting'|'fighting'|'recovery'|'complete'};
 }
-export const RULE_TICK_RATE=20;
 const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 function fields(value:unknown,allowed:string[],name:string):Record<string,unknown>{if(!plain(value)||Object.keys(value).some(key=>!allowed.includes(key)))throw new Error(`Invalid ${name}.`);return value;}
 function num(value:unknown,min:number,max:number,name:string,integer=false):number {if(typeof value!=='number'||!Number.isFinite(value)||value<min||value>max||(integer&&!Number.isSafeInteger(value)))throw new Error(`Invalid ${name}.`);return value;}
