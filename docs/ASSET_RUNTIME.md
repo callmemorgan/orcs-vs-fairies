@@ -10,7 +10,7 @@ The editable sources are Blender scenes. Phaser draws transparent, pre-rendered 
 
 ## Image formats
 
-Actor sheets are AVIF with full-resolution color (4:4:4). Every current Chromium, Firefox and Safari release decodes it, including alpha, so there is no second copy in an older format. Safari needs version 16.4 or later. Alpha is stored at high quality rather than exactly: a value can differ from the render by a few percent, which moves neither the outline nor the hit test at alpha 32. Terrain, scenery, portraits and icons are lossless WebP. [Sheet encoding](REGENERATING_ASSETS.md#sheet-encoding) has the settings and measurements.
+Actor sheets are AVIF with full-resolution color (4:4:4). Every current Chromium, Firefox and Safari release decodes it, including alpha, so there is no second copy in an older format. Safari needs version 16.4 or later. Alpha is stored at high quality rather than exactly: a value can differ from the render by a few percent. At the alpha 32 hit-test threshold this changes about two edge pixels per frame. Terrain, scenery, portraits and icons are lossless WebP. [Sheet encoding](REGENERATING_ASSETS.md#sheet-encoding) has the settings and measurements.
 
 ## Close-up detail
 

@@ -92,7 +92,7 @@ Transparent pixels next to a sprite continue its color, which avoids dark ringin
 | 2× sheets, WebP quality 94 | 107.2 MB | 55.1 | 67.0 | 89.0 | 109 |
 | 2× sheets, AVIF | 72.9 MB | 78.9 | 82.1 | 89.3 | 57 |
 
-The gain is concentrated in colorful frames. About half of the 2× sheets, mainly plain stone and timber buildings, score up to about three points below their WebP version while staying above 78. The six faction pages also use a sixth less texture memory after repacking (251 MiB, down from 301 MiB).
+The gain is concentrated in colorful frames. At 2×, many frames that were already close to the master, both units and buildings, score up to about three points below their WebP version while staying above 78. Their mean squared and largest color errors are still usually lower. The six faction pages also use a sixth less texture memory after repacking (251 MiB, down from 301 MiB).
 
 Compress only from lossless input. `pack_assets.py` writes PNG pages for `repack-atlases.mjs`. A targeted repack without the other actors' raw renders decodes their existing AVIF page and compresses it a second time, so prefer a complete `--pack-only` run for release art. Changing the settings calls for the same frame-by-frame comparison and a look at magnified saturated edges, such as Lantern Keepers trim and Fairy wings.
 
