@@ -15,6 +15,13 @@ export function createTooltip(root: HTMLElement) {
   let lastPositionedTarget: HTMLElement | null = null;
   let lastViewportW = -1;
   let lastViewportH = -1;
+  let pointerX = NaN;
+  let pointerY = NaN;
+  /** Something with a tooltip appeared under a pointer at rest. It waits for the pointer to move. */
+  let resting = false;
+  /** Heading of the last tooltip shown for the pointer. A rebuilt panel keeps explaining the same order. */
+  let explained: string | undefined;
+  const heading = (element: HTMLElement) => element.dataset.tooltip!.split('</h3>')[0];
 
   function describe(element: HTMLElement, active: boolean) {
     const ids = new Set(element.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean));
@@ -39,6 +46,7 @@ export function createTooltip(root: HTMLElement) {
     if (!hovered && !focused && !target && tip.hidden) return;
     hovered = eligible(hovered);
     focused = eligible(focused);
+    if (hovered) explained = heading(hovered);
     const next = hovered ?? focused;
     if (next !== target) {
       if (target) describe(target, false);
@@ -74,6 +82,8 @@ export function createTooltip(root: HTMLElement) {
   }
   function hide() {
     hovered = focused = null;
+    resting = false;
+    explained = undefined;
     refresh();
   }
   const owner = (target: EventTarget | null) =>
@@ -81,15 +91,42 @@ export function createTooltip(root: HTMLElement) {
   root.addEventListener(
     'pointerover',
     (e) => {
-      hovered = owner(e.target);
+      const next = owner(e.target);
+      // The browser also sends this event when the page changes below a pointer at rest.
+      const moved = e.clientX !== pointerX || e.clientY !== pointerY;
+      pointerX = e.clientX;
+      pointerY = e.clientY;
+      if (!moved && next !== hovered && !(next && heading(next) === explained)) {
+        hovered = null;
+        resting = !!next;
+      } else {
+        hovered = next;
+        resting = false;
+        if (!next && moved) explained = undefined;
+      }
       refresh();
     },
     options,
   );
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.clientX === pointerX && e.clientY === pointerY) return;
+      pointerX = e.clientX;
+      pointerY = e.clientY;
+      if (!resting) return;
+      resting = false;
+      hovered = owner(e.target);
+      refresh();
+    },
+    { ...options, capture: true, passive: true },
+  );
   root.addEventListener(
     'pointerout',
     (e) => {
-      hovered = owner(e.relatedTarget);
+      const next = owner(e.relatedTarget);
+      // The page may also have covered the old element. `pointerover` follows and decides.
+      hovered = next !== hovered && e.clientX === pointerX && e.clientY === pointerY ? null : next;
       refresh();
     },
     options,

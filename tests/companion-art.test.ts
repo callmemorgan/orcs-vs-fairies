@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import type Phaser from 'phaser';
-import { contentAssetUrl, contentFactions, contentHash, createContentBundle, type ContentBundle } from '../src/core/content-registry';
+import { contentAssetUrl, contentFactions, contentHash, createContentBundle, entityDefinition, type ContentBundle } from '../src/core/content-registry';
 import { exampleMod } from '../src/core/example-mod';
 import { createMatch } from '../src/core/simulation';
 import type { Entity, FactionId } from '../src/core/types';
@@ -92,6 +92,38 @@ it.each(Object.values(contentFactions(bundled)))('resolves every $name definitio
       }
     }
   }
+});
+
+it('walks an idle unit slowly while it drifts, and stands still when it only jostles', () => {
+  const { art, frame } = loadArt('orcs'), state = match('orcs');
+  const unit = { ...state.entities.find(e => e.side === 0 && e.kind === 'unit')!, animation: 'idle', cooldown: 0, facing: 3 } as Entity;
+  const id = entityDefinition(state, unit).artId ?? entityDefinition(state, unit).id;
+  let time = 0, x = 100;
+  /** Draws one second at 60 frames, moving by this many pixels each frame, and returns the clips and frames seen. */
+  const second = (step: (i: number) => number) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 60; i++) { time += 1 / 60; x += step(i); expect(art.entity(unit, state, x, 200, 0, true, time)).toBe(true); if (i > 20) seen.add(frame()); }
+    return [...seen];
+  };
+  const clip = (frames: string[], name: string) => frames.every(value => value.startsWith(`${id}/${name}/3/`));
+  expect(clip(second(() => 0), 'idle')).toBe(true);
+  // 0.4 tiles a second, along the diagonal of the screen.
+  const walk = second(() => .3);
+  expect(clip(walk, 'walk')).toBe(true);
+  expect(walk.length).toBeGreaterThan(2); expect(walk.length).toBeLessThan(6);
+  expect(clip(second(() => 0), 'idle')).toBe(true);
+  expect(clip(second(i => i % 2 ? .3 : -.3), 'idle')).toBe(true);
+});
+
+it('places the health bar of a building site above its picture, not above the finished roof', () => {
+  const { art, scene } = loadArt('orcs'), state = match('orcs');
+  const hq = { ...state.entities.find(e => e.side === 0 && e.role === 'hq')!, progress: .1 } as Entity;
+  scene.textures.getFrame = vi.fn(() => ({ y: 200 })) as unknown as typeof scene.textures.getFrame;
+  const top = () => { expect(art.entity(hq, state, 100, 300)).toBe(true); return art.top(`entity:${hq.id}`)!; };
+  const asset = art.manifest!.assets[entityDefinition(state, hq).artId ?? entityDefinition(state, hq).id];
+  expect(top()).toBe(300 + 200 - asset.anchor[1]);
+  hq.progress = 1;
+  expect(top()).toBe(300 + asset.visualTop! - asset.anchor[1]);
 });
 
 it('keeps package art when an author changes a bundled mod, even with identical IDs', () => {

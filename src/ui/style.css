@@ -21,12 +21,16 @@
 /* Costs run along the foot of the button, clear of the name. */
 .action-button{justify-content:flex-start;padding-top:8px;padding-bottom:18px;padding-right:0}
 .action-button strong{display:-webkit-box;padding-bottom:2px;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.action-button:not(:has(small)){justify-content:center;padding-bottom:3px}
+.action-button:not(:has(small)){justify-content:center;padding-bottom:3px;padding-right:4px}
 .action-button small{position:absolute;left:4px;right:14px;bottom:3px;flex-wrap:nowrap;gap:4px;margin:0}
 /* Three costs share a narrow button with the mark for an unavailable order. */
 @media(max-width:1599px){.action-button small{left:3px;gap:3px;letter-spacing:-.35px}.action-button .cost::before{width:10px;height:10px;margin-right:1px}}
 .action-button strong{font-size:11px;letter-spacing:-.2px}
 @media(min-width:1600px){.action-button strong{font-size:12px;letter-spacing:0}}
+/* An ability names its state at the foot of the button, below its own name. */
+.action-button.has-state{padding-bottom:15px}
+.action-button.has-state .action-icon{max-width:46px;height:44px}
+.action-button.has-state strong{padding-left:2px;line-height:1.05}
 #action-buttons:empty{display:block}
 #action-buttons:empty::before{content:'Select workers to build, a stronghold to recruit, or troops to give orders.';display:block;max-width:300px;padding:14px 10px;color:var(--ink-soft);font-size:12px;line-height:1.5}
 .action-button:has(small) .action-icon{height:46px}

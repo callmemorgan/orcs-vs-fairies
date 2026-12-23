@@ -10,7 +10,7 @@ The interface supports 1280 × 720 and larger. Narrower windows keep every contr
 - Lists use `appearance: base-select` where the browser supports it and keep the native list elsewhere. They stay ordinary `<select>` elements.
 - The sidebar groups destinations as Play, Workshop, and Records and settings. Display settings are there too; in a match they open from **Display** in the resource bar.
 
-The first script holds only this screen: `src/main.ts`, `src/ui/StartMenu.ts` and what they import, about 23 KB compressed. The sidebar starts with stand-ins from `src/ui/MenuSidebar.ts`. When the browser is idle, `src/app/application.ts` arrives with the match interface, saves, replays, missions and online play, and puts the real launchers in their place. A click on a stand-in, on **Begin skirmish** or on **Advanced options** fetches it at once. `tests/start-menu.test.ts` fails if the simulation or the match interface finds its way back into the first download. All stylesheets are listed in `src/styles.ts`, in cascade order, and load at once.
+The first script holds only this screen: `src/main.ts`, `src/ui/StartMenu.ts` and what they import, about 23 KB compressed. The sidebar starts with stand-ins from `src/ui/MenuSidebar.ts`. Right after the first paint, together with the engine, `src/app/application.ts` arrives with the match interface, saves, replays, missions and online play, and puts the real launchers in their place. A click on a stand-in, on **Begin skirmish** or on **Advanced options** fetches it at once. `tests/start-menu.test.ts` fails if the simulation or the match interface finds its way back into the first download. All stylesheets are listed in `src/styles.ts`, in cascade order, and load at once.
 
 ## Application modules
 
@@ -60,7 +60,7 @@ Promotions and artifacts sit at the foot of the orders panel. Each kind of unit 
 
 ### First battle guide
 
-Until it is finished or skipped, the coach card leads with four steps: gather, build, recruit and fight. `src/ui/FirstMatchGuide.ts` reads each step from the player's observation, so orders given any way count. **Show me** selects the units involved. The guide is left out of missions, and the coach settings can bring it back.
+Until it is finished or skipped, the coach card leads with four steps: gather, build, recruit and fight. `src/ui/FirstMatchGuide.ts` reads each step from the player's observation, so orders given any way count. **Show me** selects the units involved. The guide is left out of missions and of matches loaded after their opening, and the coach settings can bring it back.
 
 The practice coach writes out its first tip and lists the others by title. Hover or focus a title to read it, or press × to dismiss it. The checkbox turns the coach off.
 

@@ -262,6 +262,59 @@ it('rejects empty, fractional and out-of-range seeds and clears the validation e
   }
 });
 
+it('waits for the pointer to move before explaining a button that appeared under it', () => {
+  const root = document.createElement('div');
+  document.body.append(root);
+  root.innerHTML = '<canvas></canvas><button data-tooltip="<p>Halt</p>">Halt</button>';
+  const [canvas, button] = Array.from(root.children);
+  const tooltip = createTooltip(root), tip = root.querySelector<HTMLElement>('[role=tooltip]')!;
+  disposers.push(tooltip.destroy);
+  const send = (target: Element, type: string, clientX: number) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, clientY: 40 }));
+  send(canvas, 'pointermove', 30);
+  // A hotkey selects a unit, and its orders appear below the pointer.
+  send(button, 'pointerover', 30);
+  tooltip.refresh();
+  expect(tip.hidden).toBe(true);
+  send(button, 'pointermove', 30);
+  expect(tip.hidden).toBe(true);
+  send(button, 'pointermove', 31);
+  expect(tip.textContent).toBe('Halt');
+  // A click dismisses it until the pointer leaves and comes back.
+  send(button, 'pointerdown', 31);
+  send(button, 'pointermove', 32);
+  expect(tip.hidden).toBe(true);
+  send(canvas, 'pointerover', 60);
+  send(button, 'pointerover', 33);
+  expect(tip.hidden).toBe(false);
+});
+
+it('keeps explaining an order when its panel is rebuilt under a resting pointer', () => {
+  const root = document.createElement('div');
+  document.body.append(root);
+  root.innerHTML = '<canvas></canvas><button data-tooltip="<h3>Halt</h3><p>Ready</p>">Halt</button>';
+  const [canvas, button] = Array.from(root.children) as HTMLElement[];
+  const tooltip = createTooltip(root), tip = root.querySelector<HTMLElement>('[role=tooltip]')!;
+  disposers.push(tooltip.destroy);
+  const send = (target: Element, type: string, clientX: number, relatedTarget?: Element) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, clientY: 40, relatedTarget }));
+  const rebuild = (markup: string) => { const next = document.createElement('button'); next.dataset.tooltip = markup; root.querySelector('button')!.replaceWith(next); tooltip.refresh(); send(next, 'pointerover', 30); return next; };
+  send(button, 'pointerover', 30);
+  expect(tip.hidden).toBe(false);
+  // A selected unit falls, and the panel writes its buttons again.
+  rebuild('<h3>Halt</h3><p>Wait</p>');
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe('HaltWait');
+  // Another order in the same place has to wait for the pointer.
+  const other = rebuild('<h3>War Cry</h3>');
+  expect(tip.hidden).toBe(true);
+  // So does one that covers an element which is still there.
+  send(canvas, 'pointerover', 50);
+  send(canvas, 'pointerout', 50, other);
+  send(other, 'pointerover', 50);
+  expect(tip.hidden).toBe(true);
+  send(other, 'pointermove', 51);
+  expect(tip.textContent).toBe('War Cry');
+});
+
 it('keeps tooltip ownership, placement and content in sync across focus, hover and removal', () => {
   const root = document.createElement('div');
   document.body.append(root);
@@ -292,7 +345,7 @@ it('keeps tooltip ownership, placement and content in sync across focus, hover a
   tooltip.refresh();
   expect(tip.hidden).toBe(true);
   first.style.display = '';
-  first.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  first.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, clientX: 5 }));
   expect(tip.hidden).toBe(false);
   first.disabled = true;
   tooltip.refresh();
