@@ -5,6 +5,7 @@ import type { Application } from './app/application';
 import { normalizeAiConfig } from './core/ai-policy';
 import type { FactionId, MapSize } from './core/types';
 import { ControlProfiles } from './game/Controls';
+import { savesData } from './game/data-saver';
 import { mountDeviceNotice } from './ui/DeviceNotice';
 import { mountMenuSidebar } from './ui/MenuSidebar';
 import { mountSeedField } from './ui/SeedField';
@@ -26,6 +27,9 @@ menu.advancedBody.append(setupHost);
 const aiOptions = new SkirmishOptions(setupHost, normalizeAiConfig(), () => application?.setupChanged());
 const controls = new ControlProfiles();
 const sidebar = mountMenuSidebar(root, controls, loadApplication);
+
+// Teams and mods in the advanced options come with the application.
+menu.onAdvancedOpen(() => void loadApplication().catch(() => {}));
 
 let application: Application | undefined;
 let applicationPromise: Promise<Application> | undefined;
@@ -67,4 +71,4 @@ if (!pageOptions.benchmark && !pageOptions.lab) mountDeviceNotice(root);
 if (pageOptions.benchmark) void loadApplication().then(app => app.startBenchmark());
 else if (pageOptions.lab) void loadApplication().then(app => app.startDevelopmentMatch());
 else if (pageOptions.editor) void loadApplication().then(app => { void app.openEditor(); return app.warm(); });
-else whenIdle(() => void loadApplication().then(app => app.warm()).catch(() => {}));
+else if (!savesData()) whenIdle(() => void loadApplication().then(app => app.warm()).catch(() => {}));

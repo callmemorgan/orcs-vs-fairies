@@ -13,6 +13,8 @@ export interface ReplayBarOptions {
 }
 
 const TICKS_PER_SECOND = 20;
+/** Seconds that a key moves the slider. One tick, the step of a drag, would be too little to notice. */
+const KEY_SECONDS: Record<string, number> = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -30, PageUp: 30, Home: -Infinity, End: Infinity };
 const SPEEDS: ReadonlyArray<readonly [ReplaySpeed, string]> = [[.25, '¼×'], [.5, '½×'], [1, '1×'], [2, '2×'], [4, '4×']];
 const clock = (tick: number) => matchDuration(tick / TICKS_PER_SECOND);
 
@@ -34,23 +36,35 @@ export function mountReplayBar(root: HTMLElement, options: ReplayBarOptions) {
   const el = <T extends HTMLElement>(selector: string) => bar.querySelector<T>(selector)!;
   const play = el<HTMLButtonElement>('.replay-bar-play'), time = el('.replay-bar-time'), total = el('.replay-bar-total');
   const position = el<HTMLInputElement>('.replay-bar-position'), speeds = Array.from(bar.querySelectorAll<HTMLButtonElement>('[data-speed]'));
-  let dragging = false, seeking = false;
+  let dragging = false, seeking = false, playAfterSeek = false, latestSeek = 0;
 
-  /** Jumps to a tick and carries on playing if it was, or if asked to. */
+  /** Jumps to a tick and carries on playing if asked to. A newer jump replaces one still under way. */
   async function seek(tick: number, playAfter: boolean) {
+    const request = ++latestSeek;
+    playAfterSeek = playAfter || seeking && playAfterSeek;
     seeking = true;
     bar.setAttribute('aria-busy', 'true');
     try {
       await options.seek(tick);
+      if (request !== latestSeek) return;
       const status = options.status();
-      if (playAfter && status && status.tick < status.totalTicks) options.setPlaying(true);
+      if (playAfterSeek && status && status.tick < status.totalTicks) options.setPlaying(true);
     } catch (error) {
-      if (options.status()) options.onError(error instanceof Error ? error.message : 'The replay could not jump there.');
+      if (request === latestSeek && options.status()) options.onError(error instanceof Error ? error.message : 'The replay could not jump there.');
     } finally {
-      seeking = false;
-      bar.removeAttribute('aria-busy');
-      update();
+      if (request === latestSeek) {
+        seeking = false;
+        bar.removeAttribute('aria-busy');
+        update();
+      }
     }
+  }
+
+  function showPosition(tick: number, { initialTick, totalTicks }: SessionReplayStatus) {
+    position.value = String(tick);
+    position.setAttribute('aria-valuetext', `${clock(tick)} of ${clock(totalTicks)}`);
+    position.style.setProperty('--played', `${(tick - initialTick) / Math.max(1, totalTicks - initialTick) * 100}%`);
+    time.textContent = clock(tick);
   }
 
   play.addEventListener('click', () => {
@@ -60,16 +74,36 @@ export function mountReplayBar(root: HTMLElement, options: ReplayBarOptions) {
     options.setPlaying(!status.playing);
     update();
   });
-  position.addEventListener('input', () => { dragging = true; time.textContent = clock(Number(position.value)); });
-  position.addEventListener('change', () => {
-    dragging = false;
+  position.addEventListener('input', () => {
     const status = options.status();
+    dragging = true;
+    if (status) showPosition(Number(position.value), status);
+  });
+  position.addEventListener('change', () => {
+    const status = options.status();
+    dragging = false;
+    // The slider gives the focus back, so the battlefield keys work after a jump with the pointer.
+    position.blur();
     if (status) void seek(Number(position.value), status.playing);
+  });
+  // A drag that ends where it began sends no change event.
+  const release = () => { dragging = false; };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  position.addEventListener('keydown', event => {
+    const status = options.status(), seconds = KEY_SECONDS[event.key];
+    if (!status || seconds === undefined) return;
+    event.preventDefault();
+    const tick = Math.max(status.initialTick, Math.min(status.totalTicks, Number(position.value) + seconds * TICKS_PER_SECOND));
+    showPosition(tick, status);
+    void seek(tick, status.playing);
   });
   for (const button of speeds) button.addEventListener('click', () => { options.setSpeed(Number(button.dataset.speed) as ReplaySpeed); update(); });
   el('.replay-bar-exit').addEventListener('click', options.exit);
-  // Keys pressed on the bar, such as arrows on the slider, must not also move the battlefield.
-  bar.addEventListener('keydown', event => event.stopPropagation());
+  // Keys that work the bar must not also reach the battlefield. The others still do after a click on a button.
+  bar.addEventListener('keydown', event => {
+    if (event.target === position || event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+  });
 
   function update() {
     const status = options.status();
@@ -85,11 +119,7 @@ export function mountReplayBar(root: HTMLElement, options: ReplayBarOptions) {
     if (dragging || seeking) return;
     position.min = String(status.initialTick);
     position.max = String(status.totalTicks);
-    position.value = String(status.tick);
-    position.setAttribute('aria-valuetext', `${clock(status.tick)} of ${clock(status.totalTicks)}`);
-    const played = (status.tick - status.initialTick) / Math.max(1, status.totalTicks - status.initialTick);
-    position.style.setProperty('--played', `${played * 100}%`);
-    time.textContent = clock(status.tick);
+    showPosition(status.tick, status);
   }
   return { update };
 }

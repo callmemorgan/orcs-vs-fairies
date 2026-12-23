@@ -10,7 +10,7 @@ The interface supports 1280 × 720 and larger. Narrower windows keep every contr
 - Lists use `appearance: base-select` where the browser supports it and keep the native list elsewhere. They stay ordinary `<select>` elements.
 - The sidebar groups destinations as Play, Workshop, and Records and settings. Display settings are there too; in a match they open from **Display** in the resource bar.
 
-The first script holds only this screen: `src/main.ts`, `src/ui/StartMenu.ts` and what they import, about 23 KB compressed. The sidebar starts with stand-ins from `src/ui/MenuSidebar.ts`. When the browser is idle, `src/app/application.ts` arrives with the match interface, saves, replays, missions and online play, and puts the real launchers in their place. A click on a stand-in, or on **Begin skirmish**, waits for it. `tests/start-menu.test.ts` fails if the simulation or the match interface finds its way back into the first download. All stylesheets are listed in `src/styles.ts`, in cascade order, and load at once.
+The first script holds only this screen: `src/main.ts`, `src/ui/StartMenu.ts` and what they import, about 23 KB compressed. The sidebar starts with stand-ins from `src/ui/MenuSidebar.ts`. When the browser is idle, `src/app/application.ts` arrives with the match interface, saves, replays, missions and online play, and puts the real launchers in their place. A click on a stand-in, on **Begin skirmish** or on **Advanced options** fetches it at once. `tests/start-menu.test.ts` fails if the simulation or the match interface finds its way back into the first download. All stylesheets are listed in `src/styles.ts`, in cascade order, and load at once.
 
 ## Application modules
 
@@ -70,7 +70,7 @@ The result card shows the battle time and, for each player, resources gathered, 
 
 ### Playback
 
-`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider, five speeds and **Exit**. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The Replay page keeps the same controls and adds perspective and export.
+`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider, five speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The Replay page keeps the same controls and adds perspective and export.
 
 ## Adding a tool
 
