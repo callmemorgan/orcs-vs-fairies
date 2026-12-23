@@ -274,11 +274,13 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  renderDensity=Math.min(2,Math.max(1,window.devicePixelRatio||1));
  scene=new GameScene({state,controls,viewSide:side,readOnly:!!playback||!!inspectionReason||remote?.render.role==='spectator',simulationEnabled:!playback&&!remote&&!inspectionReason,remoteFrame:remote?.render,pixelDensity:renderDensity,prefetchedManifest,
   onCommand:(side,command)=>!sessionModal&&dispatchCommand(side,command),
-  onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onLoadProgress:progress=>shell.setLoadingProgress(progress),onReady:()=>{shell.ready();if(playReplayWhenReady){playReplayWhenReady=false;if(replay&&scene){replayPlaying=true;scene.paused=sessionModal;syncReplayTimer();shell.notice('Playing your battle from the start. Open Replay on the right to change speed or jump ahead.');}}if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
+  onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onLoadProgress:progress=>shell.setLoadingProgress(progress),onReady:()=>{shell.ready();if(briefing&&scene)shell.update(scene.state,scene.selected,callbacks);if(playReplayWhenReady){playReplayWhenReady=false;if(replay&&scene){replayPlaying=true;scene.paused=sessionModal;syncReplayTimer();shell.notice('Playing your battle from the start. Open Replay on the right to change speed or jump ahead.');}}if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
   onStep:()=>{campaignHost.step();panels?.planning.update({blocked:planningBlocked()});maybeAutosave();},onPhotoMode:enabled=>{root.classList.toggle('photo-mode',enabled);photoControls.hidden=!enabled;campaignHost.update({photo:enabled});panels?.planning.update({blocked:planningBlocked()});},
   onPause:()=>{if(scene){if(replay){replayPlaying=!scene.paused;syncReplayTimer();}shell.update(scene.state,scene.selected,callbacks);}},onActionSlot:slot=>{shell.activateActionSlot(slot);},
   viewBounds:()=>{const b=shell.battlefieldBounds();return {top:b.top*renderDensity,bottom:b.bottom*renderDensity};}});
- scene.inputBlocked=sessionModal||objectiveOpen;scene.paused=!!playback||!!inspectionReason||sessionModal;
+ // A new mission waits behind its briefing. Some are lost within seconds of the first tick.
+ const briefing=!remote&&state.time===0&&!!scenarioSessionForState(state);
+ scene.inputBlocked=sessionModal||objectiveOpen;scene.paused=!!playback||!!inspectionReason||sessionModal||briefing;
  updatePackageBadge();
  hostedLoadouts=new Map();applyCosmetics();if(remote)void refreshHostedCosmetics();
  panels!.planning.reset(state);if(planningData&&!panels!.planning.restore(planningData,state))throw new Error('Saved construction planning could not be restored.');panels?.planning.update({blocked:planningBlocked()});

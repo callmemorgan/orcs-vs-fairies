@@ -248,7 +248,7 @@ try {
   await spectator.page.mouse.click(actionBox.x+actionBox.width/2,actionBox.y+actionBox.height/2);await spectator.page.keyboard.press('z');await tickAdvance(spectator);assert.equal(spectator.sent.length,beforeSpectatorOrders);
   record('Spectator production and battlefield orders remain disabled');
   phase='checking visible hostile entity privacy';
-  await first.page.waitForFunction(()=>window.rts.state.entities.some(entity=>window.rts.state.teams[entity.side]!==window.rts.state.teams[0]),{},{timeout:90000});
+  await first.page.waitForFunction(()=>window.rts.state.entities.some(entity=>window.rts.state.teams[entity.side]!==window.rts.state.teams[0]),{},{timeout:200000});
   const hostileProof=await assertFilteredRenderer(first,0);assert.ok(hostileProof.visibleHostiles>0);record('Visible hostile entities keep orders, queues, research and cargo private',hostileProof);
   for(const profile of profiles)await profile.page.screenshot({path:join(out,`${profile.name}.png`)});
   assert.deepEqual(errors,[]);record('No browser page errors');

@@ -192,6 +192,7 @@ try {
   await page.screenshot({ path: path.join(evidence, 'cave-scenario-editor.png'), fullPage: true });
 
   await page.getByRole('button', { name: 'Play scenario', exact: true }).click();
+  await page.getByRole('button', { name: 'Return to battle', exact: true }).click(); // The briefing holds the clock.
   await page.waitForFunction(() => window.editorDiagnostics?.()?.scenario?.runtime.outcome === 'playing', null, { timeout: 15000, polling: 20 });
   const initial = await diagnostics();
   await save('cave-scenario-initial.json', initial);

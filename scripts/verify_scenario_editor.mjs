@@ -69,6 +69,7 @@ try {
   checked('scenario export and import preserve the exact graph and pinned map');
   await page.screenshot({ path: path.join(evidence, 'scenario-editor.png'), fullPage: true });
   await page.getByRole('button', { name: 'Play scenario', exact: true }).click();
+  await page.getByRole('button', { name: 'Return to battle', exact: true }).click(); // The briefing holds the clock.
   await page.waitForFunction(() => window.editorDiagnostics?.()?.scenario?.runtime.outcome === 'playing');
   await page.locator('[data-session-tool="saves"]').click();
   const downloading = page.waitForEvent('download'); await page.getByRole('button', { name: 'Export save', exact: true }).click();
@@ -91,6 +92,7 @@ try {
   await revealTools(page); await page.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
   await page.getByRole('tab', { name: 'Scenario editor', exact: true }).click();
   await page.getByRole('button', { name: 'Play scenario', exact: true }).click();
+  await page.getByRole('button', { name: 'Return to battle', exact: true }).click(); // The briefing holds the clock.
   await page.waitForFunction(() => window.editorDiagnostics?.()?.scenario?.runtime.outcome === 'playing');
   checked('authored scenario relaunches through its native editor play control');
   await revealTools(page); await page.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
@@ -100,6 +102,7 @@ try {
   await fold('Actor 3'); await select('Actor 3 side', '1'); await fill('Actor 3 position X', 9.5); await fill('Actor 3 position Y', 11.5);
   const failure = await exported('convoy-failure-scenario.json'); assert.equal(failure.scenario.army[0].hp, 1);
   await page.getByRole('button', { name: 'Play scenario', exact: true }).click();
+  await page.getByRole('button', { name: 'Return to battle', exact: true }).click(); // The briefing holds the clock.
   await page.waitForFunction(() => window.editorDiagnostics?.()?.scenario?.runtime.outcome === 'lost', { timeout: 15000 });
   diagnostics = await page.evaluate(() => window.editorDiagnostics());
   assert(diagnostics.scenario.entities.find(entity => entity.id === diagnostics.scenario.runtime.labels.commander)?.hp <= 0);
