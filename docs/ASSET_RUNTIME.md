@@ -8,6 +8,22 @@ The editable sources are Blender scenes. Phaser draws transparent, pre-rendered 
 
 [ArtRuntime](../src/game/ArtRuntime.ts) loads the sheets needed by the participants and shared world actors. A unit or building record lists its atlas keys in `pages`. A frame name follows `assetId/state/direction/index`. Its sheet rectangle is `frame`, its original offset is `spriteSourceSize`, and its untrimmed dimensions are `sourceSize`. Phaser uses the logical canvas for the origin and pixel hit testing. Padding around the cropped pixels prevents texture bleeding. `visualTop` provides an upper bound for health bars.
 
+## Delivery and caching
+
+Source code, stylesheets and the manifest use plain URLs such as `/assets/orc-0.webp`. The dev server serves those names. In a production build, the [asset version plugin](../scripts/build/asset-versions.ts) gives every file below `public/assets` a content hash in its name and rewrites the references:
+
+- Complete URLs in TypeScript, CSS and the manifest become hashed names during the build.
+- A URL with one expression, such as `` `/assets/portrait-${id}.png` ``, is looked up at run time. Only files the manifest does not already name are in that table, which adds about 3 KB to the compressed script.
+- The build fails when a URL names a missing file or is assembled in a way it cannot version, for example by joining strings with `+`.
+
+The script names one hashed manifest, and that manifest names the image and JSON of each atlas. A page therefore cannot combine two repacks of one atlas. After a deployment, an old page either finds its exact file in the cache or gets a 404 for it.
+
+The Node server, [nginx](../deploy/nginx.conf) and `vite preview` send hashed names with a one-year `immutable` lifetime. Every other file, including the plain `/assets/manifest.json` kept for scripts, is revalidated on each use. The build also writes `.br` and `.gz` files beside its HTML, JavaScript, CSS and JSON. The Node server sends them when they are at least as new as the source and compresses on request otherwise. nginx sends the `.gz` files. `scripts/verify_served_build.mjs` checks a running server for matching atlas hashes and headers.
+
+A match starts as soon as the scenery and the atlases of actors the player can already see have loaded. Retinues and rivals still in the fog stream in afterwards. Replays and spectators load every faction first, because they can change sides at once. If a streamed atlas cannot load, its actors keep placeholder shapes and a notice asks the player to refresh.
+
+While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the scenery, the chosen faction's atlas and then the opponent's into the browser cache. It waits 600 ms after a faction change and stops when a match starts. It does nothing when the browser signals data saver or a 2G connection. The editor, community, online, competition and tournament panels are separate scripts that load on first use through [LazyPanel](../src/ui/LazyPanel.ts).
+
 ## Close-up detail
 
 Each actor and non-terrain prop can also have a `detail` array. Each entry names a [WebP sheet](../public/assets/detail/) for one facing, indexed in the same direction order as the regular sprites. A cell has one crop shared by all its poses. Its `x` and `y` are offsets into the double-resolution canvas, `w` and `h` are the size in texture pixels, and `cols` is the number of cells per row. Read cells left to right in the clip order below. Field props follow their strip order.

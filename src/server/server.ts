@@ -31,7 +31,9 @@ const compressBrotli=promisify(brotliCompress);
 const compressGzip=promisify(gzip);
 const STATIC_TYPES:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.ico':'image/x-icon'};
 const COMPRESSIBLE_EXT=new Set(['.html','.js','.mjs','.css','.json','.svg']);
-const HASHED_ASSET_RE=/^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|mjs|css)$/;
+// Vite writes main-<hash>.js. The asset-versions build plugin writes orc-0.<hash>.webp.
+const HASHED_ASSET_RE=/^\/assets\/(?:[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|mjs|css)|.+\.[0-9a-f]{8}\.[a-z0-9]+)$/;
+const PRECOMPRESSED_SUFFIX={br:'.br',gzip:'.gz'} as const;
 const MIN_COMPRESS_BYTES=1024;
 const MAX_CACHEABLE_RAW_BYTES=4*1024*1024;
 const MAX_COMPRESSED_CACHE_BYTES=16*1024*1024;
@@ -500,13 +502,27 @@ export async function createRtsServer(options:ServerOptions){
       try{info=await stat(filename);}catch{throw new HttpError(404,'File not found.');}
     }
     const ext=extname(filename).toLowerCase();
-    const isManifest=decodedPath==='/assets/manifest.json';
-    const cacheControl=ext==='.html'||isManifest?'no-cache':HASHED_ASSET_RE.test(decodedPath)?'public, max-age=31536000, immutable':'public, max-age=86400';
+    const cacheControl=HASHED_ASSET_RE.test(decodedPath)?'public, max-age=31536000, immutable':'no-cache';
     const etag=`W/"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}"`;
     const compressible=COMPRESSIBLE_EXT.has(ext)&&info.size>=MIN_COMPRESS_BYTES;
     const baseHeaders:Record<string,string>={'Content-Type':STATIC_TYPES[ext]??'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':cacheControl,'ETag':etag,...(compressible?{'Vary':'Accept-Encoding'}:{})};
+    const streamFile=(path:string)=>{
+      if(req.method==='HEAD'){res.end();return;}
+      const stream=createReadStream(path);
+      res.once('close',()=>stream.destroy());
+      stream.once('error',()=>{stream.destroy();if(!res.writableEnded)res.destroy();});
+      stream.pipe(res);
+    };
     if(etagMatches(req.headers['if-none-match'],etag)){res.writeHead(304,baseHeaders);res.end();return;}
     const encoding=compressible?preferredEncoding(req.headers['accept-encoding']):null;
+    if(encoding){
+      // The build ships maximum-quality siblings. Ignore one that is older than its source.
+      const sibling=filename+PRECOMPRESSED_SUFFIX[encoding],siblingInfo=await stat(sibling).catch(()=>undefined);
+      if(siblingInfo?.isFile()&&Math.trunc(siblingInfo.mtimeMs)>=Math.trunc(info.mtimeMs)){
+        res.writeHead(200,{...baseHeaders,'Content-Encoding':encoding,'Content-Length':String(siblingInfo.size)});
+        streamFile(sibling);return;
+      }
+    }
     if(encoding&&info.size<=MAX_CACHEABLE_RAW_BYTES){
       const cacheKey=`${filename}:${info.size}:${Math.trunc(info.mtimeMs)}:${encoding}`;
       const compressed=await getCompressedStatic(filename,cacheKey,encoding);
@@ -526,11 +542,7 @@ export async function createRtsServer(options:ServerOptions){
       source.pipe(zipper).pipe(res);return;
     }
     res.writeHead(200,{...baseHeaders,'Content-Length':String(info.size)});
-    if(req.method==='HEAD'){res.end();return;}
-    const stream=createReadStream(filename);
-    res.once('close',()=>stream.destroy());
-    stream.once('error',()=>{stream.destroy();if(!res.writableEnded)res.destroy();});
-    stream.pipe(res);
+    streamFile(filename);
   }
   const http=createServer((req,res)=>{void route(req,res).catch(error=>{if(res.headersSent){res.destroy();return;}const known=error instanceof HttpError||error instanceof CommunityPackageError||error instanceof CosmeticRequestError||error instanceof CampaignVerificationError;respond(res,known?error.status:500,{error:known?error.message:'Server request failed.'});});});
   const websocket=new WebSocketServer({noServer:true,maxPayload:MAX_BODY_BYTES,perMessageDeflate:false});

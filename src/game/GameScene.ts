@@ -41,6 +41,7 @@ const RANK_COLORS = [0xc4bc9f, 0xdca676, 0xc9dbe3, 0xf4d77f] as const;
 // Public objective markers render above fog but below selection and health UI.
 const MARKER_DEPTH = 100000.5;
 const ARTIFACT_COLORS = { weapon: 0xf6a55b, armor: 0xbdcddd, trinket: 0x83e2bc } as const;
+const ARTWORK_NOTICE = 'Some artwork could not load. Check your connection, then refresh the page.';
 export function project(x:number,y:number) { return {x:OX+(x-y)*TILE_W/2,y:OY+(x+y)*TILE_H/2}; }
 export function unproject(x:number,y:number) { return {x:((x-OX)/32+(y-OY)/16)/2,y:((y-OY)/16-(x-OX)/32)/2}; }
 export interface GameSceneOptions {
@@ -206,9 +207,10 @@ export default class GameScene extends Phaser.Scene {
   private get dragThreshold(){return 6*this.pixelDensity;}
   private onProgress?:(progress:number)=>void;
   private immediateAssetIds():Set<string>{
-    const ids=new Set<string>();
+    const ids=new Set<string>(),seen=this.state.visible[this.viewSide];
     for(const e of this.state.entities){
-      if(e.hp<=0)continue;
+      // Rivals still in the fog can wait. Spectators and replays can change sides at once.
+      if(e.hp<=0||!this.readOnly&&e.side!==this.viewSide&&seen&&!seen.has(fogKey(this.state,e)))continue;
       const def=entityDefinition(this.state,e);
       ids.add(def.artId??def.id);
     }
@@ -248,8 +250,8 @@ export default class GameScene extends Phaser.Scene {
     if(this.onProgress){this.load.off('progress',this.onProgress);this.onProgress=undefined;}
     const audio=this.audio=new GameAudio(),canvas=this.game.canvas,lifecycle=this.events;
     this.art.ready();
-    if(this.art.enabled&&!this.art.loaded)this.options.onNotice('Artwork could not load. Check that the local server is running, then restart the match.');
-    if(typeof this.art.loadDeferred==='function')this.art.loadDeferred();
+    if(this.art.enabled&&!this.art.loaded)this.options.onNotice(ARTWORK_NOTICE);
+    if(typeof this.art.loadDeferred==='function')this.art.loadDeferred(()=>this.options.onNotice(ARTWORK_NOTICE));
     this.cameras.main.setBackgroundColor('#131f22');
     this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);
     this.sprites=new SceneSprites(this,OX,OY);
