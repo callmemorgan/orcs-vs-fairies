@@ -23,7 +23,18 @@ it('Automata shields absorb actual attacks, wait six seconds, then recharge',()=
 });
 it('damage beyond a shield reaches health and retains damage accounting',()=>{
  const s=flat('automata'),unit=s.entities.find(e=>e.side===0&&e.role==='melee')!,foe=s.entities.find(e=>e.side===1&&e.role==='melee')!;unit.x=20;unit.y=20;unit.shield=2;unit.lastDamagedAt=0;foe.x=21;foe.y=20;unit.cooldown=100;
- refreshVisibility(s);stepGame(s,.05);expect(unit.shield).toBe(0);expect(unit.hp).toBeLessThan(unit.maxHp);const event=s.events.find(e=>e.type==='attack'&&e.target===unit.id)!;expect(event.amount).toBeCloseTo(unit.maxHp-unit.hp+2);
+ refreshVisibility(s);stepGame(s,.05);expect(unit.shield).toBe(0);expect(unit.hp).toBeLessThan(unit.maxHp);const event=s.events.find(e=>e.type==='attack'&&e.target===unit.id)!;expect(event.amount).toBeCloseTo(unit.maxHp-unit.hp+2*1.25);
+});
+it('repairs a machine only after its shield is full and it has been out of combat',()=>{
+ const s=flat('automata'),unit=s.entities.find(e=>e.side===0&&e.role==='melee')!;s.entities=s.entities.filter(e=>e.kind==='building'||e===unit);
+ unit.hp=50;unit.shield=unit.maxShield!-4;unit.lastDamagedAt=0;advance(s,5.5);expect(unit.hp).toBe(50);expect(unit.shield).toBe(unit.maxShield!-4);
+ advance(s,1.4);expect(unit.hp).toBe(50);advance(s,2);expect(unit.shield).toBe(unit.maxShield);expect(unit.hp).toBeGreaterThan(54);expect(unit.hp).toBeLessThan(60);
+});
+it('Ward Engines save their charge while several shielded allies are only scratched',()=>{
+ const s=flat('automata'),caster=special(s),first=s.entities.find(e=>e.side===0&&e.role==='melee')!;first.x=21;first.y=20;
+ const others=[1,2,3].map(i=>{const e=structuredClone(first);e.id=s.nextId++;e.y=20+i;s.entities.push(e);return e;});
+ refreshVisibility(s);first.shield=first.maxShield!-3;first.lastDamagedAt=0;stepGame(s,.05);expect(caster.abilityReadyAt).toBeUndefined();
+ for(const e of [first,...others]){e.shield=0;e.lastDamagedAt=s.time;}stepGame(s,.05);expect(caster.abilityReadyAt).toBeGreaterThan(20);expect(others.every(e=>e.shield===24)).toBe(true);
 });
 it('Ward Engines restore damaged friendly shields automatically without wasting cooldown on full shields',()=>{
  const s=flat('automata'),caster=special(s),ally=s.entities.find(e=>e.side===0&&e.role==='melee')!;ally.x=21;ally.y=20;

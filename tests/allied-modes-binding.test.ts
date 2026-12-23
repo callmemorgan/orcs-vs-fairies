@@ -26,7 +26,8 @@ describe('allied AI with the canonical mode admission', () => {
       { id: 0, teamId: 0, factionId: 'orcs', controller: 'ai' }, { id: 1, teamId: 0, factionId: 'fairies', controller: 'ai' },
       { id: 2, teamId: 1, factionId: 'dwarves', controller: 'external' }], rules: { mode: 'hill' } });
     const recorder = new MatchRecorder(state);
-    stepGame(state, .05);
+    // The two commanders decide in consecutive steps.
+    stepGame(state, .05); stepGame(state, .05);
     const hill = state.objectives.hill;
     for (const side of [0, 1]) {
       const starter = state.entities.find(e => e.side === side && e.kind === 'unit' && e.role === 'melee')!;

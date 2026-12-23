@@ -29,6 +29,14 @@ CPU time of each step over the first 8,000 ticks, with computer players only, on
 | Huge 1v1, seed 4127 | 0.87 ms | 0.35 ms | 101 ms | 10 ms | 312 ms | 36 ms |
 | Huge 2v2, seed 4127 | 2.86 ms | 0.82 ms | 182 ms | 12 ms | 277 ms | 30 ms |
 
-The 3v3 and 4v4 matches still have one step above 60 ms. In the 4v4 it is the first in which all eight computer players judge their economy, and it ranged from 70 to 83 ms between runs. Some of that is code that has not run before: the same step takes 50 to 56 ms in a second match of the same process. Spreading the players' decisions over different steps would remove it, but changes match results.
+Those runs still had one step above 60 ms: the first in which all computer players judged their economy. Since rules 4.2.0 at most one computer player decides in a step, and the one that has waited longest goes first. Allied plans are made once per round of decisions. CPU time under each set of rules, measured one after the other on the same busy machine:
+
+| Match | 99.9% 4.1.0 | 99.9% 4.2.0 | Longest 4.1.0 | Longest 4.2.0 |
+| --- | --- | --- | --- | --- |
+| Large 4v4, seed 4127 | 20 ms | 17 ms | 81 ms | 42 ms |
+| Large 3v3, seed 555 (6,000 ticks) | 16 ms | 10 ms | 68 ms | 34 ms |
+| Large 2v2, seed 91 | 11 ms | 7 ms | 44 ms | 35 ms |
+
+The matches themselves differ between the rules, so this compares similar games, not identical ones. The average step costs about the same (4v4: 1.9 ms before, 2.2 ms after).
 
 To check that a change keeps results, compare the `hash` of `npm run --silent lab -- match` across factions, sizes and seeds before and after. `tests/navigation-grid.test.ts` compares updated grids with new ones.

@@ -53,7 +53,7 @@ describe('captured Fairy caster uses its original illusion definition', () => {
     for (const clone of clones) {
       expect(clone.side).toBe(1); expect(clone.definitionFaction).toBe('fairies');
       expect(entityDefinition(s, clone).id).toBe(FACTIONS.fairies.units.special.id);
-      expect(clone.maxHp).toBe(FACTIONS.fairies.units.special.hp * .4);
+      expect(clone.maxHp).toBe(Math.round(FACTIONS.fairies.units.special.hp * .3));
     }
     const resumed = loadGame(saveGame(s)); expect(saveGame(resumed)).toEqual(saveGame(s));
     for (let i = 0; i < 10; i++) { stepGame(s, .05); stepGame(resumed, .05); }

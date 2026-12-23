@@ -10,6 +10,7 @@ import { ageCharge, canAmbush, canCaptureSiege, canObserveTacticalEntity, cavalr
 import { absorbFactionShield, factionArmorBonus, factionCanFire, factionDamageFactor, factionMovementFactor, factionSplashRadius, initializeFactionSystems, isFactionCommand, issueFactionCommand, recordFactionDamage, recordFactionDeath, stepFactionActor, stepFactionSystems } from './faction-systems';
 import { factionSystemDefinition, TROPHY_STANDARD } from './faction-systems-content';
 import type { FactionSystemHooks } from './faction-systems';
+import { groupOffsets, groupRadius, personalSpace } from './group-slots';
 import { DIRECTIONS_24, DIRECTIONS_32, facing8, length2D } from './geometry';
 import { commanderArtifact, creditCombat, dropArtifact, dropArtifacts, equipArtifact, promote, progressionStats, recordCombatExposure, recoverArtifact, stepVeterans, unequipArtifact } from './unit-progression';
 import { commanderDied, engineerBuild, fieldRepair, heroRecruitmentReason, launchSpecialistShot, specialistShotReady, resolveSpecialistShots, runSpecialistAI, specialistAbility, stepSpecialists, updateBeacons } from './specialist-systems';
@@ -389,6 +390,8 @@ export function issueCommand(s:GameState,side:Side,c:Command):boolean{
  if(accepted&&!rt.stepping&&!isScenarioScriptedCommand(s)){afterScenarioCommand(s,side,c,eventStart);notifyCommand(s,side,c);}
  return accepted;
 }
+/** Fractions of the full group spacing to try when something stands between a unit's place and the ordered point. */
+const GROUP_SHARES=[1,.7,.4,.2];
 function applyCommand(s:GameState,side:Side,c:Command):boolean{
  if(!validateCommand(c)||isGameOver(s)||!s.players[side]||s.eliminated[side])return false;
  if(c.type==='draftChoice'){const accepted=applyDraftChoice(s.draft,s.rules,draftPlayers(s),side,c.definitionId,s.content);if(accepted&&s.draft.status==='complete')finalizeDraft(s);return accepted;}
@@ -480,9 +483,16 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  if(c.type==='move'||c.type==='attackMove'){
  if(!Number.isFinite(c.x)||!Number.isFinite(c.y))return false;
  const formed=units.filter(e=>!!e.tactics?.formation&&levelOf(e)===(c.level??0));if(formed.length&&!c.queued){const f=formed[0].tactics!.formation!;setFormation(s,formed,f.kind,f.spacing,f.facing,{x:clamp(c.x,.6,s.width-.6),y:clamp(c.y,.6,s.height-.6),level:c.level??0});}
- const width=Math.ceil(Math.sqrt(units.length)),dir=s.starts[side].y<s.height/2?1:-1;
- const observed=observedCommandState(s,side);
- const destinations=units.map((e,i)=>{const dx=units.length===1?0:(i%width-(width-1)/2)*.8*dir,dy=units.length===1?0:(Math.floor(i/width)-(width-1)/2)*.8*dir;return commandDestination(s,side,e.tactics?.formation&&!c.queued?formationDestination(e.tactics.formation,s):{x:clamp(c.x+dx,.6,s.width-.6),y:clamp(c.y+dy,.6,s.height-.6),...(c.level===undefined?{}:{level:c.level})},e,observed);});
+ const observed=observedCommandState(s,side),level=c.level===undefined?{}:{level:c.level};
+ const offsets=groupOffsets(units,c,s.starts[side].y<s.height/2?1:-1);
+ const slot=(offset:Vec,share:number):Vec=>({x:clamp(c.x+offset.x*share,.6,s.width-.6),y:clamp(c.y+offset.y*share,.6,s.height-.6),...level});
+ const centerOpen=units.length>1&&walkable(observed,c.x,c.y,c.level??0);
+ const destinations=units.map((e,i)=>{
+  if(e.tactics?.formation&&!c.queued)return commandDestination(s,side,formationDestination(e.tactics.formation,s),e,observed);
+  // Close ranks beside a wall, shore or building instead of sending part of the group round to its far side.
+  const share=centerOpen?GROUP_SHARES.find(share=>segmentWalkable(observed,{x:c.x,y:c.y,...level},slot(offsets[i],share)))??0:1;
+  return commandDestination(s,side,slot(offsets[i],share),e,observed);
+ });
  for(const e of units)if(e.tactics){delete e.tactics.ambush;delete e.tactics.capture;}
  let moved=false;units.forEach((e,i)=>{if(destinations[i]&&commandOrder(s,e,{type:c.type,...destinations[i]!},c.queued))moved=true;});return moved;
  }
@@ -494,6 +504,16 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  const workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&sameLevel(e,target));if(!workers.length)return false;
  if(c.type==='repair'&&(!('side' in target)||!isAllied(s,target.side,side)||target.kind!=='building'||(target.hp>=target.maxHp&&target.progress>=1)))return false;
  return workers.reduce((accepted,e)=>commandOrder(s,e,{type:c.type==='gather'?'gather':'build',target:target.id},c.queued)||accepted,false);
+}
+/** Tiles within which a Tidecaller heals and speeds up allies. */
+const SURGE_RADIUS=3.5;
+const WARD_SHIELD=24,WARD_RADIUS=5;
+/** Ward Engines cast once half of the shielded troops nearby (three at most) can take a full charge, not at the first scratch. */
+function wardWorthwhile(s:GameState,e:Entity):boolean{
+ if((runtime(s).abilities.get(e.id)??0)>s.time)return false;
+ let shielded=0,missing=0;
+ for(const ally of s.entities)if(ally.maxShield&&ally.kind==='unit'&&alive(ally)&&!ally.illusion&&isAllied(s,ally.side,e.side)&&distance(e,ally)<WARD_RADIUS){shielded++;missing+=Math.min(WARD_SHIELD,ally.maxShield-(ally.shield??0));}
+ return missing>0&&missing>=WARD_SHIELD*Math.min(3,Math.ceil(shielded/2));
 }
 function useAbility(s:GameState,e:Entity):boolean{
  if((runtime(s).abilities.get(e.id)??0)>s.time)return false;const definition=unitDef(s,e),ability=definition.ability;if(!ability)return false;
@@ -516,13 +536,13 @@ function useAbility(s:GameState,e:Entity):boolean{
  for(const offset of [-.6,.6]){
   const desired={x:clamp(e.x+offset,.5,s.width-.5),y:clamp(e.y-offset,.5,s.height-.5),...(e.level===undefined?{}:{level:e.level})};
   const point=walkable(s,desired.x,desired.y,levelOf(e))?desired:openDestination(s,desired,e);if(!point)continue;
-  const clone=spawnEntity(s,e.side,'unit',e.role,point.x,point.y,1,definition.id,levelOf(e),e.definitionFaction);clone.illusion=true;clone.hp=clone.maxHp*.4;clone.maxHp=clone.hp;clone.expires=s.time+18;clone.order={...e.order};placed++;
+  const clone=spawnEntity(s,e.side,'unit',e.role,point.x,point.y,1,definition.id,levelOf(e),e.definitionFaction);clone.illusion=true;clone.hp=Math.round(clone.maxHp*.3);clone.maxHp=clone.hp;clone.expires=s.time+18;clone.order={...e.order};placed++;
  }
  if(!placed)return false;runtime(s).abilities.set(e.id,s.time+35);
  }else if(ability==='surge'){
- let affected=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<5){ally.hp=Math.min(ally.maxHp,ally.hp+35);ally.surgeUntil=s.time+6;affected=true;}if(!affected)return false;runtime(s).abilities.set(e.id,s.time+20);
+ let affected=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<SURGE_RADIUS){ally.hp=Math.min(ally.maxHp,ally.hp+35);ally.surgeUntil=s.time+6;affected=true;}if(!affected)return false;runtime(s).abilities.set(e.id,s.time+20);
  }else if(ability==='ward'){
- let restored=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<5&&(ally.shield??0)<(ally.maxShield??0)){ally.shield=Math.min(ally.maxShield!,(ally.shield??0)+24);restored=true;}if(!restored)return false;runtime(s).abilities.set(e.id,s.time+20);
+ let restored=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<WARD_RADIUS&&(ally.shield??0)<(ally.maxShield??0)){ally.shield=Math.min(ally.maxShield!,(ally.shield??0)+WARD_SHIELD);restored=true;}if(!restored)return false;runtime(s).abilities.set(e.id,s.time+20);
  }else if(ability==='heal'){
  let healed=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<5&&ally.hp<ally.maxHp){ally.hp=Math.min(ally.maxHp,ally.hp+35);healed=true;}if(!healed)return false;runtime(s).abilities.set(e.id,s.time+18);
  }else {e.momentum=Math.min(1,e.momentum+.5);runtime(s).abilities.set(e.id,s.time+25);}
@@ -656,23 +676,25 @@ function nearestDropOff(s:GameState,worker:Entity):Entity|undefined{
  }
  return nearest;
 }
+/** Routes may end this far beyond the wanted reach. Workers must accept that, or they wait just out of reach forever. */
+const ROUTE_SLACK=.22;
 function gather(s:GameState,e:Entity,target:number,dt:number):void{
  const rawNode=getResourceById(s,target);
  const node=rawNode&&sameLevel(rawNode,e)?rawNode:undefined;
  const rt=runtime(s),finite=rt.queuedGather.has(e.id)||!!e.orderQueue?.length;if(e.carried>=18||node?.amount===0&&e.carried>0||finite&&(!node||node.amount<=0)&&e.carried>0)rt.returning.add(e.id);
  if(rt.returning.has(e.id)){
  const depot=economyGatherDepot(s,e)??nearestDropOff(s,e);
- if(!depot){finishOrder(s,e);return;}if(near(s,e,depot,1.1)){const accepted=depositEconomyGather(s,e,depot,e.carried),income=accepted*s.incomeFactors[e.side];if(accepted>0){const deposit=emit(s,'gather',e,depot.id);deposit.amount=income;deposit.resource=e.carriedKind;}e.carried=Math.max(0,e.carried-accepted);if(e.carried===0)rt.returning.delete(e.id);if(e.carried===0&&finite&&(!node||node.amount<=0))finishOrder(s,e);}else move(s,e,depot,dt,radius(s,depot)+1);return;
+ if(!depot){finishOrder(s,e);return;}if(near(s,e,depot,1+ROUTE_SLACK)){const accepted=depositEconomyGather(s,e,depot,e.carried),income=accepted*s.incomeFactors[e.side];if(accepted>0){const deposit=emit(s,'gather',e,depot.id);deposit.amount=income;deposit.resource=e.carriedKind;}e.carried=Math.max(0,e.carried-accepted);if(e.carried===0)rt.returning.delete(e.id);if(e.carried===0&&finite&&(!node||node.amount<=0))finishOrder(s,e);}else move(s,e,depot,dt,radius(s,depot)+1);return;
  }
  if(!node||node.amount<=0){if(finite){finishOrder(s,e);return;}const next=s.resources.filter(n=>n.amount>0&&sameLevel(n,e)&&n.kind===(node?.kind??e.carriedKind)&&isVisible(s,e.side,n.x,n.y,levelOf(n))).sort((a,b)=>distance(e,a)-distance(e,b))[0];assign(s,e,next?{type:'gather',target:next.id}:{type:'idle'});return;}
  if(e.carried>0&&e.carriedKind!==node.kind){rt.returning.add(e.id);return;}
- if(distance(e,node)>1.2){move(s,e,node,dt,1.1);return;}
+ if(distance(e,node)>1.1+ROUTE_SLACK){move(s,e,node,dt,1.1);return;}
  e.animation='attack';e.carriedKind=node.kind;const amount=Math.min(node.amount,dt*ECONOMY.harvestPerSecond*upgradeFactor(s,e,'gather')*economyGatherFactor(s,e,node)*(node.kind==='crystal'?.6:1),18-e.carried);node.amount-=amount;e.carried+=amount;
 }
 function construct(s:GameState,e:Entity,id:number,dt:number):void{
  const rawB=getEntityById(s,id);
  const b=rawB&&alive(rawB)&&sameLevel(rawB,e)&&isAllied(s,rawB.side,e.side)&&rawB.kind==='building'?rawB:undefined;
- if(!b){finishOrder(s,e);return;}if(!near(s,e,b,1.2)){move(s,e,b,dt,radius(s,b)+1.1);return;}
+ if(!b){finishOrder(s,e);return;}if(!near(s,e,b,1.1+ROUTE_SLACK)){move(s,e,b,dt,radius(s,b)+1.1);return;}
  const def=buildingDef(s,b);e.animation='attack';if(b.progress<1){const amount=Math.min(1-b.progress,dt/def.buildTime);b.progress+=amount;b.hp=Math.min(b.maxHp,b.hp+amount*b.maxHp*.9);if(b.progress>=1){b.progress=1;emit(s,'build',b,undefined,'Construction complete');updatePopulation(s);}}
  else if(b.hp<b.maxHp){const p=s.players[e.side],amount=Math.min(b.maxHp-b.hp,dt*18,p.wood*10);p.wood=Math.max(0,p.wood-amount*.1);b.hp+=amount;}
  else{
@@ -704,22 +726,63 @@ function production(s:GameState,e:Entity,dt:number):void{
 const sepCandidates:number[]=[];
 /** Harvesting, approaching and returning workers pass through each other so a narrow deposit cannot jam. */
 function gatherPhase(s:GameState,e:Entity):number{return e.role!=='worker'||e.order.type!=='gather'?0:runtime(s).returning.has(e.id)?1:e.animation==='attack'?2:3;}
+/** Tiles a unit may drift in one step while it makes room. This is slower than any unit walks. */
+const SPREAD_STEP=.022;
+/** Ignore smaller gaps, so a settled group stands still. */
+const SPREAD_SLACK=.06;
+const MARCH_SPACE=.46,HARVEST_SPACE=.42;
+const enum Spread {None,Standing,Marching,Harvesting}
+/** Only units with nothing better to do make room. Fighting, holding, formed and dug-in units keep their place. */
+function spreadMode(s:GameState,e:Entity):Spread{
+ const order=e.order.type;
+ if(order==='gather')return gatherPhase(s,e)===2?Spread.Harvesting:Spread.None;
+ if(order!=='idle'&&order!=='move'&&order!=='attackMove'||e.cooldown>0||e.animation==='attack'||e.entrenchedAt!==undefined||e.siegeMode?.deployed||e.tactics?.formation||isCrewless(e))return Spread.None;
+ if(order==='idle')return e.animation==='walk'?Spread.None:Spread.Standing;
+ return e.role==='worker'?Spread.None:Spread.Marching;
+}
+function spreadSpace(e:Entity,mode:Spread):number{return mode===Spread.Standing?personalSpace(e):mode===Spread.Marching?MARCH_SPACE:HARVEST_SPACE;}
+/** Drift by at most one spread step. A harvester slides round its deposit and so stays in reach of it. */
+function spreadBy(s:GameState,e:Entity,dx:number,dy:number,around?:ResourceNode):boolean{
+ let x=e.x+dx,y=e.y+dy;
+ if(around){const from=length2D(e.x-around.x,e.y-around.y),to=length2D(x-around.x,y-around.y);if(to<.001)return false;x=around.x+(x-around.x)/to*from;y=around.y+(y-around.y)/to*from;}
+ if(!walkable(s,x,y,e.level??0))return false;
+ e.x=x;e.y=y;return true;
+}
 function separateUnits(s:GameState):void{
  const entities=s.entities,units:Entity[]=[];
  for(let i=0;i<entities.length;i++){const e=entities[i];if(e.kind==='unit'&&e.hp>0)units.push(e);}
  const n=units.length;
  if(n<2)return;
+ const modes=new Map<number,Spread>();
+ for(const e of units){const mode=spreadMode(s,e);if(mode!==Spread.None)modes.set(e.id,mode);}
+ /** Friends in the same situation drift apart beyond the hard separation distance. */
+ const spreadPair=(a:Entity,b:Entity,d:number):boolean=>{
+  const mode=modes.get(a.id);
+  if(mode===undefined||a.side!==b.side||modes.get(b.id)!==mode)return false;
+  const gap=spreadSpace(a,mode)+spreadSpace(b,mode)-d;
+  if(gap<=SPREAD_SLACK)return false;
+  let deposit:ResourceNode|undefined;
+  if(mode===Spread.Harvesting){
+   const target=(a.order as {target:number}).target;
+   if((b.order as {target:number}).target!==target||!(deposit=getResourceById(s,target)))return false;
+  }
+  const push=Math.min(gap*.08,SPREAD_STEP)/d,dx=(a.x-b.x)*push,dy=(a.y-b.y)*push;
+  const movedA=spreadBy(s,a,dx,dy,deposit),movedB=spreadBy(s,b,-dx,-dy,deposit);
+  return movedA||movedB;
+ };
  const pushPair=(a:Entity,b:Entity):boolean=>{
-  if(Math.abs(a.x-b.x)>=.58||Math.abs(a.y-b.y)>=.58||(a.level??0)!==(b.level??0))return false;
+  if(Math.abs(a.x-b.x)>=2||Math.abs(a.y-b.y)>=2||(a.level??0)!==(b.level??0))return false;
   const d=length2D(a.x-b.x,a.y-b.y);
-  if(d>=.58)return false;
+  // Hard separation fades out as it nears its limit, so spreading must also act just below that limit.
+  const spread=d>.4&&spreadPair(a,b,d);
+  if(d>=.58)return spread;
   if(a.side===b.side){const phase=gatherPhase(s,a),other=gatherPhase(s,b);if(phase&&other&&phase!==other)return false;}
   const dx=d>.001?(a.x-b.x)/d:(a.id%2?1:-1),dy=d>.001?(a.y-b.y)/d:.3,push=(.58-d)*.22;
   const ax=a.x+dx*push,ay=a.y+dy*push,bx=b.x-dx*push,by=b.y-dy*push;
   let moved=false;
   if(!isCrewless(a)&&walkable(s,ax,ay,a.level??0)){a.x=ax;a.y=ay;moved=true;}
   if(!isCrewless(b)&&walkable(s,bx,by,b.level??0)){b.x=bx;b.y=by;moved=true;}
-  return moved;
+  return moved||spread;
  };
  if(n<=36){
   for(let i=0;i<n;i++){const a=units[i];for(let j=i+1;j<n;j++)pushPair(a,units[j]);}
@@ -803,8 +866,8 @@ function resolveHits(s:GameState):void{
    if(crew&&crewDamage>0){const actual=Math.min(crew.hp,crewDamage);for(const hit of crewHits){hit.event.amount=actual*hit.amount/crewDamage;credit(hit.source,target,hit.event.amount);}crew.hp=Math.max(0,crew.hp-crewDamage);if(crew.hp===0){crew.uncrewed=true;interruptWorldOrder(s,target);emit(s,'message',target,undefined,'Siege crew defeated: engine uncrewed');}}
    for(let i=0;i<engineHits.length;i++){const hit=engineHits[i];const protection=hit.ranged?interceptDirectionalShield(s,hit.source,target,hit.amount):undefined;if(protection){hit.amount=protection.remaining;for(const interception of protection.intercepted){const event=emit(s,'attack',hit.source,interception.bearer.id,'Shield intercepted shot');event.amount=interception.amount;credit(hit.source,interception.bearer,interception.amount);recordCombatExposure(s,interception.bearer);}}}
    let total=0;for(let i=0;i<engineHits.length;i++)total+=engineHits[i].amount;
-   const networkAbsorbed=absorbFactionShield(s,target,total),ownAbsorbed=Math.min(target.shield??0,total-networkAbsorbed),absorbed=networkAbsorbed+ownAbsorbed,actual=Math.min(target.hp,total-absorbed)+absorbed;
-   target.shield=Math.max(0,(target.shield??0)-ownAbsorbed);target.hp=Math.max(0,target.hp-(total-absorbed));if(total||crewDamage)target.lastDamagedAt=s.time;
+   const networkAbsorbed=absorbFactionShield(s,target,total),shieldStrength=target.kind==='unit'?SHIELD_STRENGTH:1,ownAbsorbed=Math.min((target.shield??0)*shieldStrength,total-networkAbsorbed),absorbed=networkAbsorbed+ownAbsorbed,actual=Math.min(target.hp,total-absorbed)+absorbed;
+   target.shield=Math.max(0,(target.shield??0)-ownAbsorbed/shieldStrength);target.hp=Math.max(0,target.hp-(total-absorbed));if(total||crewDamage)target.lastDamagedAt=s.time;
    for(let i=0;i<engineHits.length;i++){const hit=engineHits[i];hit.event.amount=total?actual*hit.amount/total:0;credit(hit.source,target,hit.event.amount);}
    if(actual>0){
     let exposed=false;
@@ -855,8 +918,33 @@ export function stepGame(s:GameState,dt:number):void{
  if(s.tick!==before){const scenario=scenarioSessionForState(s);if(scenario)afterScenarioStep(scenario,Math.min(dt,.25));}
  if(s.tick!==before)notifyStep(s,Math.min(dt,.25));
 }
+/** Damage that one point of a unit's shield stops. */
+const SHIELD_STRENGTH=1.25;
+/** Machines repair themselves at this many hit points a second, once their shield is full again. */
+const SHIELDED_REPAIR=4;
 /** Full Fury fades in about 29 seconds without attacking, so it rewards one long fight rather than a whole campaign. */
-const FURY_DECAY=.035,FURY_PER_ATTACK=.11;
+const FURY_DECAY=.035,FURY_PER_ATTACK=.14;
+/**
+ * At most one computer player decides in a step: the one that has waited longest. Players that become due together
+ * therefore settle one step apart, which keeps the longest step short. The first turn passes to the next player with
+ * each seed, so no corner always moves first.
+ */
+function nextAiDecision(s:GameState):Side|undefined{
+ const {aiDecisionAt}=runtime(s),count=s.players.length,first=Math.abs(Math.trunc(s.seed))%count;let next:Side|undefined;
+ for(let i=0;i<count;i++){
+  const side=(i+first)%count as Side;
+  if(s.controllers[side]!=='ai'||s.eliminated[side]||s.time+1e-9<aiDecisionAt[side])continue;
+  if(next===undefined||aiDecisionAt[side]<aiDecisionAt[next])next=side;
+ }
+ return next;
+}
+/** Allied plans are remade once per round of decisions, and in every step while an attack is planned. */
+function teamCoordinationDue(s:GameState,decided:Side|undefined):boolean{
+ if(runtime(s).teamAI.coordinator.waves.length)return true;
+ if(decided===undefined)return false;
+ const interval=(side:Side)=>aiProfile(s.aiConfigs[side]).decisionInterval;
+ return playerSides(s).every(side=>s.controllers[side]!=='ai'||s.eliminated[side]||interval(decided)<interval(side)||interval(decided)===interval(side)&&decided<=side);
+}
 function applyStep(s:GameState,dt:number):void{
  if(isGameOver(s)||!Number.isFinite(dt)||dt<=0)return;s.events=[];
  if(s.draft.status==='drafting'){tickDraft(s.draft,s.rules,draftPlayers(s),s.content);for(const side of playerSides(s))if(s.controllers[side]==='ai'&&s.draft.order[s.draft.turn]?.side===side){for(const id of s.draft.pool)if(applyDraftChoice(s.draft,s.rules,draftPlayers(s),side,id,s.content))break;}s.tick++;if(s.draft.turn===s.draft.order.length)finalizeDraft(s);return;}
@@ -870,13 +958,14 @@ function applyStep(s:GameState,dt:number):void{
   rt.fog-=dt;if(rt.fog<=0){refreshVisibility(s);rt.fog=.2;}
   rt.ai-=dt;if(rt.ai<=0){rt.aiTurns++;rt.ai+=1;}
   aiRecoveryScopes.set(s,new Map());
-  const sides=playerSides(s),due=new Set(sides.filter(side=>s.controllers[side]==='ai'&&!s.eliminated[side]&&s.time+1e-9>=rt.aiDecisionAt[side]));
-  if(due.size){const offset=rt.aiBatchTurns++%sides.length;for(let i=0;i<sides.length;i++){const side=sides[(i+offset)%sides.length];if(due.has(side)){
+  const side=nextAiDecision(s);
+  if(side!==undefined){
+   rt.aiBatchTurns++;
    if(s.rules.mode!=='survival'||s.teams[side]===s.rules.survival.defenderTeam)runAI(s,side);
    const requested=new Set(rt.teamAI.directives.filter(d=>d.recipient===side&&(d.status==='accepted'||d.status==='active')).flatMap(d=>d.assigned));
    objectiveAi(s,side,issueCommand,requested);rt.aiDecisionAt[side]=s.time+aiProfile(s.aiConfigs[side]).decisionInterval;
-  }}}
-  if(s.rules.mode==='annihilation'&&(due.size||rt.teamAI.coordinator.waves.length))runTeamCoordination(s);
+  }
+  if(s.rules.mode==='annihilation'&&teamCoordinationDue(s,side))runTeamCoordination(s);
   const entities=s.entities;
   for(let i=0;i<entities.length;i++){const actor=entities[i];if(actor.hp>0&&actor.tactics?.siegeCrew?.uncrewed)interruptWorldOrder(s,actor);}
   const econTasks=s.economy?.tasks;
@@ -909,8 +998,11 @@ function applyStep(s:GameState,dt:number):void{
   stepFactionSystems(s,dt,hooks.faction);
   tickEconomy(s,dt,economyHooks);
   const stepCount=entities.length;
+  // Alternate the order. Whoever moves second may shoot first at a unit that just came into range, and players' units
+  // stand in the list in the order of their corners.
+  const forward=s.tick%2===0;
   for(let i=0;i<stepCount;i++){
-   const e=entities[i];
+   const e=entities[forward?i:stepCount-1-i];
    e.animTime+=dt;
    if(e.hp<=0){if(e.kind==='building'&&e.queue.length)refundQueue(s,e);continue;}
    if(e.expires&&s.time>=e.expires){die(s,e);continue;}
@@ -938,8 +1030,11 @@ function applyStep(s:GameState,dt:number):void{
    const capture=updateSiegeCapture(s,e,dt,hooks.interrupt);
    if(capture.complete&&capture.target)dropArtifacts(s,capture.target);
    if(capture.target&&!capture.complete){if(distance(e,capture.target)>1.3)move(s,e,capture.target,dt,1.2);if(isCavalry)updateCharge(s,e,beforePos,dt);continue;}
-   if(e.maxShield&&s.time-(e.lastDamagedAt??-6)>=6)e.shield=Math.min(e.maxShield,(e.shield??0)+4*dt);
-   if(!e.illusion&&(d.ability==='raise'||d.ability==='ward'))useAbility(s,e);
+   if(e.maxShield&&s.time-(e.lastDamagedAt??-6)>=6){
+    if((e.shield??0)<e.maxShield)e.shield=Math.min(e.maxShield,(e.shield??0)+4*dt);
+    else if(e.hp<e.maxHp&&!e.illusion)e.hp=Math.min(e.maxHp,e.hp+SHIELDED_REPAIR*dt);
+   }
+   if(!e.illusion&&(d.ability==='raise'||d.ability==='ward'&&wardWorthwhile(s,e)))useAbility(s,e);
    const buffs=e.specialistBuffs;
    if(buffs&&buffs.length){
     let feared:Vec|undefined;
@@ -956,7 +1051,7 @@ function applyStep(s:GameState,dt:number):void{
    // Holding units defend within weapon range without pursuing beyond their position.
    if(o.type==='hold'){
     const wr=weaponRange(s,e),b=enemy(s,e,wr,true);
-    if(b&&near(s,e,b,wr)){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<5)))useAbility(s,e);}
+    if(b&&near(s,e,b,wr)){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<SURGE_RADIUS)))useAbility(s,e);}
     continue;
    }
    if(o.type==='gather'){gather(s,e,o.target,dt);continue;}
@@ -972,7 +1067,7 @@ function applyStep(s:GameState,dt:number):void{
     fight(s,e,b,dt);if(isCavalry)updateCharge(s,e,beforePos,dt);continue;
    }
    const b=enemy(s,e,d.role==='worker'?2:Math.min(d.sight,7))??recentAttacker(s,e);
-   if(b){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<5)))useAbility(s,e);}
+   if(b){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<SURGE_RADIUS)))useAbility(s,e);}
    else if(o.type==='attackMove'&&movementOrder(s,e,o,dt,.65))finishOrder(s,e);
    if(isCavalry)updateCharge(s,e,beforePos,dt);
   }
@@ -1170,7 +1265,7 @@ function runTeamCoordination(s:GameState):void {
   if(assignment.role==='attack'||assignment.role==='expand'||!assignment.ids.length)continue;
   const units=s.entities.filter(e=>e.side===assignment.side&&alive(e)&&assignment.ids.includes(e.id));
   const type=assignment.role==='defend'?'attackMove':'move';
-  if(units.some(e=>e.order.type!==type||distance(e.order,assignment.destination)>Math.max(1.5,Math.sqrt(units.length)))){
+  if(units.some(e=>e.order.type!==type||distance(e.order,assignment.destination)>groupRadius(units.length))){
    if(issueCommand(s,assignment.side,{type,ids:units.map(e=>e.id),...assignment.destination})&&assignment.role==='scout'){
     for(const member of reports.filter(r=>r.teamId===s.teams[assignment.side]))rt.initialScoutDispatched[member.side]=true;
    }
@@ -1186,6 +1281,57 @@ function runTeamCoordination(s:GameState):void {
 /** Seconds a regrouped soldier waits for reinforcements before fighting on without them. */
 const RETREAT_LIMIT=45;
 const MUSTER_DISTANCE=9;
+/** A long walk home under fire kills more troops than the fight does, so only troops near their rally point withdraw.
+ * Troops already standing there defend it, except shielded ones, which recover their shields by stepping back. */
+const WITHDRAW_DISTANCE=16,AT_RALLY=7;
+/**
+ * Reinforcements need this many seconds to reach the enemy, so a slow army on a large map must bring its strength
+ * with it. Up to WAVE_FREE_TRAVEL seconds the ordinary army is enough. An attack should also outnumber the fighters
+ * seen lately, up to WAVE_LIMIT times the ordinary army. After WAVE_PATIENCE intervals the commander goes anyway.
+ */
+const WAVE_FREE_TRAVEL=12,WAVE_TRAVEL_SCALE=30,WAVE_SUPERIORITY=1.25,WAVE_LIMIT=1.6,WAVE_PATIENCE=2,FIRST_WAVE_AT=270;
+function waveSize(s:GameState,army:readonly Entity[],ordinary:number,travel:number,knownEnemies:number):number {
+ if(!army.length)return ordinary;
+ const speeds=army.map(e=>unitDef(s,e).speed).sort((a,b)=>a-b),seconds=travel/speeds[Math.floor(speeds.length/2)];
+ return Math.ceil(Math.max(ordinary*(1+Math.max(0,seconds-WAVE_FREE_TRAVEL)/WAVE_TRAVEL_SCALE),Math.min(ordinary*WAVE_LIMIT,knownEnemies*WAVE_SUPERIORITY)));
+}
+/** A marching army looks this far ahead of its main body, and closes up before it goes further. */
+const MARCH_LEG=9,MARCH_CREEP=2.5,MARCH_CONTACT=8.5,MARCH_COMMIT=13;
+/** Within this distance of the target the legs are short and the ranks close, because defenders can appear at any moment. */
+const MARCH_CAREFUL=30,MARCH_SHORT_LEG=4;
+/**
+ * Units walk at very different speeds, so an army sent straight at a distant base arrives one unit at a time and
+ * loses each of them. Advance in short legs measured from the main body instead: fast troops wait at the end of a
+ * leg until most of the others have caught up. On contact, or close to the target, everyone attacks at once.
+ */
+function marchTogether(s:GameState,side:Side,marchers:Entity[],target:Vec,seen:readonly Entity[]):void {
+ const spread=groupRadius(marchers.length),body=mainBody(marchers,spread+2);
+ const leg=():Vec=>{
+  if(distance(body,target)<=MARCH_COMMIT||seen.some(e=>marchers.some(m=>distance(e,m)<MARCH_CONTACT)))return target;
+  const careful=distance(body,target)<=MARCH_CAREFUL;
+  const close=marchers.filter(m=>distance(m,body)<=spread+(careful?1:2)).length>=marchers.length*(careful?.8:.7);
+  return pointAlong(body,route(s,body,target,3,side),!close?MARCH_CREEP:careful?MARCH_SHORT_LEG:MARCH_LEG)??target;
+ };
+ const to=leg();
+ const astray=marchers.filter(e=>e.order.type!=='attackMove'&&distance(e,to)>spread||e.order.type==='attackMove'&&distance(e.order,to)>spread+1.5);
+ if(astray.length)issueCommand(s,side,{type:'attackMove',ids:(to===target?astray:marchers).map(e=>e.id),x:to.x,y:to.y,...(to.level===undefined?{}:{level:to.level})});
+}
+/** The unit with most of the army around it. */
+function mainBody(units:readonly Entity[],reach:number):Entity {
+ let best=units[0],most=-1;
+ for(const unit of units){let near=0;for(const other of units)if(distance(unit,other)<=reach)near++;if(near>most){most=near;best=unit;}}
+ return best;
+}
+/** The point this many tiles along a path, or undefined when the path ends sooner. */
+function pointAlong(from:Vec,path:readonly Vec[],length:number):Vec|undefined {
+ let at=from;
+ for(const next of path){
+  const step=distance(at,next);
+  if(step>=length){const share=length/step;return {x:at.x+(next.x-at.x)*share,y:at.y+(next.y-at.y)*share,...(from.level===undefined?{}:{level:from.level})};}
+  length-=step;at=next;
+ }
+ return undefined;
+}
 /** AI issues exactly the commands accepted for humans, using current visibility only. */
 export function runAI(s:GameState,side:Side=1):void{
  if(isGameOver(s)||!s.players[side]||s.eliminated[side])return;const owned=s.entities.filter(e=>e.side===side&&alive(e)),workers=owned.filter(e=>e.kind==='unit'&&e.role==='worker'&&!economyUnitDefinition(s,e)),buildings=owned.filter(e=>e.kind==='building'),hq=buildings.find(e=>e.role==='hq');if(!hq)return;
@@ -1207,8 +1353,13 @@ export function runAI(s:GameState,side:Side=1):void{
 
  // Resume paid foundations before committing workers to additional buildings.
  for(const site of buildings.filter(b=>b.progress<1)){
-  if(workers.some(w=>w.order.type==='build'&&w.order.target===site.id))continue;
-  const builder=workers.filter(w=>w.order.type==='idle'||w.order.type==='gather').sort((a,b)=>distance(a,site)-distance(b,site))[0];
+  const canReach=(w:Entity)=>hasRoute(s,w,site,radius(s,site)+1.1,side);
+  const assignedBuilders=workers.filter(w=>w.order.type==='build'&&w.order.target===site.id);
+  // Later buildings can enclose a foundation. Free a builder that waits outside, or nothing else is ever built.
+  const stranded=assignedBuilders.filter(w=>w.animation==='idle'&&!near(s,w,site,1.1+ROUTE_SLACK)&&!canReach(w));
+  if(stranded.length)issueCommand(s,side,{type:'stop',ids:stranded.map(w=>w.id)});
+  if(assignedBuilders.length>stranded.length)continue;
+  const builder=workers.filter(w=>(w.order.type==='idle'||w.order.type==='gather')&&!stranded.includes(w)&&canReach(w)).sort((a,b)=>distance(a,site)-distance(b,site))[0];
   if(builder)issueCommand(s,side,{type:'repair',ids:[builder.id],target:site.id});
  }
  const recruitDefinitions=aiRecruitDefinitions(s,side),workerDefinition=recruitDefinitions.find(d=>d.role==='worker');
@@ -1224,8 +1375,12 @@ export function runAI(s:GameState,side:Side=1):void{
  }
  const queued=reserved(s,side);
  let buildRole:BuildingRole|undefined=openingBuilding(config,buildings.map(b=>b.role as BuildingRole));
- if(!buildRole){if(p.cap-p.population-queued<5&&p.cap<s.populationLimits[side]&&!buildings.some(b=>b.role==='depot'&&b.progress<1))buildRole='depot';else if(s.time>100&&!buildings.some(b=>b.role==='tower'))buildRole='tower';else if(s.time>180&&buildings.filter(b=>b.role==='barracks').length<(age===3&&p.wood>700&&p.ore>300?5:(age>=2||s.time>420)&&p.wood>400?3:2))buildRole='barracks';}
- if(buildRole&&!workers.some(e=>e.order.type==='build')){const builder=workers[0];if(builder){const dir=s.starts[side].y<s.height/2?1:-1,size=f.buildings[buildRole].size;let placed=false,layout:BaseLayout|undefined;for(let r=5;r<=10&&!placed;r+=2)for(let i=0;i<32&&!placed;i+=2){const [dx,dy]=DIRECTIONS_32[i],x=hq.x+Math.round(dx*r)*dir,y=hq.y+Math.round(dy*r)*dir;if(canPlace(s,side,buildRole,x,y)&&(layout??=new BaseLayout(s,side,hq)).keepsPassage(x,y,size))placed=issueCommand(s,side,{type:'build',ids:[builder.id],role:buildRole,x,y});}}}
+ if(!buildRole){if(p.cap-p.population-queued<5&&p.cap<s.populationLimits[side]&&!buildings.some(b=>b.role==='depot'&&b.progress<1))buildRole='depot';else if(s.time>100&&!buildings.some(b=>b.role==='tower'))buildRole='tower';else if(s.time>180&&buildings.filter(b=>b.role==='barracks').length<(age>=2&&p.wood>600&&p.ore>300?5:(age>=2||s.time>420)&&p.wood>400?3:2))buildRole='barracks';}
+ // Walls and distant expansions take long and must not hold up housing or barracks. A rich commander also raises
+ // two buildings at once, to turn its surplus into troops.
+ const busy=workers.flatMap(e=>e.order.type==='build'?[buildings.find(b=>b.id===(e.order as {target:number}).target)]:[]);
+ const essential=busy.filter(b=>b&&!['wall','gate'].includes(b.role)&&distance(b,hq)<14).length,wealthy=buildRole==='barracks'&&p.wood>600&&p.ore>300;
+ if(buildRole&&busy.length<3&&essential<(wealthy?2:1)){const builder=workers.find(e=>e.order.type!=='build');if(builder){const dir=s.starts[side].y<s.height/2?1:-1,size=f.buildings[buildRole].size;let placed=false,layout:BaseLayout|undefined;for(let r=5;r<=10&&!placed;r+=2)for(let i=0;i<32&&!placed;i+=2){const [dx,dy]=DIRECTIONS_32[i],x=hq.x+Math.round(dx*r)*dir,y=hq.y+Math.round(dy*r)*dir;if(canPlace(s,side,buildRole,x,y)&&(layout??=new BaseLayout(s,side,hq)).keepsPassage(x,y,size))placed=issueCommand(s,side,{type:'build',ids:[builder.id],role:buildRole,x,y});}}}
  // A short defensive screen beside the tower leaves a gate in the army's route.
  if(age>=2&&p.wood>220&&p.ore>160&&!workers.some(w=>w.order.type==='build')){
   const tower=buildings.find(b=>b.role==='tower'&&b.progress===1),builder=workers.find(w=>w.order.type==='gather'||w.order.type==='idle');
@@ -1250,7 +1405,9 @@ export function runAI(s:GameState,side:Side=1):void{
   // Maintain a small defensive force, then save enough to advance.
   const nextAge:UpgradeId|undefined=age===1?'town-age':age===2?'citadel-age':undefined;
   if(nextAge&&army.length>=7&&!hq.research&&s.time>(age===1?150:380)&&!visibleEnemy.some(e=>distance(e,hq)<14)&&p.wood<UPGRADES[nextAge].cost.wood+120)continue;
-  const role=chooseAiRecruit(roles,planned,weights);if(!role)continue;
+  // Crystal comes in slowly. Train something else meanwhile, instead of leaving the barracks idle.
+  const payable=roles.filter(role=>p.crystal>=recruitDefinitions.find(d=>d.role===role)!.cost.crystal);
+  const role=chooseAiRecruit(payable.length?payable:roles,planned,weights);if(!role)continue;
   const definition=recruitDefinitions.find(d=>d.role===role)!;
   if(issueCommand(s,side,{type:'train',id:b.id,role,...(definition.id===f.units[role].id?{}:{definitionId:definition.id})}))planned.push(role);
  }
@@ -1284,7 +1441,7 @@ export function runAI(s:GameState,side:Side=1):void{
   if(!incomeRecoverable||retreats.has(soldier.id)||distance(soldier,hq)<9)continue;
   const enemies=seen.filter(e=>(e.kind==='unit'&&e.role!=='worker'||e.role==='tower')&&distance(e,soldier)<7);
   const allies=army.filter(e=>distance(e,soldier)<7&&!retreats.has(e.id));
-  if(shouldRetreat(config,soldier,allies,enemies)&&issueCommand(s,side,{type:'move',ids:[soldier.id],...rally})){retreats.set(soldier.id,{until:s.time+profile.regroupSeconds,produced:rt.producedFighters[side],afterId:s.nextId-1});emit(s,'message',soldier,undefined,'Retreating to rally with reinforcements.');}
+  if(shouldRetreat(config,soldier,allies,enemies)&&(soldier.maxShield||distance(soldier,rally)>AT_RALLY)&&distance(soldier,rally)<WITHDRAW_DISTANCE&&issueCommand(s,side,{type:'move',ids:[soldier.id],...rally})){retreats.set(soldier.id,{until:s.time+profile.regroupSeconds,produced:rt.producedFighters[side],afterId:s.nextId-1});emit(s,'message',soldier,undefined,'Retreating to rally with reinforcements.');}
  }
  const tacticalArmy=army.filter(e=>!retreats.has(e.id));
  const directiveIds=processAllyDirectives(s,side,rt.teamAI,tacticalArmy.filter(e=>e.entrenchedAt===undefined),!!threat,(viewer,x,y,level)=>isVisible(s,viewer,x,y,level),(owner,command)=>issueCommand(s,owner,command));
@@ -1309,10 +1466,14 @@ export function runAI(s:GameState,side:Side=1):void{
  const advance:Vec|undefined=target??(rt.enemyStartCleared[side]?undefined:enemyStart);
  const inField=readyArmy.filter(e=>e.order.type==='idle'&&e.entrenchedAt===undefined&&e.id!==rt.expansionScout[side]&&distance(e,hq)>14);
  const rejoining=inField.length>=3?inField:inField.filter(e=>packed.has(e.id));
- if(!threat&&advance&&rejoining.length)issueCommand(s,side,{type:'attackMove',ids:rejoining.map(e=>e.id),x:advance.x,y:advance.y});
+ const keepsTogether=config.difficulty!=='easy'&&incomeRecoverable&&config.personality!=='raid';
+ const marchers=!keepsTogether||threat||!advance?[]:readyArmy.filter(e=>e.entrenchedAt===undefined&&e.id!==rt.expansionScout[side]&&sameLevel(e,advance)&&(e.order.type==='attackMove'?distance(e.order,hq)>14||distance(e,hq)>14:e.order.type==='idle'&&distance(e,hq)>14));
+ if(marchers.length>=3&&advance)marchTogether(s,side,marchers,advance,seen);
+ else if(!threat&&advance&&rejoining.length)issueCommand(s,side,{type:'attackMove',ids:rejoining.map(e=>e.id),x:advance.x,y:advance.y});
 
+ const waveInterval=Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor),ordinaryWave=Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor));
  if(threat){const ready=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined);if(ready.length)issueCommand(s,side,{type:'attackMove',ids:ready.map(e=>e.id),x:threat.x,y:threat.y});}
- else if(readyArmy.length>=(incomeRecoverable?Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)):1)&&s.time-rt.aiWave[side]>Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor)){
+ else if(s.time-rt.aiWave[side]>waveInterval&&readyArmy.length>=(!incomeRecoverable?1:s.time-Math.max(FIRST_WAVE_AT,rt.aiWave[side])>waveInterval*WAVE_PATIENCE?ordinaryWave:waveSize(s,readyArmy,ordinaryWave,enemyDistance,rt.knownEnemyUnits[side].size))){
  let destination:Vec=target??enemyStart;
  if(!target&&rt.enemyStartCleared[side]){
   // Search the fog after clearing the known enemy base. Never inspect hidden HQs.

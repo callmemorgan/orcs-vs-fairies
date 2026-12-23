@@ -443,10 +443,12 @@ describe('AI fairness and editable content', () => {
     issueCommand(s, side, { type: 'stop', ids: [replacement.id] }); runAI(s, side);
     expect(replacement.order).toEqual({ type: 'idle' });
     // Once the configured force is assembled, ordinary attack waves still run.
-    for (let i = 1; i < faction.ai.armySize; i++) add(s, side, 'unit', 'melee', home.x + direction * 3, home.y + direction * (2 + i * .7));
+    // A slow army brings more than the ordinary size, because reinforcements would take long to follow.
+    const waveSize = Math.ceil(faction.ai.armySize * 1.8);
+    for (let i = 1; i < waveSize; i++) add(s, side, 'unit', 'melee', home.x + direction * 3, home.y + direction * (2 + i * .7));
     runAI(s, side);
     const army = s.entities.filter(e => e.side === side && e.kind === 'unit' && e.role !== 'worker' && e.hp > 0);
-    expect(army).toHaveLength(faction.ai.armySize);
+    expect(army).toHaveLength(waveSize);
     expect(army.every(e => e.order.type === 'attackMove')).toBe(true);
   });
   it.each(['orcs', 'fairies'] as const)('resumes AI construction after builder loss when the player chooses %s', faction => {

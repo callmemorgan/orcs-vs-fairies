@@ -297,7 +297,8 @@ describe('allied armies in the running simulation',()=>{
   const s=fixture(['external','ai','ai','external']);s.time=100;const stranded=s.entities.find(e=>e.side===1&&e.role==='melee')!;s.players[1].wood=22;s.players[1].ore=400;
   const healthy=Array.from({length:FACTIONS.orcs.ai.armySize},(_,i)=>troop(s,2,'melee',{x:11+i%3,y:37+Math.floor(i/3)}));
   troop(s,2,'worker',{x:11,y:41});s.resources.push({id:s.nextId++,kind:'wood',x:13,y:41,amount:1000,maxAmount:1000});refreshVisibility(s);
-  stepGame(s,.05);expect(stranded.order.type).toBe('attackMove');expect(healthy.every(e=>e.order.type==='attackMove')).toBe(true);expect(captureRuntime(s).aiWave[2]).toBe(s.time);
+  // The two commanders decide in consecutive steps.
+  stepGame(s,.05);stepGame(s,.05);expect(stranded.order.type).toBe('attackMove');expect(healthy.every(e=>e.order.type==='attackMove')).toBe(true);expect(captureRuntime(s).aiWave[2]).toBe(s.time);
   expect(captureRuntime(s).teamAI?.coordinator.waves??[]).toEqual([]);expect(captureRuntime(s).teamAI?.coordinator.reservations??[]).toEqual([]);
   const before=saveGame(s),restored=loadGame(before);for(let tick=0;tick<40;tick++){stepGame(s,.05);stepGame(restored,.05);expect(JSON.stringify(saveGame(restored))).toBe(JSON.stringify(saveGame(s)));}
   expect(healthy.every(e=>e.order.type==='attackMove')).toBe(true);

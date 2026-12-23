@@ -53,7 +53,8 @@ it('moves a crowded group around a building and finishes the formation order',()
   for(const e of army)expect(Math.abs(e.x-21)>=1.77-1e-6||Math.abs(e.y-20)>=1.77-1e-6).toBe(true);
  }
  expect(army.every(e=>e.order.type==='idle')).toBe(true);
- expect(army.every(e=>Math.hypot(e.x-27,e.y-20)<2.5)).toBe(true);
+ expect(army.every(e=>Math.hypot(e.x-27,e.y-20)<4)).toBe(true);
+ for(const e of army)for(const other of army)if(e!==other)expect(Math.hypot(e.x-other.x,e.y-other.y)).toBeGreaterThan(.7);
 });
 
 it.each([false,true])('lets both sides execute lethal attacks from the same simulation step with reversed entity order=%s',reverse=>{
@@ -65,8 +66,8 @@ it.each([false,true])('lets both sides execute lethal attacks from the same simu
  expect(fighters.map(e=>e.hp)).toEqual([0,0]);
 });
 
-it('runs both built-in controllers on the same first decision step',()=>{
- const s=createGame('orcs',4127,'orcs',{controllers:['ai','ai']});stepGame(s,.05);
+it('runs both built-in controllers in the first two steps, with equal results',()=>{
+ const s=createGame('orcs',4127,'orcs',{controllers:['ai','ai']});stepGame(s,.05);stepGame(s,.05);
  expect(s.players[0].wood).toBe(s.players[1].wood);expect(s.players[0].ore).toBe(s.players[1].ore);
  for(const side of [0,1]){
   expect(s.entities.some(e=>e.side===side&&e.order.type==='gather')).toBe(true);
@@ -92,7 +93,7 @@ it('reaches a legal destination in a one-tile gap missed by half-tile centers',(
 });
 
 it('places the first AI foundations at rotated mirror coordinates',()=>{
- const s=createGame('orcs',4127,'orcs',{controllers:['ai','ai'],mapSize:'small'});stepGame(s,.05);
+ const s=createGame('orcs',4127,'orcs',{controllers:['ai','ai'],mapSize:'small'});stepGame(s,.05);stepGame(s,.05);
  const a=s.entities.find(e=>e.side===0&&e.role==='barracks')!,b=s.entities.find(e=>e.side===1&&e.role==='barracks')!;
  expect(b.x).toBeCloseTo(s.width-a.x,8);expect(b.y).toBeCloseTo(s.height-a.y,8);
 });
