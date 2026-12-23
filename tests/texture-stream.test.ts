@@ -68,6 +68,26 @@ describe('background texture uploads', () => {
     expect(gl.texSubImage2D).toHaveBeenCalledOnce();
   });
 
+  it('starts a half uploaded sheet again after a lost context', () => {
+    const { gl, renderer, stream, strips } = setup(), done = vi.fn(), first = strips(3, 0), waiting = first[1].bitmap;
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now += 5);
+    stream.load('/assets/a.avif', false, done);
+    FakeWorker.last.reply({ id: 1, ok: true, width: 8, height: 6, strips: first });
+    stream.pump();
+    stream.restart();
+    expect(waiting.close).toHaveBeenCalledOnce();
+    expect(FakeWorker.last.sent).toHaveLength(2);
+    expect(FakeWorker.last.sent[1]).toEqual(FakeWorker.last.sent[0]);
+    stream.pump();
+    expect(done).not.toHaveBeenCalled();
+    FakeWorker.last.reply({ id: 1, ok: true, width: 8, height: 6, strips: strips(3, 0) });
+    for (let i = 0; i < 3; i++) stream.pump();
+    expect(gl.texSubImage2D.mock.calls.map(call => call[3])).toEqual([3, 3, 0]);
+    expect(renderer.createTexture2D).toHaveBeenCalledOnce();
+    expect(done).toHaveBeenCalledOnce();
+  });
+
   it('reports failures so that callers can use the ordinary loader', () => {
     const { stream } = setup(), first = vi.fn(), second = vi.fn(), third = vi.fn();
     stream.load('/assets/a.avif', false, first);

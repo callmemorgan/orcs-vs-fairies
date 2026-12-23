@@ -27,6 +27,17 @@ describe('status bar layout', () => {
     for (const a of bars) for (const b of bars) if (a !== b) expect(Math.abs(a.y - b.y) >= 5 || Math.abs(a.x - b.x) >= a.half + b.half).toBe(true);
   });
 
+  it('keeps bars in place while their neighbors shuffle', () => {
+    const pair = [unit(1, 0, 0), unit(2, 4, 0)], first = planStatusBars(pair, 1);
+    expect(first.get(2)!.lift).toBe(5);
+    // Unit 2 no longer needs to step aside, but its neighbor is still close.
+    pair[1].y = -8;
+    expect(planStatusBars(pair, 1).get(2)!.lift).toBe(0);
+    expect(planStatusBars(pair, 1, first).get(2)!.lift).toBe(5);
+    pair[1].x = 200;
+    expect(planStatusBars(pair, 1, first).get(2)!.lift).toBe(0);
+  });
+
   it('drops light wounds when zoomed out', () => {
     const plans = planStatusBars([unit(1, 0, 0, { health: 0.95 }), unit(2, 100, 0, { health: 0.5 }), unit(3, 200, 0, { health: 0.95, focus: true })], 0.5);
     expect([...plans.keys()].sort()).toEqual([2, 3]);
@@ -101,10 +112,20 @@ describe('ambience', () => {
     return sprites;
   };
 
-  it('limits its work and draws smoke only from real chimneys', () => {
+  it('thins sparkles out over the whole view when much of it is water', () => {
+    const addGlint = vi.fn<(x: number, y: number) => void>(), ambience = new Ambience({ addGlint } as unknown as SceneSprites, false);
+    const water = Array.from({ length: 1600 }, (_, tile) => ({ tile, x: tile % 40 * 20 - 400, y: Math.floor(tile / 40) * 20 - 400 }));
+    ambience.water(water, view, () => true);
+    addGlint.mockClear();
+    ambience.water(water, view, () => true);
+    expect(addGlint.mock.calls.length).toBeGreaterThan(35);
+    expect(addGlint.mock.calls.length).toBeLessThan(110);
+    expect(addGlint.mock.calls.filter(([, y]) => y > 200).length).toBeGreaterThan(5);
+  });
+
+  it('draws smoke only from real chimneys', () => {
     const { addGlint, addPuff } = run(false);
     expect(addGlint.mock.calls.length).toBeGreaterThan(5);
-    expect(addGlint.mock.calls.length).toBeLessThanOrEqual(70);
     expect(addPuff).toHaveBeenCalledTimes(5);
   });
 

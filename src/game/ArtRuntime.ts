@@ -59,6 +59,8 @@ const ENVIRONMENT_IDS = [
   'world-fire', 'remains', 'objective-relic', 'objective-banner',
   'artifact-ember-blade', 'artifact-iron-aegis', 'artifact-wind-charm',
 ];
+/** Scenery that hides units or takes clicks often. */
+const RESOURCE_IDS = ['tree-pine', 'tree-oak', 'ore', 'crystal'];
 /** Addresses of atlases uploaded in strips. They keep no image in memory, so a lost context loads them again. */
 const streamed = new WeakMap<Phaser.Textures.Texture, string>();
 /** Solid pixels of each atlas, for the pointer. Reading them from a large image could decode all of it again. */
@@ -214,10 +216,14 @@ export default class ArtRuntime {
     });
   }
 
-  /** Prepares hit masks for the atlases that the loading screen brought in the ordinary way. */
+  /** Prepares hit masks for the atlases and field resources that the loading screen brought in the ordinary way. */
   private loadHitMasks() {
-    const { textures } = this.scene;
-    for (const { key, image } of this.manifest?.atlases ?? []) {
+    const { textures } = this.scene, sheets = [...this.manifest?.atlases ?? []];
+    for (const id of RESOURCE_IDS) {
+      const image = this.manifest?.assets[id]?.image;
+      if (image) sheets.push({ key: `env:${id}`, image, data: '' });
+    }
+    for (const { key, image } of sheets) {
       if (!textures.exists(key)) continue;
       const texture = textures.get(key);
       if (!hitMasks.has(texture)) this.stream?.loadMask(image, mask => { if (mask) hitMasks.set(texture, mask); });
@@ -227,6 +233,7 @@ export default class ArtRuntime {
   /** The GPU copy of a streamed atlas is gone after a lost context, so fetch it from the browser cache again. */
   private readonly restoreStreamed = () => {
     const { textures } = this.scene;
+    this.stream?.restart();
     this.reset();
     for (const { key } of this.manifest?.atlases ?? []) {
       if (!textures.exists(key)) continue;
@@ -529,24 +536,20 @@ export default class ArtRuntime {
     if (!entry || entry.asset.visualTop === undefined) return null;
     return entry.y + (entry.asset.visualTop - entry.asset.anchor[1]) * entry.scale;
   }
-  /** Whether a building or tree in front covers most of this unit. Tests pixels, so call it a few times per second. */
-  covered(key: string): boolean {
-    const unit = this.sprites.get(key);
-    if (!unit?.visible) return false;
-    const top = unit.asset.visualTop ?? unit.asset.anchor[1] - 50, height = (unit.asset.anchor[1] - top) * unit.scale;
-    const covers = (y: number) => {
-      for (const [other, entry] of this.sprites) {
-        if (!entry.visible || entry.depth <= unit.depth || entry.alpha < 1) continue;
-        if (entry.asset.kind !== 'building' && !other.startsWith('resource:')) continue;
-        if (Math.abs(entry.x - unit.x) > entry.asset.width / 2 || this.contains(other, unit.x, y) !== true) continue;
-        return true;
-      }
-      return false;
-    };
-    // Head, chest and knees: two of the three must be hidden.
-    let hidden = 0;
-    for (const share of [0.85, 0.5, 0.2]) if (covers(unit.y - height * share)) hidden++;
-    return hidden >= 2;
+  /** Which of these units a building or tree in front mostly covers. Tests pixels, so call it a few times per second. */
+  covered(ids: readonly number[]): number[] {
+    if (!ids.length) return [];
+    const screens = [...this.sprites].filter(([key, entry]) =>
+      entry.visible && entry.alpha === 1 && (entry.asset.kind === 'building' || key.startsWith('resource:')));
+    return ids.filter(id => {
+      const unit = this.sprites.get(`entity:${id}`);
+      if (!unit?.visible) return false;
+      const top = unit.asset.visualTop ?? unit.asset.anchor[1] - 50, height = (unit.asset.anchor[1] - top) * unit.scale;
+      const near = screens.filter(([, entry]) => entry.depth > unit.depth && Math.abs(entry.x - unit.x) <= entry.asset.width / 2);
+      // Head, chest and knees: two of the three must be hidden.
+      const hidden = [0.85, 0.5, 0.2].filter(share => near.some(([key]) => this.contains(key, unit.x, unit.y - height * share) === true));
+      return hidden.length >= 2;
+    });
   }
   /** Repeats a covered unit as a flat silhouette above whatever hides it. */
   ghost(key: string, color: number) {

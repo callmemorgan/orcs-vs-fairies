@@ -439,7 +439,7 @@ export default class GameScene extends Phaser.Scene {
   public centerOn(x:number,y:number){this.motion?.stop();const q=project(x,y),camera=this.cameras.main;camera.centerOn(q.x,q.y);const bounds=this.photoMode?undefined:this.options.viewBounds?.();if(bounds)camera.scrollY+=(camera.height/2-(bounds.top+bounds.bottom)/2)/camera.zoom;}
   public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.accumulated=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects.clear();this.motion.stop();this.lastAlert=null;this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
   public holdPosition(){if(!this.command({type:'hold',ids:this.selected}))return false;this.attackMode=false;this.setBuildRole(null);this.audio?.play('order');this.options.onNotice('Holding position: attack in range without pursuing.');return true;}
-  private select(ids:number[],audible=true){const changed=ids.length!==this.selected.length||ids.some((id,index)=>id!==this.selected[index]);if(changed)this.targetMode=null;this.selected=ids;this.selectedSet.clear();for(let i=0;i<ids.length;i++)this.selectedSet.add(ids[i]);this.options.onSelection(ids);if(audible&&changed&&ids.length)this.audio?.play('selection');}
+  private select(ids:number[],audible=true){const changed=ids.length!==this.selected.length||ids.some((id,index)=>id!==this.selected[index]);if(changed){this.targetMode=null;this.nextPlanAt=0;}this.selected=ids;this.selectedSet.clear();for(let i=0;i<ids.length;i++)this.selectedSet.add(ids[i]);this.options.onSelection(ids);if(audible&&changed&&ids.length)this.audio?.play('selection');}
   private key(e:KeyboardEvent){
     if(this.inputSuppressed(e.target))return;
     this.heldKeys.add(e.code);this.updateModifiers(e);
@@ -925,7 +925,10 @@ export default class GameScene extends Phaser.Scene {
     const point=busy?null:this.controllerActive?this.controllerCursor:pointing?pointer:null;
     if(!point){this.hoveredId=0;return;}
     const world=this.cameras.main.getWorldPoint(point.x,point.y);
-    this.hoveredId=this.hit(world.x,world.y)?.id??0;
+    const hovered=this.hit(world.x,world.y)?.id??0;
+    // Show the new unit's bar at once instead of at the next plan.
+    if(hovered!==this.hoveredId)this.nextPlanAt=0;
+    this.hoveredId=hovered;
   }
   private drawActors(){
     this.updateHover();
@@ -1122,7 +1125,8 @@ export default class GameScene extends Phaser.Scene {
     if(!view||!this.ambience)return;
     const seen=this.state.visible[this.viewSide];
     this.ambience.water(this.waterTiles,view,tile=>seen.has(levelOffset+tile));
-    this.ambience.clouds(view);
+    // Level 1 is a cavern, which has no sky.
+    if(this.viewLevel===0)this.ambience.clouds(view);
     for(const e of shown){
       if(e.kind!=='building'||e.hp<=0||e.progress<1)continue;
       const at=this.renderCoords.get(e.id),def=entityDefinition(this.state,e);
@@ -1142,15 +1146,19 @@ export default class GameScene extends Phaser.Scene {
   private drawStatus(inView:(x:number,y:number)=>boolean){
     const sprites=this.sprites!,subjects:{unit:Entity;subject:StatusSubject}[]=[];
     const replan=this.time.now>=this.nextPlanAt;
-    if(replan){this.nextPlanAt=this.time.now+PLAN_INTERVAL;this.coveredUnits.length=0;}
+    const watched:number[]=[];
+    if(replan)this.nextPlanAt=this.time.now+PLAN_INTERVAL;
     for(const unit of this.visibleEntities){
       const at=this.renderCoords.get(unit.id);
       if(unit.hp<=0||!at||!inView(at.wx,at.wy))continue;
       const subject=this.statusSubject(unit,at.wx,at.wy);
       if(subject)subjects.push({unit,subject});
-      if(replan&&unit.kind==='unit'&&(this.selectedSet.has(unit.id)||unit.id===this.hoveredId)&&this.art.covered(`entity:${unit.id}`))this.coveredUnits.push(unit.id);
+      if(replan&&unit.kind==='unit'&&(this.selectedSet.has(unit.id)||unit.id===this.hoveredId))watched.push(unit.id);
     }
-    if(replan)this.statusPlans=planStatusBars(subjects.map(item=>item.subject),this.cameras.main.zoom/this.pixelDensity);
+    if(replan){
+      this.coveredUnits=this.art.covered(watched);
+      this.statusPlans=planStatusBars(subjects.map(item=>item.subject),this.cameras.main.zoom/this.pixelDensity,this.statusPlans);
+    }
     const appearance=this.appearance.current;
     for(const {unit,subject} of subjects){
       const plan=this.statusPlans.get(unit.id);

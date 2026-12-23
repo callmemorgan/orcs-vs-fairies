@@ -7,7 +7,8 @@ export interface WaterTile { tile: number; x: number; y: number }
 export const CHIMNEYS: Readonly<Record<string, readonly [number, number]>> = {
   'orc-barracks': [48, -126], 'orc-hq': [47, -134], 'dwarf-barracks': [-6, -130],
 };
-const MAX_GLINTS = 70;
+/** Glints aimed for at once, and the share of time a tile sparkles. */
+const MAX_GLINTS = 70, ACTIVE = 0.45;
 const PUFFS = 5, PUFF_SECONDS = 4.5;
 const CLOUD_SPACING = 1250, CLOUD_DRIFT = [17, 6] as const;
 
@@ -24,27 +25,32 @@ function scatter(a: number, b: number): number {
  */
 export class Ambience {
   private clock = 0;
+  /** Share of water tiles that sparkle, reduced when a lot of water is in view. */
+  private density = 1;
   constructor(private readonly sprites: SceneSprites, private readonly still: boolean) {}
 
   advance(seconds: number): void { this.clock += seconds; }
 
   water(tiles: readonly WaterTile[], view: WorldView, shown: (tile: number) => boolean): void {
     if (this.still) return;
-    let count = 0;
+    let inView = 0;
     for (const { tile, x, y } of tiles) {
       if (x < view.left || x > view.right || y < view.top || y > view.bottom || !shown(tile)) continue;
+      inView++;
+      if (scatter(tile, 6) > this.density) continue;
       const time = this.clock / (2.6 + scatter(tile, 0) * 2.4) + scatter(tile, 1), cycle = Math.floor(time), phase = time - cycle;
       // Each tile rests for most of its cycles, so the sparkle never settles into a pattern.
-      if (scatter(tile, cycle + 2) > 0.45) continue;
+      if (scatter(tile, cycle + 2) > ACTIVE) continue;
       const dx = (scatter(tile, cycle + 90) - 0.5) * 34 + phase * 5, dy = (scatter(tile, cycle + 180) - 0.5) * 15;
       this.sprites.addGlint(x + dx, y + dy, 0.6 + scatter(tile, cycle + 270) * 0.6, Math.sin(phase * Math.PI) * 0.6);
-      if (++count >= MAX_GLINTS) return;
     }
+    // Thin out evenly for the next frame, rather than stopping partway down the screen.
+    this.density = Math.min(1, MAX_GLINTS / (inView * ACTIVE || 1));
   }
 
   clouds(view: WorldView): void {
     if (this.still) return;
-    const driftX = this.clock * CLOUD_DRIFT[0], driftY = this.clock * CLOUD_DRIFT[1], reach = 420;
+    const driftX = this.clock * CLOUD_DRIFT[0], driftY = this.clock * CLOUD_DRIFT[1], reach = 490;
     const from = (edge: number, drift: number) => Math.floor((edge - reach - drift) / CLOUD_SPACING);
     const to = (edge: number, drift: number) => Math.ceil((edge + reach - drift) / CLOUD_SPACING);
     for (let i = from(view.left, driftX); i <= to(view.right, driftX); i++) for (let j = from(view.top, driftY); j <= to(view.bottom, driftY); j++) {

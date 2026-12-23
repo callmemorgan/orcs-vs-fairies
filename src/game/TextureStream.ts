@@ -15,12 +15,15 @@ export class HitMask {
 
 export interface StreamedTexture { texture: GLTexture; mask?: HitMask }
 interface Job {
+  request: DecodeRequest;
   /** An existing texture to fill again after its context was lost. */
   texture?: GLTexture;
   created?: boolean;
   done: (result: StreamedTexture | null) => void;
   masked?: (mask: HitMask | null) => void;
   strips?: DecodedStrip[];
+  /** Some strips are already on the GPU. */
+  started?: boolean;
   hits?: HitMask;
 }
 
@@ -56,13 +59,14 @@ export class TextureStream {
     this.request(url, { mask: true, pixels: false }, { done: () => done(null), masked: done });
   }
 
-  private request(url: string, want: { mask: boolean; pixels: boolean }, job: Job): void {
+  private request(url: string, want: { mask: boolean; pixels: boolean }, job: Omit<Job, 'request'>): void {
     const worker = this.start();
     if (!worker) { job.done(null); return; }
     const id = this.nextId++;
-    this.jobs.set(id, job);
     // The worker's own address differs from the page's, so give it a complete URL.
-    worker.postMessage({ id, url: new URL(url, location.href).href, ...want } satisfies DecodeRequest);
+    const request: DecodeRequest = { id, url: new URL(url, location.href).href, ...want };
+    this.jobs.set(id, { ...job, request });
+    worker.postMessage(request);
   }
 
   private start(): Worker | null {
@@ -100,7 +104,7 @@ export class TextureStream {
     }
     job.strips = result.strips;
     job.hits = hits;
-    job.created = !job.texture;
+    job.created ||= !job.texture;
     job.texture ??= this.renderer.createTexture2D(0, gl.LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE, gl.RGBA,
       null as unknown as object, result.width, result.height, true, false, true);
   }
@@ -113,6 +117,7 @@ export class TextureStream {
       if (!job.strips || !job.texture) continue;
       while (job.strips.length) {
         this.upload(job.texture, job.strips.shift()!);
+        job.started = true;
         if (performance.now() - started >= FRAME_BUDGET) return;
       }
       this.jobs.delete(id);
@@ -127,6 +132,17 @@ export class TextureStream {
     glWrapper.updateTexturing({ texturing: { flipY: false, premultiplyAlpha: false } } as Parameters<typeof glWrapper.updateTexturing>[0]);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
     bitmap.close();
+  }
+
+  /** Call after a lost context came back. Sheets that were half uploaded lost their first strips, so they start over. */
+  restart(): void {
+    for (const job of this.jobs.values()) {
+      if (!job.started) continue;
+      for (const { bitmap } of job.strips ?? []) bitmap.close();
+      job.strips = undefined;
+      job.started = false;
+      this.worker?.postMessage(job.request);
+    }
   }
 
   /** Frees a finished texture that nobody wants any more. */

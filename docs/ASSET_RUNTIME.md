@@ -32,7 +32,7 @@ Decoding a large atlas and copying it to the GPU in one call blocks the page for
 2. Each frame copies strips for about 2 ms with `texSubImage2D`.
 3. The atlas is registered with Phaser when its last strip is on the GPU. Until then its actors keep their placeholder shapes.
 
-A streamed atlas keeps no image in memory. Pointer tests use a mask with one bit per pixel that the worker prepares, and the first atlases get such a mask as well. After a lost WebGL context, streamed atlases are fetched again from the browser cache, so their actors are missing for a moment. Browsers without module workers or `OffscreenCanvas`, and any sheet the worker cannot load, use Phaser's ordinary loader.
+A streamed atlas keeps no image in memory. Pointer tests use a mask with one bit per pixel that the worker prepares, and the first atlases get such a mask as well, along with trees, ore and crystal. After a lost WebGL context, streamed atlases, including half uploaded ones, are fetched again from the browser cache, so their actors are missing for a moment. Browsers without module workers or `OffscreenCanvas`, and any sheet the worker cannot load, use Phaser's ordinary loader.
 
 ## Image formats
 
@@ -65,7 +65,7 @@ If WebGL or a tile image is unavailable, `ArtRuntime.ground` stamps the plain ti
 - **Tactical marks** ([TacticsOverlay](../src/game/TacticsOverlay.ts)) lie on the ground beneath the sprites. A selected army shows only what its current order needs, such as places in a formation it is still walking to. Facing, the area behind a shield and terrain cover appear for the unit under the pointer, for a unit selected alone, or for the whole selection while the tactics panel is open.
 - **Status bars** ([StatusBars](../src/game/StatusBars.ts)) combine health in the owner's color, one activity line and the veteran rank. The line shows the most urgent of construction, capture, tunneling, corpse work, digging in, low morale, a charge, crew losses or a shield. Bars appear for the wounded, for the unit under the pointer and for selections of up to four. They shrink in crowds and when zoomed out, and move aside or disappear when they would overlap. The layout is decided five times per second.
 - **Silhouettes** show selected units, and the one under the pointer, when a building or tree hides at least two of three points on their body.
-- **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows and smoke from chimneys. `CHIMNEYS` holds their positions; measure them again if that art changes. All of it, and the fog fade, is off when the system asks for reduced motion.
+- **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows (not in caverns) and smoke from chimneys. `CHIMNEYS` holds their positions; measure them again if that art changes. All of it, and the fog fade, is off when the system asks for reduced motion.
 
 ## Playback
 
