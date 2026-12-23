@@ -164,7 +164,7 @@ try {
   });
   await page.waitForFunction(() => window.scenarioDiagnostics.checkpoint.runtime.boss.telegraph !== null, null, { timeout: 30000 });
   await action('Center the army using its visible selection control so the active warning can be inspected.', async () => {
-    await missionPanel(true); await selectMissionArmy();
+    await selectMissionArmy(); await missionPanel(true);
   });
   assert.match(await page.locator('.scenario-mechanics').innerText(), /Warning: move outside the marked circle/);
   await screenshot('04-boss-warning-and-description'); await missionPanel(false); await page.waitForTimeout(80);
