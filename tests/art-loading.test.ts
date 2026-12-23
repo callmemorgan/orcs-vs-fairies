@@ -184,9 +184,12 @@ describe('remote-friendly asset loading', () => {
     art.preload(['orcs', 'fairies'], undefined, { manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq']) });
     art.ready();
     h.setDefer(true);
-    art.loadDeferred();
+    const onFailed = vi.fn();
+    art.loadDeferred(onFailed);
+    expect(onFailed).not.toHaveBeenCalled();
     h.load.emit('complete');
     expect(art.loaded).toBe(false);
+    expect(onFailed).toHaveBeenCalledOnce();
   });
 
   it('updates and resets the loading progress bar in the HUD overlay', () => {

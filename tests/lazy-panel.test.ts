@@ -64,3 +64,20 @@ it('reports a failed download and lets the player try again', async () => {
   expect(h.labels()).toEqual(['Editor', 'Community', 'Later']);
   log.mockRestore();
 });
+
+it('opens only the last panel chosen while several are still downloading', async () => {
+  const arrivals: (() => void)[] = [], opened: string[] = [];
+  const slowPanel = (label: string) => harness(async holder => {
+    await new Promise<void>(resolve => arrivals.push(resolve));
+    for (let index = 0; index < 2; index++) {
+      const button = document.createElement('button');
+      button.onclick = () => opened.push(label);
+      holder.append(button);
+    }
+  });
+  const first = slowPanel('first'), second = slowPanel('second');
+  const opening = [first.lazy.open(0), second.lazy.open(0)];
+  arrivals.reverse().forEach(arrive => arrive());
+  await Promise.all(opening);
+  expect(opened).toEqual(['second']);
+});

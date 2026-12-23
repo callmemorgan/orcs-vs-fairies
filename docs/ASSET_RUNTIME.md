@@ -20,7 +20,7 @@ The script names one hashed manifest, and that manifest names the image and JSON
 
 The Node server, [nginx](../deploy/nginx.conf) and `vite preview` send hashed names with a one-year `immutable` lifetime. Every other file, including the plain `/assets/manifest.json` kept for scripts, is revalidated on each use. The build also writes `.br` and `.gz` files beside its HTML, JavaScript, CSS and JSON. The Node server sends them when they are at least as new as the source and compresses on request otherwise. nginx sends the `.gz` files. `scripts/verify_served_build.mjs` checks a running server for matching atlas hashes and headers.
 
-A match starts as soon as the scenery and the atlases of actors the player can already see have loaded. Retinues and rivals still in the fog stream in afterwards. Replays and spectators load every faction first, because they can change sides at once.
+A match starts as soon as the scenery and the atlases of actors the player can already see have loaded. Retinues and rivals still in the fog stream in afterwards. Replays and spectators load every faction first, because they can change sides at once. If a streamed atlas cannot load, its actors keep placeholder shapes and a notice asks the player to refresh.
 
 While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the scenery, the chosen faction's atlas and then the opponent's into the browser cache. It waits 600 ms after a faction change and stops when a match starts. It does nothing when the browser signals data saver or a 2G connection. The editor, community, online, competition and tournament panels are separate scripts that load on first use through [LazyPanel](../src/ui/LazyPanel.ts).
 

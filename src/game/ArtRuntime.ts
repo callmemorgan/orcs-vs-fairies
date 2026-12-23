@@ -170,6 +170,7 @@ export default class ArtRuntime {
   }
 
   private factionsReady?: () => void;
+  private deferredFailed?: () => void;
   private readonly onFactionsLoaded = () => {
     this.ready();
     const callback = this.factionsReady;
@@ -193,8 +194,12 @@ export default class ArtRuntime {
       }
     }
     // Those actors keep their placeholder shapes, and diagnostics report the gap.
-    if (this.deferredPages.size) this.complete = false;
+    const incomplete = this.deferredPages.size > 0;
+    if (incomplete) this.complete = false;
     this.deferredPages.clear();
+    const callback = this.deferredFailed;
+    this.deferredFailed = undefined;
+    if (incomplete) callback?.();
   };
 
   private preloadOptions?: ArtPreloadOptions;
@@ -311,7 +316,7 @@ export default class ArtRuntime {
   }
 
   /** Stream deferred atlases after the battlefield is playable. */
-  loadDeferred() {
+  loadDeferred(onFailed?: () => void) {
     if (!this.enabled || !this.manifest || !this.deferredPages.size || this.deferredLoading) return;
     if (typeof this.scene.load.start !== 'function') return;
     let queued = 0;
@@ -327,6 +332,7 @@ export default class ArtRuntime {
     }
     if (!queued) return;
     this.deferredLoading = true;
+    this.deferredFailed = onFailed;
     this.scene.load.on(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
     this.scene.load.once(LOADER_COMPLETE, this.onDeferredComplete);
     this.scene.load.start();
@@ -425,7 +431,7 @@ export default class ArtRuntime {
     this.scene.load.off(LOADER_COMPLETE, this.onDeferredComplete);
     this.deferredPages.clear();
     this.deferredLoading = false;
-    this.factionsReady = undefined;
+    this.factionsReady = this.deferredFailed = undefined;
     this.reset();
     this.destroyTerrain();
   }

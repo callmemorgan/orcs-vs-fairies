@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
@@ -140,12 +140,10 @@ export async function precompress(directory: string) {
   await Promise.all((await listFiles(directory)).filter(file => COMPRESSIBLE.has(extname(file))).map(async file => {
     const raw = await readFile(file);
     if (raw.length < MIN_COMPRESS_BYTES) return;
-    const { atime, mtime } = await stat(file);
     const params = { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length };
-    for (const [extension, bytes] of [['.br', await brotli(raw, { params })], ['.gz', await deflate(raw, { level: 9 })]] as const) {
-      await writeFile(file + extension, bytes);
-      await utimes(file + extension, atime, mtime);
-    }
+    // Keep the later timestamps. Copying the source's would round some of them down, and the server skips siblings that look stale.
+    await writeFile(file + '.br', await brotli(raw, { params }));
+    await writeFile(file + '.gz', await deflate(raw, { level: 9 }));
   }));
 }
 

@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HASHED_FILE, lookupModule, readAssetVersions, rewriteAssetUrls } from '../scripts/build/asset-versions';
+import { HASHED_FILE, lookupModule, precompress, readAssetVersions, rewriteAssetUrls } from '../scripts/build/asset-versions';
 
 describe('asset versions', () => {
   let publicDir: string;
@@ -45,6 +46,20 @@ describe('asset versions', () => {
   it('rejects a manifest that names a missing file', async () => {
     await write('manifest.json', JSON.stringify({ atlases: [{ image: '/assets/gone.webp' }] }));
     await expect(readAssetVersions(publicDir)).rejects.toThrow('/assets/gone.webp');
+  });
+
+  it('writes compressed siblings that are never older than their source', async () => {
+    const text = 'frames '.repeat(400), names = Array.from({ length: 12 }, (_, index) => join(publicDir, `assets/large-${index}.json`));
+    await Promise.all(names.map(name => writeFile(name, text)));
+    await precompress(publicDir);
+    for (const name of names) {
+      const source = await stat(name);
+      for (const [extension, decode] of [['.br', brotliDecompressSync], ['.gz', gunzipSync]] as const) {
+        expect(decode(await readFile(name + extension)).toString()).toBe(text);
+        expect(Math.trunc((await stat(name + extension)).mtimeMs)).toBeGreaterThanOrEqual(Math.trunc(source.mtimeMs));
+      }
+    }
+    await expect(stat(join(publicDir, 'assets/orc-0.json.br'))).rejects.toThrow();
   });
 
   it('rewrites URLs in literals and templates', () => {

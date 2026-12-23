@@ -2,6 +2,9 @@ export interface PanelLauncher { label: string; className?: string; attributes?:
 
 interface PanelStatus { blocked?: boolean }
 
+/** Counts open requests across all lazy panels, so a slow download cannot open over a later choice. */
+let latestRequest = 0;
+
 export interface LazyPanelOptions<T> {
   toolbar: HTMLElement;
   /** One entry for each button the panel adds to its toolbar, in the same order. */
@@ -49,10 +52,11 @@ export function mountLazyPanel<T>(options: LazyPanelOptions<T>) {
   }
 
   async function open(index = 0) {
+    const request = ++latestRequest;
     for (const button of placeholders) button.setAttribute('aria-busy', 'true');
     try {
       await load();
-      if (!blocked) buttons[index].click();
+      if (!blocked && request === latestRequest) buttons[index].click();
     } catch (error) {
       console.error('Could not load a panel', error);
       options.onError('Could not load this panel. Check your connection and try again, or refresh the page.');
