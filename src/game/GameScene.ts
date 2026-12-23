@@ -781,7 +781,9 @@ export default class GameScene extends Phaser.Scene {
     if(this.time.now<this.nextHoverAt)return;
     this.nextHoverAt=this.time.now+HOVER_INTERVAL;
     const pointer=this.input.activePointer,busy=this.photoMode||!!this.drag||!!this.pan||!!this.buildRole;
-    const point=busy?null:this.controllerActive?this.controllerCursor:this.input.isOver&&pointer?pointer:null;
+    // A lifted finger leaves its last position behind, but no longer points at anything.
+    const pointing=!!pointer&&this.input.isOver&&(!pointer.wasTouch||pointer.isDown);
+    const point=busy?null:this.controllerActive?this.controllerCursor:pointing?pointer:null;
     if(!point){this.hoveredId=0;return;}
     const world=this.cameras.main.getWorldPoint(point.x,point.y);
     this.hoveredId=this.hit(world.x,world.y)?.id??0;
