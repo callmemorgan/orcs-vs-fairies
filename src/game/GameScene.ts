@@ -206,9 +206,10 @@ export default class GameScene extends Phaser.Scene {
   private get dragThreshold(){return 6*this.pixelDensity;}
   private onProgress?:(progress:number)=>void;
   private immediateAssetIds():Set<string>{
-    const ids=new Set<string>();
+    const ids=new Set<string>(),seen=this.state.visible[this.viewSide];
     for(const e of this.state.entities){
-      if(e.hp<=0)continue;
+      // Rivals still in the fog can wait. Spectators and replays can change sides at once.
+      if(e.hp<=0||!this.readOnly&&e.side!==this.viewSide&&seen&&!seen.has(fogKey(this.state,e)))continue;
       const def=entityDefinition(this.state,e);
       ids.add(def.artId??def.id);
     }

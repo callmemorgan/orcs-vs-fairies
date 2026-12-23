@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { createRtsServer } from '../../src/server/server';
 
@@ -65,14 +65,14 @@ describe('static asset HTTP delivery', () => {
         expect(notModified.status).toBe(304);
         expect(notModified.body.length).toBe(0);
 
-        // Binary WebP atlas is streamed uncompressed with Content-Length and 24h cache
+        // Binary WebP atlas is streamed uncompressed. A plain name must be revalidated
         const webpRes = await rawRequest(`${server.url}/assets/orc-0.webp`, {
           headers: { 'Accept-Encoding': 'br, gzip' },
         });
         expect(webpRes.status).toBe(200);
         expect(webpRes.headers['content-type']).toBe('image/webp');
         expect(webpRes.headers['content-encoding']).toBeUndefined();
-        expect(webpRes.headers['cache-control']).toBe('public, max-age=86400');
+        expect(webpRes.headers['cache-control']).toBe('no-cache');
         expect(Number(webpRes.headers['content-length'])).toBe(webp.length);
         expect(webpRes.body.equals(webp)).toBe(true);
 
@@ -92,6 +92,44 @@ describe('static asset HTTP delivery', () => {
         // Malformed URI encoding returns 400 cleanly
         const badUri = await rawRequest(`${server.url}/%E0%A4%A`);
         expect(badUri.status).toBe(400);
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('caches hashed artwork for a year and sends precompressed siblings unless they are stale', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ovf-static-'));
+    const assets = join(root, 'dist/assets');
+    try {
+      await mkdir(join(assets, 'detail'), { recursive: true });
+      const source = JSON.stringify({ frames: 'x'.repeat(4096) }), sibling = brotliCompressSync(source + ' ');
+      await writeFile(join(assets, 'detail/orc.0a1b2c3d.webp'), 'image');
+      for (const name of ['fresh', 'stale']) {
+        await writeFile(join(assets, `${name}.0a1b2c3d.json`), source);
+        await writeFile(join(assets, `${name}.0a1b2c3d.json.br`), sibling);
+      }
+      await utimes(join(assets, 'fresh.0a1b2c3d.json'), 1000, 1000);
+      await utimes(join(assets, 'fresh.0a1b2c3d.json.br'), 1000, 1000);
+      await utimes(join(assets, 'stale.0a1b2c3d.json.br'), 1000, 1000);
+      const server = await createRtsServer({ dataDir: join(root, 'data'), staticDir: join(root, 'dist'), port: 0 });
+      const get = (path: string, method = 'GET') => rawRequest(server.url + path, { method, headers: { 'Accept-Encoding': 'br' } });
+      try {
+        expect((await get('/assets/detail/orc.0a1b2c3d.webp')).headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect((await get('/assets/detail/orc.ffffffff.webp')).status).toBe(404);
+
+        const fresh = await get('/assets/fresh.0a1b2c3d.json');
+        expect(fresh.headers['content-encoding']).toBe('br');
+        expect(fresh.headers['content-type']).toBe('application/json; charset=utf-8');
+        expect(fresh.body.equals(sibling)).toBe(true);
+        const head = await get('/assets/fresh.0a1b2c3d.json', 'HEAD');
+        expect(Number(head.headers['content-length'])).toBe(sibling.length);
+        expect(head.body.length).toBe(0);
+
+        const stale = await get('/assets/stale.0a1b2c3d.json');
+        expect(brotliDecompressSync(stale.body).toString('utf8')).toBe(source);
       } finally {
         await server.close();
       }

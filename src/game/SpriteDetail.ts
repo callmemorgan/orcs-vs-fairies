@@ -35,7 +35,7 @@ export default class SpriteDetail {
   get loaded() { return this.resident.size; }
 
   register(grid: DetailGrid, width: number, height: number, frames: string[], environment?: string) {
-    if (!grid || typeof grid.image !== 'string' || !/^\/assets\/detail\/[a-z0-9-]+\.webp$/.test(grid.image)) return;
+    if (!grid || typeof grid.image !== 'string' || !/^\/assets\/detail\/[a-z0-9-]+(\.[0-9a-f]{8})?\.webp$/.test(grid.image)) return;
     const { x, y, w, h, cols } = grid;
     if (![x, y, w, h, cols].every(Number.isInteger) || !frames.length ||
         x < 0 || y < 0 || w <= 0 || h <= 0 || cols <= 0 || cols > frames.length ||
