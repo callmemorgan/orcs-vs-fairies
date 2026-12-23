@@ -7,6 +7,8 @@ export const SERVER_LIMITS = {
   writesPerMinute: 240,
   openLobbiesPerAccount: 8,
   unfinishedMatchesPerAccount: 10,
+  /** Of those, how many may be simulated at once, so that a few accounts cannot fill the server. */
+  runningMatchesPerAccount: 3,
   /** Matches being simulated at once. Paused and finished matches do not count. */
   runningMatches: 24,
   spectatorsPerMatch: 64,
@@ -41,6 +43,20 @@ export class RateLimiter {
     for (const [key, window] of this.windows) if (now - window.startedAt >= this.windowMs) this.windows.delete(key);
   }
   get size() { return this.windows.size; }
+}
+
+/**
+ * The client a sign-in limit counts. One IPv6 customer usually holds a whole /64 and can use any
+ * address in it, so those addresses share one limit.
+ */
+export function addressGroup(address: string): string {
+  if (isIP(address) !== 6) return address;
+  // URL parsing gives the shortest form, with hexadecimal groups only.
+  const [head, tail] = new URL(`http://[${address.replace(/%.*$/, '')}]`).hostname.slice(1, -1).split('::');
+  const start = head ? head.split(':') : [], end = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? start : [...start, ...Array<string>(8 - start.length - end.length).fill('0'), ...end];
+  if (groups.slice(0, 5).every(group => group === '0') && groups[5] === 'ffff') return groups.slice(6).flatMap(group => { const value = parseInt(group, 16); return [value >> 8, value & 255]; }).join('.');
+  return `${groups.slice(0, 4).join(':')}::/64`;
 }
 
 const LOOPBACK = ['127.0.0.0/8', '::1'];
