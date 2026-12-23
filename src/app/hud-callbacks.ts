@@ -48,6 +48,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
       if (!match.scene) return;
       const id = ownBuilding(entity => entity.role === (role === 'worker' ? 'hq' : 'barracks'));
       if (id === undefined || !match.command({ type: 'train', id, role, definitionId })) shell.notice('Cannot recruit: check resources, population, and production building.');
+      else match.refreshHud();
     },
     cancelTrain: (id, index, expectedQueue) => {
       const producer = running()?.state.entities.find(entity => entity.id === id);
