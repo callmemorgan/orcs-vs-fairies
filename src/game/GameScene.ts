@@ -20,6 +20,8 @@ import { applyOnlineRenderState } from '../online/render-state';
 import type { OnlineRenderState } from '../online/render-state';
 import type { ConstructionBlueprint } from '../core/planning';
 import type { GameEvent } from '../core/types';
+import { TerrainPainter } from './TerrainPainter';
+import { MIST_DARK } from './TerrainNoise';
 import { AppearancePreferences, appearancePreferences, markerPolygon, ownershipStyle } from './Appearance';
 import { abilityNeedsTarget } from '../core/specialist-systems';
 import { ARTIFACTS, RANK_THRESHOLDS, equipmentEligible, observedArtifacts } from '../core/unit-progression';
@@ -96,6 +98,7 @@ export default class GameScene extends Phaser.Scene {
   private photoPreviousPause=false;
   private art!:ArtRuntime;
   private sprites?:SceneSprites;
+  private terrainPainter?:TerrainPainter;
   private worldShapes=new Map<string,Phaser.GameObjects.Graphics>();
   private worldShapePool:Phaser.GameObjects.Graphics[]=[];
   private worldSeen=new Set<string>();
@@ -250,9 +253,9 @@ export default class GameScene extends Phaser.Scene {
     this.art.ready();
     if(this.art.enabled&&!this.art.loaded)this.options.onNotice('Artwork could not load. Check that the local server is running, then restart the match.');
     if(typeof this.art.loadDeferred==='function')this.art.loadDeferred();
-    this.cameras.main.setBackgroundColor('#131f22');
+    this.cameras.main.setBackgroundColor(Phaser.Display.Color.GetColor(...MIST_DARK));
     this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);
-    this.sprites=new SceneSprites(this,OX,OY);
+    this.sprites=new SceneSprites(this,OX,OY);this.terrainPainter=new TerrainPainter(this,OX,OY);
     this.drawGround();
     this.cameras.main.setBounds(OX-this.state.height*32-64,-80,(this.state.width+this.state.height)*32+128,(this.state.width+this.state.height)*16+320).setZoom(this.pixelDensity);
     this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);
@@ -309,7 +312,7 @@ export default class GameScene extends Phaser.Scene {
       if(this.inputSuppressed())return;
       this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom-dy*.001*this.pixelDensity,0.55*this.pixelDensity,1.8*this.pixelDensity));
     });
-    const restoreGround=()=>{this.drawGround();this.sprites?.onRestoreWebGL(this.state,this.viewSide,this.viewLevel);};
+    const restoreGround=()=>{this.terrainPainter?.restore();this.drawGround();this.sprites?.onRestoreWebGL(this.state,this.viewSide,this.viewLevel);};
     this.game.renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL,restoreGround);
     let cleaned=false;
     const cleanup=()=>{
@@ -320,7 +323,7 @@ export default class GameScene extends Phaser.Scene {
       window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);window.removeEventListener('blur',clearPointerDrag);
       for(const type of ['mousedown','mouseup','touchstart','touchend'])canvas.removeEventListener(type,captureQueue,true);
       clearPointerDrag();this.controllerCursor=null;this.gamepadConnected=false;audio.dispose();
-      this.sprites?.dispose();this.sprites=undefined;
+      this.sprites?.dispose();this.sprites=undefined;this.terrainPainter?.dispose();this.terrainPainter=undefined;
       for(const g of this.worldShapes.values())g.destroy();this.worldShapes.clear();
       for(const g of this.worldShapePool)g.destroy();this.worldShapePool.length=0;
       this.cancelBlueprintPlacement();this.blueprints=[];
@@ -584,7 +587,7 @@ export default class GameScene extends Phaser.Scene {
       const prev=this.lastGroundTiles;
       for(let i=0;i<levelTerrain.length;i++)if(levelTerrain[i]!==prev[i])dirty.push(i);
       if(dirty.length>0){
-        if(dirty.length<=256&&typeof this.art.canPatchGround==='function'&&this.art.canPatchGround(this.state,this.viewLevel)){
+        if(this.terrainPainter?.active||dirty.length<=256&&typeof this.art.canPatchGround==='function'&&this.art.canPatchGround(this.state,this.viewLevel)){
           this.drawGround(dirty);
         }else{
           this.drawGround();
@@ -670,6 +673,10 @@ export default class GameScene extends Phaser.Scene {
     this.lastGroundTerrain=levelTerrain;
 
     const g=this.ground;g.clear();
+    if(dirtyTiles?this.terrainPainter?.patch(this.state,this.viewLevel):this.terrainPainter?.paint(this.state,this.viewLevel)){
+      this.rememberGround(levelTerrain);
+      return;
+    }
     if(dirtyTiles&&dirtyTiles.length>0&&typeof this.art.canPatchGround==='function'&&this.art.canPatchGround(this.state,this.viewLevel)){
       const patchSet=new Set<number>();
       for(let i=0;i<dirtyTiles.length;i++){
@@ -701,16 +708,21 @@ export default class GameScene extends Phaser.Scene {
       g.clear();
     }
 
-    this.lastGroundTiles=levelTerrain.slice();
-    const elev=this.state.world?.levels[this.viewLevel]?.elevation;
-    this.lastGroundElev=elev?elev.slice():[];
-    this.shallowReeds.length=0;
+    this.rememberGround(levelTerrain);
     for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){
-      const idx=y*sw+x;
-      const {p,terrain}=this.drawGroundTile(g,x,y,sw,seed);
-      if(terrain==='shallows'&&idx%7===0)this.shallowReeds.push({tile:idx,wx:p.x,wy:p.y});
+      this.drawGroundTile(g,x,y,sw,seed);
     }
     if(this.art.ground(this.state,project,g,this.viewLevel))g.clear();
+  }
+  /** Records the painted terrain for later comparison and places reeds in the shallows. */
+  private rememberGround(terrain:GameState['terrain']){
+    this.lastGroundTiles=terrain.slice();
+    this.lastGroundElev=this.state.world?.levels[this.viewLevel]?.elevation?.slice()??[];
+    this.shallowReeds.length=0;
+    for(let tile=0;tile<terrain.length;tile+=7)if(terrain[tile]==='shallows'){
+      const p=project(tile%this.state.width+.5,Math.floor(tile/this.state.width)+.5);
+      this.shallowReeds.push({tile,wx:p.x,wy:p.y});
+    }
   }
   private cameraBounds(){
     const view=this.cameras?.main?.worldView;
@@ -957,7 +969,7 @@ export default class GameScene extends Phaser.Scene {
     }
   }
   private drawElevation(){
-    const g=this.terrainDetails;if(!g)return;g.clear();const heights=this.state.world?.levels[this.viewLevel]?.elevation;if(!heights)return;
+    const g=this.terrainDetails;if(!g)return;g.clear();if(this.terrainPainter?.active)return;const heights=this.state.world?.levels[this.viewLevel]?.elevation;if(!heights)return;
     for(let tile=0;tile<heights.length;tile++){const height=heights[tile],key=this.viewLevel*this.state.width*this.state.height+tile;if(!height||!this.state.explored[this.viewSide].has(key))continue;const p=project(tile%this.state.width+.5,Math.floor(tile/this.state.width)+.5);g.lineStyle(1.5,0xe7d29c,.75);for(let tier=0;tier<height;tier++){g.lineBetween(p.x-18,p.y+6-tier*3,p.x,p.y+14-tier*3);g.lineBetween(p.x,p.y+14-tier*3,p.x+18,p.y+6-tier*3);}}
   }
   private drawWorldObjects(g:Phaser.GameObjects.Graphics,graphic:(id:string,depth:number)=>Phaser.GameObjects.Graphics){

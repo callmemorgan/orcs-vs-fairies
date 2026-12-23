@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { MARKER_SHAPES } from './Appearance';
+import { FOG_DETAIL, FOG_MARGIN, FogField } from './FogField';
 import type { GameState, Side } from '../core/types';
 
 const UI_ATLAS_KEY = '__ovf_ui_sprites';
@@ -38,8 +39,7 @@ export class SceneSprites {
   private fogImageData: ImageData | null = null;
   private fogContainer: Phaser.GameObjects.Container | null = null;
   private fogImage: Phaser.GameObjects.Image | null = null;
-  private fogW = 0;
-  private fogH = 0;
+  private fogField: FogField | null = null;
 
   constructor(private readonly scene: Phaser.Scene, private readonly ox: number, private readonly oy: number) {
     this.supported =
@@ -305,50 +305,27 @@ export class SceneSprites {
     this.acquire(this.pools.fxRing, 'impact-ring', x, y, INV_SS, color, alpha);
   }
 
-  /** Renders isometric fog as a single WxH CanvasTexture rotated 45 deg and squashed 0.5x on Y. */
+  /** Draws fog as one image, rotated 45 degrees and squashed to half height to match the map. */
   updateFog(state: GameState, viewSide: Side, viewLevel: number): boolean {
     if (!this.supported) return false;
     const w = state.width, h = state.height;
-    if (!this.fogTexture || this.fogW !== w || this.fogH !== h || !this.scene.textures.exists(FOG_TEX_KEY)) {
+    if (!this.fogTexture || !this.fogField || this.fogField.mapWidth !== w || this.fogField.mapHeight !== h || !this.scene.textures.exists(FOG_TEX_KEY)) {
       this.destroyFog();
       if (this.scene.textures.exists(FOG_TEX_KEY)) this.scene.textures.remove(FOG_TEX_KEY);
-      const tex = this.scene.textures.createCanvas(FOG_TEX_KEY, w, h);
+      const tw = (w + FOG_MARGIN * 2) * FOG_DETAIL, th = (h + FOG_MARGIN * 2) * FOG_DETAIL;
+      const tex = this.scene.textures.createCanvas(FOG_TEX_KEY, tw, th);
       if (!tex) return false;
-      tex.setFilter(Phaser.Textures?.FilterMode?.NEAREST ?? 1);
-      const ctx = tex.getContext();
       this.fogTexture = tex;
-      this.fogImageData = ctx.createImageData(w, h);
-      this.fogW = w;
-      this.fogH = h;
-      const img = this.scene.add.image(0, 0, FOG_TEX_KEY).setOrigin(0, 0).setRotation(Math.PI / 4).setScale(32 * Math.SQRT2);
-      const container = this.scene.add.container(this.ox, this.oy, [img]).setScale(1, 0.5).setDepth(100000);
+      this.fogImageData = tex.getContext().createImageData(tw, th);
+      this.fogField = new FogField(w, h, this.fogImageData.data);
+      const img = this.scene.add.image(0, -FOG_MARGIN * 64, FOG_TEX_KEY).setOrigin(0, 0).setRotation(Math.PI / 4).setScale(32 * Math.SQRT2 / FOG_DETAIL);
       this.fogImage = img;
-      this.fogContainer = container;
+      this.fogContainer = this.scene.add.container(this.ox, this.oy, [img]).setScale(1, 0.5).setDepth(100000);
     }
-
-    const imageData = this.fogImageData!;
-    const data = imageData.data;
-    const vis = state.visible[viewSide];
-    const exp = state.explored[viewSide];
-    const levelOff = viewLevel * w * h;
-    const total = w * h;
-    for (let i = 0; i < total; i++) {
-      const key = levelOff + i;
-      const p = i << 2;
-      if (vis.has(key)) {
-        data[p] = 0;
-        data[p + 1] = 0;
-        data[p + 2] = 0;
-        data[p + 3] = 0;
-      } else {
-        data[p] = 16;
-        data[p + 1] = 32;
-        data[p + 2] = 34;
-        data[p + 3] = exp.has(key) ? 122 : 250;
-      }
+    if (this.fogField.update(state.visible[viewSide], state.explored[viewSide], viewLevel * w * h)) {
+      this.fogTexture.getContext().putImageData(this.fogImageData!, 0, 0);
+      this.fogTexture.refresh();
     }
-    this.fogTexture.getContext().putImageData(imageData, 0, 0);
-    this.fogTexture.refresh();
     return true;
   }
 
@@ -361,8 +338,7 @@ export class SceneSprites {
       this.atlasReady = false;
       this.ensureAtlas();
     }
-    this.fogW = 0;
-    this.fogH = 0;
+    this.destroyFog();
     this.updateFog(state, viewSide, viewLevel);
   }
 
@@ -373,8 +349,7 @@ export class SceneSprites {
     this.fogContainer = null;
     this.fogTexture = null;
     this.fogImageData = null;
-    this.fogW = 0;
-    this.fogH = 0;
+    this.fogField = null;
     if (this.supported && this.scene.textures.exists(FOG_TEX_KEY)) {
       this.scene.textures.remove(FOG_TEX_KEY);
     }
