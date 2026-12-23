@@ -15,11 +15,11 @@ export class HitMask {
 
 export interface StreamedTexture { texture: GLTexture; mask?: HitMask }
 interface Job {
-  mask: boolean;
   /** An existing texture to fill again after its context was lost. */
   texture?: GLTexture;
   created?: boolean;
   done: (result: StreamedTexture | null) => void;
+  masked?: (mask: HitMask | null) => void;
   strips?: DecodedStrip[];
   hits?: HitMask;
 }
@@ -48,12 +48,21 @@ export class TextureStream {
   }
 
   load(url: string, mask: boolean, done: Job['done'], texture?: GLTexture): void {
+    this.request(url, { mask, pixels: true }, { done, texture });
+  }
+
+  /** Works out the solid pixels of a sheet that is already on the GPU. */
+  loadMask(url: string, done: (mask: HitMask | null) => void): void {
+    this.request(url, { mask: true, pixels: false }, { done: () => done(null), masked: done });
+  }
+
+  private request(url: string, want: { mask: boolean; pixels: boolean }, job: Job): void {
     const worker = this.start();
-    if (!worker) { done(null); return; }
+    if (!worker) { job.done(null); return; }
     const id = this.nextId++;
-    this.jobs.set(id, { mask, done, texture });
+    this.jobs.set(id, job);
     // The worker's own address differs from the page's, so give it a complete URL.
-    worker.postMessage({ id, url: new URL(url, location.href).href, mask } satisfies DecodeRequest);
+    worker.postMessage({ id, url: new URL(url, location.href).href, ...want } satisfies DecodeRequest);
   }
 
   private start(): Worker | null {
@@ -83,9 +92,14 @@ export class TextureStream {
       return;
     }
     if (!job) { for (const { bitmap } of result.strips) bitmap.close(); return; }
-    const { gl } = this.renderer;
+    const { gl } = this.renderer, hits = result.mask && new HitMask(result.width, result.mask);
+    if (job.masked) {
+      this.jobs.delete(result.id);
+      job.masked(hits ?? null);
+      return;
+    }
     job.strips = result.strips;
-    job.hits = result.mask && new HitMask(result.width, result.mask);
+    job.hits = hits;
     job.created = !job.texture;
     job.texture ??= this.renderer.createTexture2D(0, gl.LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE, gl.RGBA,
       null as unknown as object, result.width, result.height, true, false, true);

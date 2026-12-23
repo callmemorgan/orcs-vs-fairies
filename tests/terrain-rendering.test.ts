@@ -109,6 +109,23 @@ describe('fog field', () => {
     expect(fog.pixels).toEqual(fresh.pixels);
   });
 
+  it('fades a gradual change in over several uploads and ends at the exact state', () => {
+    const fog = new FogField(W, H), explored = all();
+    expect(fog.update(new Set(), explored, 0, true)).toBe(true);
+    const before = alpha(fog, 6, 5), visible = all();
+    expect(fog.update(visible, explored, 0, true)).toBe(false);
+    expect(alpha(fog, 6, 5)).toBe(before);
+    expect(fog.ease(10)).toBe(false);
+    expect(fog.ease(50)).toBe(true);
+    expect(alpha(fog, 6, 5)).toBeLessThan(before);
+    expect(alpha(fog, 6, 5)).toBeGreaterThan(0);
+    for (let i = 0; i < 12; i++) fog.ease(60);
+    const settled = new FogField(W, H);
+    settled.update(visible, explored);
+    expect(fog.pixels).toEqual(settled.pixels);
+    expect(fog.ease(1000)).toBe(false);
+  });
+
   it('reads the tiles of the selected map level', () => {
     const fog = new FogField(W, H), upper = all();
     fog.update(upper, upper, W * H);

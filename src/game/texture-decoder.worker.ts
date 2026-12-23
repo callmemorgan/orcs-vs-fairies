@@ -1,5 +1,5 @@
 /** Decodes a sheet away from the main thread and cuts it into strips small enough to upload within one frame. */
-export interface DecodeRequest { id: number; url: string; mask: boolean }
+export interface DecodeRequest { id: number; url: string; /** Return strips for the GPU. */ pixels: boolean; /** Return the solid pixels for hit tests. */ mask: boolean }
 export interface DecodedStrip { bitmap: ImageBitmap; /** Distance from the bottom of the sheet, as WebGL counts rows. */ y: number }
 export type DecodeResult =
   | { id: number; ok: true; width: number; height: number; strips: DecodedStrip[]; mask?: Uint8Array<ArrayBuffer> }
@@ -13,7 +13,7 @@ const scope = self as unknown as {
   postMessage(message: DecodeResult, transfer?: Transferable[]): void;
 };
 
-async function decode({ id, url, mask }: DecodeRequest): Promise<void> {
+async function decode({ id, url, mask, pixels: wanted }: DecodeRequest): Promise<void> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${response.status} for ${url}`);
   const sheet = await createImageBitmap(await response.blob());
@@ -24,8 +24,10 @@ async function decode({ id, url, mask }: DecodeRequest): Promise<void> {
   for (let top = 0; top < height; top += rows) {
     const count = Math.min(rows, height - top);
     // WebGL ignores its flip and premultiply settings for bitmaps, so both happen here.
-    const bitmap = await createImageBitmap(sheet, 0, top, width, count, { imageOrientation: 'flipY', premultiplyAlpha: 'premultiply' });
-    strips.push({ bitmap, y: height - top - count });
+    if (wanted) {
+      const bitmap = await createImageBitmap(sheet, 0, top, width, count, { imageOrientation: 'flipY', premultiplyAlpha: 'premultiply' });
+      strips.push({ bitmap, y: height - top - count });
+    }
     if (!pen || !solid) continue;
     pen.clearRect(0, 0, width, rows);
     pen.drawImage(sheet, 0, top, width, count, 0, 0, width, count);

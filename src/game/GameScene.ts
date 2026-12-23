@@ -1,5 +1,7 @@
 import { canObserveTacticalEntity, isCrewless } from '../core/tactics';
 import { drawTacticsOverlay } from './TacticsOverlay';
+import { Ambience } from './Ambience';
+import { activityOf, planStatusBars, type StatusPlan, type StatusSubject } from './StatusBars';
 import Phaser from 'phaser';
 import ArtRuntime from './ArtRuntime';
 import { SceneSprites } from './SceneSprites';
@@ -29,7 +31,7 @@ import { TerrainPainter } from './TerrainPainter';
 import { MIST_DARK } from './TerrainNoise';
 import { AppearancePreferences, appearancePreferences, markerPolygon, ownershipStyle, type OwnershipStyle } from './Appearance';
 import { abilityNeedsTarget } from '../core/specialist-systems';
-import { ARTIFACTS, RANK_THRESHOLDS, equipmentEligible, observedArtifacts } from '../core/unit-progression';
+import { ARTIFACTS, equipmentEligible, observedArtifacts } from '../core/unit-progression';
 import { drawCosmeticBuilding } from './Cosmetics';
 import type { CosmeticLoadout } from './Cosmetics';
 
@@ -45,6 +47,11 @@ const TERRAIN_COLORS:Record<string,number> = {
   rock:0x697980,bridge:0x95734e,sand:0xc3a568,snow:0xc8d9db,forest:0x2e4931,ice:0x94c9d9,
 };
 const HOVER_INTERVAL = 80;
+/** Milliseconds between decisions about crowded status bars and covered units. In between they only follow their units. */
+const PLAN_INTERVAL = 200;
+/** A larger selection shows bars only for its wounded; the ground rings already mark the rest. */
+const SMALL_SELECTION = 4;
+const REDUCED_MOTION = typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 const RANK_COLORS = [0xc4bc9f, 0xdca676, 0xc9dbe3, 0xf4d77f] as const;
 // Public objective markers render above fog but below selection and health UI.
 const MARKER_DEPTH = 100000.5;
@@ -84,6 +91,7 @@ export default class GameScene extends Phaser.Scene {
   private lastGroundTiles:string[]=[];
   private lastGroundElev:number[]=[];
   private dirtyTilesBuf:number[]=[];
+  private waterTiles:Array<{tile:number;x:number;y:number}>=[];
   private shallowReeds:Array<{tile:number;wx:number;wy:number}>=[];
   private prevPos=new Map<number,{x:number;y:number;level:number;animTime:number}>();
   private renderCoords=new Map<number,{x:number;y:number;wx:number;wy:number}>();
@@ -108,6 +116,11 @@ export default class GameScene extends Phaser.Scene {
   private art!:ArtRuntime;
   private sprites?:SceneSprites;
   private terrainPainter?:TerrainPainter;
+  private ambience?:Ambience;
+  private statusPlans:ReadonlyMap<number,StatusPlan>=new Map();
+  private coveredUnits:number[]=[];
+  private nextPlanAt=0;
+  private tacticsPanelOpen=false;
   private worldShapes=new Map<string,Phaser.GameObjects.Graphics>();
   private worldShapePool:Phaser.GameObjects.Graphics[]=[];
   private worldSeen=new Set<string>();
@@ -127,6 +140,8 @@ export default class GameScene extends Phaser.Scene {
   private ground!:Phaser.GameObjects.Graphics;
   private terrainDetails!:Phaser.GameObjects.Graphics;
   private actors!:Phaser.GameObjects.Graphics;
+  /** Tactical marks: above the terrain and shadows, below every sprite. */
+  private groundMarks!:Phaser.GameObjects.Graphics;
   private cosmeticLayer!:Phaser.GameObjects.Graphics;
   private cosmeticLoadouts=new Map<Side,CosmeticLoadout>();
   private decoratedBuildings:number[]=[];
@@ -153,7 +168,7 @@ export default class GameScene extends Phaser.Scene {
   private buildingAlertAt=-Infinity;
   private workerAlertAt=-Infinity;
   private combatEffects=new CombatEffects();
-  private motion=new CameraMotion(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+  private motion=new CameraMotion(REDUCED_MOTION);
   private edgePointer:{x:number;y:number}|null=null;
   private clickRepeat=new DoubleTap();
   private keyRepeat=new DoubleTap(400);
@@ -269,8 +284,8 @@ export default class GameScene extends Phaser.Scene {
     if(this.art.enabled&&!this.art.loaded)this.options.onNotice(ARTWORK_NOTICE);
     if(typeof this.art.loadDeferred==='function')this.art.loadDeferred(()=>this.options.onNotice(ARTWORK_NOTICE));
     this.cameras.main.setBackgroundColor(`rgb(${MIST_DARK.join(',')})`);
-    this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);
-    this.sprites=new SceneSprites(this,OX,OY);this.terrainPainter=new TerrainPainter(this,OX,OY);
+    this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);this.groundMarks=this.add.graphics().setDepth(.45);
+    this.sprites=new SceneSprites(this,OX,OY);this.ambience=new Ambience(this.sprites,REDUCED_MOTION);this.terrainPainter=new TerrainPainter(this,OX,OY);
     this.drawGround();
     this.cameras.main.setBounds(OX-this.state.height*32-64,-80,(this.state.width+this.state.height)*32+128,(this.state.width+this.state.height)*16+320).setZoom(this.pixelDensity);
     this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);
@@ -619,6 +634,7 @@ export default class GameScene extends Phaser.Scene {
   }
   update(_time:number,delta:number){
     if(!this.actors)return;
+    if(!this.paused)this.ambience?.advance(Math.min(delta,100)/1000);
     const simulating=this.simulationEnabled&&!this.paused&&(this.state.winner===null&&!this.state.draw);
     if(simulating){
       this.accumulated+=Math.min(delta/1000,.15);
@@ -701,6 +717,7 @@ export default class GameScene extends Phaser.Scene {
     if(vRev!==this.lastFogVisRev||vSize!==this.lastFogVisSize||eSize!==this.lastFogExpSize||this.viewLevel!==this.lastFogLevel||this.viewSide!==this.lastFogSide){
       this.fogClock=0;this.drawFog();
     }
+    this.sprites?.easeFog(delta);
   }
   private processEvents(events:readonly GameEvent[]=this.state.events){
     const state=this.state;
@@ -813,7 +830,11 @@ export default class GameScene extends Phaser.Scene {
   private rememberGround(terrain:GameState['terrain']){
     this.lastGroundTiles=terrain.slice();
     this.lastGroundElev=this.state.world?.levels[this.viewLevel]?.elevation?.slice()??[];
-    this.shallowReeds.length=0;
+    this.shallowReeds.length=this.waterTiles.length=0;
+    for(let tile=0;tile<terrain.length;tile++)if(terrain[tile]==='water'||terrain[tile]==='shallows'){
+      const p=project(tile%this.state.width+.5,Math.floor(tile/this.state.width)+.5);
+      this.waterTiles.push({tile,x:p.x,y:p.y});
+    }
     for(let tile=0;tile<terrain.length;tile+=7)if(terrain[tile]==='shallows'){
       const p=project(tile%this.state.width+.5,Math.floor(tile/this.state.width)+.5);
       this.shallowReeds.push({tile,wx:p.x,wy:p.y});
@@ -897,6 +918,7 @@ export default class GameScene extends Phaser.Scene {
   private updateHover(){
     if(this.time.now<this.nextHoverAt)return;
     this.nextHoverAt=this.time.now+HOVER_INTERVAL;
+    this.tacticsPanelOpen=!!document.querySelector('.tactics-panel:not([hidden])');
     const pointer=this.input.activePointer,busy=this.photoMode||!!this.drag||!!this.pan||!!this.buildRole;
     // A lifted finger leaves its last position behind, but no longer points at anything.
     const pointing=!!pointer&&this.input.isOver&&(!pointer.wasTouch||pointer.isDown);
@@ -1094,7 +1116,56 @@ export default class GameScene extends Phaser.Scene {
       this.worldShapes.delete(id);
       if(this.worldShapePool.length<64)this.worldShapePool.push(graphic);else graphic.destroy();
     }
-    if(useSprites)this.sprites!.endActors();
+    if(useSprites){this.drawAmbience(visEntities,bounds,levelOff);this.sprites!.endActors();}
+  }
+  private drawAmbience(shown:readonly Entity[],view:ReturnType<GameScene['cameraBounds']>,levelOffset:number){
+    if(!view||!this.ambience)return;
+    const seen=this.state.visible[this.viewSide];
+    this.ambience.water(this.waterTiles,view,tile=>seen.has(levelOffset+tile));
+    this.ambience.clouds(view);
+    for(const e of shown){
+      if(e.kind!=='building'||e.hp<=0||e.progress<1)continue;
+      const at=this.renderCoords.get(e.id),def=entityDefinition(this.state,e);
+      if(at)this.ambience.smoke(e.id,def.artId??def.id,at.wx,at.wy);
+    }
+  }
+  /** Whether this unit deserves a bar right now, and what goes into it. */
+  private statusSubject(e:Entity,x:number,y:number):StatusSubject|null {
+    const building=e.kind==='building',selected=this.selectedSet.has(e.id),own=e.side===this.viewSide;
+    const focus=e.id===this.hoveredId||selected&&this.selected.length===1;
+    if(!focus&&!(selected&&this.selected.length<=SMALL_SELECTION)&&e.hp>=e.maxHp&&!isCrewless(e)&&!activityOf(this.state,e,own,selected))return null;
+    const top=this.art.top(`entity:${e.id}`)??(y-(building?89:40));
+    // The artwork's top includes raised weapons. Sit a little lower, closer to the head.
+    return {id:e.id,x,y:building?top-7:top+(y-top)*.1-5,building,health:e.hp/e.maxHp,focus};
+  }
+  /** Draws health, activity and rank above units, and repeats covered ones as silhouettes. */
+  private drawStatus(inView:(x:number,y:number)=>boolean){
+    const sprites=this.sprites!,subjects:{unit:Entity;subject:StatusSubject}[]=[];
+    const replan=this.time.now>=this.nextPlanAt;
+    if(replan){this.nextPlanAt=this.time.now+PLAN_INTERVAL;this.coveredUnits.length=0;}
+    for(const unit of this.visibleEntities){
+      const at=this.renderCoords.get(unit.id);
+      if(unit.hp<=0||!at||!inView(at.wx,at.wy))continue;
+      const subject=this.statusSubject(unit,at.wx,at.wy);
+      if(subject)subjects.push({unit,subject});
+      if(replan&&unit.kind==='unit'&&(this.selectedSet.has(unit.id)||unit.id===this.hoveredId)&&this.art.covered(`entity:${unit.id}`))this.coveredUnits.push(unit.id);
+    }
+    if(replan)this.statusPlans=planStatusBars(subjects.map(item=>item.subject),this.cameras.main.zoom/this.pixelDensity);
+    const appearance=this.appearance.current;
+    for(const {unit,subject} of subjects){
+      const plan=this.statusPlans.get(unit.id);
+      if(!plan)continue;
+      const own=unit.side===this.viewSide,selected=this.selectedSet.has(unit.id),y=subject.y-plan.lift;
+      const kind=subject.building?'building':plan.compact&&!subject.focus?'compact':'unit';
+      const veteran=kind==='unit'&&!unit.illusion&&!unit.raised?unit.veteran:undefined;
+      sprites.addStatus(subject.x,y,kind,subject.health,ownershipStyle(unit.side,this.viewSide,appearance,this.state.teams).color,
+        activityOf(this.state,unit,own,selected),veteran?.rank,RANK_COLORS[veteran?.rank??0],own&&selected&&!!veteran?.pendingPromotion);
+      if(isCrewless(unit))sprites.addCrewless(subject.x,y-9);
+    }
+    for(const id of this.coveredUnits){
+      const unit=this.visibleEntities.find(e=>e.id===id&&e.hp>0);
+      if(unit)this.art.ghost(`entity:${id}`,Phaser.Display.Color.ValueToColor(ownershipStyle(unit.side,this.viewSide,appearance,this.state.teams).color).lighten(18).color);
+    }
   }
   private drawCosmetics(){
     if(!this.cosmeticLoadouts.size){
@@ -1170,7 +1241,7 @@ export default class GameScene extends Phaser.Scene {
       if(rendered&&this.sprites?.enabled)this.sprites.addShadow(p.x,p.y,86);
       if(creature.hp<=0)continue;
       if(!rendered){g.fillStyle(0x914e42).fillEllipse(p.x,p.y-13,25,24);g.fillStyle(0xd0b78d).fillTriangle(p.x-12,p.y-18,p.x-9,p.y-34,p.x-4,p.y-19);g.fillTriangle(p.x+4,p.y-19,p.x+9,p.y-34,p.x+12,p.y-18);}
-      if(!this.photoMode){
+      if(!this.photoMode&&creature.hp<creature.maxHp){
         const y=(this.art.top(`creature:${creature.id}`)??p.y-34)-6;
         const bar=graphic(`creature-hp:${creature.id}`,p.y+1);
         bar.fillStyle(0x182b2a).fillRect(p.x-16,y,32,4);
@@ -1190,11 +1261,12 @@ export default class GameScene extends Phaser.Scene {
     this.lastFogVisRev=visibilityRevision(this.state);
     this.lastFogVisSize=this.state.visible[this.viewSide].size;
     this.lastFogExpSize=this.state.explored[this.viewSide].size;
+    const sameView=this.lastFogLevel===this.viewLevel&&this.lastFogSide===this.viewSide;
     this.lastFogLevel=this.viewLevel;
     this.lastFogSide=this.viewSide;
     this.drawElevation();
     const g=this.fog;g.clear();
-    if(this.sprites?.updateFog(this.state,this.viewSide,this.viewLevel))return;
+    if(this.sprites?.updateFog(this.state,this.viewSide,this.viewLevel,sameView&&!REDUCED_MOTION))return;
     const vis=this.state.visible[this.viewSide],exp=this.state.explored[this.viewSide];
     const sw=this.state.width,sh=this.state.height,levelOff=this.viewLevel*sw*sh;
     for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){
@@ -1208,7 +1280,7 @@ export default class GameScene extends Phaser.Scene {
     if(cursor!==this.lastCursor){this.lastCursor=cursor;this.game.canvas.style.cursor=cursor;}
   }
   private drawOverlay(){
-    const g=this.overlay;g.clear();
+    const g=this.overlay,marks=this.groundMarks;g.clear();marks.clear();
     const useSprites=!!this.sprites?.enabled;
     if(this.photoMode){
       if(useSprites){this.sprites!.beginOverlay();this.sprites!.endOverlay();}
@@ -1298,39 +1370,30 @@ export default class GameScene extends Phaser.Scene {
       // A full shield is the normal state, so it stays quiet until it matters.
       if((unit.shield??0)>0&&(unit.shield!<unit.maxShield!||sel.has(unit.id)||unit.id===this.hoveredId)){g.lineStyle(1,0xb59af0,.35+.45*(unit.shield!/unit.maxShield!)).strokeEllipse(cx,cy-14,35,39);}
       if(unit.entrenchedAt!==undefined){
-        const ready=this.state.time-unit.entrenchedAt>=3;g.lineStyle(ready?3:1,0xedc675,ready?.85:.4).strokeRect(cx-16,cy-8,32,16);
+        const ready=this.state.time-unit.entrenchedAt>=3;marks.lineStyle(ready?3:1,0xedc675,ready?.7:.4).strokeEllipse(cx,cy+1,58,29);
         if(unit.role==='special'&&sel.has(unit.id)){
           const range=unitFor(this.state,unit).range+(ready?3:0);
-          g.lineStyle(1,0xedc675,.3).strokeEllipse(cx,cy,range*64*Math.SQRT2,range*32*Math.SQRT2);
+          marks.lineStyle(1,0xedc675,.3).strokeEllipse(cx,cy,range*64*Math.SQRT2,range*32*Math.SQRT2);
         }
-        if(!ready)g.fillStyle(0xedc675,.8).fillRect(cx-16,cy+14,32*Math.min(1,(this.state.time-unit.entrenchedAt)/3),3);
       }
       if(unit.definitionId==='economy:extractor'&&(this.remoteFrame?.economy??this.state.economy)?.structures.some(item=>item.entityId===unit.id&&item.overcharge)){
         g.lineStyle(3,0xffb75e,.8).strokeCircle(cx,cy-49,28);
       }
-      if(!building&&!unit.illusion&&!unit.raised&&unit.veteran){
-        const rank=unit.veteran.rank,color=RANK_COLORS[rank];
-        if(rank>0){
-          const top=(this.art.top(`entity:${unit.id}`)??cy-40)-15;
-          g.lineStyle(2,color,1);
-          for(let r=0;r<rank;r++){g.lineBetween(cx-5,top-r*5,cx,top-r*5-3);g.lineBetween(cx,top-r*5-3,cx+5,top-r*5);}
-        }
-        if(sel.has(unit.id)&&unit.side===this.viewSide){const start=RANK_THRESHOLDS[rank],end=RANK_THRESHOLDS[rank+1]??300,progress=Math.max(0,Math.min(1,(unit.veteran.experience-start)/(end-start)));g.fillStyle(0x182426,.9).fillRect(cx-15,cy+19,30,3);g.fillStyle(color,1).fillRect(cx-15,cy+19,30*progress,3);if(unit.veteran.pendingPromotion)g.lineStyle(2,0xf4d77f,.85).strokeRect(cx-5,cy+17,10,10);}
-      }
-      if(sel.has(unit.id)||unit.id===this.hoveredId||unit.hp<unit.maxHp){
-        const w=building?54:30,y=(this.art.top(`entity:${unit.id}`)??(cy-(building?89:40)))-6;
-        if(useSprites){
-          this.sprites!.addHealthBar(cx,y,w,unit.hp/unit.maxHp,style.color);
-          if(building&&unit.progress<1)this.sprites!.addProgressBar(cx-27,y+7,54,4,unit.progress,0x182b2a,.8,0xe4c578);
-        }else{
-          g.fillStyle(0x182426,.9).fillRect(cx-w/2-1,y-1,w+2,5);g.fillStyle(style.color).fillRect(cx-w/2,y,w*Math.max(0,unit.hp/unit.maxHp),3);
-          if(building&&unit.progress<1){g.fillStyle(0x182b2a,.8).fillRect(cx-27,y+7,54,4);g.fillStyle(0xe4c578).fillRect(cx-27,y+7,54*unit.progress,4);}
+      if(!useSprites){
+        const rank=building||unit.illusion||unit.raised?0:unit.veteran?.rank??0,above=(this.art.top(`entity:${unit.id}`)??cy-40)-15;
+        if(rank)g.lineStyle(2,RANK_COLORS[rank],1);
+        for(let r=0;r<rank;r++){g.lineBetween(cx-5,above-r*5,cx,above-r*5-3);g.lineBetween(cx,above-r*5-3,cx+5,above-r*5);}
+        const subject=this.statusSubject(unit,cx,cy);
+        if(subject){
+          const w=building?54:30;
+          g.fillStyle(0x182426,.9).fillRect(cx-w/2-1,subject.y-1,w+2,5);g.fillStyle(style.color).fillRect(cx-w/2,subject.y,w*Math.max(0,subject.health),3);
+          if(building&&unit.progress<1){g.fillStyle(0x182b2a,.8).fillRect(cx-27,subject.y+7,54,4);g.fillStyle(0xe4c578).fillRect(cx-27,subject.y+7,54*unit.progress,4);}
         }
       }
       if(building&&unit.side===this.viewSide&&unit.rally&&sel.has(unit.id)){
         const to=project(unit.rally.x,unit.rally.y);
-        g.lineStyle(1,0xe4c578,.55).lineBetween(cx,cy,to.x,to.y);
-        g.lineStyle(2,0xe4c578,1).strokeEllipse(to.x,to.y,22,11);
+        marks.lineStyle(1,0xe4c578,.45).lineBetween(cx,cy,to.x,to.y);
+        marks.lineStyle(2,0xe4c578,.9).strokeEllipse(to.x,to.y,22,11);
         if(!this.art.environment(`rally:${unit.id}`,'objective-banner',to.x,to.y,inView(to.x,to.y),
           {time:this.renderTime,tint:0xe4c578,scale:.64,depth:MARKER_DEPTH})){
           g.lineBetween(to.x,to.y,to.x,to.y-32);
@@ -1339,7 +1402,11 @@ export default class GameScene extends Phaser.Scene {
       }
     }
     const hover=this.hasSelectedSiege&&world?this.hit(world.x,world.y,false):undefined;
-    drawTacticsOverlay(g,this.state,this.viewSide,this.selected,e=>this.visible(e),project,hover,this.viewLevel,visEntities,sel,this.renderTime,e=>this.renderCoords.get(e.id)??e);
+    drawTacticsOverlay(marks,g,{
+      state:this.state,side:this.viewSide,level:this.viewLevel,selected:sel,shown:visEntities,hoveredId:this.hoveredId,detailed:this.tacticsPanelOpen,
+      siegeTarget:hover&&this.visible(hover)?hover:undefined,time:this.renderTime,position:e=>this.renderCoords.get(e.id)??e,project,
+    });
+    if(useSprites)this.drawStatus(inView);
     this.combatEffects.draw(g,this.renderTime,inView);
     if(this.drag&&world&&Math.hypot(p.x-this.drag.x,p.y-this.drag.y)>this.dragThreshold&&!this.buildRole&&!this.targetMode){g.lineStyle(1,0xe5dca6).strokeRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);g.fillStyle(0xd6e9a5,.12).fillRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);}
     if(this.buildRole&&world){const pos=unproject(world.x,world.y);const x=this.buildRole==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=this.buildRole==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y);const valid=canPlace(this.state,this.viewSide,this.buildRole,x,y,this.buildDefinitionId,this.viewLevel);const size=buildingFor(this.state,this.viewSide,this.buildRole,this.buildDefinitionId).size;this.diamond(g,q.x,q.y,size*64,size*32,valid?0xa6d99a:0xe27964,.5);}

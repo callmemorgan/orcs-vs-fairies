@@ -59,8 +59,12 @@ const ENVIRONMENT_IDS = [
   'world-fire', 'remains', 'objective-relic', 'objective-banner',
   'artifact-ember-blade', 'artifact-iron-aegis', 'artifact-wind-charm',
 ];
-/** Atlases uploaded in strips keep no image in memory: just this mask for the pointer, and the address to load them again. */
-const streamed = new WeakMap<Phaser.Textures.Texture, { image: string; mask?: HitMask }>();
+/** Addresses of atlases uploaded in strips. They keep no image in memory, so a lost context loads them again. */
+const streamed = new WeakMap<Phaser.Textures.Texture, string>();
+/** Solid pixels of each atlas, for the pointer. Reading them from a large image could decode all of it again. */
+const hitMasks = new WeakMap<Phaser.Textures.Texture, HitMask>();
+/** Above sprites and cosmetics, below the fog. */
+const GHOST_DEPTH = 99999.5;
 const FACING_STRINGS = ['0', '1', '2', '3', '4', '5', '6', '7'] as const;
 const MAX_SPRITE_POOL = 512;
 const STAMP_ORIGIN = { originX: 0, originY: 0 };
@@ -169,6 +173,8 @@ export default class ArtRuntime {
   public renderedUnits = 0;
   private readonly detail: SpriteDetail;
   private stream: TextureStream | null = null;
+  private readonly ghosts: Phaser.GameObjects.Image[] = [];
+  private ghostCount = 0;
   constructor(private scene: Phaser.Scene, public enabled = true) {
     this.detail = new SpriteDetail(scene.textures);
   }
@@ -200,9 +206,22 @@ export default class ArtRuntime {
         return;
       }
       const texture = textures.addAtlasJSONHash(atlas.key, result.texture as unknown as HTMLImageElement, data);
-      if (texture) streamed.set(texture, { image: atlas.image, mask: result.mask });
+      if (texture) {
+        streamed.set(texture, atlas.image);
+        if (result.mask) hitMasks.set(texture, result.mask);
+      }
       done(!!texture);
     });
+  }
+
+  /** Prepares hit masks for the atlases that the loading screen brought in the ordinary way. */
+  private loadHitMasks() {
+    const { textures } = this.scene;
+    for (const { key, image } of this.manifest?.atlases ?? []) {
+      if (!textures.exists(key)) continue;
+      const texture = textures.get(key);
+      if (!hitMasks.has(texture)) this.stream?.loadMask(image, mask => { if (mask) hitMasks.set(texture, mask); });
+    }
   }
 
   /** The GPU copy of a streamed atlas is gone after a lost context, so fetch it from the browser cache again. */
@@ -211,8 +230,8 @@ export default class ArtRuntime {
     this.reset();
     for (const { key } of this.manifest?.atlases ?? []) {
       if (!textures.exists(key)) continue;
-      const texture = textures.get(key), source = streamed.get(texture), glTexture = texture.source[0]?.glTexture;
-      if (source && glTexture) this.stream?.load(source.image, false, () => {}, glTexture);
+      const texture = textures.get(key), image = streamed.get(texture), glTexture = texture.source[0]?.glTexture;
+      if (image && glTexture) this.stream?.load(image, false, () => {}, glTexture);
     }
   };
 
@@ -226,6 +245,7 @@ export default class ArtRuntime {
       }
     }
     // Those actors keep their placeholder shapes, and diagnostics report the gap.
+    this.loadHitMasks();
     const incomplete = this.deferredPages.size > 0;
     if (incomplete) this.complete = false;
     this.deferredPages.clear();
@@ -359,7 +379,8 @@ export default class ArtRuntime {
   /** Stream deferred atlases after the battlefield is playable. */
   loadDeferred(onFailed?: () => void) {
     if (this.enabled) this.openStream();
-    if (!this.enabled || !this.manifest || !this.deferredPages.size || this.deferredLoading) return;
+    if (!this.enabled || !this.manifest || this.deferredLoading) return;
+    if (!this.deferredPages.size) { this.loadHitMasks(); return; }
     if (typeof this.scene.load.start !== 'function') return;
     const stream = this.stream;
     let queued = 0, streaming = 0;
@@ -443,6 +464,7 @@ export default class ArtRuntime {
     if (this.deferredPages.size > 0) this.detail.begin(0, camera?.worldView);
     else this.detail.begin(camera?.zoom ?? 1, camera?.worldView);
     this.seen.clear();
+    this.ghostCount = 0;
     this.renderedUnits = 0;
   }
   private hide(entry: SpriteEntry) {
@@ -468,6 +490,7 @@ export default class ArtRuntime {
         entry.sprite.destroy();
       }
     }
+    for (let i = this.ghostCount; i < this.ghosts.length; i++) this.ghosts[i].setVisible(false);
     this.detail.end();
   }
   reset() {
@@ -475,6 +498,8 @@ export default class ArtRuntime {
     this.sprites.clear();
     for (let i = 0; i < this.spritePool.length; i++) this.spritePool[i].sprite.destroy();
     this.spritePool.length = 0;
+    for (const ghost of this.ghosts) ghost.destroy();
+    this.ghosts.length = 0;
     this.detail.clear();
     this.begin();
   }
@@ -504,6 +529,34 @@ export default class ArtRuntime {
     if (!entry || entry.asset.visualTop === undefined) return null;
     return entry.y + (entry.asset.visualTop - entry.asset.anchor[1]) * entry.scale;
   }
+  /** Whether a building or tree in front covers most of this unit. Tests pixels, so call it a few times per second. */
+  covered(key: string): boolean {
+    const unit = this.sprites.get(key);
+    if (!unit?.visible) return false;
+    const top = unit.asset.visualTop ?? unit.asset.anchor[1] - 50, height = (unit.asset.anchor[1] - top) * unit.scale;
+    const covers = (y: number) => {
+      for (const [other, entry] of this.sprites) {
+        if (!entry.visible || entry.depth <= unit.depth || entry.alpha < 1) continue;
+        if (entry.asset.kind !== 'building' && !other.startsWith('resource:')) continue;
+        if (Math.abs(entry.x - unit.x) > entry.asset.width / 2 || this.contains(other, unit.x, y) !== true) continue;
+        return true;
+      }
+      return false;
+    };
+    // Head, chest and knees: two of the three must be hidden.
+    let hidden = 0;
+    for (const share of [0.85, 0.5, 0.2]) if (covers(unit.y - height * share)) hidden++;
+    return hidden >= 2;
+  }
+  /** Repeats a covered unit as a flat silhouette above whatever hides it. */
+  ghost(key: string, color: number) {
+    const entry = this.sprites.get(key);
+    if (!entry?.visible) return;
+    let image = this.ghosts[this.ghostCount];
+    if (!image) this.ghosts.push(image = this.scene.add.image(0, 0, entry.texture, entry.frame).setDepth(GHOST_DEPTH).setAlpha(0.55).setTintMode(Phaser.TintModes.FILL));
+    this.ghostCount++;
+    image.setTexture(entry.texture, entry.frame).setOrigin(entry.originX, entry.originY).setPosition(entry.x, entry.y).setScale(entry.scale).setTint(color).setVisible(true);
+  }
   /** Null means this object is still using placeholder art. Sample only on clicks. */
   contains(key: string, x: number, y: number, usePixelAlpha = true): boolean | null {
     const entry = this.sprites.get(key);
@@ -515,7 +568,7 @@ export default class ArtRuntime {
     const py = Math.floor((y - entry.y) / scale + asset.anchor[1]);
     if (px < 0 || py < 0 || px >= asset.width || py >= asset.height) return false;
     if (!usePixelAlpha) return true;
-    const mask = streamed.get(this.scene.textures.get(entry.texture))?.mask;
+    const mask = hitMasks.get(this.scene.textures.get(entry.texture));
     if (!mask) return (this.scene.textures.getPixelAlpha(px, py, entry.texture, entry.frame) ?? 0) > 32;
     const frame = this.scene.textures.getFrame(entry.texture, entry.frame);
     if (!frame) return false;
