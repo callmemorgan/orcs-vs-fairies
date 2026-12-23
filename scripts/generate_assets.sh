@@ -10,7 +10,8 @@ Default: render all environment, building, unit and terrain sheet assets sequent
 then pack every asset kind and validate the resulting public/assets manifest.
 
   --from-scenes  Render the saved .blend files using the existing asset manifest.
-                 Keeps manual Blender edits and checks every timeline.
+                 Keeps manual Blender edits and checks every timeline. The small
+                 dressing-*.blend ground details are still rebuilt from Python.
   --pack-only  Reuse complete art/blender/raw output; skip all Blender work.
   --help       Print this help without checking dependencies or changing files.
 

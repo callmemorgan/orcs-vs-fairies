@@ -22,4 +22,4 @@ This checklist tracks the full objective. Unchecked items are not complete.
 - [x] Reproducible production build and local launch instructions (docs/evidence/BUILD_REPRODUCTION.md; all 67 files matched from a separate locked dependency install; current economy revision also reproduced all 67 files).
 - [x] Final source tests, browser evidence and remaining defects saved and reconciled against the original objective (docs/evidence/COMPLETION_AUDIT.md; current 61-test manifest, current Fairy match and benchmark, and documented applicability of earlier faction outcomes).
 
-No campaign, multiplayer, heroes, save/load, mobile controls or public deployment were part of it.
+Campaigns, multiplayer, heroes, save/load, mobile controls and public deployment were not part of it.
