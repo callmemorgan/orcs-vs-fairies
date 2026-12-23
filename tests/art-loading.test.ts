@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Phaser from 'phaser';
 import ArtRuntime from '../src/game/ArtRuntime';
+import { wantedArtIds } from '../src/game/ArtDemand';
 import { createGame } from '../src/core/simulation';
 import type { Entity } from '../src/core/types';
 import { mountShell } from '../src/ui/Hud';
@@ -120,7 +121,8 @@ describe('remote-friendly asset loading', () => {
     art.loadDeferred();
     expect(h.load.start).toHaveBeenCalledOnce();
     expect(h.queuedAtlases.map(a => a.key).sort()).toEqual([
-      'fairy-0', 'orc-0', 'retinue-fairies-0', 'retinue-orcs-0', 'retinue-shared-0', 'retinue-shared-1',
+      'fairy-0', 'fairy-1', 'fairy-2', 'fairy-3', 'orc-0', 'orc-1', 'orc-2', 'orc-3',
+      'retinue-fairies-0', 'retinue-fairies-1', 'retinue-orcs-0', 'retinue-orcs-1', 'retinue-shared-0', 'retinue-shared-1',
     ]);
 
     // While deferred 1x sheets are in flight, 2x detail upgrades stay paused so they don't compete for bandwidth
@@ -155,7 +157,7 @@ describe('remote-friendly asset loading', () => {
       deferSupplemental: true,
       immediateIds: new Set(['orc-hq', 'fairy-hq', 'core:orcs-commander']),
     });
-    expect(h.queuedAtlases.map(a => a.key).sort()).toEqual(['fairy-0', 'orc-0', 'retinue-orcs-0']);
+    expect(h.queuedAtlases.map(a => a.key).sort()).toEqual(['fairy-0', 'orc-0', 'retinue-orcs-1']);
     art.ready();
     expect(art.loaded).toBe(true);
   });
@@ -177,6 +179,43 @@ describe('remote-friendly asset loading', () => {
     h.completeDeferred();
     expect(art.entity(rival, state, 100, 100)).toBe(true);
     expect(art.loaded).toBe(true);
+  });
+
+  it('loads the sheets of a later age once a player reaches it, and keeps the rest out of memory', () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const h = createHarness(), state = createGame('orcs', 4127, 'fairies'), art = new ArtRuntime(h.scene);
+    art.preload(['orcs', 'fairies'], undefined, {
+      manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq', 'orc-worker']), wantedIds: () => wantedArtIds(state),
+    });
+    art.ready();
+    const pollArt = () => {
+      const before = new Set(h.textures.keys());
+      now += 1000;
+      art.begin();
+      art.end();
+      h.completeDeferred();
+      return [...h.textures.keys()].filter(key => !before.has(key));
+    };
+    h.setDefer(true);
+    art.loadDeferred();
+    h.completeDeferred();
+    const opening = ['fairy-0', 'fairy-1', 'orc-0', 'orc-1', 'retinue-fairies-0', 'retinue-orcs-0', 'retinue-shared-0'];
+    expect(h.queuedAtlases.map(a => a.key).sort()).toEqual(opening);
+    expect(pollArt()).toEqual([]);
+
+    // A scenario or a captured engine can bring a unit in before its age.
+    const barracks = { ...state.entities[0], id: 9001, queue: ['siege'] } as Entity;
+    state.entities.push(barracks);
+    expect(pollArt()).toEqual(['orc-3']);
+    state.players[1].upgrades.push('town-age');
+    expect(pollArt()).toEqual(['fairy-2', 'orc-2', 'retinue-fairies-1', 'retinue-orcs-1']);
+    state.players[0].upgrades.push('citadel-age');
+    expect(pollArt()).toEqual(['fairy-3']);
+    state.economy!.recruits.push({ producerId: 1, side: 0, readyAt: 1 });
+    expect(pollArt()).toEqual(['retinue-shared-1']);
+    expect(art.loaded).toBe(true);
+    vi.restoreAllMocks();
   });
 
   it('reports incomplete artwork when a streamed atlas fails', () => {

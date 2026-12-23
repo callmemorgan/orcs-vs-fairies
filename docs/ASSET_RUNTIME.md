@@ -20,9 +20,25 @@ The script names one hashed manifest, and that manifest names the image and JSON
 
 The Node server, [nginx](../deploy/nginx.conf) and `vite preview` send hashed names with a one-year `immutable` lifetime. Every other file, including the plain `/assets/manifest.json` kept for scripts, is revalidated on each use. The build also writes `.br` and `.gz` files beside its HTML, JavaScript, CSS and JSON. The Node server sends them when they are at least as new as the source and compresses on request otherwise. nginx sends the `.gz` files. `scripts/verify_served_build.mjs` checks a running server for matching atlas hashes and headers.
 
-A match starts as soon as the scenery and the atlases of actors the player can already see have loaded. Retinues and rivals still in the fog stream in afterwards. Replays and spectators load every faction first, because they can change sides at once. If a streamed atlas cannot load, its actors keep placeholder shapes and a notice asks the player to refresh.
+Each faction's actors are split over four sheets by when a match first needs them:
 
-While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the scenery, the chosen faction's atlas and then the opponent's into the browser cache. It waits 600 ms after a faction change and stops when a match starts. It does nothing when the browser signals data saver or a 2G connection. The editor, community, online, competition and tournament panels are separate scripts that load on first use through [LazyPanel](../src/ui/LazyPanel.ts).
+| Sheet | Actors | Decoded size, Orcs |
+| --- | --- | ---: |
+| `orc-0` | Workers and all buildings | 7.4 MiB |
+| `orc-1` | Settlement Age troops: melee, ranged and spear | 17.4 MiB |
+| `orc-2` | Town Age troops: special and cavalry | 11.8 MiB |
+| `orc-3` | Siege engines of the Citadel Age | 8.0 MiB |
+| `retinue-orcs-0` | Beacon and landmark | 0.3 MiB |
+| `retinue-orcs-1` | Commander and engineer | 13.0 MiB |
+| `retinue-shared-0`, `-1` | Creatures and trade buildings, then caravans | 6.9 and 9.1 MiB |
+
+A match starts as soon as the scenery and the sheets of actors the player can already see have loaded. Replays and spectators wait for every actor on the map, because they can change sides at once. Afterwards [ArtDemand](../src/game/ArtDemand.ts) lists the art the match needs twice a second, and `ArtRuntime` loads only those sheets: everything the most advanced player's age allows, plus whatever is on the map or in a queue already. The shortest training time leaves several seconds for a sheet to arrive. An online client cannot see a hidden rival's age, so a rival who is an age ahead can appear as a placeholder shape for a moment. If a sheet cannot load, its actors keep placeholder shapes and a notice asks the player to refresh.
+
+While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the scenery, the chosen faction's Settlement Age sheets and then the opponent's into the browser cache. It waits 600 ms after a faction change and stops when a match starts. It does nothing when the browser signals data saver or a 2G connection. The editor, community, online, competition and tournament panels are separate scripts that load on first use through [LazyPanel](../src/ui/LazyPanel.ts). The [match panels](../src/ui/match-panels.ts) load together with the engine, which the menu fetches once it is idle.
+
+## Phaser build
+
+`import Phaser from 'phaser'` loads a reduced build in development and production. The [slimPhaser plugin](../scripts/build/phaser-slim.ts) bundles [phaser-entry.cjs](../scripts/build/phaser-entry.cjs) from the sources in the npm package, which leaves out physics, tilemaps, sound, particles and other systems the game does not use. That makes the script 40% smaller. TypeScript still knows all of Phaser, so `tests/phaser-slim.test.ts` compares the code with the entry file. When it fails, add the named class, factory or file type to the entry.
 
 ## Image formats
 

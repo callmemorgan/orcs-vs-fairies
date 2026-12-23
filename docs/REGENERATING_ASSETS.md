@@ -94,7 +94,17 @@ Transparent pixels next to a sprite continue its color, which avoids dark ringin
 
 The gain is concentrated in colorful frames. At 2×, many frames that were already close to the master, both units and buildings, score up to about three points below their WebP version while staying above 78. Their mean squared and largest color errors are still usually lower. The six faction pages also use a sixth less texture memory after repacking (251 MiB, down from 301 MiB).
 
-Compress only from lossless input. `pack_assets.py` writes PNG pages for `repack-atlases.mjs`. A targeted repack without the other actors' raw renders decodes their existing AVIF page and compresses it a second time, so prefer a complete `--pack-only` run for release art. Changing the settings calls for the same frame-by-frame comparison and a look at magnified saturated edges, such as Lantern Keepers trim and Fairy wings.
+Compress only from lossless input. `pack_assets.py` and `pack_companions.py` write PNG pages, and `repack-atlases.mjs` turns them into the final sheets. Its `sheetOf` function decides which actors share a sheet, by the stage of a match that first needs them. Sheets whose actors did not change are left alone, byte for byte.
+
+A changed actor's sheet also holds other actors. Their pixels come from the existing AVIF sheet and are compressed a second time, unless `--masters` names a folder with an earlier lossless export. The script then uses the masters whose frames match in size, offset and alpha, and lists the actors that it had to compress again. The PNG pages of the current art are in git history:
+
+```sh
+mkdir -p work/masters
+git archive 7002384e^ public/assets | tar x -C work/masters --strip-components=2
+node scripts/repack-atlases.mjs --masters work/masters
+```
+
+Changing the settings calls for the same frame-by-frame comparison and a look at magnified saturated edges, such as Lantern Keepers trim and Fairy wings.
 
 Logs go to `work/asset-generation/`. The wrapper locks the project during generation and stops on errors. Direct Blender commands do not acquire the wrapper's lock. Keep one writer per output directory, and resolve any generation or packing failure before using the results. Run `npm run build` separately to refresh `dist/`.
 
@@ -106,6 +116,7 @@ The [retinue sheet](evidence/retinue/gallery.png) shows the first 42 additional 
 blender -b --factory-startup --python-exit-code 1 -P art/blender/companions.py -- --all
 blender -b --factory-startup --python-exit-code 1 -P art/blender/commander_portraits.py
 .venv/bin/python scripts/pack_companions.py
+node scripts/repack-atlases.mjs
 .venv/bin/python scripts/validate_assets.py
 ```
 
@@ -163,6 +174,7 @@ For a targeted revision, render complete units, then pass their IDs to the packe
 blender --background --factory-startup --python-exit-code 1 \
   --python art/blender/progression.py -- --asset fairy-cavalry
 .venv/bin/python scripts/pack_assets.py --assets fairy-cavalry
+node scripts/repack-atlases.mjs --masters work/masters
 .venv/bin/python scripts/validate_assets.py
 ```
 
@@ -171,6 +183,7 @@ For the complete progression roster, render `progression.py --all` and pack all 
 ```sh
 .venv/bin/python scripts/pack_assets.py --assets \
   {orc,fairy,dwarf,undead,tideborn,automata}-{spear,cavalry,siege}
+node scripts/repack-atlases.mjs --masters work/masters
 .venv/bin/python scripts/progression/check_frames.py --packed
 .venv/bin/python scripts/progression/review_assets.py
 .venv/bin/python scripts/check_asset_packer.py
