@@ -186,7 +186,7 @@ export function createGame(faction:FactionId,seed=1977,opponent:FactionId=factio
  const controllers=options.controllers??['human','ai'];return createMatch({map:{seed,size:options.mapSize??'medium',...(options.biome?{biome:options.biome}:{}),...(options.world?{world:options.world}:{})},players:[{id:0,teamId:0,factionId:faction,controller:controllers[0],ai:options.ai?.[0]},{id:1,teamId:1,factionId:opponent,controller:controllers[1],ai:options.ai?.[1]}]});
 }
 export function isGameOver(s:GameState):boolean{return s.winner!==null||s.draw;}
-export function isVisible(s:GameState,side:Side,x:number,y:number,level=0):boolean{return x>=0&&y>=0&&x<s.width&&y<s.height&&!!s.visible[side]?.has(fogKey(s,{x,y,level}));}
+export function isVisible(s:GameState,side:Side,x:number,y:number,level=0):boolean{return x>=0&&y>=0&&x<s.width&&y<s.height&&!!s.visible[side]?.has((level*s.height+Math.floor(y))*s.width+Math.floor(x));}
 interface VisibilityEntry {x:number;y:number;level:number;sight:number;losHash:number;width:number;height:number;tiles:Int32Array}
 const visibilityTileCaches=new WeakMap<GameState,Map<number,VisibilityEntry>>();
 function worldLevelLosHash(s:GameState,level:number):number{
@@ -648,12 +648,20 @@ function fight(s:GameState,e:Entity,b:Entity,dt:number):void{if(!factionCanFire(
   const reach=range+(b.kind==='building'?radius(s,b):0)-.1,blocked=near(s,e,b,range);
   move(s,e,b,dt,blocked?Math.max(radius(s,b)+1,Math.min(reach,distance(e,b)-.5)):reach);
  }}
+function nearestDropOff(s:GameState,worker:Entity):Entity|undefined{
+ let nearest:Entity|undefined,nearestDistance=Infinity;
+ for(const b of s.entities){
+  if(b.role!=='hq'&&b.role!=='depot'||b.side!==worker.side||!alive(b)||b.progress!==1||!sameLevel(b,worker)||b.role==='depot'&&b.definitionId===TROPHY_STANDARD.id)continue;
+  const d=distance(worker,b);if(d<nearestDistance){nearest=b;nearestDistance=d;}
+ }
+ return nearest;
+}
 function gather(s:GameState,e:Entity,target:number,dt:number):void{
  const rawNode=getResourceById(s,target);
  const node=rawNode&&sameLevel(rawNode,e)?rawNode:undefined;
  const rt=runtime(s),finite=rt.queuedGather.has(e.id)||!!e.orderQueue?.length;if(e.carried>=18||node?.amount===0&&e.carried>0||finite&&(!node||node.amount<=0)&&e.carried>0)rt.returning.add(e.id);
  if(rt.returning.has(e.id)){
- const depot=economyGatherDepot(s,e)??s.entities.filter(b=>b.side===e.side&&sameLevel(b,e)&&alive(b)&&b.kind==='building'&&b.progress===1&&(b.role==='hq'||b.role==='depot'&&b.definitionId!==TROPHY_STANDARD.id)).sort((a,b)=>distance(e,a)-distance(e,b))[0];
+ const depot=economyGatherDepot(s,e)??nearestDropOff(s,e);
  if(!depot){finishOrder(s,e);return;}if(near(s,e,depot,1.1)){const accepted=depositEconomyGather(s,e,depot,e.carried),income=accepted*s.incomeFactors[e.side];if(accepted>0){const deposit=emit(s,'gather',e,depot.id);deposit.amount=income;deposit.resource=e.carriedKind;}e.carried=Math.max(0,e.carried-accepted);if(e.carried===0)rt.returning.delete(e.id);if(e.carried===0&&finite&&(!node||node.amount<=0))finishOrder(s,e);}else move(s,e,depot,dt,radius(s,depot)+1);return;
  }
  if(!node||node.amount<=0){if(finite){finishOrder(s,e);return;}const next=s.resources.filter(n=>n.amount>0&&sameLevel(n,e)&&n.kind===(node?.kind??e.carriedKind)&&isVisible(s,e.side,n.x,n.y,levelOf(n))).sort((a,b)=>distance(e,a)-distance(e,b))[0];assign(s,e,next?{type:'gather',target:next.id}:{type:'idle'});return;}
@@ -1152,7 +1160,7 @@ function runTeamCoordination(s:GameState):void {
   const reservedScout=reservation?.ids.length?owned.find(e=>e.id===reservation.ids[0]):undefined;
   const scoutingNeeded=s.time>profile.scoutAt&&(!rt.initialScoutDispatched[side]||!!reservedScout&&distance(reservedScout,reservation!.destination)>2);
   const p=s.players[side],config=s.aiConfigs[side];
-  const expansion=playerAge(p)>=2&&workers.length>=profile.expansionWorkers&&owned.filter(e=>e.role==='hq').length<2&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)?available.filter(n=>sameLevel(n,hq)&&distance(n,hq)>14&&!s.entities.some(b=>alive(b)&&isAllied(s,side,b.side)&&(b.side===side||isVisible(s,side,b.x,b.y,levelOf(b)))&&(b.role==='hq'||b.role==='depot')&&distance(b,n)<8)).sort((a,b)=>distance(a,hq)-distance(b,hq))[0]:undefined;
+  const expansion=playerAge(p)>=2&&workers.length>=profile.expansionWorkers&&owned.filter(e=>e.role==='hq').length<2&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)?available.filter(n=>sameLevel(n,hq)&&distance(n,hq)>14&&!s.entities.some(b=>(b.role==='hq'||b.role==='depot')&&alive(b)&&distance(b,n)<8&&isAllied(s,side,b.side)&&(b.side===side||isVisible(s,side,b.x,b.y,levelOf(b))))).sort((a,b)=>distance(a,hq)-distance(b,hq))[0]:undefined;
   const waveReadyAt=rt.aiWave[side]+Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor);
   reports.push({side,teamId:s.teams[side],time:s.time,hq:{x:hq.x,y:hq.y,...(hq.level===undefined?{}:{level:hq.level})},fighters:army.map(e=>({id:e.id,role:e.role as Exclude<UnitRole,'worker'>,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})})),
    threats:seen.filter(e=>distance(e,hq)<12).map(e=>({id:e.id,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})})),targets,readyToAttack:army.length>=2,soloReadyToAttack:army.length>=Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)),soloAttackSize:Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)),waveReadyAt,scoutingNeeded,...(expansion?{expansion:{x:expansion.x,y:expansion.y,...(expansion.level===undefined?{}:{level:expansion.level})}}:{})});
