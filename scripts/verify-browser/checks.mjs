@@ -20,7 +20,7 @@ export const CHECKS = [
   { name: 'tactics', server: 'source', run: ({ url }) => ({ env: { OVF_TACTICS_URL: url } }) },
   { name: 'assembled_coach', server: 'source' },
   { name: 'assembled_planning', server: 'source' },
-  { name: 'assembled_allied', server: 'source', run: ({ url, out }) => ({ args: [url, '.'], env: { OVF_ALLIED_BROWSER_PROOF_OUTPUT: out } }) },
+  { name: 'assembled_allied', server: 'hosted', run: ({ url, out }) => ({ args: [url, '.'], env: { OVF_ALLIED_BROWSER_PROOF_OUTPUT: out } }) },
   { name: 'specialists', server: 'source', run: ({ url, out }) => ({ args: [url], env: { OVF_SPECIALIST_EVIDENCE: out }, before: [generate('scripts/specialists/scenario.ts')] }) },
   { name: 'sessions', server: 'source', run: ({ url, out }) => ({ args: [url, `${out}/replay.json`], before: [generate('scripts/sessions/generate-replay.ts', `${out}/replay.json`)] }) },
   { name: 'scenarios', server: 'source', run: ({ url, out }) => ({ args: [url, out] }) },
