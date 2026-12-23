@@ -111,6 +111,7 @@ async function attackMove(profile,side,target) {
   const map=await profile.page.locator('#minimap').boundingBox(),dimensions=await profile.page.evaluate(()=>({width:window.rts.state.width,height:window.rts.state.height}));
   await profile.page.mouse.click(map.x+target.x/dimensions.width*map.width,map.y+target.y/dimensions.height*map.height);
   await profile.page.keyboard.press('a');
+  /* The view moves on the next frame. */ await sleep(400);
   const canvas=await profile.page.locator('#game-canvas canvas').boundingBox(),camera=await profile.page.evaluate(()=>window.rts.camera);
   const projected={x:1600+(target.x-target.y)*32,y:80+(target.x+target.y)*16};
   const point={x:canvas.x+(projected.x-camera.x)*camera.zoom*canvas.width/camera.width,y:canvas.y+(projected.y-camera.y)*camera.zoom*canvas.height/camera.height};
