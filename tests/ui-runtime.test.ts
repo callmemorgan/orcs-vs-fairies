@@ -288,6 +288,33 @@ it('waits for the pointer to move before explaining a button that appeared under
   expect(tip.hidden).toBe(false);
 });
 
+it('keeps explaining an order when its panel is rebuilt under a resting pointer', () => {
+  const root = document.createElement('div');
+  document.body.append(root);
+  root.innerHTML = '<canvas></canvas><button data-tooltip="<h3>Halt</h3><p>Ready</p>">Halt</button>';
+  const [canvas, button] = Array.from(root.children) as HTMLElement[];
+  const tooltip = createTooltip(root), tip = root.querySelector<HTMLElement>('[role=tooltip]')!;
+  disposers.push(tooltip.destroy);
+  const send = (target: Element, type: string, clientX: number, relatedTarget?: Element) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, clientY: 40, relatedTarget }));
+  const rebuild = (markup: string) => { const next = document.createElement('button'); next.dataset.tooltip = markup; root.querySelector('button')!.replaceWith(next); tooltip.refresh(); send(next, 'pointerover', 30); return next; };
+  send(button, 'pointerover', 30);
+  expect(tip.hidden).toBe(false);
+  // A selected unit falls, and the panel writes its buttons again.
+  rebuild('<h3>Halt</h3><p>Wait</p>');
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe('HaltWait');
+  // Another order in the same place has to wait for the pointer.
+  const other = rebuild('<h3>War Cry</h3>');
+  expect(tip.hidden).toBe(true);
+  // So does one that covers an element which is still there.
+  send(canvas, 'pointerover', 50);
+  send(canvas, 'pointerout', 50, other);
+  send(other, 'pointerover', 50);
+  expect(tip.hidden).toBe(true);
+  send(other, 'pointermove', 51);
+  expect(tip.textContent).toBe('War Cry');
+});
+
 it('keeps tooltip ownership, placement and content in sync across focus, hover and removal', () => {
   const root = document.createElement('div');
   document.body.append(root);
