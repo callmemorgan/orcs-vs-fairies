@@ -58,7 +58,11 @@ it('labels a spectated match and addresses the viewer neutrally',()=>{
   const s=createGame('orcs',4127,'fairies',{controllers:['external','external']}),text=(id:string)=>root.querySelector(id)!.textContent;
   shell.update(s,[],callbacks);
   expect([text('#faction-label'),text('#selection-name'),text('#selection-status')]).toEqual(['SPECTATING','Nothing selected','Select a unit or building to inspect it.']);
+  // Narrow screens hide the banner, so the orders panel repeats the label, also with a unit selected.
+  expect(text('#command-hint')).toBe('SPECTATING');
+  shell.update(s,[s.entities.find(e=>e.side===0&&e.role==='worker')!.id],callbacks);expect(text('#command-hint')).toBe('SPECTATING');
   watching=false;shell.update(s,[],callbacks);
+  expect(text('#command-hint')).toBe('SELECT A UNIT');
   expect([text('#faction-label'),text('#selection-name')]).toEqual(['YOUR FACTION','Your command awaits']);
   expect(text('#selection-status')).toContain('Select a worker');
 });
