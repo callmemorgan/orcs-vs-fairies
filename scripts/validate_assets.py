@@ -13,7 +13,7 @@ def validate():
     m=json.loads((OUT/'manifest.json').read_text());assert m['schemaVersion']==1
     required_units=[f'{f}-{r}' for f in ['orc','fairy','dwarf','undead','tideborn','automata'] for r in ['worker','melee','ranged','special','spear','cavalry','siege']]
     required_buildings=[f'{f}-{r}' for f in ['orc','fairy','dwarf','undead','tideborn','automata'] for r in ['hq','depot','barracks','tower','wall','gate']]
-    required_env=['tile-grass-'+str(i) for i in range(4)]+['tile-dirt-'+str(i) for i in range(3)]+['tile-stone','tree-pine','tree-oak','ore','stump','ruin-pillar','ruin-ring','flowers','crystal','reeds','tile-water','tile-shallows','tile-mud','tile-rock','tile-bridge']
+    required_env=['tile-grass-'+str(i) for i in range(4)]+['tile-dirt-'+str(i) for i in range(3)]+['tile-stone','tree-pine','tree-oak','ore','stump','ruin-pillar','ruin-ring','crystal','reeds','tile-water','tile-shallows','tile-mud','tile-rock','tile-bridge']
     required_units.extend(UNITS)
     required_buildings.extend(BUILDINGS)
     required_env.extend(PROPS)

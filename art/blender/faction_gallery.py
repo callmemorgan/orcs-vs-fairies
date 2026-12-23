@@ -186,7 +186,7 @@ def ensemble(house, m):
         place("environment-" + scenery, sign * 4.999, 1.057, 0.009, 0.664 if tree else 1.19, sign)
         for k in range(2):
             place(
-                "environment-" + ("flowers" if tree else "reeds"),
+                "dressing-daisies" if tree else "environment-reeds",
                 sign * (4.562 + 0.73 * k),
                 -0.114 - 0.24 * k,
                 0,

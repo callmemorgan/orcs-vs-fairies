@@ -1,5 +1,7 @@
 # Architecture for the 100-feature expansion
 
+> **Historical record, December 2026.** The design written before the hundred features were built. All of them are now done, and [the feature list](features/README.md) records the evidence. "Current" below means the version before that work, and some file names changed on the way.
+
 This is an implementation design for all 100 items in the requested feature list. It defines the behavior that must exist and the evidence needed to claim completion. It is not evidence that these features already work. The numbered requirements below preserve the requested scope; a menu entry, definition, catalog or unit test of a helper does not satisfy a playable feature.
 
 The baseline inspected for this design is commit `76ba5fd6500ea4e9273442eae1f9a5b10c6a77c0`. The source request is `/home/morgana/.codex/attachments/917bc3a6-a1e9-4a3e-b2eb-8682eb3c4ec4/pasted-text-1.txt`. Product decisions in this document settle details the brainstorm left open. Balance constants can change after playtesting without removing the behavior they control.

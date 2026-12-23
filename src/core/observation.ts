@@ -9,7 +9,7 @@ import { alliedAiStatus, isAllied, isGameOver, isHostile, isVisible } from './si
 import { environmentPhase } from './environment';
 import { observeNeutralWorld } from './neutral-world';
 import { fogKey, levelOf } from './world-map';
-import type { Entity, GameEvent, GameState, ResourceNode, Side, UnitRole } from './types';
+import type { Entity, GameEvent, GameState, ResourceNode, Side } from './types';
 
 /** Health shown to a player, including enemy illusion disguises. */
 export function observedHealth(s:GameState,side:Side,e:Entity):Pick<Entity,'hp'|'maxHp'>{

@@ -1,6 +1,6 @@
 # Regenerating game assets
 
-The [review gallery](evidence/model-review/README.md) covers **166 editable Blender scenes**. The runtime manifest contains 60 units, 52 buildings and 52 environment assets. The two order icons live outside it. Blender 5.3.1 and Cycles produced the reviewed export.
+The [review gallery](evidence/model-review/README.md) covers 166 Blender scenes, one of which has since been removed. The runtime manifest contains 60 units, 52 buildings and 51 environment assets. The two order icons live outside it. Blender 5.3.1 and Cycles produced the reviewed export.
 
 ## Choose a source
 
@@ -13,7 +13,7 @@ Run one of the following from the repository root. Each mode updates the packed 
 | `./scripts/generate_assets.sh --pack-only` | Packs a complete existing raw export, including the commander portraits. Skips Blender. |
 | `./scripts/generate_assets.sh --help` | Prints usage without generating files. |
 
-Use **`--from-scenes` for hand-edited models**. Keep the calibrated camera, timeline markers, hierarchy, action names and canvas dimensions intact. This mode checks the saved scenes, renders eight unit directions and all building and scenery states, then collects the results for packing. To add an ID or change a timing, update the generators and manifest contract first. Preserve hand edits separately before switching back to Python generation.
+Use **`--from-scenes` for hand-edited models**. Keep the calibrated camera, timeline markers, hierarchy, action names and canvas dimensions intact. This mode checks the saved scenes, renders eight unit directions and all building and scenery states, then collects the results for packing. The small `dressing-*.blend` ground details are the exception: they are always rebuilt from Python. To add an ID or change a timing, update the generators and manifest contract first. Preserve hand edits separately before switching back to Python generation.
 
 Blender must be on `PATH` for rendering. The renderer uses OptiX when available and falls back to CPU. The wrapper also needs Bash, `flock`, and Pillow with WebP and AVIF support in the project environment. Install the repository's Node dependencies for the viewer. Node is used to compact the six faction sheets. Without Node, the wrapper keeps the larger per-actor pages.
 
@@ -51,7 +51,7 @@ blender -b --factory-startup --python-exit-code 1 -P art/blender/audit_roster.py
 .venv/bin/python scripts/check_roster_renders.py --full
 ```
 
-The quick render covers 648 images. The full review covers 11,520 directional unit frames, 266 building states, 140 environment frames and both order icons. Results go to `work/base-qa/`. Append one or more content IDs after Blender's `--` for a targeted review. Use the complete run for roster-wide comparisons. The full Blender command also runs inside `--from-scenes`. Immediately after that export, `.venv/bin/python scripts/check_roster_renders.py --full --exact` checks all 11,928 standard images against the source renders, including atlas offsets. Every 1× and 2× actor frame is checked for alpha within the encoder's tolerance, registration, clear gutters and foreground color error. Scenery and icons must match all four channels exactly at both sizes. A separate render can differ slightly in sampling, so the ordinary comparison checks silhouette overlap and mean RGB error instead.
+The quick render covers 647 images. The full review covers 11,520 directional unit frames, 266 building states, 139 environment frames and both order icons. Results go to `work/base-qa/`. Append one or more content IDs after Blender's `--` for a targeted review. Use the complete run for roster-wide comparisons. The full Blender command also runs inside `--from-scenes`. Immediately after that export, `.venv/bin/python scripts/check_roster_renders.py --full --exact` checks all 11,928 standard images against the source renders, including atlas offsets. Every 1× and 2× actor frame is checked for alpha within the encoder's tolerance, registration, clear gutters and foreground color error. Scenery and icons must match all four channels exactly at both sizes. A separate render can differ slightly in sampling, so the ordinary comparison checks silhouette overlap and mean RGB error instead.
 
 ## Studio scenes
 
@@ -226,10 +226,10 @@ blender -b --factory-startup --python-exit-code 1 -P art/blender/dressing.py
 .venv/bin/python scripts/pack_terrain.py
 ```
 
-Add `-- --asset bones` to the first command to render one detail. Models are rebuilt from Python each time, so changes made in Blender to a `dressing-*.blend` file are lost. A new detail goes at the end of `DRESSING` in the packing script and in [TerrainDressing](../src/game/TerrainDressing.ts); a test compares both lists and the sheet layout. The full generation wrapper does not include the terrain sheet.
+Add `-- --asset bones` to the first command to render one detail. Models are rebuilt from Python each time, so changes made in Blender to a `dressing-*.blend` file are lost. A new detail goes at the end of `DRESSING` in the packing script and in [TerrainDressing](../src/game/TerrainDressing.ts); a test compares both lists and the sheet layout. The wrapper runs both steps after the other models. With `--pack-only` it keeps the current sheet when there are no terrain masters.
 
 ## Scenery review
 
 The environment models use `scenery_forms.py` for tapered branches, folded blades, pine fans and layered oak foliage. These helpers are confined to scenery generation. `environment.py` preserves the world expansion's environment entries when updating the raw manifest, so a targeted tree export does not drop the water, crystal or reed entries.
 
-After a scenery export, run `art/blender/review_scenery.py` in background Blender to inspect all 22 saved scenes and render larger portraits. `scripts/review_scenery.py --baseline work/scenery/before` compares every environment picture, verifies raw/runtime pixels and unchanged dimensions, and checks that all other public assets are byte-identical to the baseline hashes. The browser fixture at `/scripts/scenery/art-review.html` checks all 22 assets through `ArtRuntime` and displays a forest clearing at native sprite scale. See [the scenery review](evidence/scenery-refinement/README.md) for results and publication steps.
+After a scenery export, run `art/blender/review_scenery.py` in background Blender to inspect every saved scene in the environment manifest and render larger portraits. `scripts/review_scenery.py --baseline work/scenery/before` compares every environment picture, verifies raw/runtime pixels and unchanged dimensions, and checks that all other public assets are byte-identical to the baseline hashes. The browser fixture at `/scripts/scenery/art-review.html` checks every environment asset through `ArtRuntime` and displays a forest clearing at native sprite scale. See [the scenery review](evidence/scenery-refinement/README.md) for results and publication steps.

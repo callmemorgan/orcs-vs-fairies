@@ -2,7 +2,7 @@ import { unitFor } from '../core/content-registry';
 import { levelOf,sameLevel } from '../core/world-map';
 import { walkable } from '../core/navigation';
 import { isVisible } from '../core/simulation';
-import type { Entity, GameState, UnitRole } from '../core/types';
+import type { Entity, GameState } from '../core/types';
 
 /** Digit preventDefault is skipped while paused or finished so Ctrl+1-9 still switches browser tabs. */
 export function captureDigitHotkeys(paused:boolean,finished:boolean){return !paused&&!finished;}

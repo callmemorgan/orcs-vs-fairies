@@ -1,5 +1,7 @@
 # Final-art rendering investigation
 
+> **Historical record, 5 September 2026.** A finished investigation of the first renderer. Both proposals were adopted, and the renderer has been rebuilt since. See [runtime artwork](ASSET_RUNTIME.md) and [simulation performance](SIMULATION_PERFORMANCE.md).
+
 The recorded final-art baseline is 58.56 FPS with 100 units at 1920×1080. This investigation inspected the installed Phaser 4.2.1 source and existing atlas pixels without opening a browser or rebuilding the game. It identifies removable work; it does not establish a measured speedup.
 
 ## Atlas trim

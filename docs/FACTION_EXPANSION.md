@@ -1,5 +1,7 @@
 # Dwarves and Undead
 
+> **Historical record, 10 September 2026.** How the Dwarves and Undead were added. Scope, balance results and limits belong to that version.
+
 This expansion adds two factions to the existing skirmish map and allows any player faction to face any AI faction, including itself. The scope is four units and four buildings per faction, one defining mechanic each, complete artwork, AI support, browser controls and initial balance verification. Multiplayer, campaigns, maps, game modes and competitive balance are excluded.
 
 ## Dwarves: Deepforge

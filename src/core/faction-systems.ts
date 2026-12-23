@@ -1,6 +1,6 @@
 import { playerAge } from './progression';
 import { definitionAllowed } from './match-rules';
-import { FACTION_STRUCTURE_INFO, factionStructureKind, TROPHY_STANDARD } from './faction-systems-content';
+import { FACTION_STRUCTURE_INFO, TROPHY_STANDARD } from './faction-systems-content';
 import type { FactionStructureKind } from './faction-systems-content';
 import { ENCHANTED_GROVE_ID, getActiveIndex, NECROPOLIS_ID } from './step-cache';
 import { canObserveTacticalEntity, initializeTactics, isCrewless, tacticalUnitDef } from './tactics';
@@ -110,7 +110,6 @@ export function recordFactionDamage(s:GameState,source:Entity|undefined,amount:n
 export function recordFactionDeath(s:GameState,victim:Entity,sourceSide?:Side):void {
  if(victim.kind!=='unit'||victim.illusion||victim.raised)return;const source=s.entities.find(e=>e.id===victim.lastAttacker&&(sourceSide===undefined||e.side===sourceSide));if(source&&source.kind==='unit'&&!source.illusion&&s.players[source.side].faction==='orcs'&&!allied(s,source.side,victim.side))(source.factionState??={}).trophyKills=(source.factionState?.trophyKills??0)+1;
 }
-export function takeDeliveredCorpses(s:GameState,caster:Entity,count:number):Corpse[]{const cargo=caster.factionState?.deliveredCorpses;if(!cargo)return [];const fresh=cargo.filter(body=>body.expires>s.time);caster.factionState!.deliveredCorpses=fresh.slice(count);return fresh.slice(0,count);}
 export function stepFactionActor(s:GameState,e:Entity,dt:number,h:FactionSystemHooks):boolean {
  const f=e.factionState;if(!f)return false;if(f.chant&&f.chant.until<=s.time)delete f.chant;if(f.corpseCargo?.length)f.corpseCargo=f.corpseCargo.filter(body=>body.expires>s.time);if(f.deliveredCorpses?.length)f.deliveredCorpses=f.deliveredCorpses.filter(body=>body.expires>s.time);
  if(f.tunnel){const destination=s.entities.find(t=>t.id===f.tunnel!.target&&t.hp>0&&t.side===e.side&&t.progress===1&&t.definitionId===FACTION_STRUCTURE_INFO.tunnel.definition.id),entrance=s.entities.find(t=>t.id!==destination?.id&&t.hp>0&&t.side===e.side&&t.progress===1&&t.definitionId===FACTION_STRUCTURE_INFO.tunnel.definition.id&&sameLevel(t,e)&&distance(t,e)<=3);if(!destination||!entrance||s.time-(e.lastDamagedAt??-100)<.2){delete f.tunnel;return false;}f.tunnel.progress=Math.min(1,f.tunnel.progress+dt/3);if(f.tunnel.progress>=1){const point=h.openDestination({x:destination.x+1.8,y:destination.y,level:destination.level},destination);if(point){e.x=point.x;e.y=point.y;e.level=point.level;e.path=[];e.order={type:'hold'};delete f.tunnel;note(s,e,'Squad arrived through the tunnel',destination.id);}}return true;}

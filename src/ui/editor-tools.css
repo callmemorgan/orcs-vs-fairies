@@ -26,7 +26,6 @@
 .editor-status.error { color: var(--bad-ink); }
 .editor-tabs { display: flex; gap: .5rem; margin: .6rem 0; }
 .editor-tabs [aria-selected="true"] { color: var(--accent); background: var(--control-active); border-color: var(--accent); }
-.editor-mission-host { position: fixed; z-index: 1100; top: 92px; left: 18px; max-width: 350px; }
 .editor-inspector .editor-actions { align-items: stretch; flex-direction: column; }
 .editor-inspector .editor-actions button { width: 100%; text-align: left; }
 @media (max-width: 800px) { .editor-overlay { padding: .4rem; } .editor-workspace { grid-template-columns: 1fr; } .editor-inspector .editor-actions { flex-direction: row; } .editor-inspector .editor-actions button { width: auto; } }

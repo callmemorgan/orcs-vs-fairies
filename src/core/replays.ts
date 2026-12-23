@@ -5,7 +5,7 @@ import { saveGame, loadGame, decodeOriginalSaveEnvelope, SAVE_VERSION } from './
 import type { OriginalSaveEnvelope, SaveEnvelope } from './saves';
 import { issueCommand, stepGame, isGameOver } from './simulation';
 import { LEGACY_SIMULATION_REVISIONS, SIMULATION_REVISION } from './versions';
-import type { BuildingRole, Command, Entity, GameEvent, GameState, Side, UnitRole } from './types';
+import type { Command, Entity, GameEvent, GameState, Side } from './types';
 
 export type ReplayAction = {type:'command';side:Side;command:Command} | {type:'advance';dt:number;ticks:number};
 export interface ArmySample {wood:number;ore:number;crystal:number;units:number;buildings:number;losses:number;gathered:number;upgrades:string[];armyValue?:number;buildingLosses?:number;lostValue?:number}

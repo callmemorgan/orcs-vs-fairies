@@ -7,7 +7,7 @@ import { initializeFactionSystems } from './faction-systems';
 import { normalizeAiConfig } from './ai-policy';
 import { validateScenarioBinding } from './scenarios';
 import { validateSpecialists } from './specialist-validation';
-import { availableBuildings, availableUnits, buildingFor, contentFactions, decodeContentBundle, decodeHistoricalContentBundle, migrateHistoricalContentBundle, entityDefinition, upgradesFor } from './content-registry';
+import { availableUnits, contentFactions, decodeContentBundle, decodeHistoricalContentBundle, migrateHistoricalContentBundle, entityDefinition, upgradesFor } from './content-registry';
 import type { Entity, Side, UnitDef } from './types';
 import { MAP_VERSION, TERRAIN } from './maps';
 import { validateWorldState } from './world-validation';

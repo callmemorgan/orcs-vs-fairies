@@ -19,4 +19,4 @@ Commands that test missing controls use the page's captured native WebSocket wit
 
 The result and browser evidence omit cookies, passwords and socket ticket URLs. The private server data directory is created with mode 0700 and must remain local. Screenshots and selected authoritative frames support the assertions; they do not replace them. Loopback hosting does not establish deployment on a remote public server.
 
-After importing the scripts into the canonical checkout, run them again after the final save-format changes. Evidence from an earlier source hash does not verify the integrated checkout.
+Evidence covers only the source it was made from. Run the proof again after changing the save format or the match service.

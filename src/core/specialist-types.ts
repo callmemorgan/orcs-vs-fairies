@@ -13,7 +13,6 @@ export type CavalryAbility='impact-fury'|'forest-leap'|'armored-brace'|'terror'|
 export type SiegeAbility='incendiary-shell'|'rooting-shell'|'ammunition-cannon'|'corpse-shell'|'flood-shell'|'powered-beam';
 export type SpecialistAbility=CommanderAbility|CavalryAbility|SiegeAbility;
 export interface SpecialistBuff {until:number;damageFactor?:number;speedFactor?:number;armor?:number;rooted?:boolean;fearedFrom?:Vec}
-export interface DefinitionExtras {faction:FactionId;unitIds:string[];buildingIds:string[]}
 
 export interface SiegePayload {kind:'incendiary'|'rooting'|'corpse'|'flood'|'beam'|'cannon';damageFactor:number;armorPiercing:boolean;radius:number}
 export interface SpecialistSource extends Vec {id:number;side:Side;definitionId:string;faction:FactionId;elevation?:number}
