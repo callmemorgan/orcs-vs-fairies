@@ -26,6 +26,8 @@
 /* With nothing to say the card shrinks to its header; the status stays available to screen readers. */
 .practice-coach-empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .practice-coach-notice { color: var(--accent); }
+/* The pause card and the coach meet in narrow windows. The coach comes back with the battle. */
+@media (max-width: 1120px) { #app:has(.game-overlay:not([hidden])) .practice-coach { display: none; } }
 @media (max-width: 700px) { .practice-coach { width: min(300px, calc(100vw - 90px)); } .practice-coach-list li:not(:first-child) { display: none; } }
 
 /* First battle guide */

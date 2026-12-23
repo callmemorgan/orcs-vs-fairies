@@ -433,11 +433,3 @@ const campaigns: CampaignDefinition[] = [
 ];
 
 export const CAMPAIGNS: Record<string, CampaignDefinition> = Object.fromEntries(campaigns.map(campaign => [campaign.id, campaign]));
-export const getScenario = (id: string): ScenarioDefinition | undefined => SCENARIOS[id];
-export const getCampaign = (id: string): CampaignDefinition | undefined => CAMPAIGNS[id];
-export const campaignForFaction = (faction: FactionId): CampaignDefinition => CAMPAIGNS[`campaign-${faction}`];
-export function campaignScenarios(id: string): ScenarioDefinition[] {
-  const campaign = getCampaign(id);
-  if (!campaign) return [];
-  return [...campaign.chapters.slice(0, 3), campaign.choice.options[1].chapter3, campaign.chapters[3]].map(chapterId => SCENARIOS[chapterId]);
-}

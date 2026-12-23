@@ -1,8 +1,6 @@
-# Requirements and verification
+# Requirements of the first version
 
-The current six-faction scope and evidence are documented in [EXPANSION_DAY.md](EXPANSION_DAY.md). Implementation and integration checks passed; remaining balance, movement, fairness and performance limits are documented in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The checklist below belongs to the original two-faction milestone.
-
-## Original two-faction milestone (historical)
+> **Historical record, 5 September 2026.** The checklist for the original two-faction game. Later requirements and their evidence are in [the feature list](features/README.md), and today's gaps in [known limitations](KNOWN_LIMITATIONS.md). File names without a folder refer to `docs/evidence`.
 
 This checklist tracks the full objective. Unchecked items are not complete.
 
@@ -24,4 +22,4 @@ This checklist tracks the full objective. Unchecked items are not complete.
 - [x] Reproducible production build and local launch instructions (docs/evidence/BUILD_REPRODUCTION.md; all 67 files matched from a separate locked dependency install; current economy revision also reproduced all 67 files).
 - [x] Final source tests, browser evidence and remaining defects saved and reconciled against the original objective (docs/evidence/COMPLETION_AUDIT.md; current 61-test manifest, current Fairy match and benchmark, and documented applicability of earlier faction outcomes).
 
-No campaign, multiplayer, heroes, save/load, mobile controls or public deployment in this milestone.
+Campaigns, multiplayer, heroes, save/load, mobile controls and public deployment were not part of it.

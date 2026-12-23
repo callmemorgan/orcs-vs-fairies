@@ -1,5 +1,7 @@
 # Six-faction expansion
 
+> **Historical record, 10 September 2026.** The step from four to six factions. Test counts, match results and texture sizes belong to that version. See [known limitations](KNOWN_LIMITATIONS.md) for the current state.
+
 The local build now includes six factions, seeded maps in three sizes, functional terrain, crystal, and a terminal interface. Navigation and AI scheduling fixes are included. The combined game passes [179 regression tests](evidence/day-verification/regression.log), all 216 final ladder games finished, and six complete terminal-agent games have verified state-hash replays. [Browser checks](evidence/day-verification/BROWSER.md) exercised menu configuration, rendering, selection, movement, construction, recruitment and the crystal economy. The new factions remain uneven in the automated matches.
 
 The original [64-game ladder](evidence/ladder-64/REPORT.md) is preserved. Later runs have separate source snapshots and results. The local decision log is `work/day-expansion/decisions.tsv`. Three malformed rows were repaired with their original bytes retained, and several later entries were reconstructed at a shared timestamp; this is an auditable decision record, not a precise action timeline.

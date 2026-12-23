@@ -6,11 +6,12 @@ usage() {
   cat <<'HELP'
 Usage: scripts/generate_assets.sh [--from-scenes | --pack-only] [--help]
 
-Default: render all environment, building and unit assets sequentially in Blender,
+Default: render all environment, building, unit and terrain sheet assets sequentially in Blender,
 then pack every asset kind and validate the resulting public/assets manifest.
 
   --from-scenes  Render the saved .blend files using the existing asset manifest.
-                 Keeps manual Blender edits and checks every timeline.
+                 Keeps manual Blender edits and checks every timeline. The small
+                 dressing-*.blend ground details are still rebuilt from Python.
   --pack-only  Reuse complete art/blender/raw output; skip all Blender work.
   --help       Print this help without checking dependencies or changing files.
 
@@ -47,7 +48,7 @@ fail() { printf 'Asset generation failed: %s\n' "$1" >&2; exit 1; }
 command -v flock >/dev/null 2>&1 || fail 'flock is missing; install util-linux before running this script.'
 if [[ "$pack_only" == false ]]; then
   command -v blender >/dev/null 2>&1 || fail 'Blender is missing from PATH.'
-  for generator in environment buildings units expansion world_expansion ui_orders progression fortifications companions commander_portraits; do
+  for generator in environment buildings units expansion world_expansion ui_orders progression fortifications companions commander_portraits dressing; do
     [[ -f "art/blender/$generator.py" ]] || fail "Missing art/blender/$generator.py."
   done
   [[ -f art/blender/common.py ]] || fail 'Missing art/blender/common.py.'
@@ -57,7 +58,7 @@ if [[ "$from_scenes" == true ]]; then
     [[ -f "$file" ]] || fail "Missing $file for the saved scene export."
   done
 fi
-for script in pack_assets pack_companions validate_assets; do
+for script in pack_assets pack_companions pack_terrain validate_assets; do
   [[ -f "scripts/$script.py" ]] || fail "Missing scripts/$script.py."
 done
 
@@ -82,10 +83,19 @@ if [[ "$pack_only" == false ]]; then
         --python "art/blender/$generator.py" -- --all 2>&1 | tee "$log_dir/$generator.log"
     done
   fi
+  # The terrain tiles and the thicket's pine come from the environment scenes, so this runs after them.
+  printf 'Generating terrain sheet masters...\n'
+  blender --background --factory-startup --python-exit-code 1 \
+    --python art/blender/dressing.py 2>&1 | tee "$log_dir/dressing.log"
 fi
 printf 'Packing all asset kinds...\n'
 "$python_bin" scripts/pack_assets.py --kinds units buildings environment 2>&1 | tee "$log_dir/pack.log"
 "$python_bin" scripts/pack_companions.py 2>&1 | tee "$log_dir/companions-pack.log"
+if [[ -d art/blender/raw/terrain ]]; then
+  "$python_bin" scripts/pack_terrain.py 2>&1 | tee "$log_dir/terrain-pack.log"
+else
+  printf 'No terrain masters in art/blender/raw/terrain. Keeping the current terrain sheet.\n'
+fi
 if command -v node >/dev/null 2>&1; then
   node scripts/repack-atlases.mjs 2>&1 | tee "$log_dir/compact.log"
 else

@@ -19,7 +19,8 @@ class SceneryReview extends Phaser.Scene {
       const x=110+i%6*194,y=890+Math.floor(i/6)*240;
       const asset=this.art.manifest!.assets[id];
       if(!this.art.environment(`check:${id}`,id,x,y))failures.push(`placement: ${id}`);
-      const source=this.textures.get(`env:${id}`).source[0];
+      // Animated scenery is a sheet, so compare one frame.
+      const source=this.textures.get(`env:${id}`).get(asset.frames?0:undefined);
       if(source.width!==asset.width||source.height!==asset.height)failures.push(`dimensions: ${id}`);
       let hit=false;
       for(let yy=0;yy<asset.height&&!hit;yy+=2)for(let xx=0;xx<asset.width;xx+=2) {
@@ -36,13 +37,13 @@ class SceneryReview extends Phaser.Scene {
       const p=project(x,y),path=Math.abs(y-6)<1.5;
       this.add.image(p.x,p.y,`env:${path?'tile-dirt-'+(x%3):'tile-grass-'+((x+y)%4)}`).setOrigin(.5).setDepth(-1000);
     }
-    const props:[string,number,number][]=[['tree-oak',2,3],['tree-pine',4,2],['tree-pine',7,2],['tree-oak',10,3],['tree-pine',11,4],['tree-pine',2,10],['tree-oak',5,10],['tree-pine',9,10],['stump',7,7],['ore',10,7],['crystal',10,9],['flowers',3,7],['ruin-pillar',4,8],['reeds',8,8]];
+    const props:[string,number,number][]=[['tree-oak',2,3],['tree-pine',4,2],['tree-pine',7,2],['tree-oak',10,3],['tree-pine',11,4],['tree-pine',2,10],['tree-oak',5,10],['tree-pine',9,10],['stump',7,7],['ore',10,7],['crystal',10,9],['ruin-pillar',4,8],['reeds',8,8]];
     for(const [i,[id,x,y]] of props.entries()){const p=project(x,y);this.art.environment(`glade:${i}`,id,p.x,p.y);}
     this.art.end();
     this.add.text(28,20,'Forest clearing • native sprite scale',{fontSize:'20px',color:'#eee8d1'}).setDepth(2000);
-    this.add.text(28,674,'All 22 scenery assets • native sprite scale',{fontSize:'20px',color:'#eee8d1'}).setDepth(2000);
+    this.add.text(28,674,`All ${ids.length} scenery assets • native sprite scale`,{fontSize:'20px',color:'#eee8d1'}).setDepth(2000);
     document.querySelector('#status')!.textContent=`${checked} scenery assets checked · ${failures.length} failures`;
   }
 }
 Object.defineProperty(window,'sceneryReview',{get:()=>({loaded,checked,failures})});
-new Phaser.Game({type:Phaser.AUTO,parent:'canvas',width:1200,height:1690,backgroundColor:'#20352d',scene:SceneryReview,audio:{noAudio:true},fps:{forceSetTimeOut:true},render:{antialias:true}});
+new Phaser.Game({type:Phaser.AUTO,parent:'canvas',width:1200,height:3040,backgroundColor:'#20352d',scene:SceneryReview,audio:{noAudio:true},fps:{forceSetTimeOut:true},render:{antialias:true}});

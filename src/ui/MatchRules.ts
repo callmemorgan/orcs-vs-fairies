@@ -1,5 +1,4 @@
 import { availableUnits, contentFactions, upgradesFor, type ContentBundle } from '../core/content-registry';
-import type { FactionId } from '../core/types';
 import { normalizeMatchRules, type MatchRules, type MatchRulesInput as CoreMatchRulesInput } from '../core/match-rules';
 import './match-rules.css';
 
@@ -15,7 +14,6 @@ export function matchDefinitions(content?:ContentBundle){
  const units=Object.values(factions).flatMap(faction=>{const context={content,players:[{faction:faction.id}]};for(const definition of Object.values(upgradesFor(context,0)))if(!technologies.has(definition.id))technologies.set(definition.id,{id:definition.id,name:definition.name,faction:definition.id.includes(':')?faction.name:'All factions',kind:'Technology'});return availableUnits(context,0).map(definition=>({id:definition.id,name:definition.name,faction:faction.name,kind:'Unit'}));});
  return [...new Map([...units,...technologies.values()].map(definition=>[definition.id,definition])).values()];
 }
-export const MATCH_DEFINITIONS=matchDefinitions();
 export const definitionName=(id:string,content?:ContentBundle)=>matchDefinitions(content).find(definition=>definition.id===id)?.name??id;
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) => {

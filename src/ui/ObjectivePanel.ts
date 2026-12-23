@@ -1,5 +1,5 @@
 import type { ContentBundle } from '../core/content-registry';
-import { levelOf, sameLevel } from '../core/world-map';
+import { sameLevel } from '../core/world-map';
 import type { Command, FactionId, GameState, Side } from '../core/types';
 import { PlayerView } from '../core/observation';
 import { legalDraftChoices, type DraftState } from '../core/match-rules';

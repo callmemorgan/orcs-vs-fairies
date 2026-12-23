@@ -1,5 +1,7 @@
 # Blender art production plan
 
+> **Historical record, 5 September 2026.** The plan for the first two factions, written before the artwork existed. [Regenerating assets](REGENERATING_ASSETS.md) and [runtime artwork](ASSET_RUNTIME.md) describe how it works now.
+
 This is a production specification, not evidence of finished assets. The generated reference is `art/reference/factions-and-battlefield.png`. Blender 5.2.1 LTS is installed and responds to `blender --version`; disposable background renders passed in Eevee, Cycles CPU and Cycles OptiX GPU (see runtime verification below). Begin final modeling only after the root records a complete placeholder match with gathering, construction, recruitment, combat, and a result. Keep that evidence in the verification record.
 
 ## Scope and reference mapping

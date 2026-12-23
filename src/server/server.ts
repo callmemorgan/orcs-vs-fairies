@@ -23,7 +23,7 @@ import { CommunityPackageError } from './community-packages';
 import { rankedEligibility, RANKED_RULES, type CompetitionEntry } from '../online/competitions';
 import { COSMETICS } from '../online/cosmetics';
 import { CosmeticRequestError } from './cosmetics';
-import { SERVER_LIMITS, RETENTION, RateLimiter, clientAddressReader, type Retention } from './limits';
+import { SERVER_LIMITS, RETENTION, RateLimiter, addressGroup, clientAddressReader, type Retention } from './limits';
 import { CampaignVerificationError, type CampaignVictoryVerifier } from './campaign-verification';
 
 const scrypt=promisify(scryptCallback);
@@ -204,7 +204,7 @@ export async function createRtsServer(options:ServerOptions){
           const entry=pendingReplay[cursor++];
           if(entry.ack.accepted&&!applyInput(state,entry.side,entry.command))throw new Error(`Stored match ${saved.id} diverged at tick ${targetTick}.`);
         }
-        stepGame(state,1/TICK_RATE);views.forEach((view,side)=>eventBuffers[side].push(...view.observe(state).events));
+        stepGame(state,1/TICK_RATE);views.forEach((view,side)=>eventBuffers[side].push(...view.track(state)));
         if(state.tick%4===0)eventBuffers.forEach(events=>{events.length=0;});
         if(isGameOver(state)&&state.tick<saved.tick)throw new Error(`Stored match ${saved.id} ended before its journal.`);
       }
@@ -260,7 +260,7 @@ export async function createRtsServer(options:ServerOptions){
     return {username:value.username,password:value.password};
   }
   function authLimit(req:IncomingMessage){
-    if(!authAttempts.allow(clientAddress(req)))throw new HttpError(429,'Too many sign-in attempts. Try again in a minute.');
+    if(!authAttempts.allow(addressGroup(clientAddress(req))))throw new HttpError(429,'Too many sign-in attempts. Try again in a minute.');
   }
   function lobbyFinished(lobby:StoredLobby){
     if(!lobby.matchId)return false;
@@ -274,7 +274,12 @@ export async function createRtsServer(options:ServerOptions){
   function lobbyCapacity(user:Account){
     if([...lobbies.values()].filter(lobby=>!lobby.matchId&&lobby.hostId===user.id).length>=limits.openLobbiesPerAccount)throw new HttpError(429,'You host too many open lobbies. Start or leave one first.');
   }
+  /** Joining a paused match resumes it, so it counts like starting one. */
+  function atRunningLimit(user:Account){return [...matches.values()].filter(match=>running(match)&&seated(lobbies.get(match.lobbyId)!,user)).length>=limits.runningMatchesPerAccount;}
+  const blocksResume=(match:ActiveMatch,user:Account)=>!match.failed&&!isGameOver(match.state)&&!running(match)&&atRunningLimit(user);
+  const RUNNING_LIMIT_MESSAGE=`You already have ${limits.runningMatchesPerAccount} matches running. Finish or surrender one, or leave one and wait until it pauses.`;
   function matchCapacity(user:Account){
+    if(atRunningLimit(user))throw new HttpError(429,RUNNING_LIMIT_MESSAGE);
     if([...matches.values()].filter(running).length>=limits.runningMatches)throw new HttpError(503,'The server is running as many matches as it can. Try again shortly.');
     if([...matches.values()].filter(match=>!match.failed&&!isGameOver(match.state)&&seated(lobbies.get(match.lobbyId)!,user)).length>=limits.unfinishedMatchesPerAccount)throw new HttpError(429,'You have too many unfinished matches. Rejoin one and finish or surrender it first.');
   }
@@ -540,6 +545,7 @@ export async function createRtsServer(options:ServerOptions){
         const seat=lobbies.get(match.lobbyId)!.seats.find(seat=>seat.account?.id===user.id);
         if(value.role==='player'&&!seat)throw new HttpError(403,'You do not own a seat.');
         if(value.role==='spectator'&&spectatorsFull(match))throw new HttpError(409,'This match has no spectator places left.');
+        if(blocksResume(match,user))throw new HttpError(429,RUNNING_LIMIT_MESSAGE);
         const role=value.role as 'player'|'spectator',competitionLobby=lobbies.get(match.lobbyId);
         const side=role==='player'?seat!.side:(value.perspective??((competitionLobby?.ranked||competitionLobby?.dailyDate)&&seat?seat.side:0)) as Side;
         if(role==='spectator'&&seat&&(competitionLobby?.ranked||competitionLobby?.dailyDate)&&(!isGameOver(match.state)||match.failed)&&side!==seat.side)throw new HttpError(403,'Competition participants may only inspect their own perspective during the match.');
@@ -630,7 +636,7 @@ export async function createRtsServer(options:ServerOptions){
     if(url.pathname!=='/ws'||!allowedOrigin(req)||!ticket||ticket.expires<Date.now()||user?.id!==ticket.account.id){socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     tickets.delete(token!);
     const match=matches.get(ticket.matchId);
-    if(match&&ticket.role==='spectator'&&spectatorsFull(match)){socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');socket.destroy();return;}
+    if(match&&(ticket.role==='spectator'&&spectatorsFull(match)||blocksResume(match,ticket.account))){socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     if(!match){socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');socket.destroy();return;}
     websocket.handleUpgrade(req,socket,head,ws=>{
       let generation=0;
@@ -666,7 +672,7 @@ export async function createRtsServer(options:ServerOptions){
         if(isGameOver(match.state)){
           const ack:CommandAck={kind:'commandAck',clientSeq:value.clientSeq,appliedTick:match.state.tick,accepted:false,reason:'ended'};
           const entry:StoredCommand={side:peer.side,clientSeq:value.clientSeq,payload,appliedTick:match.state.tick,ordinal:0,command,ack};
-          try{store.commitTick(match.id,match.state,[entry],match.views.map(view=>view.snapshot()));}catch{match.failed=true;fail(ws,'storage-failure','Receipt persistence failed.');return;}
+          try{store.commitTick(match.id,match.state,[entry]);}catch{match.failed=true;fail(ws,'storage-failure','Receipt persistence failed.');return;}
           match.receipts.set(key,entry);match.lastSeq[peer.side]=value.clientSeq;send(ws,ack);return;
         }
         match.pending.push({side:peer.side,clientSeq:value.clientSeq,payload,command,socket:ws,generation:peer.generation});
@@ -698,10 +704,12 @@ export async function createRtsServer(options:ServerOptions){
       entries.push({side:entry.side,clientSeq:entry.clientSeq,payload:entry.payload,appliedTick,ordinal,command:entry.command,ack});
     }
     stepGame(match.state,1/TICK_RATE);
-    const views=match.views.map(view=>view.observe(match.state));
-    views.forEach((view,side)=>match.eventBuffers[side].push(...view.events));
-    const finished=isGameOver(match.state),frame=match.state.tick%4===0||finished?{tick:match.state.tick,views:views.map((view,side)=>({...view,events:match.eventBuffers[side].splice(0)}))}:undefined;
-    try{store.commitTick(match.id,match.state,entries,match.views.map(view=>view.snapshot()),frame,match.state.tick%20===0||finished,delayTicks+80);}catch(error){
+    // Complete views are the largest cost of a tick, so only ticks that send a frame compute them.
+    const finished=isGameOver(match.state);let frame:StoredFrame|undefined;
+    if(match.state.tick%4===0||finished)frame={tick:match.state.tick,views:match.views.map((view,side)=>{const observed=view.observe(match.state);return {...observed,events:[...match.eventBuffers[side].splice(0),...observed.events]};})};
+    else match.views.forEach((view,side)=>match.eventBuffers[side].push(...view.track(match.state)));
+    const memory=match.state.tick%20===0||finished?match.views.map(view=>view.snapshot()):undefined;
+    try{store.commitTick(match.id,match.state,entries,memory,frame,!!memory,delayTicks+80);}catch(error){
       match.failed=true;for(const peer of match.peers)fail(peer.socket,'storage-failure','This match paused because its tick could not be persisted.');return;
     }
     if(frame){match.frames.push(frame);match.frames=match.frames.filter(frame=>frame.tick>=match.state.tick-delayTicks-80);}

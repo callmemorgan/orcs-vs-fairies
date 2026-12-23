@@ -1,4 +1,7 @@
 # Integration contract
+
+> **Historical record, 5 September 2026.** How the first version was divided between its authors. The files, names and ownership no longer apply. The [README](../README.md#develop) describes the current structure.
+
 Root owns src/core/types.ts, src/core/content.ts, src/main.ts, package files and integration. Do not edit files outside your ownership.
 
 Simulation agent owns src/core/simulation.ts and pathfinding helpers. Exports createGame(faction: FactionId, seed?: number): GameState; stepGame(state: GameState, dt:number):void; issueCommand(state:GameState, side:Side, command:Command):boolean; canPlace(state,side,role,x,y):boolean; isVisible(state,side,x,y):boolean. Optional exports permitted. Fixed-step caller at 0.05 seconds. stepGame clears events at start. 48x48 world, faction0 starts near (8,8), opponent near (39,39). Entity progress 0..1 indicates construction; units progress=1. Entities dead hp<=0 stay briefly for death animation, then removed. Winner null until hq destroyed. IDs globally unique across resources/entities. visibility cell floor(y)*width+floor(x).

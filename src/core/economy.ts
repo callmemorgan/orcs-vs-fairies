@@ -14,7 +14,6 @@ const econDef=(e:Entity)=>(e as Entity & {definitionId?:string}).definitionId;
 function markDefinition(e:Entity,id:string):void{(e as Entity & {definitionId?:string}).definitionId=id;}
 function terrainFor(s:GameState,p:Vec){const world=(s as GameState&{world?:{levels:{terrain:GameState['terrain']}[]}}).world;const terrain=levelOf(p)===0?s.terrain:world?.levels[levelOf(p)]?.terrain;return TERRAIN[terrain?.[Math.floor(p.y)*s.width+Math.floor(p.x)]??'rock'];}
 const canWalk=(s:GameState,p:Vec)=>(walkable as (s:GameState,x:number,y:number,level?:number)=>boolean)(s,p.x,p.y,levelOf(p));
-export function economyBuildingDefinition(s:GameState,e:Entity){const structures=economicState(s)?.structures;if(!structures?.length)return undefined;const entry=structures.find(item=>item.entityId===e.id);return entry?ECONOMY_BUILDINGS[entry.kind]:undefined;}
 export function economyUnitDefinition(s:GameState,e:Entity){if(econDef(e)==='economy:caravan')return ECONOMY_CARAVAN;const caravans=economicState(s)?.caravans;return caravans&&caravans.length&&caravans.includes(e.id)?ECONOMY_CARAVAN:undefined;}
 export function recordEconomyPaid(s:GameState,e:Entity,stock:Cost):void{
  if(e.illusion||e.raised)return;const economy=ensureEconomy(s),record=economy.paidCosts.find(item=>item.entityId===e.id);
