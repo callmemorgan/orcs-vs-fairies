@@ -7,6 +7,7 @@ art/blender/review_scenery.py. Baseline defaults to the previous refinement pass
 import argparse,hashlib,json
 from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
+from sprite_encoding import find_picture
 from sprite_sampling import sample,tile_sample
 ROOT=Path(__file__).resolve().parents[1]
 FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
@@ -23,7 +24,7 @@ def compare(ids,current,before,out,cols=3,cell=(390,260),title='Scenery refineme
     d.text((24,60),'Before / refined • Matching scale within each pair',font=font(16),fill='#aabea5')
     for i,aid in enumerate(ids):
         x,y=(i%cols)*w,100+(i//cols)*h
-        ims=[rgba(base/f'{aid}.png') for base in (before,current)]
+        ims=[rgba(find_picture(base,aid)) for base in (before,current)]
         scale=min((w/2-16)/max(im.width for im in ims),(h-44)/max(im.height for im in ims))
         for side,im in enumerate(ims):
             im=im.resize((round(im.width*scale),round(im.height*scale)),Image.Resampling.LANCZOS)
@@ -54,7 +55,7 @@ def review(before,out):
     assert len(set(ids))==len(ids)==22 and all(now['assets'][aid]['kind']=='environment' for aid in ids)
     rows=[]
     for aid in ids:
-        a=now['assets'][aid];im=rgba(current/f'{aid}.png');baseline=rgba(before/f'{aid}.png')
+        a=now['assets'][aid];im=rgba(find_picture(current,aid));baseline=rgba(find_picture(before,aid))
         assert im.size==(a['width'],a['height']),aid
         src=rgba(raw/f'{aid}.png')
         reference=tile_sample(src,im.size,a['anchor']) if aid.startswith('tile-') else sample(src,im.size)
@@ -64,7 +65,7 @@ def review(before,out):
         margin=min(bounds[0],bounds[1],im.width-bounds[2],im.height-bounds[3])
         if not aid.startswith('tile-'):assert margin>=3,(aid,bounds)
         rows.append({'id':aid,'changed':True,'rawPixelsMatch':True,'alphaBounds':bounds,'margin':margin,'dimensions':im.size})
-    hashes=json.loads((before/'hashes.json').read_text());allowed={f'{aid}.png' for aid in ids}
+    hashes=json.loads((before/'hashes.json').read_text());allowed={f'{aid}.webp' for aid in ids}
     preserved=[]
     for name,digest in hashes.items():
         if name in allowed:continue

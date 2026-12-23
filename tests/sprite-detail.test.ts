@@ -15,8 +15,8 @@ class TestImage {
   removeAttribute() { this.src = ''; }
   constructor() { images.push(this); }
 }
-const grid = (name: string): DetailGrid => ({
-  image: '/assets/detail/' + name + '.webp', cols: 2, x: 4, y: 8, w: 20, h: 26,
+const grid = (name: string, type = 'avif'): DetailGrid => ({
+  image: '/assets/detail/' + name + '.' + type, cols: 2, x: 4, y: 8, w: 20, h: 26,
 });
 const frames = (name: string) => [name + '/idle/0/0', name + '/walk/0/0'];
 const pageBytes = 40 * 26 * 4;
@@ -56,12 +56,12 @@ describe('optional close-up sheets', () => {
     draw(1.8);
     expect(images).toHaveLength(0);
     expect(draw(1.8, 'a', 'a')).toEqual([undefined, undefined]);
-    expect(images.map(i => i.src)).toEqual(['/assets/detail/a.webp']);
+    expect(images.map(i => i.src)).toEqual(['/assets/detail/a.avif']);
     images[0].onload!();
     expect(add.mock.calls).toEqual([['a/idle/0/0', 0, 0, 0, 20, 26], ['a/walk/0/0', 0, 20, 0, 20, 26]]);
     expect(setTrim).toHaveBeenCalledWith(48, 64, 4, 8, 20, 26);
-    expect(draw(1.17, 'a')[0]).toBe('detail:/assets/detail/a.webp');
-    expect(detail.resolve('a/walk/0/0')).toBe('detail:/assets/detail/a.webp');
+    expect(draw(1.17, 'a')[0]).toBe('detail:/assets/detail/a.avif');
+    expect(detail.resolve('a/walk/0/0')).toBe('detail:/assets/detail/a.avif');
     expect(draw(1, 'a')[0]).toBeUndefined();
     expect(draw(1.8, 'a')[0]).toBeDefined();
     expect(images).toHaveLength(1);
@@ -76,7 +76,7 @@ describe('optional close-up sheets', () => {
     detail.resolve(frames('c')[0], -10, 17);
     detail.resolve(frames('d')[0], 0, 54, 2);
     detail.end();
-    expect(images.map(i => i.src)).toEqual(['/assets/detail/c.webp']);
+    expect(images.map(i => i.src)).toEqual(['/assets/detail/c.avif']);
   });
 
   it('counts in-flight bytes, pins visible art and never cycles through an over-budget crowd', () => {
@@ -90,8 +90,8 @@ describe('optional close-up sheets', () => {
     expect(textures.remove).not.toHaveBeenCalled();
     expect(images).toHaveLength(2);
     draw(2, 'c', 'b');
-    expect(textures.remove).toHaveBeenCalledExactlyOnceWith('detail:/assets/detail/a.webp');
-    expect(images[2].src).toBe('/assets/detail/c.webp');
+    expect(textures.remove).toHaveBeenCalledExactlyOnceWith('detail:/assets/detail/a.avif');
+    expect(images[2].src).toBe('/assets/detail/c.avif');
     detail.clear();
     expect(detail.decodedMiB).toBe(0);
     expect(images[2].onload).toBeNull();
@@ -131,7 +131,7 @@ it('keeps click masks, overhead markers, tint and size stable while switching an
   const { textures } = setup();
   const data = { schemaVersion: 1, atlases: [], assets: {
     fire: { kind: 'environment', width: 24, height: 32, anchor: [12, 24], visualTop: 5,
-      image: '/assets/fire.png', frames: 2, fps: 4, detail: [grid('fire')] },
+      image: '/assets/fire.webp', frames: 2, fps: 4, detail: [grid('fire', 'webp')] },
   } };
   const sprite = {
     x: 84, y: 96, originX: .5, originY: .5,

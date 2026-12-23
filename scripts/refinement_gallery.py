@@ -2,6 +2,7 @@
 """Build delivery galleries after review_models.py --portraits and asset review."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
+from sprite_encoding import find_picture
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'docs/evidence/model-refinement'
@@ -56,7 +57,7 @@ def comparison():
         d.line((34, y, 1426, y), fill='#385049')
         d.text((34, y + 25), name, font=font(20), fill=color)
         for col, role in enumerate(('melee', 'siege', 'gate')):
-            paths = [ROOT / base / f'selection-{faction}-{role}.png' for base in ('work/refinement/before/assets', 'public/assets')]
+            paths = [find_picture(ROOT / base, f'selection-{faction}-{role}') for base in ('work/refinement/before/assets', 'public/assets')]
             ims = [Image.open(p).convert('RGBA') for p in paths]
             scale = min(176/max(im.width for im in ims), 194/max(im.height for im in ims))
             for side, im in enumerate(ims):

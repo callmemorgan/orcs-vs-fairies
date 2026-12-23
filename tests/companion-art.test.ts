@@ -27,8 +27,11 @@ function loadArt(faction: FactionId, content?: ContentBundle) {
     image: (key: string) => textures.set(key, []),
     spritesheet: vi.fn((key: string, url: string, config: {frameWidth: number; frameHeight: number}) => {
       const bytes = readFileSync('public' + url);
-      expect(bytes.readUInt32BE(20)).toBe(config.frameHeight);
-      const count = bytes.readUInt32BE(16) / config.frameWidth;
+      // Lossless WebP packs both dimensions, minus one, into 14 bits each.
+      expect(bytes.toString('latin1', 12, 16)).toBe('VP8L');
+      const size = bytes.readUInt32LE(21);
+      expect((size >>> 14 & 0x3fff) + 1).toBe(config.frameHeight);
+      const count = ((size & 0x3fff) + 1) / config.frameWidth;
       textures.set(key, Array.from({length: count}, (_, i) => String(i)));
     }),
   };
@@ -168,7 +171,7 @@ it('clears a recycled flag’s team tint, scale and overlay depth when it become
 
 it.each(COSMETICS)('uses the exported $name in the collection and on buildings', item => {
   const url = cosmeticImage(item);
-  expect(url).toBe(`/assets/cosmetic-${item.id}.png`);
+  expect(url).toBe(`/assets/cosmetic-${item.id}.webp`);
   expect(existsSync('public' + url)).toBe(true);
   if (item.slot !== 'portrait') expect(manifest.assets[item.id].kind).toBe('environment');
 });

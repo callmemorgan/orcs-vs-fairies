@@ -1,9 +1,11 @@
-"""Filter a Cycles master once for each game density and pack on-demand WebP sheets."""
+"""Filter a Cycles master once for each game density and pack on-demand sheets."""
 
 from collections import defaultdict
 from math import ceil
 
 from PIL import Image
+
+from sprite_encoding import DETAIL_QUALITY, save_lossless, save_sheet
 
 
 def sample(image, size, resample=Image.Resampling.LANCZOS):
@@ -94,13 +96,14 @@ class SpriteSheets:
             sheet = Image.new("RGBA", (w * cols, h * rows))
             for i, (box, crop) in enumerate(frames):
                 sheet.paste(crop, (i % cols * w + box[0] - x, i // cols * h + box[1] - y))
-            name = f"{asset_id.replace(':', '-')}-{direction}.webp"
-            # WebP chroma subsampling washes out fine heraldry and colored
-            # glints on small props. Keep the comparatively tiny scenery set lossless.
-            if asset["kind"] == "environment":
-                sheet.save(folder / name, lossless=True, exact=True, method=5)
+            # Fine heraldry and colored glints dominate the small props. The
+            # whole scenery set is about a megabyte, so keep it lossless.
+            lossless = asset["kind"] == "environment"
+            name = f"{asset_id.replace(':', '-')}-{direction}.{'webp' if lossless else 'avif'}"
+            if lossless:
+                save_lossless(sheet, folder / name)
             else:
-                sheet.save(folder / name, quality=94, method=5, alpha_quality=100)
+                save_sheet(sheet, folder / name, DETAIL_QUALITY)
             asset["detail"].append(
                 {"image": f"/assets/detail/{name}", "x": x, "y": y, "w": w, "h": h, "cols": cols}
             )

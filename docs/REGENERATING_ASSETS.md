@@ -15,7 +15,7 @@ Run one of the following from the repository root. Each mode updates the packed 
 
 Use **`--from-scenes` for hand-edited models**. Keep the calibrated camera, timeline markers, hierarchy, action names and canvas dimensions intact. This mode checks the saved scenes, renders eight unit directions and all building and scenery states, then collects the results for packing. To add an ID or change a timing, update the generators and manifest contract first. Preserve hand edits separately before switching back to Python generation.
 
-Blender must be on `PATH` for rendering. The renderer uses OptiX when available and falls back to CPU. The wrapper also needs Bash, `flock`, and Pillow with WebP support in the project environment. Install the repository's Node dependencies for the viewer. Node is used to compact the six faction sheets. Without Node, the wrapper keeps the larger per-actor pages.
+Blender must be on `PATH` for rendering. The renderer uses OptiX when available and falls back to CPU. The wrapper also needs Bash, `flock`, and Pillow with WebP and AVIF support in the project environment. Install the repository's Node dependencies for the viewer. Node is used to compact the six faction sheets. Without Node, the wrapper keeps the larger per-actor pages.
 
 ```sh
 python -m venv .venv
@@ -51,7 +51,7 @@ blender -b --factory-startup --python-exit-code 1 -P art/blender/audit_roster.py
 .venv/bin/python scripts/check_roster_renders.py --full
 ```
 
-The quick render covers 648 images. The full review covers 11,520 directional unit frames, 266 building states, 140 environment frames and both order icons. Results go to `work/base-qa/`. Append one or more content IDs after Blender's `--` for a targeted review. Use the complete run for roster-wide comparisons. The full Blender command also runs inside `--from-scenes`. Immediately after that export, `.venv/bin/python scripts/check_roster_renders.py --full --exact` checks all 11,928 standard images against the source renders, including transparent pixels and atlas offsets. It also checks every 2× cell for exact alpha, registration, clear gutters and foreground color error. The 2× field props must match all four channels exactly. A separate render can differ slightly in sampling, so the ordinary comparison checks silhouette overlap and mean RGB error instead.
+The quick render covers 648 images. The full review covers 11,520 directional unit frames, 266 building states, 140 environment frames and both order icons. Results go to `work/base-qa/`. Append one or more content IDs after Blender's `--` for a targeted review. Use the complete run for roster-wide comparisons. The full Blender command also runs inside `--from-scenes`. Immediately after that export, `.venv/bin/python scripts/check_roster_renders.py --full --exact` checks all 11,928 standard images against the source renders, including atlas offsets. Every 1× and 2× actor frame is checked for alpha within the encoder's tolerance, registration, clear gutters and foreground color error. Scenery and icons must match all four channels exactly at both sizes. A separate render can differ slightly in sampling, so the ordinary comparison checks silhouette overlap and mean RGB error instead.
 
 ## Studio scenes
 
@@ -69,9 +69,32 @@ The quick audit uses smaller 2× previews with a 32-sample limit for most models
 
 The [runtime format](ASSET_RUNTIME.md) uses the same 64 × 32 isometric projection for every scene. Original actor exports live in `art/blender/raw/{units,buildings}/<assetId>/`, with `meta.json` and frames named by state, direction and zero-based index. Scenery stills and their manifest live in `art/blender/raw/environment/`. The [additional roster](../art/blender/companion_ids.py) uses `art/blender/raw/companions/<slug>/`, with a hyphen replacing the namespace separator in filenames. Its images have a direction and a one-based timeline frame number. The raw PNGs retain the supersampled canvas. The order icon masters are `raw/ui-halt.png` and `raw/ui-hold.png`. The two game densities come directly from the masters.
 
-[Sprite sampling](../scripts/sprite_sampling.py) uses premultiplied-alpha Lanczos reduction for cutouts. A Hamming filter and opaque pixel coverage inside the 64 × 32 diamond keep terrain joins smooth. Close-up sprites are grouped by facing in `public/assets/detail/` with a maximum side of 2,048 pixels. The actor WebPs use quality 94 and lossless alpha. Non-terrain scenery uses lossless WebP. A partial update containing legacy 1× raw frames falls back to standard sprites for that actor until all its poses have higher-resolution sources.
+[Sprite sampling](../scripts/sprite_sampling.py) uses premultiplied-alpha Lanczos reduction for cutouts. A Hamming filter and opaque pixel coverage inside the 64 × 32 diamond keep terrain joins smooth. Close-up sprites are grouped by facing in `public/assets/detail/` with a maximum side of 2,048 pixels. Non-terrain scenery uses lossless WebP, actors use AVIF. A partial update containing legacy 1× raw frames falls back to standard sprites for that actor until all its poses have higher-resolution sources.
 
-With Node installed, the wrapper compacts the original 8,250 actor frames into six faction pages, verifies the RGBA pixels and gutters, then adds 3,536 frames on ten supplemental pages. The reviewed build has 16 pages, with a maximum side of 4,096 pixels for the original sheets and 2,048 for the supplemental sheets. A match loads the participating factions and the shared world pages. The UI uses 112 selection images, six faction pictures, 18 collection images and two command icons.
+With Node installed, the wrapper compacts the original 8,250 actor frames into six faction pages, verifies the outlines and gutters, then adds 3,536 frames on ten supplemental pages. The reviewed build has 16 pages, with a maximum side of 4,096 pixels for the original sheets and 2,048 for the supplemental sheets. A match loads the participating factions and the shared world pages. The UI uses 112 selection images, six faction pictures, 18 collection images and two command icons.
+
+### Sheet encoding
+
+[Sprite encoding](../scripts/sprite_encoding.py) holds every encoder setting. All packers use it, including the Node atlas compactor.
+
+| Images | Format | Settings |
+| --- | --- | --- |
+| 1× actor pages | AVIF 4:4:4 | Quality 60, alpha quality 90, `tune=ssim` |
+| 2× actor sheets | AVIF 4:4:4 | Quality 68, alpha quality 90, `tune=ssim` |
+| Terrain, scenery, 2× props, portraits, icons | WebP | Lossless |
+
+Transparent pixels next to a sprite continue its color, which avoids dark ringing at the outline and saves bits. The earlier WebP sheets halved the color resolution. That blurred thin heraldry and trim at the 1× size, whatever the quality setting. These settings were compared with the lossless masters for each frame, composited over the grass and snow tile colors. Higher SSIMULACRA 2 scores are closer to the master, and 100 is identical.
+
+| Actor sheets | Bytes | Worst frame | 1st percentile | Mean | Largest channel error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1× pages, WebP quality 90 | 39.0 MB | −21.8 | −4.7 | 50.8 | 115 |
+| 1× pages, AVIF | 31.0 MB | 31.5 | 43.6 | 72.9 | 58 |
+| 2× sheets, WebP quality 94 | 107.2 MB | 55.1 | 67.0 | 89.0 | 109 |
+| 2× sheets, AVIF | 72.9 MB | 78.9 | 82.1 | 89.3 | 57 |
+
+The gain is concentrated in colorful frames. About half of the 2× sheets, mainly plain stone and timber buildings, score up to about three points below their WebP version while staying above 78. The six faction pages also use a sixth less texture memory after repacking (251 MiB, down from 301 MiB).
+
+Compress only from lossless input. `pack_assets.py` writes PNG pages for `repack-atlases.mjs`. A targeted repack without the other actors' raw renders decodes their existing AVIF page and compresses it a second time, so prefer a complete `--pack-only` run for release art. Changing the settings calls for the same frame-by-frame comparison and a look at magnified saturated edges, such as Lantern Keepers trim and Fairy wings.
 
 Logs go to `work/asset-generation/`. The wrapper locks the project during generation and stops on errors. Direct Blender commands do not acquire the wrapper's lock. Keep one writer per output directory, and resolve any generation or packing failure before using the results. Run `npm run build` separately to refresh `dist/`.
 
@@ -119,7 +142,7 @@ npm run build
 
 ## Command console artwork
 
-The HUD reuses `selection-*.png` and `portrait-*.png` from the existing Blender renders. `art/blender/ui_orders.py` creates the brass Halt plaque and Hold shield, saves their editable scenes in `art/models/`, and renders `public/assets/ui-halt.png` and `ui-hold.png`. The full generation wrapper includes these icons. To regenerate only these two images, run `blender --background --factory-startup --python-exit-code 1 --python art/blender/ui_orders.py`. Check all 138 UI images with `.venv/bin/python scripts/check_ui_art.py`. The ImageGen layout reference and its prompt are in `art/reference/rts-ui-command-bar*`; they are not used as production sprites.
+The HUD reuses `selection-*.webp` and `portrait-*.webp` from the existing Blender renders. `art/blender/ui_orders.py` creates the brass Halt plaque and Hold shield, saves their editable scenes in `art/models/`, and renders their masters. The packer writes `public/assets/ui-halt.webp` and `ui-hold.webp`. The full generation wrapper includes these icons. To regenerate only these two images, run `blender --background --factory-startup --python-exit-code 1 --python art/blender/ui_orders.py`. Check all 138 UI images with `.venv/bin/python scripts/check_ui_art.py`. The ImageGen layout reference and its prompt are in `art/reference/rts-ui-command-bar*`; they are not used as production sprites.
 
 
 ## Three-age assets
@@ -185,4 +208,4 @@ After those two reviews finish, `.venv/bin/python scripts/refinement_gallery.py`
 
 The environment models use `scenery_forms.py` for tapered branches, folded blades, pine fans and layered oak foliage. These helpers are confined to scenery generation. `environment.py` preserves the world expansion's environment entries when updating the raw manifest, so a targeted tree export does not drop the water, crystal or reed entries.
 
-After a scenery export, run `art/blender/review_scenery.py` in background Blender to inspect all 22 saved scenes and render larger portraits. `scripts/review_scenery.py --baseline work/scenery/before` compares every environment PNG, verifies raw/runtime pixels and unchanged dimensions, and checks that all other public assets are byte-identical to the baseline hashes. The browser fixture at `/scripts/scenery/art-review.html` checks all 22 assets through `ArtRuntime` and displays a forest clearing at native sprite scale. See [the scenery review](evidence/scenery-refinement/README.md) for results and publication steps.
+After a scenery export, run `art/blender/review_scenery.py` in background Blender to inspect all 22 saved scenes and render larger portraits. `scripts/review_scenery.py --baseline work/scenery/before` compares every environment picture, verifies raw/runtime pixels and unchanged dimensions, and checks that all other public assets are byte-identical to the baseline hashes. The browser fixture at `/scripts/scenery/art-review.html` checks all 22 assets through `ArtRuntime` and displays a forest clearing at native sprite scale. See [the scenery review](evidence/scenery-refinement/README.md) for results and publication steps.

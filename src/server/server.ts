@@ -29,7 +29,7 @@ import { CampaignVerificationError, type CampaignVictoryVerifier } from './campa
 const scrypt=promisify(scryptCallback);
 const compressBrotli=promisify(brotliCompress);
 const compressGzip=promisify(gzip);
-const STATIC_TYPES:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.ico':'image/x-icon'};
+const STATIC_TYPES:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.webp':'image/webp','.avif':'image/avif','.svg':'image/svg+xml','.woff2':'font/woff2','.ico':'image/x-icon'};
 const COMPRESSIBLE_EXT=new Set(['.html','.js','.mjs','.css','.json','.svg']);
 const HASHED_ASSET_RE=/^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|mjs|css)$/;
 const MIN_COMPRESS_BYTES=1024;
