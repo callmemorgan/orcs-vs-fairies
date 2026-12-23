@@ -1,17 +1,8 @@
-import { contentFactions } from '../core/content-registry';
-import type { ContentBundle } from '../core/content-registry';
+import { CREATURE_ART, factionArtIds } from './ArtDemand';
 import type { FactionId } from '../core/types';
 
 interface ArtSource { pages?: string[]; image?: string }
 interface AtlasSource { key: string; image: string; data: string }
-
-export function factionArtIds(faction: FactionId, content?: ContentBundle): string[] {
-  const definition = contentFactions(content)[faction];
-  return [
-    ...(definition.unitDefinitions ?? Object.values(definition.units)),
-    ...(definition.buildingDefinitions ?? Object.values(definition.buildings)),
-  ].map(asset => asset.artId ?? asset.id);
-}
 
 /** The player asked for less traffic, or the link is too slow for speculative downloads. */
 export function savesData(): boolean {
@@ -19,18 +10,19 @@ export function savesData(): boolean {
   return !!connection?.saveData || !!connection?.effectiveType?.endsWith('2g');
 }
 
-/** Files a new match needs, in download order: terrain and props together, then one group for each faction's main atlas. */
+/**
+ * Files for the first age of a match, in download order: terrain and props together,
+ * then one group for each sheet, the player's own before the opponent's. Later
+ * sheets load when a player reaches them.
+ */
 export function battleArtUrls(manifest: unknown, factions: FactionId[]): string[][] {
   const { assets, atlases } = manifest as { assets?: Record<string, ArtSource>; atlases?: AtlasSource[] };
   if (!assets || !Array.isArray(atlases)) return [];
   const scenery = Object.values(assets).map(asset => asset.image).filter(image => typeof image === 'string');
-  const factionAtlases = [...new Set(factions)].map(faction => {
-    const pages = new Set(factionArtIds(faction).flatMap(id => assets[id]?.pages ?? []));
-    return atlases
-      .filter(atlas => pages.has(atlas.key) && !atlas.key.startsWith('retinue-'))
-      .flatMap(atlas => [atlas.data, atlas.image]);
-  });
-  return [scenery, ...factionAtlases];
+  const pagesOf = (ids: readonly string[]) => [...new Set(ids.flatMap(id => assets[id]?.pages ?? []))].sort();
+  const pages = new Set([...factions.flatMap(faction => pagesOf(factionArtIds(faction, undefined, 1))), ...pagesOf(CREATURE_ART)]);
+  const sheets = [...pages].flatMap(key => atlases.find(atlas => atlas.key === key) ?? []);
+  return [scenery, ...sheets.map(sheet => [sheet.data, sheet.image])];
 }
 
 /**

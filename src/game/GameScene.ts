@@ -4,6 +4,7 @@ import { Ambience } from './Ambience';
 import { activityOf, planStatusBars, type StatusPlan, type StatusSubject } from './StatusBars';
 import Phaser from 'phaser';
 import ArtRuntime from './ArtRuntime';
+import { wantedArtIds } from './ArtDemand';
 import { SceneSprites } from './SceneSprites';
 import GameAudio from './GameAudio';
 import type { Side, GameState, BuildingRole, Command, Entity, ResourceNode, Vec } from '../core/types';
@@ -266,6 +267,7 @@ export default class GameScene extends Phaser.Scene {
     this.art.preload(this.state.players.map(p=>p.faction),this.state.content,{
       immediateIds:this.immediateAssetIds(),
       deferSupplemental:true,
+      wantedIds:()=>wantedArtIds(this.state),
       manifest:this.options.prefetchedManifest,
     });
     const releaseArt=()=>{

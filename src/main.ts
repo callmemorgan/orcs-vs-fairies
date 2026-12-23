@@ -1,8 +1,8 @@
-import { mountEconomyTools } from './ui/EconomyTools';
+import './ui/economy-tools.css';
 import { observeEconomy } from './core/economy';
 import { isVisible } from './core/simulation';
-import { mountTacticsTools } from './ui/TacticsTools';
-import { mountFactionTools } from './ui/FactionTools';
+import './ui/tactics-tools.css';
+import './ui/faction-tools.css';
 import type Phaser from 'phaser';
 import type GameScene from './game/GameScene';
 import { createPerformanceGame, countPerformanceUnits, FrameCollector, PERFORMANCE_CENTER } from './qa/performance';
@@ -40,14 +40,13 @@ import { observationToRenderState } from './online/render-state';
 import type { OnlineRenderState } from './online/render-state';
 import './ui/online-lobby.css';
 import type { OnlineMatchRequest } from './ui/OnlineLobby';
-import { mountPlanningSession } from './game/PlanningSession';
 import type { PlanningEditContext } from './game/PlanningSession';
 import { SkirmishOptions } from './ui/SkirmishOptions';
 import { SkirmishRoster } from './ui/SkirmishRoster';
 import { mountTeamAITools } from './ui/TeamAITools';
 import { normalizeAiConfig } from './core/ai-policy';
 import { PlayerView } from './core/observation';
-import { mountPracticeCoach } from './ui/PracticeCoach';
+import './ui/practice-coach.css';
 import './ui/tournament-dashboard.css';
 import './ui/competition-tools.css';
 import { mountCosmeticTools } from './ui/CosmeticTools';
@@ -60,13 +59,16 @@ declare const __OVF_BUILD_ID__:string;
 
 const editedPackages=new WeakMap<GameState,PackageIdentity>();
 type EngineRuntime=typeof import('./game/engine-runtime');
+type MatchPanels=ReturnType<typeof mountMatchPanels>;
+/** Set together with engineRuntime, so a running match always has them. */
+let panels:MatchPanels|undefined;
 let engineRuntime:EngineRuntime|undefined;
 let enginePromise:Promise<EngineRuntime>|undefined;
 let prefetchedManifest:unknown;
 let manifestPromise:Promise<unknown>|undefined;
 function loadEngineRuntime():Promise<EngineRuntime>{
   if(engineRuntime)return Promise.resolve(engineRuntime);
-  return (enginePromise??=import('./game/engine-runtime').then(mod=>{engineRuntime=mod;return mod;},error=>{enginePromise=undefined;throw error;}));
+  return (enginePromise??=Promise.all([import('./game/engine-runtime'),import('./ui/match-panels')]).then(([mod,panelModule])=>{panels=mountMatchPanels(panelModule);engineRuntime=mod;return mod;},error=>{enginePromise=undefined;throw error;}));
 }
 function prefetchManifest():Promise<unknown>{
   if(prefetchedManifest!==undefined)return Promise.resolve(prefetchedManifest);
@@ -261,7 +263,7 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  const {Phaser,GameScene,project,ScenarioOverlay}=engineRuntime;
  if(onlineConnection!==remote?.connection){onlineConnection?.dispose();onlineConnection=remote?.connection;onlineRender=remote?.render;}
  if(remote&&onlineConnecting===remote.connection)onlineConnecting=undefined;
- tacticTools.close();factionTools.close();
+ panels?.tactics.close();panels?.faction.close();
  recorder?.dispose();replay?.dispose();replay=playback;recorder=playback||remote||inspectionReason?undefined:new MatchRecorder(state,history);
  faction=state.players[0].faction;opponent=state.players[1]?.faction??faction;lastAutosaveTime=state.time;autosaveFailure=false;
  replayPlaying=false;replayAccumulated=0;replayClock=performance.now();syncReplayTimer();
@@ -274,13 +276,13 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  scene=new GameScene({state,controls,viewSide:side,readOnly:!!playback||!!inspectionReason||remote?.render.role==='spectator',simulationEnabled:!playback&&!remote&&!inspectionReason,remoteFrame:remote?.render,pixelDensity:renderDensity,prefetchedManifest,
   onCommand:(side,command)=>!sessionModal&&dispatchCommand(side,command),
   onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onLoadProgress:progress=>shell.setLoadingProgress(progress),onReady:()=>{shell.ready();if(playReplayWhenReady){playReplayWhenReady=false;if(replay&&scene){replayPlaying=true;scene.paused=sessionModal;syncReplayTimer();shell.notice('Playing your battle from the start. Open Replay on the right to change speed or jump ahead.');}}if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
-  onStep:()=>{campaignHost.step();planning.update({blocked:planningBlocked()});maybeAutosave();},onPhotoMode:enabled=>{root.classList.toggle('photo-mode',enabled);photoControls.hidden=!enabled;campaignHost.update({photo:enabled});planning.update({blocked:planningBlocked()});},
+  onStep:()=>{campaignHost.step();panels?.planning.update({blocked:planningBlocked()});maybeAutosave();},onPhotoMode:enabled=>{root.classList.toggle('photo-mode',enabled);photoControls.hidden=!enabled;campaignHost.update({photo:enabled});panels?.planning.update({blocked:planningBlocked()});},
   onPause:()=>{if(scene){if(replay){replayPlaying=!scene.paused;syncReplayTimer();}shell.update(scene.state,scene.selected,callbacks);}},onActionSlot:slot=>{shell.activateActionSlot(slot);},
   viewBounds:()=>{const b=shell.battlefieldBounds();return {top:b.top*renderDensity,bottom:b.bottom*renderDensity};}});
  scene.inputBlocked=sessionModal||objectiveOpen;scene.paused=!!playback||!!inspectionReason||sessionModal;
  updatePackageBadge();
  hostedLoadouts=new Map();applyCosmetics();if(remote)void refreshHostedCosmetics();
- planning.reset(state);if(planningData&&!planning.restore(planningData,state))throw new Error('Saved construction planning could not be restored.');planning.update({blocked:planningBlocked()});
+ panels!.planning.reset(state);if(planningData&&!panels!.planning.restore(planningData,state))throw new Error('Saved construction planning could not be restored.');panels?.planning.update({blocked:planningBlocked()});
  game=new Phaser.Game({type:Phaser.AUTO,parent:'game-canvas',backgroundColor:'#14201e',roundPixels:false,transparent:false,scale:{mode:Phaser.Scale.FIT,width:Math.round(innerWidth*renderDensity),height:Math.round(innerHeight*renderDensity)},scene:[scene],render:{antialias:true,antialiasGL:renderDensity===1,pixelArt:false,smoothPixelArt:false,powerPreference:'high-performance'},fps:{target:144,smoothStep:false}});
  const currentGame=game,density=renderDensity;
  const resize=()=>currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
@@ -321,7 +323,7 @@ function currentArchive():ReplayArchive {
 function currentFile():SessionFile {
  if(!scene)throw new Error('Start or load a match first.');
  if(onlineConnection)throw new Error('Online matches are saved by the server. Local save exports are available for local matches.');
- return createSessionFile(scene.state,scene.readOnly&&!replay?undefined:currentArchive(),planning.snapshot()??undefined,campaignHost.snapshot());
+ return createSessionFile(scene.state,scene.readOnly&&!replay?undefined:currentArchive(),panels?.planning.snapshot()??undefined,campaignHost.snapshot());
 }
 function maybeAutosave(force=false){
  if(!scene||!recorder||replay||benchmark||autosaveFailure)return;
@@ -395,7 +397,7 @@ const tools=mountSessionTools(root,{
  saveBindingProfile:name=>{const result=controls.saveProfile(name);if(!result.ok)throw new Error(result.error);if(controls.persistenceError)throw new Error(controls.persistenceError);},
  loadBindingProfile:name=>controls.selectProfile(name),resetBindings:()=>controls.resetDefaults(),getGamepadHelp:()=>GAMEPAD_HELP,
  photoExitHint:()=>`Press ${controls.bindingsFor('cancel').map(displayBinding).join(' or ')||'Photo mode'} or Select / View to leave photo mode.`,
- bugReport:description=>{if(!scene)throw new Error('Start or load a match first.');return createBugReport(description,scene.state,currentArchive(),{renderDensity,viewport:{width:innerWidth,height:innerHeight},fps:game?.loop.actualFps,art:scene.artStatus,userAgent:navigator.userAgent},__OVF_BUILD_ID__,planning.snapshot()??undefined);},
+ bugReport:description=>{if(!scene)throw new Error('Start or load a match first.');return createBugReport(description,scene.state,currentArchive(),{renderDensity,viewport:{width:innerWidth,height:innerHeight},fps:game?.loop.actualFps,art:scene.artStatus,userAgent:navigator.userAgent},__OVF_BUILD_ID__,panels?.planning.snapshot()??undefined);},
  photo:()=>{if(scene)scene.setPhotoMode(!scene.photoMode);},
  onModal:open=>setModal('session',open)
 });
@@ -450,10 +452,6 @@ const creators=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
  })
 });
 
-const tacticTools=mountTacticsTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false});
-const factionTools=mountFactionTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false,coreCommand:c=>scene?.command(c)??false});
-root.querySelector('[data-tactics-launch]')!.addEventListener('click',()=>factionTools.close());
-root.querySelector('[data-faction-launch]')!.addEventListener('click',()=>tacticTools.close());
 function tournamentBlocked(){return !!scene?.photoMode||hasOtherModal('tournament');}
 function toolBlocked(source:string){return !!scene?.photoMode||hasOtherModal(source);}
 let checkingAccount=false;async function refreshAccount(){if(checkingAccount)return;checkingAccount=true;const epoch=cosmeticAccountEpoch;try{const account=await onlineApi.session();if(epoch===cosmeticAccountEpoch)accountChanged(account);}catch{}finally{checkingAccount=false;}}
@@ -463,21 +461,8 @@ function canEditPlanning(side:Side,context:PlanningEditContext){
  if(!scene||replay||onlineConnection||scene.readOnly||scene.photoMode||isGameOver(scene.state)||scene.state.eliminated[side]||side!==playerSide()||planningBlocked())return false;
  return context==='dialog'||!scene.paused&&!sessionModal;
 }
-const planning=mountPlanningSession(root,{
- toolbar:sessionToolbar,
- getState:()=>scene?.state??null,getSide:playerSide,canEdit:canEditPlanning,
- dispatch:(side,command)=>!!scene&&!onlineConnection&&!replay&&issueCommand(scene.state,side,command),
- selectedWorkerIds:()=>scene?.selected??[],onVisibility:open=>setModal('planning',open),
- beginPlacement:(role,point,cancel)=>{const current=scene;if(!current)throw new Error('Start a match before planning construction.');return current.beginBlueprintPlacement(role,point,cancel);},
- setBlueprints:(items,side)=>scene?.setBlueprints(items,side)
-});
-const coach=mountPracticeCoach(root,{firstMatchGuide:()=>!scene?.state.scenario,focus:(ids,point)=>{
- if(!scene||onlineConnection||replay||sessionModal||scene.photoMode)return;
- const owned=ids.filter(id=>scene!.state.entities.some(entity=>entity.id===id&&entity.side===playerSide()&&entity.hp>0));
- scene.selectEntities(owned);if(point&&scene.cameras?.main)scene.centerOn(point.x,point.y);
-}});
 let coachState:GameState|undefined,coachSide:Side=0,coachView=new PlayerView(0),coachObservedAt=-Infinity;
-function resetCoach(){coach.update(null);coachState=undefined;coachObservedAt=-Infinity;}
+function resetCoach(){panels?.coach.update(null);coachState=undefined;coachObservedAt=-Infinity;}
 function updateCoach(){
  if(!scene||benchmark||onlineConnection||replay||scene.readOnly||scene.state.controllers[playerSide()]!=='human'||isGameOver(scene.state)){
   if(coachState)resetCoach();return;
@@ -485,19 +470,40 @@ function updateCoach(){
  const state=scene.state,side=playerSide();
  if(coachState!==state||coachSide!==side){resetCoach();coachState=state;coachSide=side;coachView=new PlayerView(side);}
  if(state.time-coachObservedAt<1)return;
- coachObservedAt=state.time;coach.update(coachView.observe(state));
+ coachObservedAt=state.time;panels?.coach.update(coachView.observe(state));
 }
 function economyBlocked(){return !!scene?.photoMode||hasOtherModal('economy');}
 let economyResourceView=new PlayerView(0);
-const economyTools=mountEconomyTools(root,{
- toolbar:sessionToolbar,
- getGame:()=>scene?.state??null,
- getView:()=>scene?onlineRender?.economy??observeEconomy(scene.state,playerSide(),{visible:(state,side,p)=>isVisible(state,side,p.x,p.y,p.level??0)}):null,
- knownResources:()=>{if(!scene)return [];if(onlineRender)return onlineRender.resourceMemory;if(economyResourceView.side!==playerSide())economyResourceView=new PlayerView(playerSide());return economyResourceView.resourcesFor(scene.state);},
- selectedIds:()=>scene?.selected??[],
- submit:command=>!economyBlocked()&&dispatchCommand(playerSide(),command),
- onModal:open=>setModal('economy',open)
-});
+/** Panels that only make sense during a match arrive with the engine. */
+function mountMatchPanels(module:typeof import('./ui/match-panels')){
+ const tactics=module.mountTacticsTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false});
+ const faction=module.mountFactionTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false,coreCommand:c=>scene?.command(c)??false});
+ root.querySelector('[data-tactics-launch]')!.addEventListener('click',()=>faction.close());
+ root.querySelector('[data-faction-launch]')!.addEventListener('click',()=>tactics.close());
+ const planning=module.mountPlanningSession(root,{
+  toolbar:sessionToolbar,
+  getState:()=>scene?.state??null,getSide:playerSide,canEdit:canEditPlanning,
+  dispatch:(side,command)=>!!scene&&!onlineConnection&&!replay&&issueCommand(scene.state,side,command),
+  selectedWorkerIds:()=>scene?.selected??[],onVisibility:open=>setModal('planning',open),
+  beginPlacement:(role,point,cancel)=>{const current=scene;if(!current)throw new Error('Start a match before planning construction.');return current.beginBlueprintPlacement(role,point,cancel);},
+  setBlueprints:(items,side)=>scene?.setBlueprints(items,side)
+ });
+ const coach=module.mountPracticeCoach(root,{firstMatchGuide:()=>!scene?.state.scenario,focus:(ids,point)=>{
+  if(!scene||onlineConnection||replay||sessionModal||scene.photoMode)return;
+  const owned=ids.filter(id=>scene!.state.entities.some(entity=>entity.id===id&&entity.side===playerSide()&&entity.hp>0));
+  scene.selectEntities(owned);if(point&&scene.cameras?.main)scene.centerOn(point.x,point.y);
+ }});
+ const economy=module.mountEconomyTools(root,{
+  toolbar:sessionToolbar,
+  getGame:()=>scene?.state??null,
+  getView:()=>scene?onlineRender?.economy??observeEconomy(scene.state,playerSide(),{visible:(state,side,p)=>isVisible(state,side,p.x,p.y,p.level??0)}):null,
+  knownResources:()=>{if(!scene)return [];if(onlineRender)return onlineRender.resourceMemory;if(economyResourceView.side!==playerSide())economyResourceView=new PlayerView(playerSide());return economyResourceView.resourcesFor(scene.state);},
+  selectedIds:()=>scene?.selected??[],
+  submit:command=>!economyBlocked()&&dispatchCommand(playerSide(),command),
+  onModal:open=>setModal('economy',open)
+ });
+ return {tactics,faction,planning,coach,economy};
+}
 const photoControls=document.createElement('section');photoControls.className='photo-controls';photoControls.hidden=true;
 const photoHint=document.createElement('span');photoHint.textContent='Photo mode · Pan and zoom to compose your image';
 const photoCapture=document.createElement('button');photoCapture.textContent='Download photo';photoCapture.onclick=()=>{
@@ -546,7 +552,7 @@ setInterval(()=>{
  }else{
   teamAiTools.update({side,allies:EMPTY_ALLIES,directives:EMPTY_DIRECTIVES,width:state?.width??1,height:state?.height??1,levels:SURFACE_LEVELS,enabled:false},{blocked:teamBlocked});
  }
- tools.update(state??null,{side,paused:scene?.paused,replaySpectator:!!replay||!!scene?.readOnly,remoteMatch:!!onlineConnection});objectives.update();planning.update({blocked:planningBlocked()});tournaments.update({blocked:tournamentBlocked()});campaignHost.update({blocked:hasOtherModal('campaign'),photo:scene?.photoMode,polling:true});scenarioOverlay?.update(scene?scenarioSessionForState(scene.state):null,!!scene?.photoMode,scene?.viewLevel??0);competitions.update({blocked:toolBlocked('competition')});cosmetics.update({blocked:toolBlocked('cosmetics')});tacticTools.update();factionTools.update();updateCoach();economyTools.update({side,readOnly:!!replay||!!scene?.readOnly,blocked:economyBlocked()});worldTools.update();
+ tools.update(state??null,{side,paused:scene?.paused,replaySpectator:!!replay||!!scene?.readOnly,remoteMatch:!!onlineConnection});objectives.update();panels?.planning.update({blocked:planningBlocked()});tournaments.update({blocked:tournamentBlocked()});campaignHost.update({blocked:hasOtherModal('campaign'),photo:scene?.photoMode,polling:true});scenarioOverlay?.update(scene?scenarioSessionForState(scene.state):null,!!scene?.photoMode,scene?.viewLevel??0);competitions.update({blocked:toolBlocked('competition')});cosmetics.update({blocked:toolBlocked('cosmetics')});panels?.tactics.update();panels?.faction.update();updateCoach();panels?.economy.update({side,readOnly:!!replay||!!scene?.readOnly,blocked:economyBlocked()});worldTools.update();
 },100);
 Object.defineProperty(window,'rts',{get:()=>scene?.cameras?.main?{state:scene.state,cosmetics:scene.cosmeticStatus,get activeScenario(){const session=scenarioSessionForState(scene!.state);return session?structuredClone({definition:session.definition,runtime:session.runtime,simulationRevision:session.simulationRevision}):null;},viewLevel:scene.viewLevel,viewSide:scene.viewSide,readOnly:scene.readOnly,selected:[...scene.selected],art:scene.artStatus,fps:game?.loop.actualFps,paused:scene.paused,mode:onlineConnection?'online':replay?'replay':'local',simulationEnabled:scene.simulationEnabled,online:onlineConnection?{status:onlineConnection.status,role:onlineRender?.role,side:playerSide(),delayTicks:onlineConnection.connectionInfo?.delayTicks,pendingCommands:onlineConnection.pendingCommands,privateSides:[...(onlineRender?.privateSides??[])]}:null,camera:{x:scene.cameras.main.scrollX,y:scene.cameras.main.scrollY,zoom:scene.cameras.main.zoom,width:scene.cameras.main.width,height:scene.cameras.main.height}}:null});
 Object.defineProperty(window,'editorDiagnostics',{value:()=>{

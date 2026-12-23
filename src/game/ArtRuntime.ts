@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
+import { streamAtlas, type AtlasFiles } from './AtlasStream';
 import SpriteDetail, { type DetailGrid } from './SpriteDetail';
 import { TextureStream, type HitMask } from './TextureStream';
 import { facing8 } from '../core/geometry';
 import type { Entity, GameState, FactionId, Side, Vec } from '../core/types';
-import { factionArtIds } from './ArtPrefetch';
+import { CREATURE_ART, factionArtIds } from './ArtDemand';
 import { contentArt, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
 import type { ContentArt, ContentBundle } from '../core/content-registry';
 
@@ -37,6 +38,8 @@ export interface ArtPreloadOptions {
   immediateIds?: ReadonlySet<string>;
   /** Start without atlases for actors that are still out of sight, and stream them from create(). */
   deferSupplemental?: boolean;
+  /** Art IDs the match needs by now, checked again while it runs. Without this, every deferred atlas streams at once. */
+  wantedIds?: () => ReadonlySet<string>;
   /** Already-fetched manifest JSON to avoid an extra preload round-trip. */
   manifest?: unknown;
 }
@@ -44,13 +47,11 @@ export interface ArtPreloadOptions {
 interface Manifest {
   schemaVersion: number;
   assets: Record<string, Asset>;
-  atlases: { key: string; image: string; data: string }[];
+  atlases: AtlasFiles[];
 }
 
 const MANIFEST_KEY = 'rts-manifest';
 const MANIFEST_LOADED = 'filecomplete-json-rts-manifest';
-const LOADER_COMPLETE = 'complete';
-const LOADER_FILE_COMPLETE = 'filecomplete';
 const ENVIRONMENT_IDS = [
   'tile-grass-0', 'tile-grass-1', 'tile-grass-2', 'tile-grass-3', 'tile-dirt-0', 'tile-dirt-1', 'tile-dirt-2',
   'tile-stone', 'tree-pine', 'tree-oak', 'ore', 'stump', 'ruin-pillar', 'ruin-ring', 'flowers', 'crystal', 'reeds',
@@ -69,12 +70,14 @@ const hitMasks = new WeakMap<Phaser.Textures.Texture, HitMask>();
 const GHOST_DEPTH = 99999.5;
 const FACING_STRINGS = ['0', '1', '2', '3', '4', '5', '6', '7'] as const;
 const MAX_SPRITE_POOL = 512;
+const DEMAND_INTERVAL_MS = 500;
+const RETRY_INTERVAL_MS = 10_000;
 const STAMP_ORIGIN = { originX: 0, originY: 0 };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 function assetIds(factions: FactionId[], content?: ContentBundle) {
-  return new Set(['world-guardian', 'world-monster', ...factions.flatMap(id => factionArtIds(id, content))]);
+  return new Set<string>([...CREATURE_ART, ...factions.flatMap(id => factionArtIds(id, content))]);
 }
 
 /** Use the same variation for a full map, a chunk and a single repainted tile. */
@@ -171,7 +174,11 @@ export default class ArtRuntime {
   private assetsInManifest = 0;
   private requiredIds = new Set<string>();
   private deferredPages = new Set<string>();
-  private deferredLoading = false;
+  private failedPages = new Set<string>();
+  private streaming?: AbortController;
+  private openingStreamed = false;
+  private masksRequested = false;
+  private nextDemandCheck = Infinity;
   public renderedUnits = 0;
   private readonly detail: SpriteDetail;
   private stream: TextureStream | null = null;
@@ -190,21 +197,16 @@ export default class ArtRuntime {
     callback?.();
   };
 
-  private readonly onDeferredFileComplete = (key: string) => {
-    if (!this.deferredPages.has(key) || !this.scene.textures.exists(key)) return;
-    this.deferredPages.delete(key);
-    this.indexAtlas(key);
-  };
-
-  /** Decodes and uploads one atlas in the background. Reports false if the ordinary loader should try instead. */
-  private streamAtlas(stream: TextureStream, atlas: Manifest['atlases'][number], done: (ok: boolean) => void) {
-    const frames = fetch(atlas.data).then(response => response.ok ? response.json() as Promise<object> : null).catch(() => null);
-    stream.load(atlas.image, true, async result => {
+  /** Decodes one atlas in the worker and uploads it in strips. Reports false if AtlasStream should try instead. */
+  private uploadInStrips(stream: TextureStream, atlas: AtlasFiles, signal: AbortSignal): Promise<boolean> {
+    const frames = fetch(atlas.data, { signal }).then(response => response.ok ? response.json() as Promise<object> : null).catch(() => null);
+    return new Promise(resolve => stream.load(atlas.image, true, async result => {
       const data = await frames, { textures } = this.scene;
-      const current = this.stream === stream;
-      if (!result || !data || !current || textures.exists(atlas.key)) {
-        if (result) stream.release(result.texture);
-        if (current) done(!!result && !!data);
+      if (!result) { resolve(false); return; }
+      if (!data || signal.aborted || textures.exists(atlas.key)) {
+        // A disposed stream has already freed its unfinished textures, but this one was complete.
+        stream.release(result.texture);
+        resolve(false);
         return;
       }
       const texture = textures.addAtlasJSONHash(atlas.key, result.texture as unknown as HTMLImageElement, data);
@@ -212,12 +214,14 @@ export default class ArtRuntime {
         streamed.set(texture, atlas.image);
         if (result.mask) hitMasks.set(texture, result.mask);
       }
-      done(!!texture);
-    });
+      resolve(!!texture);
+    }));
   }
 
   /** Prepares hit masks for the atlases and field resources that the loading screen brought in the ordinary way. */
   private loadHitMasks() {
+    if (!this.stream || this.masksRequested) return;
+    this.masksRequested = true;
     const { textures } = this.scene, sheets = [...this.manifest?.atlases ?? []];
     for (const id of RESOURCE_IDS) {
       const image = this.manifest?.assets[id]?.image;
@@ -226,7 +230,7 @@ export default class ArtRuntime {
     for (const { key, image } of sheets) {
       if (!textures.exists(key)) continue;
       const texture = textures.get(key);
-      if (!hitMasks.has(texture)) this.stream?.loadMask(image, mask => { if (mask) hitMasks.set(texture, mask); });
+      if (!hitMasks.has(texture)) this.stream.loadMask(image, mask => { if (mask) hitMasks.set(texture, mask); });
     }
   }
 
@@ -240,25 +244,6 @@ export default class ArtRuntime {
       const texture = textures.get(key), image = streamed.get(texture), glTexture = texture.source[0]?.glTexture;
       if (image && glTexture) this.stream?.load(image, false, () => {}, glTexture);
     }
-  };
-
-  private readonly onDeferredComplete = () => {
-    this.deferredLoading = false;
-    this.scene.load.off(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
-    for (const key of [...this.deferredPages]) {
-      if (this.scene.textures.exists(key)) {
-        this.deferredPages.delete(key);
-        this.indexAtlas(key);
-      }
-    }
-    // Those actors keep their placeholder shapes, and diagnostics report the gap.
-    this.loadHitMasks();
-    const incomplete = this.deferredPages.size > 0;
-    if (incomplete) this.complete = false;
-    this.deferredPages.clear();
-    const callback = this.deferredFailed;
-    this.deferredFailed = undefined;
-    if (incomplete) callback?.();
   };
 
   private preloadOptions?: ArtPreloadOptions;
@@ -383,47 +368,48 @@ export default class ArtRuntime {
     this.scene.game.renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL, this.restoreStreamed);
   }
 
-  /** Stream deferred atlases after the battlefield is playable. */
+  /** Stream deferred atlases after the battlefield is playable, each when the match first needs it. */
   loadDeferred(onFailed?: () => void) {
-    if (this.enabled) this.openStream();
-    if (!this.enabled || !this.manifest || this.deferredLoading) return;
-    if (!this.deferredPages.size) { this.loadHitMasks(); return; }
-    if (typeof this.scene.load.start !== 'function') return;
-    const stream = this.stream;
-    let queued = 0, streaming = 0;
-    const loadPlainly = () => {
-      this.scene.load.on(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
-      this.scene.load.once(LOADER_COMPLETE, this.onDeferredComplete);
-      this.scene.load.start();
-    };
-    for (const atlas of this.manifest.atlases) {
-      if (!this.deferredPages.has(atlas.key)) continue;
-      if (this.scene.textures.exists(atlas.key)) {
-        this.deferredPages.delete(atlas.key);
-        this.indexAtlas(atlas.key);
-        continue;
-      }
-      if (!stream) {
-        this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
-        queued++;
-        continue;
-      }
-      streaming++;
-      this.streamAtlas(stream, atlas, ok => {
-        if (ok) this.onDeferredFileComplete(atlas.key);
-        else {
-          this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
-          queued++;
-        }
-        if (--streaming) return;
-        if (queued) loadPlainly();
-        else this.onDeferredComplete();
-      });
-    }
-    if (!queued && !streaming) return;
-    this.deferredLoading = true;
+    if (!this.enabled || !this.manifest || this.streaming) return;
+    this.openStream();
     this.deferredFailed = onFailed;
-    if (!stream) loadPlainly();
+    this.streamWanted();
+  }
+
+  private streamWanted() {
+    this.nextDemandCheck = performance.now() + DEMAND_INTERVAL_MS;
+    const { assets, atlases } = this.manifest!;
+    const ids = this.preloadOptions?.wantedIds?.();
+    const wanted = ids && new Set([...ids].flatMap(id => assets[id]?.pages ?? []));
+    const missing = atlases.filter(({ key }) => this.deferredPages.has(key) && (!wanted || wanted.has(key)));
+    if (!missing.length) { this.loadHitMasks(); return; }
+    const streaming = this.streaming = new AbortController();
+    void Promise.all(missing.map(atlas => this.streamPage(atlas, streaming.signal))).then(() => {
+      if (streaming.signal.aborted) return;
+      this.streaming = undefined;
+      this.openingStreamed = true;
+      this.loadHitMasks();
+    });
+  }
+
+  private async streamPage(atlas: AtlasFiles, signal: AbortSignal) {
+    try {
+      const { textures } = this.scene;
+      if (!textures.exists(atlas.key) && !(this.stream && await this.uploadInStrips(this.stream, atlas, signal))) {
+        if (!textures.exists(atlas.key)) await streamAtlas(textures, atlas, signal);
+      }
+    } catch {
+      if (signal.aborted) return;
+      // Those actors keep their placeholder shapes until a later attempt succeeds.
+      const firstFailure = !this.failedPages.size;
+      this.failedPages.add(atlas.key);
+      this.nextDemandCheck = performance.now() + RETRY_INTERVAL_MS;
+      if (firstFailure) this.deferredFailed?.();
+      return;
+    }
+    this.deferredPages.delete(atlas.key);
+    this.failedPages.delete(atlas.key);
+    this.indexAtlas(atlas.key);
   }
 
   /** Reuse cached artwork and request any missing pages for an in-place match restart. */
@@ -455,7 +441,7 @@ export default class ArtRuntime {
     );
   }
 
-  get loaded() { return this.complete; }
+  get loaded() { return this.complete && !this.failedPages.size; }
   get groundUsesArt() { return (!!this.terrain || this.terrainChunks.length > 0) && !!this.hasEnvironment('tile-grass-0'); }
   get loadedAtlasPages() { return this.pagesLoaded; }
   get decodedAtlasMiB() { return this.atlasBytes / 1048576; }
@@ -468,7 +454,9 @@ export default class ArtRuntime {
   begin() {
     this.stream?.pump();
     const camera = this.scene.cameras?.main;
-    if (this.deferredPages.size > 0) this.detail.begin(0, camera?.worldView);
+    if (!this.streaming && this.deferredPages.size > 0 && performance.now() >= this.nextDemandCheck) this.streamWanted();
+    // The 2x art waits for the first sheets only. Later ones must not blur a close-up.
+    if (this.streaming && !this.openingStreamed) this.detail.begin(0, camera?.worldView);
     else this.detail.begin(camera?.zoom ?? 1, camera?.worldView);
     this.seen.clear();
     this.ghostCount = 0;
@@ -519,11 +507,13 @@ export default class ArtRuntime {
   }
   dispose() {
     this.scene.load.off(MANIFEST_LOADED, this.loadManifest);
-    this.scene.load.off(LOADER_COMPLETE, this.onFactionsLoaded);
-    this.scene.load.off(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
-    this.scene.load.off(LOADER_COMPLETE, this.onDeferredComplete);
+    this.scene.load.off(Phaser.Loader.Events.COMPLETE, this.onFactionsLoaded);
+    this.streaming?.abort();
+    this.streaming = undefined;
+    this.openingStreamed = this.masksRequested = false;
     this.deferredPages.clear();
-    this.deferredLoading = false;
+    this.failedPages.clear();
+    this.nextDemandCheck = Infinity;
     this.factionsReady = this.deferredFailed = undefined;
     if (this.stream) this.scene.game.renderer.off(Phaser.Renderer.Events.RESTORE_WEBGL, this.restoreStreamed);
     this.reset();
