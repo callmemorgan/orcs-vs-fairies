@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 
+import { revealTools } from './ui-tools.mjs';
 const {chromium}=await import(process.env.OVF_PLAYWRIGHT_MODULE??'playwright');
 const base=process.argv[2]??'http://127.0.0.1:8788';
 const out=resolve(process.env.OVF_COOP_PROOF_DIR??'work/hundred-features/online-coop-proof');
@@ -36,7 +37,7 @@ async function guest(name) {
   });
   await page.goto(base,{waitUntil:'domcontentloaded'});
   evidence.pageBuilds.push({profile:name,...await page.evaluate(()=>({url:location.href,moduleScripts:Array.from(document.querySelectorAll('script[type="module"][src]'),node=>node.src),stylesheets:Array.from(document.querySelectorAll('link[rel="stylesheet"][href]'),node=>node.href)}))});
-  await page.getByRole('button',{name:'Online',exact:true}).click();
+  await revealTools(page);await page.getByRole('button',{name:'Online',exact:true}).click();
   await page.getByRole('button',{name:'Play as guest',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('.online-account')?.hidden&&document.querySelector('.online-username')?.textContent?.startsWith('Guest'),{},{timeout:15000});
   profile.username=await page.locator('.online-username').textContent();return profile;

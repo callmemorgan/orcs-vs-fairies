@@ -6,7 +6,7 @@ const { chromium } = await import(process.env.OVF_PLAYWRIGHT_MODULE ?? 'playwrig
 const origin = process.argv[2] ?? 'http://127.0.0.1:5276';
 const destination = process.argv[3] ?? 'work/scenarios/conquest-proof';
 await mkdir(destination, { recursive: true });
-const paths = ['scenario-demo.html', 'scripts/verify_conquest.mjs', 'package.json', 'package-lock.json', 'work/scenarios/vite.config.mjs', ...(await readdir('src', { recursive: true })).filter(path => /\.(ts|css)$/.test(path)).map(path => `src/${path}`)].sort();
+const paths = ['scenario-demo.html', 'scripts/verify_conquest.mjs', 'package.json', 'package-lock.json', 'vite.config.ts', ...(await readdir('src', { recursive: true })).filter(path => /\.(ts|css)$/.test(path)).map(path => `src/${path}`)].sort();
 const hashes = async () => Object.fromEntries(await Promise.all(paths.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])));
 const sourceBefore = await hashes();
 const serialized = value => JSON.parse(JSON.stringify(value));

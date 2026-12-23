@@ -33,7 +33,7 @@ async function profile(name,source='menu') {
     stylesheets:Array.from(document.querySelectorAll('link[rel="stylesheet"][href]'),node=>node.href),
   }))});
   if(source!=='menu')await preparePausedSource(profile,source);
-  await page.getByRole('button',{name:'Online',exact:true}).click();
+  await revealTools(page);await page.getByRole('button',{name:'Online',exact:true}).click();
   await page.getByRole('button',{name:'Play as guest',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('.online-account')?.hidden&&document.querySelector('.online-username')?.textContent?.startsWith('Guest'),{},{timeout:15000});
   return profile;

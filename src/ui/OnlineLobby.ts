@@ -29,7 +29,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     <div class="online-overlay" hidden><section class="online-dialog" role="dialog" aria-modal="true" aria-label="Online play" tabindex="-1">
       <header><h2>Online play</h2><button type="button" class="online-close small-button" aria-label="Close online play">Close</button></header>
       <p class="online-message" role="status" aria-live="polite"></p>
-      <form class="online-auth" aria-label="Online account"><label>Username<input aria-label="Online username" name="username" autocomplete="username" minlength="3" maxlength="32" pattern="[-_a-zA-Z0-9]{3,32}" required></label>
+      <form class="online-auth" aria-label="Online account"><label>Username<input aria-label="Online username" name="username" autocomplete="username" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_\\-]{3,32}" required></label>
         <label>Password<input aria-label="Online password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
         <div class="online-actions"><button type="submit" class="primary">Sign in</button><button type="button" data-online="register">Create account</button><button type="button" data-online="guest">Play as guest</button></div>
       </form>
