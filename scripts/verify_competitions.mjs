@@ -9,7 +9,7 @@ await build({entryPoints:['scripts/competitions/browser.ts'],bundle:true,format:
 await writeFile(resolve('work/competitions/browser/index.html'),'<!doctype html><html><head><meta charset="utf-8"><title>Competition verification</title><link rel="stylesheet" href="/browser.css"><style>body{margin:0;background:#111e20;color:#f2ead2;font:16px system-ui}main{margin:100px 24px}pre{padding:18px;background:#203033}.hosted-surrender{padding:12px}</style></head><body><div id="app"></div><script type="module" src="/browser.js"></script></body></html>');
 const playwright=await import(process.env.OVF_PLAYWRIGHT_MODULE??'playwright');
 const {createRtsServer}=await import(resolve('work/competitions/server.mjs'));
-const evidence=resolve('docs/evidence/competitions-browser');await mkdir(evidence,{recursive:true});
+const evidence=resolve(process.env.OVF_COMPETITION_PROOF_DIR??'work/competitions/browser');await mkdir(evidence,{recursive:true});
 let now=Date.UTC(2026,9,31,23,59,59);
 const dataDir=resolve('work/competitions/browser-data-'+Date.now());
 let server=await createRtsServer({port:0,dataDir,staticDir:resolve('work/competitions/browser'),competitionNow:()=>now,spectatorDelaySeconds:0});

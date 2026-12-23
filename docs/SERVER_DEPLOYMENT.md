@@ -60,9 +60,28 @@ Paths are relative to the server process's working directory unless they are abs
 | `RTS_ORIGIN` | Unset | Empty for local use | Exact external origin, such as `https://rts.example.com`, with no path or trailing slash. Set it when a TLS proxy serves a different origin. |
 | `RTS_SECURE_COOKIE` | Unset | `0` for local HTTP | Set `1` for browser access over HTTPS. |
 | `RTS_TRUST_PROXY` | Unset | `0` | Set `1` only behind a loopback reverse proxy that appends the real client address to `X-Forwarded-For`; this preserves per-client authentication rate limits. |
+| `RTS_TRUSTED_PROXIES` | Unset | Empty | Comma-separated proxy addresses or CIDR ranges, such as `10.42.0.0/16`, whose last `X-Forwarded-For` entry is believed. Set it when the proxy runs in another container or pod. Without it all visitors behind that proxy share one sign-in limit. |
 | `RTS_SPECTATOR_DELAY_SECONDS` | `30` | `30` | Server-enforced spectator delay in seconds. |
 
 Compose also accepts `RTS_PUBLISHED_PORT` (default `8787`), `RTS_IMAGE_TAG` (default `local`) and `RTS_VOLUME_NAME` (default `orcs-vs-fairies-server-data`). Use a distinct volume name for each independent environment. Record these values in the host's deployment configuration so subsequent releases use the same volume.
+
+## Limits and retention
+
+One process serves every match, so it bounds what a client can use. The values live in [limits.ts](../src/server/limits.ts).
+
+| What | Bound |
+| --- | --- |
+| Sign-in, registration and guest accounts | 30 a minute for each client address |
+| API writes | 240 a minute for each account |
+| Open lobbies | 8 for each host |
+| Unfinished matches | 10 for each account |
+| Matches simulated at once | 24. Starting another answers 503. |
+| Spectators | 64 for each match |
+| WebSocket messages | 100 a second and 64 KiB each. A client that falls 4 MiB behind is disconnected. |
+
+The server also reclaims what nobody uses. A match with no connected player or spectator pauses after two minutes and resumes when a player returns. After 24 hours it leaves memory. A finished match leaves memory 15 minutes after its last viewer, together with its spectator frames; its record, result and rewards stay in the database. An unstarted lobby disappears when its last member leaves, or 30 minutes after its members last looked at it. Expired sessions are deleted. Clients that stop answering pings are disconnected within a minute.
+
+The state and its SHA-256 hash are written once a second, with every command in between. After a crash the server checks the last checkpoint against the hash and replays the commands that followed. An unfinished match then waits until a player or spectator connects.
 
 ## Run with Docker Compose
 

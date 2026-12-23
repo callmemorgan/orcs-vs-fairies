@@ -7,6 +7,8 @@ import type { Age, FactionId, GameState } from '../core/types';
 interface ArtDefinition { id: string; artId?: string; age?: Age }
 
 export const CREATURE_ART = ['world-guardian', 'world-monster'] as const;
+/** The terrain artwork at two texels per world pixel, for TerrainPainter. */
+export const TERRAIN_SHEET = { key: 'terrain-sheet', url: '/assets/terrain-sheet.webp' } as const;
 
 const artIdOf = (definition: ArtDefinition) => definition.artId ?? definition.id;
 

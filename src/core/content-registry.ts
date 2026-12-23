@@ -119,7 +119,9 @@ export function contentHash(value:unknown):string {
   }
   return h.map(value=>(value>>>0).toString(16).padStart(8,'0')).join('');
 }
-export const BASE_CONTENT_HASH=contentHash({FACTIONS,UPGRADES,ECONOMY,ABILITIES,BUILTIN_EXTRA_DEFINITIONS,BUILTIN_EXTRA_ART,ECONOMY_BUILDINGS,ECONOMY_CARAVAN});
+/** Ability descriptions as they were first published. A corrected text must not invalidate installed content packages. */
+const PUBLISHED_ABILITIES={...ABILITIES,surge:{...ABILITIES.surge,description:'Restore 35 HP to allies within 5 tiles and grant 25% movement speed for 6 seconds.'}};
+export const BASE_CONTENT_HASH=contentHash({FACTIONS,UPGRADES,ECONOMY,ABILITIES:PUBLISHED_ABILITIES,BUILTIN_EXTRA_DEFINITIONS,BUILTIN_EXTRA_ART,ECONOMY_BUILDINGS,ECONOMY_CARAVAN});
 function unsigned<T extends {hash:string}>(input:T):Omit<T,'hash'>{const {hash:_,...value}=input;return value;}
 function freeze<T>(value:T):T {if(value&&typeof value==='object'){for(const child of Object.values(value))freeze(child);Object.freeze(value);}return value;}
 /** Validate syntax and the supplied hash before considering package dependencies. */

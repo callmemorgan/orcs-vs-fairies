@@ -229,6 +229,14 @@ export class SceneSprites {
       for (const [x, y, radius] of [[-20, 4, 26], [2, -10, 32], [22, 8, 25], [0, 16, 24]] as const) { ctx.save(); ctx.translate(x, y); blob(radius, '#0b1a22', '99'); ctx.restore(); }
     });
     frame('puff', 26, 26, () => blob(12, '#ffffff', 'cc'));
+    frame('bubble', 14, 14, () => {
+      ctx.fillStyle = '#ffffff40';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(-1.7, -1.8, 1.2, 0, Math.PI * 2); ctx.fill();
+    });
     frame('glint', 22, 8, () => {
       // Two thin lenses of light, like sun on a small swell.
       for (const [x, y, half] of [[-2, -1, 8], [4, 1.6, 5]] as const) {
@@ -366,7 +374,8 @@ export class SceneSprites {
   }
 
   addGlint(x: number, y: number, size: number, alpha: number): void { this.acquire(this.pools.glint, 'glint', x, y, size * INV_SS, 0xe9fbff, alpha); }
-  addPuff(x: number, y: number, size: number, alpha: number): void { this.acquire(this.pools.puff, 'puff', x, y, size * INV_SS, 0xc9c6bf, alpha); }
+  addPuff(x: number, y: number, size: number, alpha: number, tint = 0xc9c6bf): void { this.acquire(this.pools.puff, 'puff', x, y, size * INV_SS, tint, alpha); }
+  addBubble(x: number, y: number, size: number, alpha: number): void { this.acquire(this.pools.puff, 'bubble', x, y, size * INV_SS, 0xc4f3f0, alpha); }
   /** A broad, faint shadow over the land and everything on it. */
   addCloud(x: number, y: number, size: number): void { this.acquire(this.pools.cloud, 'cloud', x, y, size * 8 * INV_SS, 0xffffff, .3); }
   addCrewless(x: number, y: number): void { this.acquire(this.pools.badgeStroke, 'crewless', x, y, INV_SS, 0xc8d0d6, 1); }

@@ -199,7 +199,7 @@ describe('captured summons obey the current owner rules for their original defin
     const clones = s.entities.filter(e => e.illusion);
     expect(clones).toHaveLength(2);
     for (const clone of clones) {
-      expect(clone).toMatchObject({ side: 1, definitionId: FACTIONS.fairies.units.special.id, definitionFaction: 'fairies', maxHp: FACTIONS.fairies.units.special.hp * .4 });
+      expect(clone).toMatchObject({ side: 1, definitionId: FACTIONS.fairies.units.special.id, definitionFaction: 'fairies', maxHp: Math.round(FACTIONS.fairies.units.special.hp * .3) });
       expect(entityDefinition(s, clone).id).toBe(FACTIONS.fairies.units.special.id);
     }
     const resumed = expectRoundTrip(s);

@@ -6,7 +6,7 @@ const { chromium } = await import(process.env.OVF_PLAYWRIGHT_MODULE ?? 'playwrig
 const origin = process.argv[2] ?? 'http://127.0.0.1:5276';
 const destination = process.argv[3] ?? 'work/scenarios/conquest-proof';
 await mkdir(destination, { recursive: true });
-const paths = ['scenario-demo.html', 'scripts/verify_conquest.mjs', 'package.json', 'package-lock.json', 'work/scenarios/vite.config.mjs', ...(await readdir('src', { recursive: true })).filter(path => /\.(ts|css)$/.test(path)).map(path => `src/${path}`)].sort();
+const paths = ['scenario-demo.html', 'scripts/verify_conquest.mjs', 'package.json', 'package-lock.json', 'vite.config.ts', ...(await readdir('src', { recursive: true })).filter(path => /\.(ts|css)$/.test(path)).map(path => `src/${path}`)].sort();
 const hashes = async () => Object.fromEntries(await Promise.all(paths.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])));
 const sourceBefore = await hashes();
 const serialized = value => JSON.parse(JSON.stringify(value));
@@ -124,6 +124,7 @@ try {
     const d = await snapshot(); assert.notEqual(d.checkpoint.game.state.teams[0], d.checkpoint.game.state.teams[1]);
     assert.deepEqual(Object.fromEntries(['wood', 'ore', 'crystal'].map(key => [key, d.checkpoint.game.state.players[0][key]])), allied.treasury);
     assert.equal(actor(d, 'commander').id, commander.id); assert(d.conquest.active.deployedIds.includes(commander.id));
+    await openConquest();
     assert.equal(await button('Offer tribute').isEnabled(), false); assert.equal(await button('Wait one turn').isEnabled(), false); assert.equal(await button('Create realm').isEnabled(), false);
     await panel(false); await button('Return to battle').click(); const aid = actor(d, 'aid-undead'); assert(aid && aid.side === 0); await move(aid.id, 18, 13);
     await page.waitForFunction(() => { const d = window.scenarioDiagnostics; return d.battleEvents.some(e => e.type === 'attack' && e.source === d.checkpoint.runtime.labels['aid-undead'] && e.target === d.checkpoint.runtime.labels['garrison-0'] && e.amount > 0); }, null, { timeout: 20000 });
@@ -140,7 +141,7 @@ try {
   const won = await snapshot(); assert.equal(won.checkpoint.runtime.outcome, 'won'); assert.equal(won.conquest.regions.grove.owner, 'dwarves'); assert.equal(won.conquest.turn, 3);
   assert.deepEqual(won.conquest.relations.undead.treasury, { wood: 65, ore: 310, crystal: 20 }); assert.equal(won.conquest.relations.fairies.warPressure, 1); assert.equal(won.conquest.relations.fairies.score, 5);
   assert(won.conquest.army.some(soldier => soldier.entity.id === commander.id)); assert(won.battleEvents.some(e => e.type === 'death' && e.side === 1));
-  assert(won.commands.some(entry => entry.accepted && entry.command.type === 'attack')); assert(won.commands.some(entry => entry.accepted && entry.command.type === 'ability'));
+  assert(won.commands.some(entry => entry.accepted && ['attack', 'attackMove'].includes(entry.command.type))); assert(won.commands.some(entry => entry.accepted && entry.command.type === 'ability'));
   checks.realCaptureAndPersistentArmy = { outcome: won.checkpoint.runtime.outcome, gameTime: won.checkpoint.game.state.time, turn: won.conquest.turn, owner: won.conquest.regions.grove.owner, garrison: won.conquest.regions.grove.garrison, survivors: won.conquest.army.map(s => ({ id: s.entity.id, label: s.label, hp: s.entity.hp })), alliedTreasuryAfterAid: won.conquest.relations.undead.treasury, aidCost: { wood: 85, ore: 40, crystal: 0 }, fairyRelations: won.conquest.relations.fairies, commands: won.commands, combatEvents: won.battleEvents };
   await screenshot('07-grove-captured');
   const finalProfile = await exportRealm('completed-realm'); assert.deepEqual(finalProfile, serialized(won.conquest));

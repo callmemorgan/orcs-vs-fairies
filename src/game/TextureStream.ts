@@ -27,8 +27,8 @@ interface Job {
   hits?: HitMask;
 }
 
-/** Milliseconds of upload work allowed per frame, after the first strip. */
-const FRAME_BUDGET = 2;
+/** Milliseconds of upload work allowed per frame, after the first strip: during a match, and behind the loading screen. */
+const FRAME_BUDGET = 2, LOADING_BUDGET = 9;
 
 /**
  * Loads large sheets without stalling a frame: a worker decodes them, and pump() copies
@@ -110,7 +110,7 @@ export class TextureStream {
   }
 
   /** Call once per frame. Uploads the next strips of the oldest decoded sheet. */
-  pump(): void {
+  pump(loading = false): void {
     if (!this.jobs.size || this.renderer.gl.isContextLost()) return;
     const started = performance.now();
     for (const [id, job] of this.jobs) {
@@ -118,7 +118,7 @@ export class TextureStream {
       while (job.strips.length) {
         this.upload(job.texture, job.strips.shift()!);
         job.started = true;
-        if (performance.now() - started >= FRAME_BUDGET) return;
+        if (performance.now() - started >= (loading ? LOADING_BUDGET : FRAME_BUDGET)) return;
       }
       this.jobs.delete(id);
       job.done({ texture: job.texture, mask: job.hits });

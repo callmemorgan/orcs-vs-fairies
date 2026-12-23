@@ -27,7 +27,10 @@ await page.evaluate(()=>scene.controls.setBinding('queueModifier','KeyL'));await
 await key('F9');const photo=await snap();assert.equal(photo.photo,true);assert.equal(photo.paused,true);assert.equal(await page.locator('#hud').isHidden(),true);const photoTime=photo.time;await page.waitForTimeout(120);assert.equal((await snap()).time,photoTime);const photoCamera=await snap();await key('KeyR');assert((await snap()).camera.x>photoCamera.camera.x);await page.screenshot({path:'work/controls-photo.png'});await key('Escape');assert.equal((await snap()).photo,false);assert.equal((await snap()).paused,false);evidence.photoRestoresRunning=true;
 await key('KeyP');assert.equal((await snap()).paused,true);await key('F9');await key('F9');assert.equal((await snap()).paused,true);evidence.photoRestoresPaused=true;await key('KeyP');
 // Forms suppress shortcut commands and camera taps.
-await page.locator('#focus').focus();const formBefore=await snap();await key('KeyR');await key('KeyP');assert.equal((await snap()).paused,false);assert.equal((await snap()).camera.x,formBefore.camera.x);await page.locator('#focus').evaluate(input=>input.blur());evidence.formSuppression=true;
+await page.locator('#focus').focus();
+// The camera glides to a stop after a tap. Compare it only once it has settled.
+let formBefore=await snap();for(let i=0;i<50;i++){await page.waitForTimeout(100);const next=await snap(),still=next.camera.x===formBefore.camera.x;formBefore=next;if(still)break;}
+await key('KeyR');await key('KeyP');assert.equal((await snap()).paused,false);assert.equal((await snap()).camera.x,formBefore.camera.x);await page.locator('#focus').evaluate(input=>input.blur());evidence.formSuppression=true;
 // Read-only replay blocks mutations but still supports camera and either side's selection.
 await page.evaluate(()=>{scene.readOnly=true;scene.simulationEnabled=false;scene.viewSide=1;});await key('F2');assert(await page.evaluate(()=>scene.selected.every(id=>scene.state.entities.find(e=>e.id===id)?.side===1)));const readBefore=await page.evaluate(()=>JSON.stringify(scene.state.entities.map(e=>e.order)));await key('KeyX');assert.equal(await page.evaluate(()=>JSON.stringify(scene.state.entities.map(e=>e.order))),readBefore);evidence.readOnlyPerspective=true;
 // A standard virtual device exercises the same navigator polling path as a physical controller.
@@ -45,7 +48,8 @@ const nativeCounts=async()=>{
 };
 const running=await nativeCounts();assert.equal(running.canvasCapture,4);
 await page.evaluate(()=>{window.retiredCanvas=game.canvas;scene.scene.stop();});await page.waitForFunction(()=>scene.sys.settings.status===8);
-const stopped=await nativeCounts();assert.equal(stopped.down,running.down-1);assert.equal(stopped.up,running.up-1);assert.equal(stopped.blur,running.blur-1);assert.equal(stopped.audioKey,running.audioKey-1);assert.equal(stopped.audioPointer,running.audioPointer-1);assert.equal(stopped.canvasCapture,0);
+const stopped=await nativeCounts();// The scene may own several listeners. Each kind must drop when it stops, return to the same number on restart, and be gone after destroy.
+for(const kind of ['down','up','blur','audioKey','audioPointer'])assert(stopped[kind]<running[kind],`${kind} listeners remained after the scene stopped: ${stopped[kind]} of ${running[kind]}`);assert.equal(stopped.canvasCapture,0);
 const stoppedSlots=await page.evaluate(()=>checks.slots.length);await key('KeyZ');assert.equal(await page.evaluate(()=>checks.slots.length),stoppedSlots);
 await page.evaluate(()=>scene.scene.start());await page.waitForFunction(()=>checks.readyCount===2);assert.deepEqual(await nativeCounts(),running);await key('KeyZ');assert.equal(await page.evaluate(()=>checks.slots.length),stoppedSlots+1);evidence.sceneShutdownRestartCleanup=true;
 for(let cycle=0;cycle<3;cycle++){

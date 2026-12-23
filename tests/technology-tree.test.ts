@@ -68,3 +68,11 @@ it('shows researched combat stats for owned troops without exposing enemy resear
  expect(root.querySelector('#selection-stats [title*="enemy research is private"]')).not.toBeNull();
  expect(root.querySelector('#selection-stats')!.textContent).not.toContain('ARM 3');
 });
+
+it('leaves the seed out when the server does not disclose it', () => {
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(canvasContextStub());
+ const root=document.createElement('div');document.body.append(root);const shell=mountShell(root,()=>{});shell.showGame();shell.ready();
+ const state=createGame('orcs',4127),callbacks={isMuted:()=>false,groups:()=>({}),cameraCorners:()=>[]} as unknown as HudCallbacks,goal=root.querySelector('.objective-tag')!;
+ shell.update(state,[],callbacks);expect(goal.textContent).toContain('seed 4127');
+ shell.update(state,[],{...callbacks,showsSeed:()=>false});expect(goal.textContent).not.toContain('seed');
+});

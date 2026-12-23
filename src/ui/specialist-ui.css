@@ -1,7 +1,13 @@
-/* Promotions and artifacts share the orders panel, below the command buttons. */
-#specialist-controls{display:flex;flex:0 1 auto;flex-wrap:wrap;gap:4px;min-height:34px;max-height:72px;overflow:auto;padding:5px;border-top:1px solid var(--edge-soft)}
+/* Promotions and artifacts share the orders panel, below the command buttons. A row holds one kind of unit. */
+#specialist-controls{display:flex;flex:0 1 auto;flex-wrap:wrap;gap:3px 4px;min-height:34px;max-height:82px;overflow:auto;padding:4px 5px;border-top:1px solid var(--edge-soft);scrollbar-width:thin}
 .command-panel:has(#specialist-controls:not([hidden])) .command-note{display:none}
 #specialist-controls button{flex:1 1 130px;padding:5px 8px;font-size:11px;text-align:left;line-height:1.25}
+.promotion-row{display:flex;flex:1 1 100%;align-items:center;gap:8px;min-width:0}
+.promotion-unit{flex:0 0 clamp(84px,30%,140px);overflow:hidden;font-size:11px;color:var(--ink-soft);text-overflow:ellipsis;white-space:nowrap}
+.promotion-unit::before{content:'▲';margin-right:5px;font-size:9px;color:var(--accent)}
+.promotion-unit b{color:var(--accent)}
+.promotion-choices{display:flex;flex:1;gap:4px;min-width:0}
+#specialist-controls .promotion-choices button{flex:1 1 0;min-width:0;padding:3px 6px;overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap}
 #specialist-controls button:disabled{opacity:.6;cursor:default}
 #selection-veteran{color:var(--accent);font-size:11px}
 #selection-beacon{color:var(--ink-soft);font-size:11px}

@@ -22,7 +22,7 @@ Openings can be selected separately from personality. Infantry rush starts with 
 
 The commander reads its own troops and resources, visible deposits and visible hostile entities. Shared team vision follows the match rules. Enemy unit sightings are remembered for 90 seconds and affect recruitment, including spears against cavalry and cavalry against ranged troops. Moving an unobserved army or changing its roles does not alter AI orders. Remembered buildings and public starting positions guide scouting and attacks.
 
-A wounded or outnumbered fighter away from its headquarters retreats toward an owned rally point. It waits for its regroup deadline and for a living fighter recruited after the retreat began to reach that rally point. A recruit that dies before arriving does not satisfy the requirement. Forty-five seconds after the deadline it returns to the fight anyway, so an army cannot wait forever for recruits its economy will not produce. Other healthy fighters continue fighting. Production buildings send new troops to the same rally point using public rally commands.
+A wounded or outnumbered fighter retreats toward an owned rally point when that point is 7 to 16 tiles away. Farther out, running costs more troops than fighting. Closer in, it is already defending the base; only shielded troops still step back there, to recharge. It waits for its regroup deadline and for a living fighter recruited after the retreat began to reach that rally point. A recruit that dies before arriving does not satisfy the requirement. Forty-five seconds after the deadline it returns to the fight anyway, so an army cannot wait forever for recruits its economy will not produce. Other healthy fighters continue fighting. Production buildings send new troops to the same rally point using public rally commands.
 
 When a commander cannot replenish recruitment funds, expired retreats release without waiting for another recruit. The check runs after spending. It compares every wood, ore and crystal cost of an age-legal default recruit with its bank, finite owned cargo and finite visible deposits. A worker must be able to collect and deliver the resource through permitted terrain and obstacles to the nearest completed owned drop-off. Paid fighter queues still count because their costs are already charged. A new worker must be legally payable, including custom crystal costs; an absent barracks adds its construction cost. Hidden deposits and obstacles do not alter the decision. Surviving fighters can then attack without the normal army-size threshold. No resources, health or damage are added.
 
@@ -34,7 +34,46 @@ Buildings may stand .4 tiles apart, but a unit needs .54 tiles to pass. Before p
 
 Soldiers left idle in the field rejoin the attack instead of waiting for the next wave. This covers Deepforge troops that pack up an emplacement and any group of three or more that has run out of targets. The commander ignores siege engines that have lost their crew, on either side, when it counts its army and picks targets.
 
+### Attack waves
+
+Units differ widely in speed, so an army sent straight at a distant base arrives one unit at a time. Normal and hard commanders therefore march in short legs measured from the main body, and fast troops wait at the end of each leg. On contact, or within 13 tiles of the target, everyone attacks. Raiders, allied waves and easy commanders go straight in.
+
+A wave grows with the travel time to the enemy, because reinforcements take as long to follow. It should also outnumber the fighters seen in the last 90 seconds. Both rules lapse after two wave intervals, so a commander never waits forever. Walls and distant expansions no longer hold up housing and barracks, a rich commander raises two buildings at once, a builder that cannot reach its enclosed site is released, and a barracks trains something else while crystal is short.
+
+At most one computer player decides in a simulation step; see `docs/SIMULATION_PERFORMANCE.md`.
+
 ### Balance sample
+
+Rules 4.2.0 were tuned on seeds 5, 11 and 42. The resulting rules then played 240 games on seeds 606, 1701, 3141 and 8675, which no earlier run had used: every ordered pairing on small and medium maps.
+
+| Faction | Overall | Small | Medium |
+| --- | --- | --- | --- |
+| Ironclad | 56% | 65% | 48% |
+| Wild Court | 61% | 60% | 63% |
+| Deepforge | 41% | 53% | 30% |
+| Ashen Host | 49% | 35% | 63% |
+| Tideborn | 55% | 50% | 60% |
+| Automata | 38% | 38% | 38% |
+
+Every game finished, the longest in 21 minutes, and the first side won 115. Each overall figure rests on 80 games and each map figure on 40, so differences below about 11 and 16 points mean little. An earlier version of the tuning was rejected on its own fresh seeds because it left Automata at 29% and Tideborn at 66%, and another because it left Ashen Host at 19%.
+
+A review then made group orders keep their arrangement on short moves and fit the layout inside the map edge, and played 240 games under those final rules and 240 under 4.1.0 on the same new seeds: 9001, 271, 60601 and 7070.
+
+| Faction | 4.1.0 overall | 4.2.0 overall | 4.2.0 small | 4.2.0 medium |
+| --- | --- | --- | --- | --- |
+| Ironclad | 28% | 36% | 30% | 43% |
+| Wild Court | 71% | 56% | 53% | 60% |
+| Deepforge | 41% | 39% | 60% | 18% |
+| Ashen Host | 49% | 51% | 48% | 55% |
+| Tideborn | 71% | 61% | 53% | 70% |
+| Automata | 40% | 56% | 58% | 55% |
+
+By map size, 4.1.0 ran from 23% to 85%. Deepforge's 18% on medium maps was mostly chance: 100 more medium games on ten other seeds gave it 45%, so about 37% of 140. It still loses most medium games to Wild Court. Automata's 38% and 56% in the two samples show how far 80 games can wander.
+
+Small strength changes came with these rules. Fury builds at .14 for each attack (from .11). A point of unit shield stops 1.25 damage, and a machine repairs 4 hit points a second once its shield is full again. Ward Engines cast by themselves only when several allies need the charge. Illusions have 30% of the original's health (from 40%), and Tidecallers reach 3.5 tiles (from 5). Faction definitions did not change, so the built-in content hash is the same.
+
+#### Earlier rules
+
 
 Normal, Balanced commanders played every ordered cross-faction pairing on small and medium maps. The rules-4.0.2 sample covers seeds 11, 42 and 77 and stops at 30 minutes. The rules-4.1.0 sample adds seeds 2024 and 4127, which were not used while tuning. Each cell is the share of games won; an unfinished game counts as half.
 

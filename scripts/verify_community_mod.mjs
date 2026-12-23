@@ -432,6 +432,7 @@ try {
   await receiverPage.locator('.community-details').getByRole('button', { name: 'Download and install', exact: true }).click();
   await receiverPage.locator('.community-status').filter({ hasText: 'Installed Pinned Lantern survival, version 1.' }).waitFor();
   await receiverPage.locator('.community-details').getByRole('button', { name: 'Play installed revision', exact: true }).click();
+  await receiverPage.getByRole('button', { name: 'Return to battle', exact: true }).click({ timeout: 60000 });
   await receiverPage.waitForFunction(hash => window.editorDiagnostics?.()?.packageHash === hash && window.editorDiagnostics().scenario?.runtime.outcome === 'won', scenarioPackage.hash, { timeout: 20000 });
   const playedScenario = await diagnostics(receiverPage);
   assert.deepEqual(playedScenario.content, originalBundle);

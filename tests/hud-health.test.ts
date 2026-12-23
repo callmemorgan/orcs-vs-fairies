@@ -31,11 +31,11 @@ it('disguises enemy doubles in selection health, group totals and roster tooltip
   shell.update(s,[caster.id,clone.id],callbacks);
   expect(root.querySelector('#selection-status')!.textContent).toBe('158 / 210 group health');
   expect(root.querySelector<HTMLElement>(`[data-id="${clone.id}"]`)!.dataset.tooltip).toContain('53 / 105 health');
-  expect(clone.hp).toBe(21);expect(clone.maxHp).toBe(42);
+  expect(clone.hp).toBe(16);expect(clone.maxHp).toBe(32);
   // Owner-side doubles retain their true health in the same panel.
   shell.update(s,[clone.id],{...callbacks,side:()=>1});
-  expect(root.querySelector('#selection-status')!.textContent).toContain('21 / 42 health');
-  expect(clone.side).toBe(1);expect(clone.hp).toBe(21);expect(clone.maxHp).toBe(42);
+  expect(root.querySelector('#selection-status')!.textContent).toContain('16 / 32 health');
+  expect(clone.side).toBe(1);expect(clone.hp).toBe(16);expect(clone.maxHp).toBe(32);
 });
 
 it('keeps caravan controls passive and uses a real economic portrait asset',()=>{

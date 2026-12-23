@@ -1,3 +1,4 @@
+import { groupRadius } from './group-slots';
 import { validateCommand } from './commands';
 import { factionFor } from './content-registry';
 import { levelOf, sameLevel } from './world-map';
@@ -49,7 +50,7 @@ export function applyAlliedPlayerCommand(s:GameState,side:Side,c:AlliedCommand,s
 
 function sendMove(s:GameState,side:Side,units:Entity[],point:Vec,type:'move'|'attackMove',execute:(side:Side,c:Command)=>boolean):boolean {
  if(!units.length)return false;
- const formation=Math.max(1.5,Math.sqrt(units.length));
+ const formation=groupRadius(units.length);
  if(units.every(e=>e.order.type===type&&distance(e.order,point)<formation||distance(e,point)<2&&e.order.type==='hold'))return true;
  let accepted=false;for(let i=0;i<units.length;i+=100)if(execute(side,{type,ids:units.slice(i,i+100).map(e=>e.id),x:point.x,y:point.y,...(point.level===undefined?{}:{level:point.level})}))accepted=true;return accepted;
 }
@@ -81,8 +82,7 @@ export function processAllyDirectives(s:GameState,side:Side,state:TeamAiState,av
  const units=available.filter(e=>reserved.has(e.id)),point=d.destination!;
  d.status='active';delete d.reason;
  // Ordinary move commands spread each batch of at most 100 units around the point.
- const formationRadius=.4*(Math.ceil(Math.sqrt(Math.min(100,units.length)))-1)*length2D(1,1)+1;
- const arrived=units.every(e=>distance(e,point)<Math.max(3,formationRadius))&&visible(side,point.x,point.y,levelOf(point));
+ const arrived=units.every(e=>distance(e,point)<Math.max(3,groupRadius(units.length)))&&visible(side,point.x,point.y,levelOf(point));
  if(d.kind==='scout'&&arrived){d.status='completed';d.reason='Scout reached and observed the destination.';d.assigned=[];return new Set();}
  if(d.kind==='scout'){sendMove(s,side,units,point,'move',execute);return reserved;}
  const enemies=s.entities.filter(e=>e.hp>0&&s.teams[e.side]!==s.teams[side]&&visible(side,e.x,e.y,levelOf(e))&&distance(e,point)<7);

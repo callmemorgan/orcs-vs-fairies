@@ -1,14 +1,9 @@
-import { CREATURE_ART, factionArtIds } from './ArtDemand';
+import { CREATURE_ART, TERRAIN_SHEET, factionArtIds } from './ArtDemand';
 import type { FactionId } from '../core/types';
+import { savesData } from './data-saver';
 
 interface ArtSource { pages?: string[]; image?: string }
 interface AtlasSource { key: string; image: string; data: string }
-
-/** The player asked for less traffic, or the link is too slow for speculative downloads. */
-export function savesData(): boolean {
-  const connection = (globalThis.navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } } | undefined)?.connection;
-  return !!connection?.saveData || !!connection?.effectiveType?.endsWith('2g');
-}
 
 /**
  * Files for the first age of a match, in download order: terrain and props together,
@@ -22,7 +17,7 @@ export function battleArtUrls(manifest: unknown, factions: FactionId[]): string[
   const pagesOf = (ids: readonly string[]) => [...new Set(ids.flatMap(id => assets[id]?.pages ?? []))].sort();
   const pages = new Set([...factions.flatMap(faction => pagesOf(factionArtIds(faction, undefined, 1))), ...pagesOf(CREATURE_ART)]);
   const sheets = [...pages].flatMap(key => atlases.find(atlas => atlas.key === key) ?? []);
-  return [scenery, ...sheets.map(sheet => [sheet.data, sheet.image])];
+  return [[TERRAIN_SHEET.url, ...scenery], ...sheets.map(sheet => [sheet.data, sheet.image])];
 }
 
 /**

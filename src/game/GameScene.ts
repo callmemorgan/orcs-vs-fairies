@@ -29,6 +29,7 @@ import type { OnlineRenderState } from '../online/render-state';
 import type { ConstructionBlueprint } from '../core/planning';
 import type { GameEvent } from '../core/types';
 import { TerrainPainter } from './TerrainPainter';
+import { resourceLook } from './ResourceLook';
 import { MIST_DARK } from './TerrainNoise';
 import { AppearancePreferences, appearancePreferences, markerPolygon, ownershipStyle, type OwnershipStyle } from './Appearance';
 import { abilityNeedsTarget } from '../core/specialist-systems';
@@ -48,6 +49,8 @@ const TERRAIN_COLORS:Record<string,number> = {
   rock:0x697980,bridge:0x95734e,sand:0xc3a568,snow:0xc8d9db,forest:0x2e4931,ice:0x94c9d9,
 };
 const HOVER_INTERVAL = 80;
+/** Health of neutral creatures, which belong to nobody. */
+const CREATURE_BAR=0xd47760;
 /** Milliseconds between decisions about crowded status bars and covered units. In between they only follow their units. */
 const PLAN_INTERVAL = 200;
 /** A larger selection shows bars only for its wounded; the ground rings already mark the rest. */
@@ -711,6 +714,8 @@ export default class GameScene extends Phaser.Scene {
         this.lastGroundWorldRev=wRev;
       }
     }
+    const camera=this.cameras.main;
+    if(camera.worldView)this.terrainPainter?.focus(camera.worldView,camera.zoom);
     beginActiveIndex(this.state);
     try{
       this.drawSceneObjects();
@@ -787,7 +792,9 @@ export default class GameScene extends Phaser.Scene {
     this.lastGroundTerrain=levelTerrain;
 
     const g=this.ground;g.clear();
-    if(dirtyTiles?this.terrainPainter?.patch(this.state,this.viewLevel):this.terrainPainter?.paint(this.state,this.viewLevel)){
+    // An online frame replaces the terrain array each time, so let the painter look for actual changes first.
+    const painter=this.terrainPainter,hidden=this.remoteFrame?.hiddenStarts;
+    if(painter?.patch(this.state,this.viewLevel,hidden)||painter?.paint(this.state,this.viewLevel,hidden)){
       this.rememberGround(levelTerrain);
       return;
     }
@@ -961,12 +968,13 @@ export default class GameScene extends Phaser.Scene {
       const wx=OX+(r.x-r.y)*32,wy=OY+(r.x+r.y)*16;
       const vis=inView(wx,wy);
       if(r.amount<=0){
-        if(r.kind==='wood')this.art.environment(`resource:${r.id}`,'stump',wx,wy,vis);
+        if(r.kind==='wood')this.art.environment(`resource:${r.id}`,'stump',wx,wy,vis,resourceLook(r.id,r.kind));
         return;
       }
       const environment=r.kind==='crystal'?'crystal':r.kind==='ore'?'ore':r.id%3===0?'tree-oak':'tree-pine';
-      if(this.art.environment(`resource:${r.id}`,environment,wx,wy,vis)){
-        if(vis&&useSprites)this.sprites!.addShadow(wx,wy,r.kind==='wood'?107:r.kind==='ore'?102:82);
+      const look=resourceLook(r.id,r.kind);
+      if(this.art.environment(`resource:${r.id}`,environment,wx,wy,vis,look)){
+        if(vis&&useSprites)this.sprites!.addShadow(wx,wy,(r.kind==='wood'?107:r.kind==='ore'?102:82)*look.scale!);
         return;
       }
       if(!vis)return;
@@ -1075,7 +1083,7 @@ export default class GameScene extends Phaser.Scene {
     const reeds=this.shallowReeds;
     for(let i=0;i<reeds.length;i++){
       const r=reeds[i];
-      if(explored.has(levelOff+r.tile))this.art.environment(`reeds:${r.tile}`,'reeds',r.wx,r.wy,inView(r.wx,r.wy));
+      if(explored.has(levelOff+r.tile))this.art.environment(`reeds:${r.tile}`,'reeds',r.wx,r.wy,inView(r.wx,r.wy),resourceLook(r.tile,'reeds'));
     }
     const econ=this.remoteFrame?.economy??this.state.economy;
     if(econ){
@@ -1129,10 +1137,11 @@ export default class GameScene extends Phaser.Scene {
     this.ambience.water(this.waterTiles,view,tile=>seen.has(levelOffset+tile));
     // Level 1 is a cavern, which has no sky.
     if(this.viewLevel===0)this.ambience.clouds(view);
+    this.ambience.begin();
     for(const e of shown){
       if(e.kind!=='building'||e.hp<=0||e.progress<1)continue;
       const at=this.renderCoords.get(e.id),def=entityDefinition(this.state,e);
-      if(at)this.ambience.smoke(e.id,def.artId??def.id,at.wx,at.wy);
+      if(at&&at.wx>=view.left&&at.wx<=view.right&&at.wy>=view.top&&at.wy<=view.bottom)this.ambience.building(e.id,def.artId??def.id,at.wx,at.wy);
     }
   }
   /** Whether this unit deserves a bar right now, and what goes into it. */
@@ -1148,7 +1157,7 @@ export default class GameScene extends Phaser.Scene {
   private drawStatus(inView:(x:number,y:number)=>boolean){
     const sprites=this.sprites!,subjects:{unit:Entity;subject:StatusSubject}[]=[];
     const replan=this.time.now>=this.nextPlanAt;
-    const watched:number[]=[];
+    const watched:number[]=[],creatures=this.creatureSubjects(inView);
     if(replan)this.nextPlanAt=this.time.now+PLAN_INTERVAL;
     for(const unit of this.visibleEntities){
       const at=this.renderCoords.get(unit.id);
@@ -1159,7 +1168,7 @@ export default class GameScene extends Phaser.Scene {
     }
     if(replan){
       this.coveredUnits=this.art.covered(watched);
-      this.statusPlans=planStatusBars(subjects.map(item=>item.subject),this.cameras.main.zoom/this.pixelDensity,this.statusPlans);
+      this.statusPlans=planStatusBars([...subjects.map(item=>item.subject),...creatures],this.cameras.main.zoom/this.pixelDensity,this.statusPlans);
     }
     const appearance=this.appearance.current;
     for(const {unit,subject} of subjects){
@@ -1172,9 +1181,36 @@ export default class GameScene extends Phaser.Scene {
         activityOf(this.state,unit,own,selected||subject.focus),veteran?.rank,RANK_COLORS[veteran?.rank??0],own&&selected&&!!veteran?.pendingPromotion);
       if(isCrewless(unit))sprites.addCrewless(subject.x,y-9);
     }
+    for(const creature of creatures){
+      const plan=this.statusPlans.get(creature.id);
+      if(plan)sprites.addStatus(creature.x,creature.y-plan.lift,plan.compact?'compact':'unit',creature.health,CREATURE_BAR);
+    }
+    this.drawCaptures(inView);
     for(const id of this.coveredUnits){
       const unit=this.visibleEntities.find(e=>e.id===id&&e.hp>0);
       if(unit)this.art.ghost(`entity:${id}`,Phaser.Display.Color.ValueToColor(ownershipStyle(unit.side,this.viewSide,appearance,this.state.teams).color).lighten(18).color);
+    }
+  }
+  /** Wounded neutral creatures in sight. Their negative numbers cannot clash with those of units. */
+  private creatureSubjects(inView:(x:number,y:number)=>boolean):StatusSubject[] {
+    const subjects:StatusSubject[]=[];
+    for(const creature of this.state.world?.creatures??[]){
+      if(creature.hp<=0||creature.hp>=creature.maxHp||creature.level!==this.viewLevel||!this.state.visible[this.viewSide].has(fogKey(this.state,creature)))continue;
+      const p=project(creature.x,creature.y);
+      if(!inView(p.x,p.y))continue;
+      const top=this.art.top(`creature:${creature.id}`)??p.y-34;
+      subjects.push({id:-1-creature.id,x:p.x,y:top-6,building:false,health:creature.hp/creature.maxHp,focus:false});
+    }
+    return subjects;
+  }
+  /** Fills a bar below each site in the color of whoever is taking it. */
+  private drawCaptures(inView:(x:number,y:number)=>boolean){
+    for(const site of this.state.world?.sites??[]){
+      if(site.progress<=0||site.level!==this.viewLevel||!this.state.visible[this.viewSide].has(fogKey(this.state,site)))continue;
+      const p=project(site.x,site.y),side=site.capturing??site.owner;
+      if(!inView(p.x,p.y))continue;
+      const color=side===null?0xe6d38a:ownershipStyle(side,this.viewSide,this.appearance.current,this.state.teams).color;
+      this.sprites!.addStatus(p.x,p.y+22,'building',site.progress,color);
     }
   }
   private drawCosmetics(){
@@ -1238,7 +1274,8 @@ export default class GameScene extends Phaser.Scene {
           flag.fillStyle(color).fillTriangle(p.x-12,p.y-69,p.x+7,p.y-62,p.x-12,p.y-55);
         }
       }else if(site.kind==='village'){g.fillStyle(0x7b6550).fillRect(p.x-22,p.y-28,44,27);g.fillStyle(color).fillTriangle(p.x-30,p.y-28,p.x,p.y-49,p.x+30,p.y-28);}else{g.fillStyle(0x3a2b26).fillEllipse(p.x,p.y-8,50,34);g.lineStyle(3,0xa99576).strokeEllipse(p.x,p.y-8,50,34);}
-      if(site.progress>0){
+      // The shared status bars take over where they are available.
+      if(site.progress>0&&!this.sprites?.enabled){
         const barY=p.y+22, bar=graphic(`site-progress:${site.id}`,p.y+1);
         bar.fillStyle(0x182b2a).fillRect(p.x-24,barY,48,5);
         bar.fillStyle(color).fillRect(p.x-24,barY,48*site.progress,5);
@@ -1251,7 +1288,7 @@ export default class GameScene extends Phaser.Scene {
       if(rendered&&this.sprites?.enabled)this.sprites.addShadow(p.x,p.y,86);
       if(creature.hp<=0)continue;
       if(!rendered){g.fillStyle(0x914e42).fillEllipse(p.x,p.y-13,25,24);g.fillStyle(0xd0b78d).fillTriangle(p.x-12,p.y-18,p.x-9,p.y-34,p.x-4,p.y-19);g.fillTriangle(p.x+4,p.y-19,p.x+9,p.y-34,p.x+12,p.y-18);}
-      if(!this.photoMode&&creature.hp<creature.maxHp){
+      if(!this.photoMode&&!this.sprites?.enabled&&creature.hp<creature.maxHp){
         const y=(this.art.top(`creature:${creature.id}`)??p.y-34)-6;
         const bar=graphic(`creature-hp:${creature.id}`,p.y+1);
         bar.fillStyle(0x182b2a).fillRect(p.x-16,y,32,4);

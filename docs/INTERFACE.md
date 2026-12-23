@@ -10,6 +10,24 @@ The interface supports 1280 × 720 and larger. Narrower windows keep every contr
 - Lists use `appearance: base-select` where the browser supports it and keep the native list elsewhere. They stay ordinary `<select>` elements.
 - The sidebar groups destinations as Play, Workshop, and Records and settings. Display settings are there too; in a match they open from **Display** in the resource bar.
 
+The first script holds only this screen: `src/main.ts`, `src/ui/StartMenu.ts` and what they import, about 23 KB compressed. The sidebar starts with stand-ins from `src/ui/MenuSidebar.ts`. When the browser is idle, `src/app/application.ts` arrives with the match interface, saves, replays, missions and online play, and puts the real launchers in their place. A click on a stand-in, on **Begin skirmish** or on **Advanced options** fetches it at once. `tests/start-menu.test.ts` fails if the simulation or the match interface finds its way back into the first download. All stylesheets are listed in `src/styles.ts`, in cascade order, and load at once.
+
+## Application modules
+
+`src/app` holds what connects the interface to the match. `mountApplication` creates the parts in page order and shares them through one `App` object.
+
+| Module | Responsibility |
+| --- | --- |
+| `active-match.ts` | The scene, recorder and side on screen, and the only path for orders from panels |
+| `launcher.ts`, `engine.ts` | Opening and closing a battle, and downloading the engine and artwork |
+| `skirmish-setup.ts` | Teams, rules, mods and rematches |
+| `save-control.ts`, `replay-control.ts` | Save files, autosaves, and playback |
+| `online-match.ts`, `cosmetic-loadouts.ts` | Server connection, account and cosmetics |
+| `hud-callbacks.ts`, `session-tools-host.ts` | What the HUD and the session dialog can read and ask |
+| `toolbar-panels.ts`, `battle-panels.ts` | The tools in the rail and those that arrive with the engine |
+| `modals.ts` | Which dialog is open, and the pause that goes with it |
+| `benchmark.ts`, `diagnostics.ts`, `development-match.ts` | `?benchmark=1`, `window.rts`, `?qa` and `?lab=1` |
+
 ## Loading
 
 `src/ui/LoadingScreen.ts` shows both factions, the map, real download progress and one tip. Tips name keys as `{action|default}`, so they follow the player's bindings. It closes as soon as the battlefield is ready.
@@ -32,7 +50,9 @@ Shortcuts do nothing while a dialog is open or a text field has focus. They are 
 
 Controls also holds the edge scrolling checkbox. The hints under the selection panel show the current keys for the army, the next idle worker, the last alert and the stronghold.
 
-Promotions and artifacts sit at the foot of the orders panel. Each artifact on the ground has one button, offered to the closest specialist.
+The selection panel names a mixed group by its two largest kinds, such as “5 Harpooners, 2 Shell Riders + 1 more”. Hover the title for the full list. Building labels drop the player's own faction name, which stays in the accessible name and the tooltip.
+
+Promotions and artifacts sit at the foot of the orders panel. Each kind of unit that has earned a promotion gets one row with its choices (`src/ui/SpecialistControls.ts`). A click promotes the most experienced unit of that kind, and Shift+click promotes all of them. Each artifact on the ground has one button, offered to the closest specialist.
 
 ### Tactical map
 
@@ -47,6 +67,16 @@ The practice coach writes out its first tip and lists the others by title. Hover
 ## After a battle
 
 The result card shows the battle time and, for each player, resources gathered, most units (workers included), losses and technologies from the recorded analysis. **Rematch** repeats a skirmish with the same setup and seed, so it is missing after a loaded save or mission. **Watch replay** plays the recording from its start. Online matches show the result without these extras.
+
+## Missions and online matches
+
+A new mission waits behind its briefing until the player chooses **Return to battle**. Pausing a mission shows the briefing again.
+
+A player who has the Online dialog open follows the host into the match when it starts. In an online match, **Online** offers **Surrender**, which asks for a second press. After the match the same lobby offers **Rematch**: the first player opens a new lobby with the same settings, and the others join it with **Join rematch**.
+
+### Playback
+
+`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider, five speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The Replay page keeps the same controls and adds perspective and export.
 
 ## Adding a tool
 
