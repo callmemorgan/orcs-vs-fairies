@@ -134,7 +134,9 @@ export class SkirmishRoster {
     if (!this.enabled) return structuredClone(MATCH_RULE_DEFAULTS);
     const age = Number(this.startingAge.value);
     if (!Number.isInteger(age) || age < 1 || age > 3) { this.showError('Choose a starting age.'); throw new Error('Choose a starting age.'); }
-    return { ...this.customRules.value, sharedVision: this.sharedVision.checked, startingAge: age as Age,friendlyFire:this.friendlyFire.checked };
+    const rules = this.customRules.value;
+    // The custom rules repeat this choice. Turning it off in either place turns it off.
+    return { ...rules, sharedVision: this.sharedVision.checked, startingAge: age as Age, friendlyFire: this.friendlyFire.checked && rules.friendlyFire !== false };
   }
 
   destroy(): void {

@@ -177,12 +177,14 @@ function closeOnline(){onlineConnecting?.dispose();onlineConnecting=undefined;on
 function applyCosmetics(){if(!scene)return;scene.setCosmeticLoadouts(onlineConnection?hostedLoadouts:replay?new Map():new Map([[playerSide(),accountLoadouts.get(scene.state.players[playerSide()].faction)??{}]]));}
 async function refreshHostedCosmetics(){const request=++hostedCosmeticRequest,connection=onlineConnection,generation=replacementGeneration;if(!connection)return;try{const result=await cosmeticApi.matchCosmetics(connection.matchId);if(request!==hostedCosmeticRequest||connection!==onlineConnection||generation!==replacementGeneration||!scene)return;hostedLoadouts=new Map(result.players.filter(player=>scene!.state.players[player.side]?.faction===player.factionId).map(player=>[player.side,resolveCosmeticLoadout(player.factionId,player.loadout)]));applyCosmetics();}catch{if(request===hostedCosmeticRequest&&connection===onlineConnection&&generation===replacementGeneration){hostedLoadouts.clear();applyCosmetics();}}}
 function accountChanged(account:Account|null){const id=account?.id??null;if(cosmeticAccountId===id)return;cosmeticAccountId=id;cosmeticAccountEpoch++;campaignHost.resetCampaignReward();accountLoadouts.clear();applyCosmetics();cosmetics.reset();if(id)void cosmetics.refresh();}
+/** A new mission waits behind its briefing. Some are lost within seconds of the first tick. */
+const awaitsBriefing=(state:GameState)=>state.time===0&&!!scenarioSessionForState(state);
 function setModal(source:string,open:boolean){
  const wasOpen=!!openModals.size;
  if(open)openModals.add(source);else openModals.delete(source);
  sessionModal=!!openModals.size;
  if(sessionModal&&!wasOpen){modalScene=scene;pausedBeforeModal=scene?.paused??false;}
- if(scene){scene.inputBlocked=sessionModal||objectiveOpen;if(sessionModal)scene.paused=true;else if(wasOpen)scene.paused=replay?!replayPlaying:scene===modalScene?pausedBeforeModal:false;shell.update(scene.state,scene.selected,callbacks);}
+ if(scene){scene.inputBlocked=sessionModal||objectiveOpen;if(sessionModal)scene.paused=true;else if(wasOpen)scene.paused=replay?!replayPlaying:scene===modalScene?pausedBeforeModal:awaitsBriefing(scene.state);shell.update(scene.state,scene.selected,callbacks);}
  if(!sessionModal)modalScene=undefined;
 }
 function dispatchCommand(side:Side,command:Parameters<typeof issueCommand>[2]):boolean {
@@ -195,7 +197,6 @@ async function joinOnline(request:OnlineMatchRequest){
  const connection=new OnlineMatchConnection({api:onlineApi,...request,
   onObservation:view=>{latest=observationToRenderState(view,request.role);if(onlineConnection===connection){onlineRender=latest;scene?.applyRemoteFrame(latest);}},
   onStatus:(_status,message)=>{if(onlineConnection===connection||onlineConnecting===connection)shell.notice(message);},
-  onReceipt:receipt=>{if(onlineConnection!==connection)return;shell.notice(receipt.accepted?'The server accepted the order.':`The server rejected the order (${receipt.reason??'unavailable'}).`);},
   onNotice:message=>{if(onlineConnection===connection||onlineConnecting===connection)shell.notice(message);}
  });
  onlineConnecting=connection;
@@ -275,17 +276,23 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  renderDensity=Math.min(2,Math.max(1,window.devicePixelRatio||1));
  scene=new GameScene({state,controls,viewSide:side,readOnly:!!playback||!!inspectionReason||remote?.render.role==='spectator',simulationEnabled:!playback&&!remote&&!inspectionReason,remoteFrame:remote?.render,pixelDensity:renderDensity,prefetchedManifest,
   onCommand:(side,command)=>!sessionModal&&dispatchCommand(side,command),
-  onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onLoadProgress:progress=>shell.setLoadingProgress(progress),onReady:()=>{shell.ready();if(playReplayWhenReady){playReplayWhenReady=false;if(replay&&scene){replayPlaying=true;scene.paused=sessionModal;syncReplayTimer();shell.notice('Playing your battle from the start. Open Replay on the right to change speed or jump ahead.');}}if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
+  onSelection:ids=>{if(scene)shell.update(scene.state,ids,callbacks);},onNotice:text=>shell.notice(text),onLoadProgress:progress=>shell.setLoadingProgress(progress),onReady:()=>{shell.ready();if(briefing&&scene)shell.update(scene.state,scene.selected,callbacks);if(playReplayWhenReady){playReplayWhenReady=false;if(replay&&scene){replayPlaying=true;scene.paused=sessionModal;syncReplayTimer();shell.notice('Playing your battle from the start. Open Replay on the right to change speed or jump ahead.');}}if(scene&&scenarioSessionForState(scene.state))scenarioOverlay=new ScenarioOverlay(scene,project);if(inspectionReason)shell.notice(inspectionReason);},
   onStep:()=>{campaignHost.step();panels?.planning.update({blocked:planningBlocked()});maybeAutosave();},onPhotoMode:enabled=>{root.classList.toggle('photo-mode',enabled);photoControls.hidden=!enabled;campaignHost.update({photo:enabled});panels?.planning.update({blocked:planningBlocked()});},
   onPause:()=>{if(scene){if(replay){replayPlaying=!scene.paused;syncReplayTimer();}shell.update(scene.state,scene.selected,callbacks);}},onActionSlot:slot=>{shell.activateActionSlot(slot);},
   viewBounds:()=>{const b=shell.battlefieldBounds();return {top:b.top*renderDensity,bottom:b.bottom*renderDensity};}});
- scene.inputBlocked=sessionModal||objectiveOpen;scene.paused=!!playback||!!inspectionReason||sessionModal;
+ const briefing=!remote&&awaitsBriefing(state);
+ scene.inputBlocked=sessionModal||objectiveOpen;scene.paused=!!playback||!!inspectionReason||sessionModal||briefing;
  updatePackageBadge();
  hostedLoadouts=new Map();applyCosmetics();if(remote)void refreshHostedCosmetics();
  panels!.planning.reset(state);if(planningData&&!panels!.planning.restore(planningData,state))throw new Error('Saved construction planning could not be restored.');panels?.planning.update({blocked:planningBlocked()});
  game=new Phaser.Game({type:Phaser.AUTO,parent:'game-canvas',backgroundColor:'#14201e',roundPixels:false,transparent:false,scale:{mode:Phaser.Scale.FIT,width:Math.round(innerWidth*renderDensity),height:Math.round(innerHeight*renderDensity)},scene:[scene],render:{antialias:true,antialiasGL:renderDensity===1,pixelArt:false,smoothPixelArt:false,powerPreference:'high-performance'},fps:{target:144,smoothStep:false}});
  const currentGame=game,density=renderDensity;
- const resize=()=>currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
+ const resize=()=>{
+  const camera=scene?.sys?.game===currentGame?scene.cameras?.main:undefined,width=camera?.width??0,height=camera?.height??0;
+  currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
+  // Keep the same ground in the middle of the window.
+  if(camera)camera.setScroll(camera.scrollX+(width-camera.width)/2,camera.scrollY+(height-camera.height)/2);
+ };
  window.addEventListener('resize',resize);
  currentGame.events.once(Phaser.Core.Events.DESTROY,()=>window.removeEventListener('resize',resize));
  if(benchmark){
@@ -429,7 +436,8 @@ const competitions=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
 });
 mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
  launchers:[{label:'Online',className:'online-open small-button'}],
- mount:async toolbar=>(await import('./ui/OnlineLobby')).mountOnlineLobby(root,{api:onlineApi,toolbar,onJoinMatch:joinOnline,onVisibility:open=>setModal('online',open),onAccount:accountChanged})
+ mount:async toolbar=>(await import('./ui/OnlineLobby')).mountOnlineLobby(root,{api:onlineApi,toolbar,onJoinMatch:joinOnline,onVisibility:open=>setModal('online',open),onAccount:accountChanged,
+  surrender:()=>{const connection=onlineConnection;return connection&&scene&&!scene.readOnly&&!scene.state.eliminated[playerSide()]&&!isGameOver(scene.state)?()=>{if(!connection.dispatch({type:'surrender'}))shell.notice('The surrender was not sent. Wait for the connection to return, then try again.');}:undefined;}})
 });
 const tournaments=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
  launchers:[{label:'Tournaments',attributes:{'data-tournament-tool':'dashboard','aria-haspopup':'dialog','aria-expanded':'false'}}],

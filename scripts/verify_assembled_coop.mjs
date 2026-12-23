@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 
+import { revealTools } from './ui-tools.mjs';
 const {chromium}=await import(process.env.OVF_PLAYWRIGHT_MODULE??'playwright');
 const base=process.argv[2]??'http://127.0.0.1:8788';
 const out=resolve(process.env.OVF_COOP_PROOF_DIR??'work/hundred-features/online-coop-proof');
@@ -36,7 +37,7 @@ async function guest(name) {
   });
   await page.goto(base,{waitUntil:'domcontentloaded'});
   evidence.pageBuilds.push({profile:name,...await page.evaluate(()=>({url:location.href,moduleScripts:Array.from(document.querySelectorAll('script[type="module"][src]'),node=>node.src),stylesheets:Array.from(document.querySelectorAll('link[rel="stylesheet"][href]'),node=>node.href)}))});
-  await page.getByRole('button',{name:'Online',exact:true}).click();
+  await revealTools(page);await page.getByRole('button',{name:'Online',exact:true}).click();
   await page.getByRole('button',{name:'Play as guest',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('.online-account')?.hidden&&document.querySelector('.online-username')?.textContent?.startsWith('Guest'),{},{timeout:15000});
   profile.username=await page.locator('.online-username').textContent();return profile;
@@ -110,6 +111,7 @@ async function attackMove(profile,side,target) {
   const map=await profile.page.locator('#minimap').boundingBox(),dimensions=await profile.page.evaluate(()=>({width:window.rts.state.width,height:window.rts.state.height}));
   await profile.page.mouse.click(map.x+target.x/dimensions.width*map.width,map.y+target.y/dimensions.height*map.height);
   await profile.page.keyboard.press('a');
+  /* The view moves on the next frame. */ await sleep(400);
   const canvas=await profile.page.locator('#game-canvas canvas').boundingBox(),camera=await profile.page.evaluate(()=>window.rts.camera);
   const projected={x:1600+(target.x-target.y)*32,y:80+(target.x+target.y)*16};
   const point={x:canvas.x+(projected.x-camera.x)*camera.zoom*canvas.width/camera.width,y:canvas.y+(projected.y-camera.y)*camera.zoom*canvas.height/camera.height};
@@ -157,7 +159,7 @@ try {
   const seats=await first.page.locator('.online-seats li').allTextContents();assert.equal(seats.length,4);assert.ok(seats.slice(0,2).every(text=>/Guest.*Team 1/.test(text)));assert.ok(seats.slice(2).every(text=>/AI.*Team 2.*AI ready/.test(text)));
   await first.page.screenshot({path:join(out,'cooperative-lobby.png')});record('Server lobby has two human teammates and two AI opponents',{lobbyId,seats});
   await first.page.getByRole('button',{name:'Start match',exact:true}).click();await battlefield(first,0);
-  await refresh(second);await second.page.locator('.online-current [data-online="rejoin"]').click();await battlefield(second,1);
+  /* Waiting players follow the host in. */ await battlefield(second,1);
   evidence.matchId=first.hellos.at(-1).matchId;assert.equal(second.hellos.at(-1).matchId,evidence.matchId);
   record('Both playable clients join the same authoritative cooperative match',{matchId:evidence.matchId,teams:[0,0,1,1]});
   phase='checking initial shared vision and human commands';

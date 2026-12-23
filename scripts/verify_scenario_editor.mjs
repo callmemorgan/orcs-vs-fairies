@@ -77,6 +77,8 @@ try {
   const buildEvidence = {}; await downloadWorldBuildReport(page, { out: evidence, provenance: source }, 'convoy-build-report.json', buildEvidence);
   await page.getByRole('button', { name: 'Close session tools', exact: true }).click();
   checked('authored scenario exports SAVE4, current replay rules and the frozen application build', { nativeExport: 'convoy-playing.save.json', ...buildEvidence });
+  await page.screenshot({ path: path.join(evidence, 'briefing.png') });
+  await page.getByRole('button', { name: 'Return to battle', exact: true }).click();
   await page.waitForFunction(() => window.editorDiagnostics?.()?.scenario?.runtime.outcome === 'won', { timeout: 15000 });
   let diagnostics = await page.evaluate(() => window.editorDiagnostics());
   assert.equal(diagnostics.scenario.runtime.reason, 'Custom victory condition completed.');
@@ -100,6 +102,7 @@ try {
   await fold('Actor 3'); await select('Actor 3 side', '1'); await fill('Actor 3 position X', 9.5); await fill('Actor 3 position Y', 11.5);
   const failure = await exported('convoy-failure-scenario.json'); assert.equal(failure.scenario.army[0].hp, 1);
   await page.getByRole('button', { name: 'Play scenario', exact: true }).click();
+  await page.getByRole('button', { name: 'Return to battle', exact: true }).click({ timeout: 60000 });
   await page.waitForFunction(() => window.editorDiagnostics?.()?.scenario?.runtime.outcome === 'lost', { timeout: 15000 });
   diagnostics = await page.evaluate(() => window.editorDiagnostics());
   assert(diagnostics.scenario.entities.find(entity => entity.id === diagnostics.scenario.runtime.labels.commander)?.hp <= 0);

@@ -449,6 +449,13 @@ describe('local skirmish roster', () => {
     expect(onChange).toHaveBeenCalledTimes(4);
   });
 
+  it.each(['Siege friendly fire', 'Allow damage to allied units'])('turns friendly fire off from "%s"', label => {
+    const { root, roster } = setup(); enable(root);
+    expect(roster.getRules().friendlyFire).toBe(true);
+    change(field(root, label), false);
+    expect(roster.getRules().friendlyFire).toBe(false);
+  });
+
   it('disabling team setup returns the legacy duel without applying custom player handicaps', () => {
     const { root, roster } = setup();
     enable(root);

@@ -28,9 +28,13 @@ export async function verifyTactics(page,baseUrl='http://127.0.0.1:5296',capture
       assert(moved.army.every(item=>item.tactics.formation.kind==='line'&&Math.abs(item.tactics.formation.anchor.x-16)<.1&&Math.abs(item.tactics.formation.anchor.y-14)<.1));evidence.battlefieldMovePreservesFormation=true;await capture('line');
     }
   }
-  await action('Place fixture army in woodland').click();
-  await page.getByLabel('Ambush trigger radius',{exact:true}).fill('2.75');await page.getByLabel('Ambush target',{exact:true}).selectOption('cavalry');await action('Set ambush').click();
-  const hidden=await waitFor(state=>state.army.every(item=>item.tactics.ambush?.concealed));
+  // Four soldiers share one small wood and may push each other out before the order arrives. Place them again then.
+  let hidden;
+  for(let attempt=0;!hidden;attempt++){
+    await action('Place fixture army in woodland').click();
+    await page.getByLabel('Ambush trigger radius',{exact:true}).fill('2.75');await page.getByLabel('Ambush target',{exact:true}).selectOption('cavalry');await action('Set ambush').click();
+    hidden=await waitFor(state=>state.army.every(item=>item.tactics.ambush?.concealed)).catch(error=>{if(attempt===4)throw error;});
+  }
   assert(hidden.army.every(item=>item.tactics.ambush.radius===2.75&&item.tactics.ambush.target==='cavalry'));evidence.ambushConditionReachesConcealedArmy=true;await capture('ambush');
   await action('Release ambush').click();await waitFor(state=>state.army.every(item=>!item.tactics.ambush));evidence.ambushReleaseReachesArmy=true;
   await action('Select fixture worker').click();await action('Capture siege engine').click();

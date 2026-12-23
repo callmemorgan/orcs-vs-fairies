@@ -12,6 +12,7 @@ const server=await createRtsServer({
   origin:process.env.RTS_ORIGIN,
   secureCookie:process.env.RTS_SECURE_COOKIE==='1',
   trustProxy:process.env.RTS_TRUST_PROXY==='1',
+  trustedProxies:process.env.RTS_TRUSTED_PROXIES?.split(',').map(entry=>entry.trim()).filter(Boolean),
   spectatorDelaySeconds:Number(process.env.RTS_SPECTATOR_DELAY_SECONDS??30),
   verifyCampaignVictory:createCampaignVerificationWorker(fileURLToPath(new URL('./canonical-campaign.mjs',import.meta.url))),
   tournaments:{cwd:process.cwd(),configs:[JSON.parse(await readFile(resolve('scripts/tournaments/smoke.json'),'utf8'))]}

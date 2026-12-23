@@ -1,3 +1,4 @@
+import '../../src/ui/theme.css';
 import Phaser from 'phaser';
 import { FACTIONS } from '../../src/core/content';
 import {

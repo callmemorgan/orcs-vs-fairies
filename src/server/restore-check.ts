@@ -36,10 +36,12 @@ export function checkRestore(dataDir: string, engineHash: string, options: Resto
       throw new Error('SQLite integrity check failed after migration');
     }
     const stored = store.matches();
+    let total = 0;
     let compatible = 0;
     const incompatibleFinished: StoredMatchRef[] = [];
     const incompatibleUnfinished: StoredMatchRef[] = [];
     for (const saved of stored) {
+      total++;
       if (saved.engineHash === engineHash) {
         compatible++;
         continue;
@@ -49,7 +51,7 @@ export function checkRestore(dataDir: string, engineHash: string, options: Resto
       else incompatibleUnfinished.push(ref);
     }
     const shortEngine = engineHash.slice(0, 12);
-    logger.log(`Restore check ok: ${stored.length} stored match(es) (${compatible} compatible, ${incompatibleFinished.length} finished archived, ${incompatibleUnfinished.length} unfinished incompatible; engine ${shortEngine}).`);
+    logger.log(`Restore check ok: ${total} stored match(es) (${compatible} compatible, ${incompatibleFinished.length} finished archived, ${incompatibleUnfinished.length} unfinished incompatible; engine ${shortEngine}).`);
     if (incompatibleFinished.length) {
       logger.log(`Restore check notice: ${incompatibleFinished.length} finished match(es) from earlier engine build(s) will be archived read-only with data preserved.`);
     }
@@ -61,7 +63,7 @@ export function checkRestore(dataDir: string, engineHash: string, options: Resto
         throw new Error(`Refusing startup with ${incompatibleUnfinished.length} incompatible unfinished match(es) on engine ${shortEngine}: ${summary}. Finish them on their original build or unset RTS_FAIL_ON_INCOMPATIBLE_MATCHES to start with them suspended.`);
       }
     }
-    return { engineHash, total: stored.length, compatible, incompatibleFinished, incompatibleUnfinished };
+    return { engineHash, total, compatible, incompatibleFinished, incompatibleUnfinished };
   } finally {
     store.close();
   }

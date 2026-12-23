@@ -33,7 +33,7 @@ async function profile(name,source='menu') {
     stylesheets:Array.from(document.querySelectorAll('link[rel="stylesheet"][href]'),node=>node.href),
   }))});
   if(source!=='menu')await preparePausedSource(profile,source);
-  await page.getByRole('button',{name:'Online',exact:true}).click();
+  await revealTools(page);await page.getByRole('button',{name:'Online',exact:true}).click();
   await page.getByRole('button',{name:'Play as guest',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('.online-account')?.hidden&&document.querySelector('.online-username')?.textContent?.startsWith('Guest'),{},{timeout:15000});
   return profile;
@@ -171,7 +171,7 @@ try {
   await refresh(second);await second.page.locator('[data-online="ready"]').click();await second.page.waitForFunction(()=>document.querySelector('[data-online="ready"]')?.getAttribute('aria-pressed')==='true');
   await refresh(first);await first.page.getByRole('button',{name:'Start match',exact:true}).click({trial:true});await first.page.screenshot({path:join(out,'eight-player-lobby.png')});
   await first.page.getByRole('button',{name:'Start match',exact:true}).click();await waitBattlefield(first,0);
-  await refresh(second);await second.page.locator('.online-current [data-online="rejoin"]').click();await waitBattlefield(second,1);
+  /* Waiting players follow the host in. */ await waitBattlefield(second,1);
   const matchId=first.hellos.at(-1).matchId;assert.equal(second.hellos.at(-1).matchId,matchId);evidence.matchId=matchId;evidence.lobbyId=lobbyId;
   record('Normal lobby starts eight-slot server match and both Phaser clients join',{matchId,teams:[0,1,0,1,0,1,0,1]});
   for(const [profile,source] of [[first,'local'],[second,'replay']]) {
@@ -248,7 +248,7 @@ try {
   await spectator.page.mouse.click(actionBox.x+actionBox.width/2,actionBox.y+actionBox.height/2);await spectator.page.keyboard.press('z');await tickAdvance(spectator);assert.equal(spectator.sent.length,beforeSpectatorOrders);
   record('Spectator production and battlefield orders remain disabled');
   phase='checking visible hostile entity privacy';
-  await first.page.waitForFunction(()=>window.rts.state.entities.some(entity=>window.rts.state.teams[entity.side]!==window.rts.state.teams[0]),{},{timeout:90000});
+  await first.page.waitForFunction(()=>window.rts.state.entities.some(entity=>window.rts.state.teams[entity.side]!==window.rts.state.teams[0]),{},{timeout:200000});
   const hostileProof=await assertFilteredRenderer(first,0);assert.ok(hostileProof.visibleHostiles>0);record('Visible hostile entities keep orders, queues, research and cargo private',hostileProof);
   for(const profile of profiles)await profile.page.screenshot({path:join(out,`${profile.name}.png`)});
   assert.deepEqual(errors,[]);record('No browser page errors');

@@ -14,6 +14,8 @@ export interface OnlineLobbyOptions {
   onVisibility?:(visible:boolean)=>void;pollIntervalMs?:number;
   toolbar?:HTMLElement;
   onAccount?:(account:Account|null)=>void;
+  /** Set while this browser plays an unfinished match. Spectators have nothing to surrender. */
+  surrender?:()=>(()=>void)|undefined;
 }
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
 const factionOptions=(selected:FactionId)=>Object.values(FACTIONS).map(faction=>`<option value="${faction.id}"${faction.id===selected?' selected':''}>${escape(faction.name)}</option>`).join('');
@@ -29,11 +31,12 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     <div class="online-overlay" hidden><section class="online-dialog" role="dialog" aria-modal="true" aria-label="Online play" tabindex="-1">
       <header><h2>Online play</h2><button type="button" class="online-close small-button" aria-label="Close online play">Close</button></header>
       <p class="online-message" role="status" aria-live="polite"></p>
-      <form class="online-auth" aria-label="Online account"><label>Username<input aria-label="Online username" name="username" autocomplete="username" minlength="3" maxlength="32" pattern="[-_a-zA-Z0-9]{3,32}" required></label>
+      <form class="online-auth" aria-label="Online account"><label>Username<input aria-label="Online username" name="username" autocomplete="username" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_\\-]{3,32}" required></label>
         <label>Password<input aria-label="Online password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
         <div class="online-actions"><button type="submit" class="primary">Sign in</button><button type="button" data-online="register">Create account</button><button type="button" data-online="guest">Play as guest</button></div>
       </form>
       <section class="online-account" hidden><p>Signed in as <strong class="online-username"></strong></p><button type="button" data-online="logout">Sign out</button></section>
+      <section class="online-live" hidden><p>You are playing a match.</p><button type="button" data-online="surrender">Surrender</button></section>
       <section class="online-browser" hidden><div class="online-heading"><h3>Lobbies</h3><button type="button" data-online="refresh">Refresh lobbies</button></div>
         <p class="online-rules">Matches run on the server. Opening menus or taking a photo keeps the match clock running. Spectators receive a delayed view.</p>
         <form class="online-create" aria-label="Create online lobby"><label>Map size<select aria-label="Lobby map size"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option><option value="huge">Huge</option></select></label>
@@ -45,7 +48,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
           <details class="online-configure-details"><summary>Lobby settings</summary><form class="online-configure" aria-label="Configure online lobby"><label>Map size<select aria-label="Current lobby map size"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option><option value="huge">Huge</option></select></label>
             <label>Players<select aria-label="Current lobby player count">${playerCountOptions}</select></label><label>Starting age<select aria-label="Current lobby starting age"><option value="1">Settlement</option><option value="2">Town</option><option value="3">Citadel</option></select></label>
             <label class="online-check"><input aria-label="Current lobby shared vision" type="checkbox" checked>Share vision with allies</label><div class="online-player-settings"></div><button type="submit">Apply lobby settings</button></form></details>
-          <div class="online-actions"><button type="button" data-online="ready">Ready</button><button type="button" data-online="start">Start match</button><button type="button" data-online="leave">Leave lobby</button><button type="button" data-online="rejoin" hidden>Rejoin match</button></div>
+          <div class="online-actions"><button type="button" data-online="ready">Ready</button><button type="button" data-online="start">Start match</button><button type="button" data-online="leave">Leave lobby</button><button type="button" data-online="rejoin" hidden>Rejoin match</button><button type="button" data-online="rematch" hidden>Rematch</button><button type="button" data-online="back" hidden>Back to lobbies</button></div>
         </section>
         <form class="online-spectate" aria-label="Spectate online match"><label>Match ID<input aria-label="Spectator match ID" required maxlength="128"></label><label>Perspective<select aria-label="Spectator perspective">${Array.from({length:8},(_,index)=>`<option value="${index}">Player ${index+1}</option>`).join('')}</select></label>
           <label>View<select aria-label="Spectator view"><option value="player">Player</option><option value="team">Team</option></select></label><button type="submit">Spectate match</button></form>
@@ -105,8 +108,10 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     line(rules.draft.enabled?`Army draft: On · ${rules.draft.banRounds} ban rounds · ${rules.draft.pickRounds} pick rounds · Turn: ${seconds(rules.draft.turnTicks)}. Each player starts with one combat soldier, replaced by their first picked combat unit. Every player must pick a combat unit. Recruitment and research are limited to that player’s picks. Workers and age technologies do not require a pick; disabled definitions and bans still apply.`:'Army draft: Off');
     defaultPlayers(lobby.settings).forEach((player,index)=>{const row=line(`Player ${index+1} · ${FACTIONS[player.factionId].name} · Team ${player.teamId+1} · ${player.controller==='ai'?'Computer':'Human'} · Starting resources: ${resources(player.handicap?.startingResources??rules.startingResources)} · Income ×${player.handicap?.incomeFactor??1} · Population limit ${player.handicap?.populationCap??100}`,'online-received-player');row.dataset.receivedPlayer=String(index);});
   }
+  function armSurrender(armed:boolean){const button=element<HTMLButtonElement>('[data-online="surrender"]');button.dataset.armed=String(armed);button.textContent=armed?'Confirm surrender':'Surrender';}
   function render() {
     element('.online-auth').hidden=!!account;element('.online-account').hidden=!account;element('.online-browser').hidden=!account;
+    const live=element('.online-live'),playing=!!account&&!!options.surrender?.();if(live.hidden===playing){live.hidden=!playing;armSurrender(false);}
     element('.online-username').textContent=account?.username??'';
     for(const node of Array.from(host.querySelectorAll<HTMLButtonElement>('button')))node.disabled=busy;
     const list=element('.online-lobby-list'),listKey=JSON.stringify({accountId:account?.id,busy,lobbies});
@@ -114,13 +119,13 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     for(const lobby of lobbies) {
       const row=document.createElement('li'),description=document.createElement('span');
       const occupied=lobby.seats.filter(seat=>seat.account||seat.controller==='ai'||lobby.settings.players?.[seat.side]?.controller==='ai').length;
-      description.textContent=`${lobby.id.slice(0,8)} · ${lobby.settings.mapSize} · ${MATCH_MODE_NAMES[lobby.settings.rules?.mode??'annihilation']} · ${occupied}/${lobby.seats.length} players${lobby.matchId?' · Match started':''}`;
+      description.textContent=`${lobby.id.slice(0,8)} · ${lobby.settings.mapSize} · ${MATCH_MODE_NAMES[lobby.settings.rules?.mode??'annihilation']} · ${occupied}/${lobby.seats.length} players${lobby.finished?' · Match finished':lobby.matchId?' · Match started':''}`;
       row.append(description);
       const button=document.createElement('button');button.type='button';
-      button.textContent=ownsSeat(lobby)?(lobby.matchId?'Rejoin match':'View lobby'):'Join lobby';
+      button.textContent=ownsSeat(lobby)?(lobby.matchId&&!lobby.finished?'Rejoin match':'View lobby'):'Join lobby';
       button.setAttribute('aria-label',`${button.textContent} ${lobby.id}`);button.disabled=busy||!!lobby.matchId&&!ownsSeat(lobby);
       button.onclick=()=>void run(async()=>{
-        if(lobby.matchId){await enterMatch({matchId:lobby.matchId,role:'player'});return;}
+        if(lobby.matchId&&!lobby.finished){await enterMatch({matchId:lobby.matchId,role:'player'});return;}
         current=ownsSeat(lobby)?await api.lobby(lobby.id):await api.changeLobby(lobby,'join');configDirty=false;render();
       });row.append(button);
       if(lobby.matchId){const spectate=document.createElement('button');spectate.textContent='Spectate';spectate.type='button';spectate.disabled=busy;
@@ -150,17 +155,27 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     const ready=element<HTMLButtonElement>('[data-online="ready"]');ready.hidden=started;ready.disabled=busy||!own||current.draft?.status==='drafting';ready.textContent=own?.ready?'Not ready':'Ready';ready.setAttribute('aria-pressed',String(!!own?.ready));
     const start=element<HTMLButtonElement>('[data-online="start"]');start.hidden=!hosted||started;start.disabled=busy||current.draft?.status==='drafting'||current.seats.some(seat=>settings.players?.[seat.side]?.controller!=='ai'&&(!seat.account||!seat.ready));
     element<HTMLButtonElement>('[data-online="leave"]').hidden=started;
-    element<HTMLButtonElement>('[data-online="rejoin"]').hidden=!started||!own;
+    element<HTMLButtonElement>('[data-online="rejoin"]').hidden=!started||!own||!!current.finished;
+    const rematch=element<HTMLButtonElement>('[data-online="rematch"]');rematch.hidden=!current.finished||!own||!!current.dailyDate;rematch.textContent=current.rematchId?'Join rematch':'Rematch';
+    element<HTMLButtonElement>('[data-online="back"]').hidden=!started;
   }
   async function refresh() {
     if(!account||disposed)return;
     const epoch=requestEpoch,accountId=account.id,currentId=current?.id;
     try {
       const nextLobbies=await api.lobbies();
-      let nextCurrent=currentId?(nextLobbies.find(lobby=>lobby.id===currentId)??await api.lobby(currentId)):null;
+      let nextCurrent=currentId?nextLobbies.find(lobby=>lobby.id===currentId)??await api.lobby(currentId).catch(error=>{
+        // The server removes a lobby that its members have left alone for too long.
+        if(error instanceof OnlineRequestError&&error.status===404)return null;
+        throw error;
+      }):null;
       if(disposed||epoch!==requestEpoch||account?.id!==accountId)return;
+      if(currentId&&!nextCurrent){configDirty=false;message('That lobby has closed.');}
       if(nextCurrent&&!ownsSeat(nextCurrent))nextCurrent=null;
+      const started=current&&!current.matchId&&nextCurrent?.matchId&&!nextCurrent.finished?nextCurrent.matchId:undefined;
       lobbies=nextLobbies;current=nextCurrent;render();
+      // The host started the match while this player waited here.
+      if(started&&!overlay.hidden)await enterMatch({matchId:started,role:'player'});
     }catch(error) {
       if(disposed||epoch!==requestEpoch||account?.id!==accountId)return;
       if(error instanceof OnlineRequestError&&error.status===401){setAccount(null);current=null;lobbies=[];render();}
@@ -173,7 +188,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     catch(error) {
       if(error instanceof OnlineRequestError&&error.status===401){setAccount(null);current=null;lobbies=[];}
       message(error instanceof Error?error.message:'Online request failed.');
-      if(error instanceof OnlineRequestError&&error.status===409)try{await refresh();}catch{}
+      if(error instanceof OnlineRequestError&&(error.status===409||error.status===404))try{await refresh();}catch{}
       return false;
     }finally {busy=false;if(!disposed)render();}
   }
@@ -195,7 +210,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     if(polling)clearTimeout(polling);pollLater();
   }
   function hide() {
-    if(overlay.hidden)return;overlay.hidden=true;if(polling)clearTimeout(polling);polling=undefined;options.onVisibility?.(false);previousFocus?.focus();
+    if(overlay.hidden)return;overlay.hidden=true;armSurrender(false);if(polling)clearTimeout(polling);polling=undefined;options.onVisibility?.(false);previousFocus?.focus();
   }
   const credentials=()=>({username:element<HTMLInputElement>('[aria-label="Online username"]').value.trim(),password:element<HTMLInputElement>('[aria-label="Online password"]').value});
   async function authenticate(mode:'login'|'register'|'guest') {
@@ -234,6 +249,14 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
   element<HTMLButtonElement>('[data-online="start"]').onclick=()=>{if(current)void run(async()=>{current=await api.changeLobby(current!,'start');await enterMatch({matchId:current.matchId!,role:'player'});});};
   element<HTMLButtonElement>('[data-online="leave"]').onclick=()=>{if(current)void run(async()=>{await api.changeLobby(current!,'leave');current=null;configDirty=false;message('Left the lobby.');await refresh();});};
   element<HTMLButtonElement>('[data-online="rejoin"]').onclick=()=>{if(current?.matchId)void run(()=>enterMatch({matchId:current!.matchId!,role:'player'}));};
+  element<HTMLButtonElement>('[data-online="surrender"]').onclick=event=>{
+    const surrender=options.surrender?.();if(!surrender){render();return;}
+    if((event.currentTarget as HTMLElement).dataset.armed!=='true'){armSurrender(true);message('Surrendering destroys your army and buildings. Your allies play on.');return;}
+    surrender();hide();
+  };
+  // The first player to choose this opens the lobby. The others then join the same one.
+  element<HTMLButtonElement>('[data-online="rematch"]').onclick=()=>{if(current)void run(async()=>{current=await api.changeLobby(current!,'rematch');configDirty=false;message('Rematch lobby ready. It has the same settings and a new map.');await refresh();});};
+  element<HTMLButtonElement>('[data-online="back"]').onclick=()=>{current=null;configDirty=false;render();};
   element<HTMLFormElement>('.online-spectate').onsubmit=event=>{event.preventDefault();if(!element<HTMLFormElement>('.online-spectate').reportValidity())return;
     void run(()=>enterMatch({matchId:element<HTMLInputElement>('[aria-label="Spectator match ID"]').value.trim(),role:'spectator',perspective:Number(element<HTMLSelectElement>('[aria-label="Spectator perspective"]').value) as Side,
       view:element<HTMLSelectElement>('[aria-label="Spectator view"]').value as 'player'|'team'}));};

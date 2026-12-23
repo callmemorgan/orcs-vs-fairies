@@ -48,6 +48,12 @@ The practice coach writes out its first tip and lists the others by title. Hover
 
 The result card shows the battle time and, for each player, resources gathered, most units (workers included), losses and technologies from the recorded analysis. **Rematch** repeats a skirmish with the same setup and seed, so it is missing after a loaded save or mission. **Watch replay** plays the recording from its start. Online matches show the result without these extras.
 
+## Missions and online matches
+
+A new mission waits behind its briefing until the player chooses **Return to battle**. Pausing a mission shows the briefing again.
+
+A player who has the Online dialog open follows the host into the match when it starts. In an online match, **Online** offers **Surrender**, which asks for a second press. After the match the same lobby offers **Rematch**: the first player opens a new lobby with the same settings, and the others join it with **Join rematch**.
+
 ## Adding a tool
 
 Append a button to the shared toolbar, then add its name to `TOOL_CATALOG` in `src/ui/toolCatalog.ts` with a group and a 24 × 24 outline path. For a shortcut, add a `ToolAction` to `src/game/Controls.ts` and name it in the entry. The rail watches the toolbar, so late-loaded panels are sorted too. A name missing from the catalog lands in Workshop with a generic icon.

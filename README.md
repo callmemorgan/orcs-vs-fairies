@@ -42,6 +42,10 @@ The defaults are orcs versus fairies on medium, seed 4127, for 1,200 ticks. Use 
 
 With the dev server running, `node scripts/dev/shots.mjs work/shots 'menu|/' 'battle|/?lab=1&faction=orcs&ticks=7000'` saves a PNG of each page. The file's header explains pixel density, zoom and the Playwright setting.
 
+### Check the whole game in a browser
+
+`npm run verify:browser` plays missions, conquest, online matches, the editors, mods and replays in Chrome and prints which checks passed. [Browser checks](docs/BROWSER_CHECKS.md) lists what it needs.
+
 ### Measure simulation changes
 
 ```sh
