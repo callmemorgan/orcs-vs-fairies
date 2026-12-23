@@ -27,6 +27,8 @@ for(const faction of Object.keys(FACTIONS) as BuiltinFactionId[]){
  const siege=spawnDefinition(state,0,'unit',FACTIONS[faction].units.siege.id,14.5,5.5);siege.order={type:'hold'};siege.hp=80;
  const shellTarget=spawnDefinition(state,1,'unit',FACTIONS.orcs.units.melee.id,21.5,5.5);shellTarget.order={type:'hold'};
  const beacon=spawnDefinition(state,0,'building',`core:${faction}-beacon`,17.5,5.5);
+ // The fairy commander is recruited first, so this opponent must outlast the wait.
+ if(faction==='fairies')battle.hp=battle.maxHp;
  let hero:Entity|undefined;if(faction!=='fairies'){hero=spawnDefinition(state,0,'unit',`core:${faction}-commander`,10.5,14.5);hero.order={type:'hold'};hero.hp=200;}
  if(faction==='undead'){hero!.x=7.5;battle.x=13.5;battle.y=14.5;battle.hp=100;cavalry.x=10.5;cavalry.y=13.5;state.corpses.push({id:state.nextId++,x:14.5,y:4.5,expires:45});}
  if(faction==='tideborn')state.terrain[Math.floor(cavalry.y)*state.width+Math.floor(cavalry.x)]='mud';

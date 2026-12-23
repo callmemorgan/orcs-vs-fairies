@@ -19,6 +19,11 @@ const screenshot = name => page.screenshot({ path: `${destination}/${name}.png` 
 const button = name => page.getByRole('button', { name, exact: true });
 // The open mission panel pauses the battle. Launching a mission folds it away.
 const missionPanel = async shown => { if (await button('Hide missions').isVisible() !== shown) await button(shown ? 'Show missions' : 'Hide missions').click(); };
+// The commander's ward asks for a target. The rest of the army emplaces with the same click.
+const useArmyAbilities = async () => {
+  await button('Use abilities').click();
+  const commander = actor((await snapshot()).checkpoint, 'commander'); await mapClick(commander.x, commander.y, 'left');
+};
 const selectMissionArmy = async () => { await missionPanel(true); await button('Select mission army').click(); await missionPanel(false); };
 // A mixed selection shares one ability button.
 const ability = () => page.getByRole('button', { name: /^(Emplace \/ Pack up|Use abilities)$/ });
@@ -97,7 +102,7 @@ try {
   await action('Select the supplied army through Mission controls.', selectMissionArmy);
   assert.deepEqual((await snapshot()).selected, [1, 2, 3, 4, 5]);
   await action('Resume the shared simulation and activate emplacement through the ordinary HUD button.', async () => {
-    await button('Return to battle').click(); await ability().click();
+    await button('Return to battle').click(); await useArmyAbilities();
   });
   await page.waitForFunction(() => window.scenarioDiagnostics.checkpoint.runtime.commandCounts.ability === 5);
   assert((await snapshot()).commands.some(entry => entry.accepted && entry.command.type === 'ability'));
@@ -191,7 +196,7 @@ try {
   });
   const campaignInitial = await snapshot(); assert.equal(campaignInitial.id, 'dwarves-1'); assert.equal(campaignInitial.campaign.progress.chapter, 0);
   await action('Solve the campaign first chapter with the same visible army, roster, ability and pointer controls.', async () => {
-    await selectMissionArmy(); await button('Return to battle').click(); await ability().click();
+    await selectMissionArmy(); await button('Return to battle').click(); await useArmyAbilities();
     await page.locator('#selection-roster [data-id="2"]').click(); await missionPanel(false); await mapClick(19.5, 18.5);
   });
   await page.waitForFunction(() => {
@@ -216,7 +221,7 @@ try {
   checks.verifiedCampaignChapterAndBrowserResume = { profileId: campaignOne.id, missionId: campaignOne.history[0].missionId, commandCount: 3, survived: firstChapter.campaign.history[0].survivorIds };
   await action('Continue to the second chapter and prepare the inherited detachment with the normal ability button.', async () => {
     await button('Continue campaign').click(); await page.waitForFunction(() => window.scenarioDiagnostics?.ready && window.scenarioDiagnostics.id === 'dwarves-2');
-    await selectMissionArmy(); await button('Return to battle').click(); await ability().click(); await missionPanel(false);
+    await selectMissionArmy(); await button('Return to battle').click(); await useArmyAbilities(); await missionPanel(false);
   });
   const secondChapter = await snapshot(); assert.deepEqual([...secondChapter.campaign.active.deployedIds].sort((a, b) => a - b), [1, 2, 3, 4, 5]);
   assert.equal(actor(secondChapter.checkpoint, 'commander').id, 1); assert.equal(actor(secondChapter.checkpoint, 'cannon').id, 2);

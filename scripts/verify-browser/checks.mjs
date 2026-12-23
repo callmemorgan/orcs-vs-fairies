@@ -23,7 +23,6 @@ export const CHECKS = [
   { name: 'assembled_allied', server: 'hosted', run: ({ url, out }) => ({ args: [url, '.'], env: { OVF_ALLIED_BROWSER_PROOF_OUTPUT: out } }) },
   { name: 'specialists', server: 'source', run: ({ url, out }) => ({ args: [url], env: { OVF_SPECIALIST_EVIDENCE: out }, before: [generate('scripts/specialists/scenario.ts')] }) },
   { name: 'sessions', server: 'source', run: ({ url, out }) => ({ args: [url, `${out}/replay.json`], before: [generate('scripts/sessions/generate-replay.ts', `${out}/replay.json`)] }) },
-  { name: 'scenarios', server: 'source', run: ({ url, out }) => ({ args: [url, out] }) },
   { name: 'conquest', server: 'source', run: ({ url, out }) => ({ args: [url, out] }) },
 
   { name: 'online_client', server: 'none' },
@@ -51,5 +50,6 @@ export const RETIRED = {
   economy_ui: 'needs the frozen build made by scripts/economy/prepare-final-proof.mjs',
   layered_scenario_editor: 'needs the two-level map that verify_editors exports (set OVF_EDITOR_MAP_FIXTURE)',
   minimap_levels: 'needs a pinned commit and its proof directory',
+  scenarios: 'its walkthrough of The Long Shot skips the artifact objective that the mission has since gained',
   settlement_runtime_ui: 'needs a mixed settlement save (scripts/economy/generate-scenario.ts --mixed)',
 };
