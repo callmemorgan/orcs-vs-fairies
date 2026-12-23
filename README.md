@@ -24,7 +24,7 @@ Choose your faction, AI opponent, map size and seed in the menu. Small maps are 
 
 ## Fast development loop
 
-Run `npm run check` after edits. It type-checks the project and runs a focused set of HUD, rendering, navigation, CLI and development-tool tests. Run `npm test` for the full suite before landing gameplay changes.
+Run `npm run check` after edits. It type-checks the project and runs a focused set of HUD, rendering, navigation, CLI and development-tool tests. Run `npm test` for the full suite before landing gameplay changes. Split it across terminals with `npm test -- --shard=1/3`.
 
 ### Reproduce a game state
 
@@ -35,6 +35,10 @@ npm run lab -- match --faction dwarves --opponent undead --mapSize small --seed 
 This simulates two minutes of AI play at 20 ticks per second and prints a JSON summary with a development URL. Start `npm run dev` and open that URL to load the same match paused. Resume to take over the first faction. Reload to repeat. The link runs only on the Vite dev server at `127.0.0.1`. It recomputes the match from current code, so simulation edits can change the result. The hash covers the AI state before control transfers.
 
 The defaults are orcs versus fairies on medium, seed 4127, for 1,200 ticks. Use any faction ID, a map size of `small`, `medium`, `large` or `huge`, a seed from 0 to 4294967295 and 0 to 54,000 ticks. Simulation stops early on victory or draw.
+
+### Take screenshots
+
+With the dev server running, `node scripts/dev/shots.mjs work/shots 'menu|/' 'battle|/?lab=1&faction=orcs&ticks=7000'` saves a PNG of each page. The file's header explains pixel density, zoom and the Playwright setting.
 
 ### Measure simulation changes
 
@@ -124,4 +128,4 @@ Use `--pack-only` to reuse complete rendered frames. The serial generator covers
 
 Faction data defines rosters, costs, stats, abilities, shields, terrain speed and AI composition. Core simulation positions use world coordinates; the isometric projection belongs to the renderer. Browser players, built-in AI and terminal agents share command validation. Only the two factions in a match load their animation atlases, reducing texture use compared with loading all six.
 
-Multiplayer, campaigns, heroes, mobile controls and public deployment remain unfinished. The [100-feature ledger](docs/features/requirements.json) tracks the expansion. Local saves preserve behavioral runtime, and replay verification requires a compatible simulation build.
+The game is live at [orcs-v-fairies.morganafaye.dev](https://orcs-v-fairies.morganafaye.dev), with accounts, lobbies and online matches. Merges to `master` release automatically; see [server deployment](docs/SERVER_DEPLOYMENT.md). Mobile controls remain unfinished. The [100-feature ledger](docs/features/requirements.json) tracks the expansion. Local saves preserve behavioral runtime, and replay verification requires a compatible simulation build.

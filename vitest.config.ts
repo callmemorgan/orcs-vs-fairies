@@ -14,4 +14,11 @@ class SkirmishFirstSequencer extends BaseSequencer {
   }
 }
 
-export default defineConfig({ test: { include: ['tests/**/*.test.ts'], sequence: { sequencer: SkirmishFirstSequencer } } });
+export default defineConfig({
+  test: {
+    include: ['tests/**/*.test.ts'],
+    // Node 25+ defines its own localStorage, which hides the one happy-dom provides.
+    execArgv: ['--no-experimental-webstorage'],
+    sequence: { sequencer: SkirmishFirstSequencer },
+  },
+});
