@@ -76,8 +76,9 @@ export class ServerStore {
       this.saveLobby(lobby);this.db.exec('COMMIT');
     }catch(error){this.db.exec('ROLLBACK');throw error;}
   }
-  matches():StoredMatch[]{
-    return this.db.prepare('SELECT * FROM matches').all().map(row=>({id:row.id as string,lobbyId:row.lobby_id as string,config:JSON.parse(row.config as string),tick:row.tick as number,checkpointTick:row.checkpoint_tick as number,save:JSON.parse(row.checkpoint as string),memory:JSON.parse(row.memory as string),generation:JSON.parse(row.generation as string),finished:!!row.finished,engineHash:row.engine_hash as string,stateHash:row.state_hash as string}));
+  /** One match at a time, so startup memory does not grow with the number of stored matches. */
+  *matches():Generator<StoredMatch>{
+    for(const row of this.db.prepare('SELECT * FROM matches').iterate())yield {id:row.id as string,lobbyId:row.lobby_id as string,config:JSON.parse(row.config as string),tick:row.tick as number,checkpointTick:row.checkpoint_tick as number,save:JSON.parse(row.checkpoint as string),memory:JSON.parse(row.memory as string),generation:JSON.parse(row.generation as string),finished:!!row.finished,engineHash:row.engine_hash as string,stateHash:row.state_hash as string};
   }
   commands(matchId:string,afterTick=-1):StoredCommand[]{
     return this.db.prepare('SELECT * FROM commands WHERE match_id=? AND tick>? ORDER BY tick,ordinal').all(matchId,afterTick).map(row=>({side:row.side as Side,clientSeq:row.client_seq as number,payload:row.payload as string,appliedTick:row.tick as number,ordinal:row.ordinal as number,command:JSON.parse(row.command as string),ack:JSON.parse(row.ack as string)}));
@@ -85,14 +86,18 @@ export class ServerStore {
   frames(matchId:string,minimumTick:number):StoredFrame[]{return this.db.prepare('SELECT tick,views FROM frames WHERE match_id=? AND tick>=? ORDER BY tick').all(matchId,minimumTick).map(row=>({tick:row.tick as number,views:JSON.parse(row.views as string)}));}
   generation(matchId:string,generation:number[]){this.db.prepare('UPDATE matches SET generation=? WHERE id=?').run(JSON.stringify(generation),matchId);}
   matchConfiguration(matchId:string):MatchConfig|undefined{const row=this.db.prepare('SELECT config FROM matches WHERE id=?').get(matchId);return row?JSON.parse(row.config as string):undefined;}
-  commitTick(matchId:string,state:GameState,commands:StoredCommand[],memory:ResourceMemory[],frame?:StoredFrame,checkpoint=false){
+  commitTick(matchId:string,state:GameState,commands:StoredCommand[],memory:ResourceMemory[],frame?:StoredFrame,checkpoint=false,keepFrameTicks=2400){
     this.db.exec('BEGIN IMMEDIATE');
     try{
       const insert=this.db.prepare('INSERT INTO commands(match_id,side,client_seq,payload,tick,ordinal,command,ack) VALUES(?,?,?,?,?,?,?,?)');
       for(const entry of commands)insert.run(matchId,entry.side,entry.clientSeq,entry.payload,entry.appliedTick,entry.ordinal,JSON.stringify(entry.command),JSON.stringify(entry.ack));
-      this.db.prepare('UPDATE matches SET tick=?,finished=?,state_hash=? WHERE id=?').run(state.tick,state.winner!==null||state.draw?1:0,this.hashState(state,memory),matchId);
-      if(checkpoint)this.db.prepare('UPDATE matches SET checkpoint_tick=?,checkpoint=?,memory=? WHERE id=?').run(state.tick,JSON.stringify(saveGame(state)),JSON.stringify(memory),matchId);
-      if(frame){this.db.prepare('INSERT OR REPLACE INTO frames(match_id,tick,views) VALUES(?,?,?)').run(matchId,frame.tick,JSON.stringify(frame.views));this.db.prepare('DELETE FROM frames WHERE match_id=? AND tick<?').run(matchId,frame.tick-2400);}
+      this.db.prepare('UPDATE matches SET tick=?,finished=? WHERE id=?').run(state.tick,state.winner!==null||state.draw?1:0,matchId);
+      // Serializing the state costs more than simulating it. The commands after a checkpoint rebuild the ticks in between.
+      if(checkpoint){
+        const save=JSON.stringify(saveGame(state)),resources=JSON.stringify(memory);
+        this.db.prepare('UPDATE matches SET checkpoint_tick=?,checkpoint=?,memory=?,state_hash=? WHERE id=?').run(state.tick,save,resources,this.hashText(save,resources),matchId);
+      }
+      if(frame){this.db.prepare('INSERT OR REPLACE INTO frames(match_id,tick,views) VALUES(?,?,?)').run(matchId,frame.tick,JSON.stringify(frame.views));this.db.prepare('DELETE FROM frames WHERE match_id=? AND tick<?').run(matchId,frame.tick-keepFrameTicks);}
       if(state.winner!==null||state.draw){
         const row=this.db.prepare('SELECT config FROM matches WHERE id=?').get(matchId);
         if(!row)throw new Error('Finished match must have a durable configuration.');
@@ -106,10 +111,12 @@ export class ServerStore {
     }catch(error){this.db.exec('ROLLBACK');throw error;}
   }
   restore(match:StoredMatch){return loadGame(match.save);}
-  hashState(state:GameState,memory:ResourceMemory[]){return createHash('sha256').update(JSON.stringify({save:saveGame(state),memory})).digest('hex');}
+  private hashText(save:string,memory:string){return createHash('sha256').update(save).update(memory).digest('hex');}
+  hashState(state:GameState,memory:ResourceMemory[]){return this.hashText(JSON.stringify(saveGame(state)),JSON.stringify(memory));}
+  /** Checks a checkpoint after loading it, before its later commands are replayed. */
   verifyRecovery(match:StoredMatch,state:GameState,memory:ResourceMemory[]){
     if(match.engineHash!==this.engineHash)throw new Error(`Match ${match.id} requires its original server/simulation build. Preserve the database and run that compatible build.`);
-    if(match.stateHash!==this.hashState(state,memory))throw new Error(`Match ${match.id} recovery differs from its durable state hash.`);
+    if(match.stateHash!==this.hashState(state,memory))throw new Error(`Match ${match.id} checkpoint differs from its durable state hash.`);
   }
   close(){this.db.close();}
 }

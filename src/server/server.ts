@@ -196,6 +196,7 @@ export async function createRtsServer(options:ServerOptions){
       const records=store.commands(saved.id);
       for(const entry of records){receipts.set(`${entry.side}:${entry.clientSeq}`,entry);lastSeq[entry.side]=Math.max(lastSeq[entry.side],entry.clientSeq);}
       const pendingReplay=records.filter(entry=>entry.appliedTick>saved.checkpointTick);
+      store.verifyRecovery(saved,state,views.map(view=>view.snapshot()));
       let cursor=0;const eventBuffers:Array<PlayerObservation['events']>=sides.map(()=>[]);
       while(state.tick<saved.tick){
         const targetTick=state.tick+1;
@@ -207,7 +208,6 @@ export async function createRtsServer(options:ServerOptions){
         if(state.tick%4===0)eventBuffers.forEach(events=>{events.length=0;});
         if(isGameOver(state)&&state.tick<saved.tick)throw new Error(`Stored match ${saved.id} ended before its journal.`);
       }
-      store.verifyRecovery(saved,state,views.map(view=>view.snapshot()));
       matches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,state,views,frames:store.frames(saved.id,Math.max(0,state.tick-delayTicks-80)),generations:saved.generation,pending:[],receipts,lastSeq,peers:new Set(),eventBuffers,failed:false,finishedAt:saved.finished?Date.now():undefined,attendedAt:Date.now()});
     }catch(error){
       const detail=error instanceof Error?error.message:String(error);
@@ -697,7 +697,7 @@ export async function createRtsServer(options:ServerOptions){
     const views=match.views.map(view=>view.observe(match.state));
     views.forEach((view,side)=>match.eventBuffers[side].push(...view.events));
     const finished=isGameOver(match.state),frame=match.state.tick%4===0||finished?{tick:match.state.tick,views:views.map((view,side)=>({...view,events:match.eventBuffers[side].splice(0)}))}:undefined;
-    try{store.commitTick(match.id,match.state,entries,match.views.map(view=>view.snapshot()),frame,match.state.tick%20===0||finished);}catch(error){
+    try{store.commitTick(match.id,match.state,entries,match.views.map(view=>view.snapshot()),frame,match.state.tick%20===0||finished,delayTicks+80);}catch(error){
       match.failed=true;for(const peer of match.peers)fail(peer.socket,'storage-failure','This match paused because its tick could not be persisted.');return;
     }
     if(frame){match.frames.push(frame);match.frames=match.frames.filter(frame=>frame.tick>=match.state.tick-delayTicks-80);}

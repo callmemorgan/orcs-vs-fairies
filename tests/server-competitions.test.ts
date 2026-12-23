@@ -101,7 +101,7 @@ describe('durable ranked seasons and hosted daily challenges',()=>{
     store.startMatch(lobby,state,memory,[0,0],{tick:0,views:views.map(view=>view.observe(state))},config,{kind:'ranked',seasonId:'2026-10',participants:players as [typeof players[0],typeof players[0]]});
     state.entities.filter(entity=>entity.side===1).forEach(entity=>{entity.hp=0;});stepGame(state,.05);expect(state.winner).toBe(0);
     store.db.exec("CREATE TEMP TRIGGER reject_award BEFORE INSERT ON competition_results BEGIN SELECT RAISE(ABORT,'award rejected'); END;");
-    expect(()=>store.commitTick('atomic-match',state,[],memory,undefined,true)).toThrow('award rejected');expect(store.matches()[0]).toMatchObject({tick:0,finished:false});expect(store.competitions.standings('2026-10')).toEqual([]);expect(store.competitions.result('atomic-match')).toBeNull();
+    expect(()=>store.commitTick('atomic-match',state,[],memory,undefined,true)).toThrow('award rejected');expect([...store.matches()][0]).toMatchObject({tick:0,finished:false});expect(store.competitions.standings('2026-10')).toEqual([]);expect(store.competitions.result('atomic-match')).toBeNull();
     store.db.exec('DROP TRIGGER reject_award');store.commitTick('atomic-match',state,[],memory,undefined,true);store.commitTick('atomic-match',state,[],memory,undefined,true);expect(store.competitions.standings('2026-10').map(row=>row.played)).toEqual([1,1]);
   });
   it('resets to the full 1000 baseline in the next season while retaining archived ratings',async()=>{

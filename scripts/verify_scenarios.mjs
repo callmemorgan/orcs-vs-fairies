@@ -17,6 +17,8 @@ const action = async (description, operation) => { actions.push({ at: new Date()
 const actor = (checkpoint, label) => checkpoint.game.state.entities.find(entity => entity.id === checkpoint.runtime.labels[label]);
 const screenshot = name => page.screenshot({ path: `${destination}/${name}.png` });
 const button = name => page.getByRole('button', { name, exact: true });
+// A mixed selection shares one ability button.
+const ability = () => page.getByRole('button', { name: /^(Emplace \/ Pack up|Use abilities)$/ });
 const mapClick = async (x, y, mouseButton = 'right') => {
   const { camera } = await snapshot();
   // The demo uses the regular GameScene's one-pixel canvas and default zoom.
@@ -93,7 +95,7 @@ try {
   await action('Select the supplied army through Mission controls.', async () => { await button('Show missions').click(); await button('Select mission army').click(); });
   assert.deepEqual((await snapshot()).selected, [1, 2, 3, 4, 5]);
   await action('Resume the shared simulation and activate emplacement through the ordinary HUD button.', async () => {
-    await button('Return to battle').click(); await button('Emplace / Pack up').click();
+    await button('Return to battle').click(); await ability().click();
   });
   await page.waitForFunction(() => window.scenarioDiagnostics.checkpoint.runtime.commandCounts.ability === 5);
   assert((await snapshot()).commands.some(entry => entry.accepted && entry.command.type === 'ability'));
@@ -115,7 +117,7 @@ try {
   }, null, { timeout: 30000 });
   const arrived = await snapshot(); assert(Math.hypot(actor(arrived.checkpoint, 'cannon').x - 19.5, actor(arrived.checkpoint, 'cannon').y - 18.5) < .55);
   assert(actor(arrived.checkpoint, 'cannon').x > actor(initial.checkpoint, 'cannon').x + 12);
-  await action('Emplace the cannon at the firing shelf and wait for damage from its real weapon.', () => button('Emplace / Pack up').click());
+  await action('Emplace the cannon at the firing shelf and wait for damage from its real weapon.', () => ability().click());
   await page.waitForFunction(() => {
     const d = window.scenarioDiagnostics, tower = d.checkpoint.game.state.entities.find(entity => entity.id === d.checkpoint.runtime.labels['target-tower']);
     return tower?.hp < tower?.maxHp;
@@ -187,14 +189,14 @@ try {
   });
   const campaignInitial = await snapshot(); assert.equal(campaignInitial.id, 'dwarves-1'); assert.equal(campaignInitial.campaign.progress.chapter, 0);
   await action('Solve the campaign first chapter with the same visible army, roster, ability and pointer controls.', async () => {
-    await button('Select mission army').click(); await button('Return to battle').click(); await button('Emplace / Pack up').click();
+    await button('Select mission army').click(); await button('Return to battle').click(); await ability().click();
     await page.locator('#selection-roster [data-id="2"]').click(); await button('Hide missions').click(); await mapClick(19.5, 18.5);
   });
   await page.waitForFunction(() => {
     const d = window.scenarioDiagnostics, cannon = d.checkpoint.game.state.entities.find(entity => entity.id === d.checkpoint.runtime.labels.cannon);
     return cannon?.order.type === 'idle';
   }, null, { timeout: 30000 });
-  await button('Emplace / Pack up').click();
+  await ability().click();
   await page.waitForFunction(() => window.scenarioDiagnostics.campaign?.progress.chapter === 1, null, { timeout: 60000 });
   const firstChapter = await snapshot(); assert.equal(firstChapter.checkpoint.runtime.outcome, 'won'); assert.equal(firstChapter.campaign.active, null);
   assert.deepEqual(firstChapter.campaign.history[0].survivorIds, [1, 2, 3, 4, 5]);
@@ -212,7 +214,7 @@ try {
   checks.verifiedCampaignChapterAndBrowserResume = { profileId: campaignOne.id, missionId: campaignOne.history[0].missionId, commandCount: 3, survived: firstChapter.campaign.history[0].survivorIds };
   await action('Continue to the second chapter and prepare the inherited detachment with the normal ability button.', async () => {
     await button('Continue campaign').click(); await page.waitForFunction(() => window.scenarioDiagnostics?.ready && window.scenarioDiagnostics.id === 'dwarves-2');
-    await button('Select mission army').click(); await button('Return to battle').click(); await button('Emplace / Pack up').click(); await button('Hide missions').click();
+    await button('Select mission army').click(); await button('Return to battle').click(); await ability().click(); await button('Hide missions').click();
   });
   const secondChapter = await snapshot(); assert.deepEqual([...secondChapter.campaign.active.deployedIds].sort((a, b) => a - b), [1, 2, 3, 4, 5]);
   assert.equal(actor(secondChapter.checkpoint, 'commander').id, 1); assert.equal(actor(secondChapter.checkpoint, 'cannon').id, 2);

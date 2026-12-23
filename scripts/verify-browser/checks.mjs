@@ -28,7 +28,7 @@ export const CHECKS = [
 
   { name: 'online_client', server: 'none' },
   { name: 'modes_ui', server: 'none' },
-  { name: 'competitions', server: 'none' },
+  { name: 'competitions', server: 'none', run: ({ out }) => ({ args: [], env: { OVF_COMPETITION_PROOF_DIR: out } }) },
   { name: 'assembled_online', server: 'hosted', run: ({ url, out }) => ({ args: [url], env: { OVF_ONLINE_MAIN_PROOF_DIR: out } }) },
   { name: 'assembled_coop', server: 'hosted', run: ({ url, out }) => ({ args: [url], env: { OVF_COOP_PROOF_DIR: out } }) },
 

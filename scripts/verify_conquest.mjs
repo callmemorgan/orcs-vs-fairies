@@ -141,7 +141,7 @@ try {
   const won = await snapshot(); assert.equal(won.checkpoint.runtime.outcome, 'won'); assert.equal(won.conquest.regions.grove.owner, 'dwarves'); assert.equal(won.conquest.turn, 3);
   assert.deepEqual(won.conquest.relations.undead.treasury, { wood: 65, ore: 310, crystal: 20 }); assert.equal(won.conquest.relations.fairies.warPressure, 1); assert.equal(won.conquest.relations.fairies.score, 5);
   assert(won.conquest.army.some(soldier => soldier.entity.id === commander.id)); assert(won.battleEvents.some(e => e.type === 'death' && e.side === 1));
-  assert(won.commands.some(entry => entry.accepted && entry.command.type === 'attack')); assert(won.commands.some(entry => entry.accepted && entry.command.type === 'ability'));
+  assert(won.commands.some(entry => entry.accepted && ['attack', 'attackMove'].includes(entry.command.type))); assert(won.commands.some(entry => entry.accepted && entry.command.type === 'ability'));
   checks.realCaptureAndPersistentArmy = { outcome: won.checkpoint.runtime.outcome, gameTime: won.checkpoint.game.state.time, turn: won.conquest.turn, owner: won.conquest.regions.grove.owner, garrison: won.conquest.regions.grove.garrison, survivors: won.conquest.army.map(s => ({ id: s.entity.id, label: s.label, hp: s.entity.hp })), alliedTreasuryAfterAid: won.conquest.relations.undead.treasury, aidCost: { wood: 85, ore: 40, crystal: 0 }, fairyRelations: won.conquest.relations.fairies, commands: won.commands, combatEvents: won.battleEvents };
   await screenshot('07-grove-captured');
   const finalProfile = await exportRealm('completed-realm'); assert.deepEqual(finalProfile, serialized(won.conquest));

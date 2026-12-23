@@ -242,8 +242,12 @@ try {
   const near = (await snap(local)).entities.find(e => e.side === 1 && e.kind === 'unit' && e.role !== 'worker'); assert.ok(near);
   const completed = await sendDestination(local, 'scout', near); await row(local, completed.id, 'Accepted');
   await row(local, defended.id, 'Cancelled'); await closeAlly(local);
-  await row(local, completed.id, 'Completed');
-  await openAlly(local); await shot(local, 'completed'); observations.localCompleted = await snap(local);
+  // The closed panel does not follow the match, and the open one pauses it.
+  for (let attempt = 0; ; attempt++) {
+    await sleep(2000); await openAlly(local);
+    if (await row(local, completed.id, 'Completed', 500).then(() => true, () => false)) break;
+    assert(attempt < 40, 'The scout never completed its request'); await closeAlly(local);
+  } await shot(local, 'completed'); observations.localCompleted = await snap(local);
   assert.equal(await dialog(local).locator(`[data-cancel-directive="${completed.id}"]`).isVisible(), false);
   await closeAlly(local);
   const completeSave = await exportLocal(local, 'completed-save');
