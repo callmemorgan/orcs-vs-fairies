@@ -217,6 +217,17 @@ The `--repair-actions` option removes unused actions left by older multi-asset e
 
 After those two reviews finish, `.venv/bin/python scripts/refinement_gallery.py` assembles the larger portraits and matching-scale before/after pairs into `docs/evidence/model-refinement/`. Run it again after any targeted re-export so the delivery images match the final models.
 
+## Terrain sheet
+
+`art/blender/dressing.py` renders the terrain tiles, boulders and the thicket's pine from their saved scenes at 4×. It also builds the 19 small ground details, whose scenes are saved as `dressing-*.blend`. This takes about 20 seconds. `scripts/pack_terrain.py` then writes `public/assets/terrain-sheet.webp`, a lossless sheet at 2×.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P art/blender/dressing.py
+.venv/bin/python scripts/pack_terrain.py
+```
+
+Add `-- --asset bones` to the first command to render one detail. Models are rebuilt from Python each time, so changes made in Blender to a `dressing-*.blend` file are lost. A new detail goes at the end of `DRESSING` in the packing script and in [TerrainDressing](../src/game/TerrainDressing.ts); a test compares both lists and the sheet layout. The full generation wrapper does not include the terrain sheet.
+
 ## Scenery review
 
 The environment models use `scenery_forms.py` for tapered branches, folded blades, pine fans and layered oak foliage. These helpers are confined to scenery generation. `environment.py` preserves the world expansion's environment entries when updating the raw manifest, so a targeted tree export does not drop the water, crystal or reed entries.
