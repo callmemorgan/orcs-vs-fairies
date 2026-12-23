@@ -1133,7 +1133,7 @@ export default class GameScene extends Phaser.Scene {
   private statusSubject(e:Entity,x:number,y:number):StatusSubject|null {
     const building=e.kind==='building',selected=this.selectedSet.has(e.id),own=e.side===this.viewSide;
     const focus=e.id===this.hoveredId||selected&&this.selected.length===1;
-    if(!focus&&!(selected&&this.selected.length<=SMALL_SELECTION)&&e.hp>=e.maxHp&&!isCrewless(e)&&!activityOf(this.state,e,own,selected))return null;
+    if(!focus&&!(selected&&this.selected.length<=SMALL_SELECTION)&&e.hp>=e.maxHp&&!isCrewless(e)&&!activityOf(this.state,e,own,false))return null;
     const top=this.art.top(`entity:${e.id}`)??(y-(building?89:40));
     // The artwork's top includes raised weapons. Sit a little lower, closer to the head.
     return {id:e.id,x,y:building?top-7:top+(y-top)*.1-5,building,health:e.hp/e.maxHp,focus};
@@ -1159,7 +1159,7 @@ export default class GameScene extends Phaser.Scene {
       const kind=subject.building?'building':plan.compact&&!subject.focus?'compact':'unit';
       const veteran=kind==='unit'&&!unit.illusion&&!unit.raised?unit.veteran:undefined;
       sprites.addStatus(subject.x,y,kind,subject.health,ownershipStyle(unit.side,this.viewSide,appearance,this.state.teams).color,
-        activityOf(this.state,unit,own,selected),veteran?.rank,RANK_COLORS[veteran?.rank??0],own&&selected&&!!veteran?.pendingPromotion);
+        activityOf(this.state,unit,own,selected||subject.focus),veteran?.rank,RANK_COLORS[veteran?.rank??0],own&&selected&&!!veteran?.pendingPromotion);
       if(isCrewless(unit))sprites.addCrewless(subject.x,y-9);
     }
     for(const id of this.coveredUnits){
@@ -1367,8 +1367,6 @@ export default class GameScene extends Phaser.Scene {
         if(useSprites)this.sprites!.addBadge(cx,badgeY,building,shape,fillColor,strokeColor);
         else this.drawBadge(g,cx,badgeY,building,shape,fillColor,strokeColor);
       }
-      // A full shield is the normal state, so it stays quiet until it matters.
-      if((unit.shield??0)>0&&(unit.shield!<unit.maxShield!||sel.has(unit.id)||unit.id===this.hoveredId)){g.lineStyle(1,0xb59af0,.35+.45*(unit.shield!/unit.maxShield!)).strokeEllipse(cx,cy-14,35,39);}
       if(unit.entrenchedAt!==undefined){
         const ready=this.state.time-unit.entrenchedAt>=3;marks.lineStyle(ready?3:1,0xedc675,ready?.7:.4).strokeEllipse(cx,cy+1,58,29);
         if(unit.role==='special'&&sel.has(unit.id)){

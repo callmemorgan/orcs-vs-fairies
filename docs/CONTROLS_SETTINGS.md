@@ -105,8 +105,17 @@ Marks lie on the ground beneath units and buildings, tinted with the player's co
 Your unselected units have a faint outline and selected ones a thick bright ring.
 Other players also keep a small badge above their sprites, so nothing can hide it.
 Pointing at a unit or building brightens its mark and shows its health bar. Otherwise,
-health bars appear for selected or damaged units, and shield outlines for selected units
-or depleted shields.
+bars appear for damaged units, for units busy with something worth tracking and for
+selections of up to four. A thin second line shows that activity, such as construction,
+capture, low morale or a depleted shield, and chevrons show veteran ranks. In a crowd or
+when zoomed out, bars shrink or give way to more urgent ones. A pale silhouette marks a
+selected unit that a building or tree hides.
+
+Point at one of your units to see its facing, the area behind its shield and nearby cover
+on the ground. Open the tactics panel to see them for the whole selection.
+
+Water, cloud shadows and chimney smoke move gently. Turn on reduced motion in your
+system settings to switch these off, along with the fading of the fog.
 The choices apply to the battlefield and tactical map and persist on this device.
 They do not change simulation state, saves, replays or replay checksums.
 
