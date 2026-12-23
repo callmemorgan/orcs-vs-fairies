@@ -3,56 +3,116 @@ import { DIRECTIONS_32, NEAREST_DIRECTION_INDICES_32, length2D } from './geometr
 import { terrainAt, TERRAIN } from './maps';
 import { getActiveIndex } from './step-cache';
 import { levelOf, sameLevel, terrainRevision } from './world-map';
-import type { Entity, GameState, Side, TerrainKind, Vec } from './types';
+import type { Entity, GameState, ResourceNode, Side, TerrainKind, Vec } from './types';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const buildingRadius = (s: GameState, e: Entity) => buildingFor(s, e).size / 2 + 0.27;
+const UNIT_CLEARANCE = 0.27;
+const RESOURCE_RADIUS = 0.7;
+const buildingRadius = (s: GameState, e: Entity) => buildingFor(s, e).size / 2 + UNIT_CLEARANCE;
 
 const NEIGHBOR_DX = [1, -1, 0, 0, 1, 1, -1, -1];
 const NEIGHBOR_DY = [0, 0, 1, -1, 1, -1, 1, -1];
 
-export function walkable(s: GameState, x: number, y: number, level = 0): boolean {
+/** A solid thing on the ground. Hit points, amounts and gates are read live, so a step may change them. */
+interface Solid { level: number; x: number; y: number; r: number; building?: Entity; node?: ResourceNode }
+
+/** The buildings and deposits that touch each tile, so a point asks only about its neighbours. */
+interface SolidMap {
+  stepId: number;
+  solids: Solid[];
+  tiles: (Solid[] | undefined)[];
+}
+
+const solidMaps = new WeakMap<GameState, SolidMap>();
+
+function buildSolidMap(s: GameState, buildings: readonly Entity[], resources: readonly ResourceNode[]): SolidMap {
+  const solids: Solid[] = [], tiles: SolidMap['tiles'] = new Array(s.width * s.height).fill(undefined);
+  const add = (solid: Solid) => {
+    solids.push(solid);
+    const { x, y, r } = solid;
+    const x0 = Math.max(0, Math.floor(x - r)), x1 = Math.min(s.width - 1, Math.floor(x + r));
+    const y0 = Math.max(0, Math.floor(y - r)), y1 = Math.min(s.height - 1, Math.floor(y + r));
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) (tiles[ty * s.width + tx] ??= []).push(solid);
+  };
+  for (const e of buildings) if (e.kind === 'building') add({ level: e.level ?? 0, x: e.x, y: e.y, r: buildingRadius(s, e), building: e });
+  for (const node of resources) add({ level: node.level ?? 0, x: node.x, y: node.y, r: RESOURCE_RADIUS, node });
+  return { stepId: -1, solids, tiles };
+}
+
+function solidsMatch(s: GameState, solids: readonly Solid[], buildings: readonly Entity[], resources: readonly ResourceNode[]): boolean {
+  if (solids.length !== buildings.length + resources.length) return false;
+  for (let i = 0; i < solids.length; i++) {
+    const solid = solids[i], building = solid.building, at = building ?? solid.node!;
+    if (at !== (i < buildings.length ? buildings[i] : resources[i - buildings.length])) return false;
+    if (at.x !== solid.x || at.y !== solid.y || (at.level ?? 0) !== solid.level || building && buildingRadius(s, building) !== solid.r) return false;
+  }
+  return true;
+}
+
+/** Tile lookup for the state being stepped. It lasts until something is built or used up. */
+function activeSolids(s: GameState): SolidMap | undefined {
+  const idx = getActiveIndex(s);
+  if (!idx) return undefined;
+  const known = solidMaps.get(s), count = idx.buildings.length + idx.liveResources.length;
+  if (known && known.solids.length === count && (known.stepId === idx.stepId || solidsMatch(s, known.solids, idx.buildings, idx.liveResources))) {
+    known.stepId = idx.stepId;
+    return known;
+  }
+  const map = buildSolidMap(s, idx.buildings, idx.liveResources);
+  map.stepId = idx.stepId;
+  solidMaps.set(s, map);
+  return map;
+}
+
+function solidCovers(solid: Solid, x: number, y: number, level: number): boolean {
+  if (solid.level !== level) return false;
+  const dx = Math.abs(solid.x - x), dy = Math.abs(solid.y - y);
+  if (dx >= solid.r || dy >= solid.r) return false;
+  return solid.building ? solid.building.hp > 0 && !solid.building.gateOpen : solid.node!.amount > 0 && length2D(dx, dy) < solid.r;
+}
+
+function terrainOpen(s: GameState, x: number, y: number, level: number): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0.35 || y < 0.35 || x > s.width - 0.35 || y > s.height - 0.35) return false;
-  const ty0 = Math.floor(y - 0.27), ty1 = Math.floor(y + 0.27);
-  const tx0 = Math.floor(x - 0.27), tx1 = Math.floor(x + 0.27);
-  for (let ty = ty0; ty <= ty1; ty++) {
-    for (let tx = tx0; tx <= tx1; tx++) {
+  const ty1 = Math.floor(y + UNIT_CLEARANCE), tx1 = Math.floor(x + UNIT_CLEARANCE);
+  for (let ty = Math.floor(y - UNIT_CLEARANCE); ty <= ty1; ty++) {
+    for (let tx = Math.floor(x - UNIT_CLEARANCE); tx <= tx1; tx++) {
       if (!TERRAIN[terrainAt(s, tx + 0.5, ty + 0.5, level)].walkable) return false;
     }
   }
-  const idx = getActiveIndex(s);
-  if (idx) {
-    const buildings = idx.buildings;
-    for (let i = 0; i < buildings.length; i++) {
-      const b = buildings[i];
-      if (b.hp <= 0 || b.gateOpen || (b.level ?? 0) !== level) continue;
-      const r = buildingRadius(s, b);
-      if (Math.abs(b.x - x) < r && Math.abs(b.y - y) < r) return false;
-    }
-    const resources = idx.liveResources;
-    for (let i = 0; i < resources.length; i++) {
-      const r = resources[i];
-      if (r.amount <= 0 || (r.level ?? 0) !== level) continue;
-      const dx = r.x - x, dy = r.y - y;
-      if (Math.abs(dx) < 0.7 && Math.abs(dy) < 0.7 && length2D(dx, dy) < 0.7) return false;
-    }
-  } else {
-    const entities = s.entities;
-    for (let i = 0; i < entities.length; i++) {
-      const b = entities[i];
-      if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
-      const r = buildingRadius(s, b);
-      if (Math.abs(b.x - x) < r && Math.abs(b.y - y) < r) return false;
-    }
-    const resources = s.resources;
-    for (let i = 0; i < resources.length; i++) {
-      const r = resources[i];
-      if (r.amount <= 0 || (r.level ?? 0) !== level) continue;
-      const dx = r.x - x, dy = r.y - y;
-      if (Math.abs(dx) < 0.7 && Math.abs(dy) < 0.7 && length2D(dx, dy) < 0.7) return false;
-    }
+  return true;
+}
+
+function openInMap(s: GameState, map: SolidMap, x: number, y: number, level: number): boolean {
+  if (!terrainOpen(s, x, y, level)) return false;
+  const near = map.tiles[Math.floor(y) * s.width + Math.floor(x)];
+  if (near) for (let i = 0; i < near.length; i++) if (solidCovers(near[i], x, y, level)) return false;
+  return true;
+}
+
+export function walkable(s: GameState, x: number, y: number, level = 0): boolean {
+  const map = activeSolids(s);
+  if (map) return openInMap(s, map, x, y, level);
+  if (!terrainOpen(s, x, y, level)) return false;
+  const entities = s.entities;
+  for (let i = 0; i < entities.length; i++) {
+    const b = entities[i];
+    if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
+    const r = buildingRadius(s, b);
+    if (Math.abs(b.x - x) < r && Math.abs(b.y - y) < r) return false;
+  }
+  const resources = s.resources;
+  for (let i = 0; i < resources.length; i++) {
+    const r = resources[i];
+    if (r.amount <= 0 || (r.level ?? 0) !== level) continue;
+    if (length2D(r.x - x, r.y - y) < RESOURCE_RADIUS) return false;
   }
   return true;
+}
+
+/** walkable() for many points of a state that does not change in between. */
+export function groundTester(s: GameState, level: number): (x: number, y: number) => boolean {
+  const map = activeSolids(s) ?? buildSolidMap(s, s.entities, s.resources);
+  return (x, y) => openInMap(s, map, x, y, level);
 }
 
 /** Whether no step along a line climbs or drops more than one level of height. */
@@ -67,6 +127,34 @@ function slopeWalkable(s: GameState, elevation: readonly number[], ax: number, a
     previous = next;
   }
   return true;
+}
+
+const MAX_LINE_TILES = 32;
+
+function segmentHitsDisc(ax: number, ay: number, dx: number, dy: number, lengthSquared: number, x: number, y: number): boolean {
+  const t = lengthSquared ? clamp(((x - ax) * dx + (y - ay) * dy) / lengthSquared, 0, 1) : 0;
+  return length2D(ax + t * dx - x, ay + t * dy - y) < RESOURCE_RADIUS;
+}
+
+/** Whether a line passes through the inside of a square. Touching its edge is allowed. */
+function segmentHitsBox(ax: number, ay: number, dx: number, dy: number, x: number, y: number, r: number): boolean {
+  let enter = 0, leave = 1;
+  if (dx === 0) {
+    if (Math.abs(ax - x) >= r) return false;
+  } else {
+    const t1 = (x - r - ax) / dx, t2 = (x + r - ax) / dx;
+    enter = Math.max(enter, Math.min(t1, t2));
+    leave = Math.min(leave, Math.max(t1, t2));
+    if (enter >= leave) return false;
+  }
+  if (dy === 0) {
+    if (Math.abs(ay - y) >= r) return false;
+  } else {
+    const t1 = (y - r - ay) / dy, t2 = (y + r - ay) / dy;
+    enter = Math.max(enter, Math.min(t1, t2));
+    leave = Math.min(leave, Math.max(t1, t2));
+  }
+  return enter < leave;
 }
 
 function segmentWalkableCoords(s: GameState, ax: number, ay: number, bx: number, by: number, level: number): boolean {
@@ -84,63 +172,32 @@ function segmentWalkableCoords(s: GameState, ax: number, ay: number, bx: number,
     for (let x = x0; x <= x1; x++) {
       const cx = x + 0.5;
       if (TERRAIN[terrainAt(s, cx, cy, level)].walkable) continue;
-      let enter = 0, leave = 1;
-      if (dx === 0) {
-        if (Math.abs(ax - cx) >= 0.77) continue;
-      } else {
-        const t1 = (cx - 0.77 - ax) / dx, t2 = (cx + 0.77 - ax) / dx;
-        const lo = t1 < t2 ? t1 : t2, hi = t1 < t2 ? t2 : t1;
-        if (lo > enter) enter = lo;
-        if (hi < leave) leave = hi;
-        if (enter >= leave) continue;
-      }
-      if (dy === 0) {
-        if (Math.abs(ay - cy) >= 0.77) continue;
-      } else {
-        const t1 = (cy - 0.77 - ay) / dy, t2 = (cy + 0.77 - ay) / dy;
-        const lo = t1 < t2 ? t1 : t2, hi = t1 < t2 ? t2 : t1;
-        if (lo > enter) enter = lo;
-        if (hi < leave) leave = hi;
-      }
-      if (enter < leave) return false;
+      if (segmentHitsBox(ax, ay, dx, dy, cx, cy, 0.77)) return false;
     }
   }
 
-  const idx = getActiveIndex(s);
-  const resources = idx ? idx.liveResources : s.resources;
-  for (let i = 0; i < resources.length; i++) {
-    const r = resources[i];
-    if (r.amount <= 0 || (r.level ?? 0) !== level) continue;
-    if (r.x < minX - 0.7 || r.x > maxX + 0.7 || r.y < minY - 0.7 || r.y > maxY + 0.7) continue;
-    const t = lengthSquared ? clamp(((r.x - ax) * dx + (r.y - ay) * dy) / lengthSquared, 0, 1) : 0;
-    if (length2D(ax + t * dx - r.x, ay + t * dy - r.y) < 0.7) return false;
+  const map = activeSolids(s);
+  if (!map) {
+    for (const node of s.resources) {
+      if (node.amount > 0 && (node.level ?? 0) === level && segmentHitsDisc(ax, ay, dx, dy, lengthSquared, node.x, node.y)) return false;
+    }
+    for (const b of s.entities) {
+      if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
+      if (segmentHitsBox(ax, ay, dx, dy, b.x, b.y, buildingRadius(s, b))) return false;
+    }
+    return true;
   }
-
-  const buildings = idx ? idx.buildings : s.entities;
-  for (let i = 0; i < buildings.length; i++) {
-    const obstacle = buildings[i];
-    if (obstacle.hp <= 0 || obstacle.kind !== 'building' || obstacle.gateOpen || (obstacle.level ?? 0) !== level) continue;
-    const r = buildingRadius(s, obstacle);
-    if (obstacle.x < minX - r || obstacle.x > maxX + r || obstacle.y < minY - r || obstacle.y > maxY + r) continue;
-    let enter = 0, leave = 1;
-    if (dx === 0) {
-      if (Math.abs(ax - obstacle.x) >= r) continue;
-    } else {
-      const t1 = (obstacle.x - r - ax) / dx, t2 = (obstacle.x + r - ax) / dx;
-      const lo = t1 < t2 ? t1 : t2, hi = t1 < t2 ? t2 : t1;
-      if (lo > enter) enter = lo;
-      if (hi < leave) leave = hi;
-      if (enter >= leave) continue;
+  const hits = (solid: Solid) => solid.level === level && (solid.building
+    ? solid.building.hp > 0 && !solid.building.gateOpen && segmentHitsBox(ax, ay, dx, dy, solid.x, solid.y, solid.r)
+    : solid.node!.amount > 0 && segmentHitsDisc(ax, ay, dx, dy, lengthSquared, solid.x, solid.y));
+  // A solid that touches the line also touches a tile under it. A long line is cheaper to test against everything.
+  const tx0 = Math.floor(minX), tx1 = Math.floor(maxX), ty0 = Math.floor(minY), ty1 = Math.floor(maxY);
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > MAX_LINE_TILES) return !map.solids.some(hits);
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const near = map.tiles[ty * s.width + tx];
+      if (near) for (let i = 0; i < near.length; i++) if (hits(near[i])) return false;
     }
-    if (dy === 0) {
-      if (Math.abs(ay - obstacle.y) >= r) continue;
-    } else {
-      const t1 = (obstacle.y - r - ay) / dy, t2 = (obstacle.y + r - ay) / dy;
-      const lo = t1 < t2 ? t1 : t2, hi = t1 < t2 ? t2 : t1;
-      if (lo > enter) enter = lo;
-      if (hi < leave) leave = hi;
-    }
-    if (enter < leave) return false;
   }
   return true;
 }
@@ -170,7 +227,6 @@ export function openDestination(s: GameState, to: Vec, from: Vec): Vec | undefin
 
 const TERRAIN_KINDS = Object.keys(TERRAIN) as TerrainKind[];
 const TERRAIN_CODES = Object.fromEntries(TERRAIN_KINDS.map((kind, code) => [kind, code])) as Record<TerrainKind, number>;
-const RESOURCE_RADIUS = 0.7;
 /** More changed tiles than this are cheaper to handle as one whole-map refresh. */
 const FULL_REFRESH_TILES = 48;
 
@@ -261,18 +317,6 @@ function changedIndices<T>(before: readonly T[], after: readonly T[], limit: num
   return changed;
 }
 
-function cellOnTerrain(s: GameState, grid: Grid, x: number, y: number): boolean {
-  const px = (x + 0.5) * grid.cell, py = (y + 0.5) * grid.cell;
-  if (px < 0.35 || py < 0.35 || px > s.width - 0.35 || py > s.height - 0.35) return false;
-  const tx1 = Math.floor(px + 0.27), ty1 = Math.floor(py + 0.27);
-  for (let ty = Math.floor(py - 0.27); ty <= ty1; ty++) {
-    for (let tx = Math.floor(px - 0.27); tx <= tx1; tx++) {
-      if (!TERRAIN[terrainAt(s, tx + 0.5, ty + 0.5, grid.level)].walkable) return false;
-    }
-  }
-  return true;
-}
-
 /**
  * Recompute the cells whose centers lie in a rectangle, and the exits that lead to them.
  * Between open neighbours only a deposit's disc or a cliff can block the way: terrain and
@@ -285,7 +329,7 @@ function refreshCells(s: GameState, grid: Grid, minX: number, minY: number, maxX
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const k = y * width + x;
-      blocked[k] = cellOnTerrain(s, grid, x, y) ? 0 : 1;
+      blocked[k] = terrainOpen(s, (x + 0.5) * cell, (y + 0.5) * cell, level) ? 0 : 1;
       ground[k] = TERRAIN_CODES[terrainAt(s, (x + 0.5) * cell, (y + 0.5) * cell, level)];
     }
   }

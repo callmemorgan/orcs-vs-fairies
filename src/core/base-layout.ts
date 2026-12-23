@@ -1,7 +1,7 @@
 import { buildingFor } from './content-registry';
 import { length2D } from './geometry';
 import { TERRAIN, terrainAt } from './maps';
-import { walkable } from './navigation';
+import { groundTester } from './navigation';
 import { levelOf } from './world-map';
 import type { GameState, Side, Vec } from './types';
 
@@ -15,12 +15,12 @@ const POCKET_CELLS = 300;
 
 /** Recruits must not appear in a sealed gap between buildings, where they would stay for good. */
 export function isPocket(state: GameState, at: Vec): boolean {
-  const level = levelOf(at), seen = new Set<number>(), queue: [number, number][] = [];
+  const open = groundTester(state, levelOf(at)), seen = new Set<number>(), queue: [number, number][] = [];
   const visit = (column: number, row: number) => {
     const key = row * 4096 + column;
     if (seen.has(key)) return;
     seen.add(key);
-    if (walkable(state, at.x + column * CELL, at.y + row * CELL, level)) queue.push([column, row]);
+    if (open(at.x + column * CELL, at.y + row * CELL)) queue.push([column, row]);
   };
   visit(0, 0);
   for (let head = 0; head < queue.length && queue.length < POCKET_CELLS; head++) {

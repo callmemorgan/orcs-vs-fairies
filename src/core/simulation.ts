@@ -200,6 +200,12 @@ function worldLevelLosHash(s:GameState,level:number):number{
  }
  return h>>>0;
 }
+/** Every tile in any of the sets once, in first-seen order. The buffer holds one entry per tile. */
+function unionTiles(sets:readonly Set<number>[],buffer:Uint8Array):number[]{
+ const tiles:number[]=[];buffer.fill(0);
+ for(const set of sets)for(const tile of set)if(!buffer[tile]){buffer[tile]=1;tiles.push(tile);}
+ return tiles;
+}
 export function refreshVisibility(s:GameState):void{
  updateBeacons(s,false);
  const visSets=s.visible,expSets=s.explored,playerCount=s.players.length;
@@ -207,6 +213,7 @@ export function refreshVisibility(s:GameState):void{
  let tileCache=visibilityTileCaches.get(s);
  if(!tileCache){tileCache=new Map();visibilityTileCaches.set(s,tileCache);}
  const sw=s.width,sh=s.height,area=sw*sh,hasWorld=!!s.world;
+ const seenBy=new Uint8Array(area*(s.world?.levels.length??1)); // One bit per side.
  let levelHashes:number[]|undefined;
  if(hasWorld){
   const lvls=s.world!.levels;
@@ -261,9 +268,11 @@ export function refreshVisibility(s:GameState):void{
    }
   }else{
    const vis=visSets[side],exp=expSets[side];
+   // Neighbouring units see mostly the same tiles. Add each tile to the sets once per side.
    for(let k=0;k<tiles.length;k++){
     const key=tiles[k];
-    vis.add(key);exp.add(key);
+    if(seenBy[key]&(1<<side))continue;
+    seenBy[key]|=1<<side;vis.add(key);exp.add(key);
    }
   }
  }
@@ -281,9 +290,11 @@ export function refreshVisibility(s:GameState):void{
    const members:Side[]=[];
    for(let side=0;side<playerCount;side++)if(teams[side]===team)members.push(side as Side);
    if(members.length<=1)continue;
-   const visible=new Set<number>(),explored=new Set<number>();
-   for(const side of members){for(const tile of visSets[side])visible.add(tile);for(const tile of expSets[side])explored.add(tile);}
-   for(const side of members){visSets[side].clear();for(const tile of visible)visSets[side].add(tile);for(const tile of explored)expSets[side].add(tile);}
+   const visible=unionTiles(members.map(side=>visSets[side]),seenBy),explored=unionTiles(members.map(side=>expSets[side]),seenBy);
+   for(const side of members){
+    visSets[side].clear();for(const tile of visible)visSets[side].add(tile);
+    if(expSets[side].size<explored.length)for(const tile of explored)expSets[side].add(tile);
+   }
   }
  }
  bumpVisibilityRevision(s);
