@@ -3,16 +3,10 @@ import { observeNeutralWorld } from '../core/neutral-world';
 import { elevationAt, fogKey, levelOf } from '../core/world-map';
 import type { Command, GameState, Side, Vec } from '../core/types';
 import type { EnvironmentPhase } from '../core/environment';
-import type { Biome } from '../core/world-types';
 import './world-tools.css';
 
 interface WorldToolsCallbacks {phase?:()=>EnvironmentPhase|undefined;state:()=>GameState|undefined;side:()=>Side;level:()=>number;selected:()=>number[];canCommand:()=>boolean;command:(c:Command)=>boolean;setLevel:(level:number)=>void;select:(ids:number[])=>void;center:(p:Vec)=>void;notice:(text:string)=>void}
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
-export function mountWorldBiome(menu:HTMLElement){
- const label=element('label','World'),select=element('select');select.id='world-biome';select.setAttribute('aria-label','World biome');
- for(const [id,title] of [['','Classic plains'],['desert','Desert and caverns'],['marsh','Marsh and caverns'],['snow','Snow valley and caverns'],['forest','Forest and caverns']]){const option=element('option',title);option.value=id;select.append(option);}label.append(select);menu.append(label);
- return ()=>select.value?(select.value as Biome):undefined;
-}
 export function mountWorldTools(root:HTMLElement,c:WorldToolsCallbacks){
  const host=element('details');host.className='world-tools';host.hidden=true;host.setAttribute('aria-label','World tools');
  const summary=element('summary','World'),body=element('div');body.className='world-tools-body';host.append(summary,body);root.append(host);
