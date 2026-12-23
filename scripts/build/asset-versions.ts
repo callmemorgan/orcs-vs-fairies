@@ -20,7 +20,7 @@ const COMPLETE_URL = /\/assets\/[\w./-]+\.[a-z0-9]+/g;
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg']);
 const MIN_COMPRESS_BYTES = 1024;
 
-/** A hashed name is immutable. The server and nginx use the same pattern. */
+/** A hashed name is immutable. The server uses the same pattern. */
 export const HASHED_FILE = /^\/assets\/.+\.[0-9a-f]{8}\.[a-z0-9]+$/;
 
 export interface AssetVersions {
