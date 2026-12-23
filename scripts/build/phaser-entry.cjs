@@ -43,6 +43,7 @@ require('phaser/src/tweens/TweenManager');
 module.exports = Extend(false, {
   BlendModes: require('phaser/src/renderer/BlendModes'),
   Core: { Events: require('phaser/src/core/events') },
+  Display: { Color: require('phaser/src/display/color') },
   Game: require('phaser/src/core/Game'),
   GameObjects: {
     Container: require('phaser/src/gameobjects/container/Container'),
