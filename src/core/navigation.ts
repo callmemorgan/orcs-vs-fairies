@@ -3,14 +3,13 @@ import { DIRECTIONS_32, NEAREST_DIRECTION_INDICES_32, length2D } from './geometr
 import { terrainAt, TERRAIN } from './maps';
 import { getActiveIndex } from './step-cache';
 import { levelOf, sameLevel, terrainRevision } from './world-map';
-import type { Entity, GameState, Side, Vec } from './types';
+import type { Entity, GameState, Side, TerrainKind, Vec } from './types';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const buildingRadius = (s: GameState, e: Entity) => buildingFor(s, e).size / 2 + 0.27;
 
 const NEIGHBOR_DX = [1, -1, 0, 0, 1, 1, -1, -1];
 const NEIGHBOR_DY = [0, 0, 1, -1, 1, -1, 1, -1];
-const NEIGHBOR_COST = [1, 1, 1, 1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2];
 
 export function walkable(s: GameState, x: number, y: number, level = 0): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0.35 || y < 0.35 || x > s.width - 0.35 || y > s.height - 0.35) return false;
@@ -56,23 +55,25 @@ export function walkable(s: GameState, x: number, y: number, level = 0): boolean
   return true;
 }
 
+/** Whether no step along a line climbs or drops more than one level of height. */
+function slopeWalkable(s: GameState, elevation: readonly number[], ax: number, ay: number, bx: number, by: number): boolean {
+  const { width, height } = s, dx = bx - ax, dy = by - ay;
+  const steps = Math.max(1, Math.ceil(length2D(dx, dy) * 5));
+  let previous = (ax >= 0 && ay >= 0 && ax < width && ay < height) ? (elevation[Math.floor(ay) * width + Math.floor(ax)] ?? 0) : 0;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, px = ax + dx * t, py = ay + dy * t;
+    const next = (px >= 0 && py >= 0 && px < width && py < height) ? (elevation[Math.floor(py) * width + Math.floor(px)] ?? 0) : 0;
+    if (Math.abs(next - previous) > 1) return false;
+    previous = next;
+  }
+  return true;
+}
+
 function segmentWalkableCoords(s: GameState, ax: number, ay: number, bx: number, by: number, level: number): boolean {
   if (!walkable(s, ax, ay, level) || !walkable(s, bx, by, level)) return false;
   const dx = bx - ax, dy = by - ay;
-  const worldLevel = s.world?.levels[level];
-  if (worldLevel) {
-    const elev = worldLevel.elevation;
-    const sw = s.width, sh = s.height;
-    const steps = Math.max(1, Math.ceil(length2D(dx, dy) * 5));
-    let previous = (ax >= 0 && ay >= 0 && ax < sw && ay < sh) ? (elev[Math.floor(ay) * sw + Math.floor(ax)] ?? 0) : 0;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const px = ax + dx * t, py = ay + dy * t;
-      const height = (px >= 0 && py >= 0 && px < sw && py < sh) ? (elev[Math.floor(py) * sw + Math.floor(px)] ?? 0) : 0;
-      if (Math.abs(height - previous) > 1) return false;
-      previous = height;
-    }
-  }
+  const elevation = s.world?.levels[level]?.elevation;
+  if (elevation && !slopeWalkable(s, elevation, ax, ay, bx, by)) return false;
   const lengthSquared = dx * dx + dy * dy;
   const minX = ax < bx ? ax : bx, maxX = ax > bx ? ax : bx;
   const minY = ay < by ? ay : by, maxY = ay > by ? ay : by;
@@ -167,6 +168,12 @@ export function openDestination(s: GameState, to: Vec, from: Vec): Vec | undefin
   return undefined;
 }
 
+const TERRAIN_KINDS = Object.keys(TERRAIN) as TerrainKind[];
+const TERRAIN_CODES = Object.fromEntries(TERRAIN_KINDS.map((kind, code) => [kind, code])) as Record<TerrainKind, number>;
+const RESOURCE_RADIUS = 0.7;
+/** More changed tiles than this are cheaper to handle as one whole-map refresh. */
+const FULL_REFRESH_TILES = 48;
+
 interface SearchBuffers {
   score: Float64Array;
   parent: Int32Array;
@@ -178,185 +185,248 @@ interface SearchBuffers {
   heapScore: Float64Array;
 }
 
+/** A building's half-extent, or 0 for a resource, which blocks a disc of RESOURCE_RADIUS. */
+interface Obstacle { id: number; x: number; y: number; r: number }
+
+/**
+ * Search cells of one level. The grid is kept up to date in place: a building or
+ * deposit that appears or disappears refreshes only the cells around it.
+ */
 interface Grid {
-  search?: SearchBuffers;
-  terrain: GameState['terrain'];
-  sWidth: number;
-  sHeight: number;
-  walkableMask: Uint8Array;
-  elevationCopy: Int8Array | null;
-  obsData: number[];
-  checkedStepId: number;
-  checkedTerrainRev: number;
+  cell: number;
+  level: number;
   width: number;
   height: number;
+  sWidth: number;
+  sHeight: number;
+  terrain: TerrainKind[];
+  terrainCopy: TerrainKind[];
+  elevationCopy: number[] | undefined;
+  obstacles: Obstacle[];
+  checkedStepId: number;
+  checkedTerrainRev: number;
   blocked: Uint8Array;
-  edges: Map<number, boolean>;
+  /** Terrain code under each cell center, for travel cost. */
+  ground: Uint8Array;
+  /** One bit per direction that a unit can take from the cell. */
+  exits: Uint8Array;
+  /** Connected region of each open cell, or undefined until the next search asks. */
+  regions: Int32Array | undefined;
+  regionBuffer: Int32Array | undefined;
+  search: SearchBuffers | undefined;
 }
 
 const grids = new WeakMap<GameState, Map<number, Grid>>();
 
-function matchesTerrain(grid: Grid, terrain: GameState['terrain'], elevation: number[] | undefined): boolean {
-  if (grid.terrain !== terrain || grid.walkableMask.length !== terrain.length) return false;
-  const mask = grid.walkableMask;
-  for (let i = 0; i < terrain.length; i++) {
-    if ((TERRAIN[terrain[i]].walkable ? 1 : 0) !== mask[i]) return false;
+function currentObstacles(s: GameState, level: number): Obstacle[] {
+  const result: Obstacle[] = [], idx = getActiveIndex(s);
+  for (const b of idx ? idx.buildings : s.entities) {
+    if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
+    result.push({ id: b.id, x: b.x, y: b.y, r: buildingRadius(s, b) });
   }
-  if (elevation) {
-    const copy = grid.elevationCopy;
-    if (!copy || copy.length !== elevation.length) return false;
-    for (let i = 0; i < elevation.length; i++) {
-      if (elevation[i] !== copy[i]) return false;
-    }
-  } else if (grid.elevationCopy !== null) {
-    return false;
+  for (const r of idx ? idx.liveResources : s.resources) {
+    if (r.amount <= 0 || (r.level ?? 0) !== level) continue;
+    result.push({ id: r.id, x: r.x, y: r.y, r: 0 });
   }
-  return true;
+  return result;
 }
 
-function matchesObstacles(s: GameState, level: number, obsData: number[]): boolean {
-  const idx = getActiveIndex(s);
+function matchesObstacles(s: GameState, level: number, known: Obstacle[]): boolean {
+  const idx = getActiveIndex(s), buildings = idx ? idx.buildings : s.entities;
   let pos = 0;
-  const len = obsData.length;
-  const buildings = idx ? idx.buildings : s.entities;
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
-    if (pos + 4 > len) return false;
-    const r = buildingRadius(s, b);
-    if (obsData[pos] !== b.id || obsData[pos + 1] !== b.x || obsData[pos + 2] !== b.y || obsData[pos + 3] !== r) return false;
-    pos += 4;
+    const o = known[pos++];
+    if (!o || o.id !== b.id || o.x !== b.x || o.y !== b.y || o.r !== buildingRadius(s, b)) return false;
   }
   const resources = idx ? idx.liveResources : s.resources;
   for (let i = 0; i < resources.length; i++) {
     const r = resources[i];
     if (r.amount <= 0 || (r.level ?? 0) !== level) continue;
-    if (pos + 3 > len) return false;
-    if (obsData[pos] !== -r.id || obsData[pos + 1] !== r.x || obsData[pos + 2] !== r.y) return false;
-    pos += 3;
+    const o = known[pos++];
+    if (!o || o.id !== r.id || o.x !== r.x || o.y !== r.y || o.r !== 0) return false;
   }
-  return pos === len;
+  return pos === known.length;
 }
 
-function gridFor(s: GameState, CELL: number, level: number): Grid {
-  const terrain = level === 0 ? s.terrain : s.world?.levels[level]?.terrain ?? [];
-  const elevation = s.world?.levels[level]?.elevation;
-  const cacheKey = CELL + level * 100;
-  let caches = grids.get(s);
-  if (!caches) {
-    caches = new Map();
-    grids.set(s, caches);
+/** Indices where two arrays differ, or undefined when there are more than the limit. */
+function changedIndices<T>(before: readonly T[], after: readonly T[], limit: number): number[] | undefined {
+  const changed: number[] = [];
+  for (let i = 0; i < after.length; i++) {
+    if (before[i] === after[i]) continue;
+    if (changed.length === limit) return undefined;
+    changed.push(i);
   }
-  const idx = getActiveIndex(s);
-  const tRev = terrainRevision(s);
-  const old = caches.get(cacheKey);
-  if (old && old.sWidth === s.width && old.sHeight === s.height && old.terrain === terrain) {
-    const terrainOk = (idx !== undefined && old.checkedStepId === idx.stepId && old.checkedTerrainRev === tRev)
-      || matchesTerrain(old, terrain, elevation);
-    if (terrainOk) {
-      if (idx) {
-        old.checkedStepId = idx.stepId;
-        old.checkedTerrainRev = tRev;
+  return changed;
+}
+
+function cellOnTerrain(s: GameState, grid: Grid, x: number, y: number): boolean {
+  const px = (x + 0.5) * grid.cell, py = (y + 0.5) * grid.cell;
+  if (px < 0.35 || py < 0.35 || px > s.width - 0.35 || py > s.height - 0.35) return false;
+  const tx1 = Math.floor(px + 0.27), ty1 = Math.floor(py + 0.27);
+  for (let ty = Math.floor(py - 0.27); ty <= ty1; ty++) {
+    for (let tx = Math.floor(px - 0.27); tx <= tx1; tx++) {
+      if (!TERRAIN[terrainAt(s, tx + 0.5, ty + 0.5, grid.level)].walkable) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Recompute the cells whose centers lie in a rectangle, and the exits that lead to them.
+ * Between open neighbours only a deposit's disc or a cliff can block the way: terrain and
+ * buildings are boxes wider than a cell, so they always cover an end or a corner as well.
+ */
+function refreshCells(s: GameState, grid: Grid, minX: number, minY: number, maxX: number, maxY: number): void {
+  const { cell, level, width, height, blocked, ground, exits, obstacles } = grid;
+  const x0 = Math.max(0, Math.floor(minX / cell)), x1 = Math.min(width - 1, Math.floor(maxX / cell));
+  const y0 = Math.max(0, Math.floor(minY / cell)), y1 = Math.min(height - 1, Math.floor(maxY / cell));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const k = y * width + x;
+      blocked[k] = cellOnTerrain(s, grid, x, y) ? 0 : 1;
+      ground[k] = TERRAIN_CODES[terrainAt(s, (x + 0.5) * cell, (y + 0.5) * cell, level)];
+    }
+  }
+  for (const o of obstacles) {
+    const r = o.r || RESOURCE_RADIUS;
+    const ox0 = Math.max(x0, Math.floor((o.x - r) / cell)), ox1 = Math.min(x1, Math.ceil((o.x + r) / cell));
+    const oy0 = Math.max(y0, Math.floor((o.y - r) / cell)), oy1 = Math.min(y1, Math.ceil((o.y + r) / cell));
+    for (let y = oy0; y <= oy1; y++) {
+      const dy = Math.abs((y + 0.5) * cell - o.y);
+      if (dy >= r) continue;
+      for (let x = ox0; x <= ox1; x++) {
+        const dx = Math.abs((x + 0.5) * cell - o.x);
+        if (dx < r && (o.r || length2D(dx, dy) < r)) blocked[y * width + x] = 1;
       }
-      if (matchesObstacles(s, level, old.obsData)) return old;
     }
   }
 
-  const width = Math.round(s.width / CELL), height = Math.round(s.height / CELL);
-  const blocked = new Uint8Array(width * height);
-  const walkableMask = new Uint8Array(terrain.length);
-  for (let i = 0; i < terrain.length; i++) walkableMask[i] = TERRAIN[terrain[i]].walkable ? 1 : 0;
-  let elevationCopy: Int8Array | null = null;
-  if (elevation) {
-    elevationCopy = new Int8Array(elevation.length);
-    for (let i = 0; i < elevation.length; i++) elevationCopy[i] = elevation[i];
-  }
-
-  for (let y = 0; y < height; y++) {
-    const py = (y + 0.5) * CELL;
-    const rowOff = y * width;
-    const yOut = py < 0.35 || py > s.height - 0.35;
-    const ty0 = Math.floor(py - 0.27), ty1 = Math.floor(py + 0.27);
-    for (let x = 0; x < width; x++) {
-      const px = (x + 0.5) * CELL;
-      if (yOut || px < 0.35 || px > s.width - 0.35) {
-        blocked[rowOff + x] = 1;
-        continue;
+  const ex0 = Math.max(0, x0 - 1), ex1 = Math.min(width - 1, x1 + 1), ey0 = Math.max(0, y0 - 1), ey1 = Math.min(height - 1, y1 + 1);
+  const elevation = s.world?.levels[level]?.elevation;
+  for (let y = ey0; y <= ey1; y++) {
+    for (let x = ex0; x <= ex1; x++) {
+      const k = y * width + x;
+      let mask = 0;
+      if (!blocked[k]) for (let dir = 0; dir < 8; dir++) {
+        const nx = x + NEIGHBOR_DX[dir], ny = y + NEIGHBOR_DY[dir];
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || blocked[ny * width + nx] || blocked[y * width + nx] || blocked[ny * width + x]) continue;
+        if (elevation && !slopeWalkable(s, elevation, (x + 0.5) * cell, (y + 0.5) * cell, (nx + 0.5) * cell, (ny + 0.5) * cell)) continue;
+        mask |= 1 << dir;
       }
-      const tx0 = Math.floor(px - 0.27), tx1 = Math.floor(px + 0.27);
-      let tileBlocked = false;
-      for (let ty = ty0; ty <= ty1 && !tileBlocked; ty++) {
-        for (let tx = tx0; tx <= tx1; tx++) {
-          if (!TERRAIN[terrainAt(s, tx + 0.5, ty + 0.5, level)].walkable) {
-            tileBlocked = true;
-            break;
-          }
+      exits[k] = mask;
+    }
+  }
+  // An exit crosses a deposit's disc only from a cell within one step of it.
+  const margin = RESOURCE_RADIUS + cell;
+  for (const o of obstacles) {
+    if (o.r) continue;
+    const ox0 = Math.max(ex0, Math.floor((o.x - margin) / cell)), ox1 = Math.min(ex1, Math.floor((o.x + margin) / cell));
+    const oy0 = Math.max(ey0, Math.floor((o.y - margin) / cell)), oy1 = Math.min(ey1, Math.floor((o.y + margin) / cell));
+    for (let y = oy0; y <= oy1; y++) {
+      for (let x = ox0; x <= ox1; x++) {
+        const k = y * width + x, ax = (x + 0.5) * cell, ay = (y + 0.5) * cell;
+        for (let dir = 0; dir < 8; dir++) {
+          if (!(exits[k] & (1 << dir))) continue;
+          const dx = NEIGHBOR_DX[dir] * cell, dy = NEIGHBOR_DY[dir] * cell;
+          const t = clamp(((o.x - ax) * dx + (o.y - ay) * dy) / (dx * dx + dy * dy), 0, 1);
+          if (length2D(ax + t * dx - o.x, ay + t * dy - o.y) < RESOURCE_RADIUS) exits[k] &= ~(1 << dir);
         }
       }
-      if (tileBlocked) blocked[rowOff + x] = 1;
     }
   }
+  grid.regions = undefined;
+}
 
-  const obsData: number[] = [];
-  const buildings = idx ? idx.buildings : s.entities;
-  for (let i = 0; i < buildings.length; i++) {
-    const b = buildings[i];
-    if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
-    const r = buildingRadius(s, b);
-    obsData.push(b.id, b.x, b.y, r);
-    const y0 = Math.max(0, Math.floor((b.y - r) / CELL));
-    const y1 = Math.min(height, Math.ceil((b.y + r) / CELL));
-    const x0 = Math.max(0, Math.floor((b.x - r) / CELL));
-    const x1 = Math.min(width, Math.ceil((b.x + r) / CELL));
-    for (let y = y0; y < y1; y++) {
-      const dy = Math.abs((y + 0.5) * CELL - b.y);
-      if (dy >= r) continue;
-      const rowOff = y * width;
-      for (let x = x0; x < x1; x++) {
-        if (Math.abs((x + 0.5) * CELL - b.x) < r) blocked[rowOff + x] = 1;
-      }
-    }
-  }
+function refreshAround(s: GameState, grid: Grid, o: Obstacle): void {
+  const r = (o.r || RESOURCE_RADIUS) + grid.cell;
+  refreshCells(s, grid, o.x - r, o.y - r, o.x + r, o.y + r);
+}
 
-  const resources = idx ? idx.liveResources : s.resources;
-  for (let i = 0; i < resources.length; i++) {
-    const res = resources[i];
-    if (res.amount <= 0 || (res.level ?? 0) !== level) continue;
-    obsData.push(-res.id, res.x, res.y);
-    const r = 0.7;
-    const y0 = Math.max(0, Math.floor((res.y - r) / CELL));
-    const y1 = Math.min(height, Math.ceil((res.y + r) / CELL));
-    const x0 = Math.max(0, Math.floor((res.x - r) / CELL));
-    const x1 = Math.min(width, Math.ceil((res.x + r) / CELL));
-    for (let y = y0; y < y1; y++) {
-      const dy = Math.abs((y + 0.5) * CELL - res.y);
-      if (dy >= r) continue;
-      const rowOff = y * width;
-      for (let x = x0; x < x1; x++) {
-        const dx = Math.abs((x + 0.5) * CELL - res.x);
-        if (dx < r && length2D(dx, dy) < r) blocked[rowOff + x] = 1;
-      }
-    }
-  }
-
-  const reusableSearch = old && old.width === width && old.height === height ? old.search : undefined;
-  const grid: Grid = {
-    search: reusableSearch,
-    terrain,
-    sWidth: s.width,
-    sHeight: s.height,
-    walkableMask,
-    elevationCopy,
-    obsData,
-    checkedStepId: idx ? idx.stepId : -1,
-    checkedTerrainRev: tRev,
-    width,
-    height,
-    blocked,
-    edges: new Map<number, boolean>(),
+function createGrid(s: GameState, cell: number, level: number): Grid {
+  const width = Math.round(s.width / cell), height = Math.round(s.height / cell), cells = width * height;
+  return {
+    cell, level, width, height, sWidth: s.width, sHeight: s.height,
+    terrain: [], terrainCopy: [], elevationCopy: undefined, obstacles: [],
+    checkedStepId: -1, checkedTerrainRev: -1,
+    blocked: new Uint8Array(cells), ground: new Uint8Array(cells), exits: new Uint8Array(cells),
+    regions: undefined, regionBuffer: undefined, search: undefined,
   };
-  caches.set(cacheKey, grid);
+}
+
+function gridFor(s: GameState, cell: number, level: number): Grid {
+  const terrain = level === 0 ? s.terrain : s.world?.levels[level]?.terrain ?? [];
+  const elevation = s.world?.levels[level]?.elevation;
+  let caches = grids.get(s);
+  if (!caches) grids.set(s, caches = new Map());
+  const cacheKey = cell + level * 100;
+  let grid = caches.get(cacheKey);
+  if (!grid || grid.sWidth !== s.width || grid.sHeight !== s.height) caches.set(cacheKey, grid = createGrid(s, cell, level));
+
+  // Within one step only a revision bump can change the terrain. Between steps compare it.
+  const idx = getActiveIndex(s), revision = terrainRevision(s);
+  let refreshAll = false, tiles: number[] = [];
+  if (!idx || grid.terrain !== terrain || grid.checkedStepId !== idx.stepId || grid.checkedTerrainRev !== revision) {
+    const kinds = grid.terrainCopy.length === terrain.length ? changedIndices(grid.terrainCopy, terrain, FULL_REFRESH_TILES) : undefined;
+    const heights = !elevation && !grid.elevationCopy ? []
+      : elevation && grid.elevationCopy?.length === elevation.length ? changedIndices(grid.elevationCopy, elevation, FULL_REFRESH_TILES) : undefined;
+    if (!kinds || !heights) refreshAll = true;
+    else tiles = heights.length ? [...kinds, ...heights] : kinds;
+    if (refreshAll || tiles.length) {
+      grid.terrainCopy = terrain.slice();
+      grid.elevationCopy = elevation?.slice();
+    }
+    grid.terrain = terrain;
+    grid.checkedStepId = idx ? idx.stepId : -1;
+    grid.checkedTerrainRev = revision;
+  }
+
+  const obstaclesMatch = matchesObstacles(s, level, grid.obstacles);
+  if (obstaclesMatch && !refreshAll && !tiles.length) return grid;
+  const previous = grid.obstacles;
+  if (!obstaclesMatch) grid.obstacles = currentObstacles(s, level);
+  if (refreshAll) {
+    refreshCells(s, grid, 0, 0, s.width, s.height);
+    return grid;
+  }
+  for (const tile of tiles) {
+    const x = tile % s.width, y = Math.floor(tile / s.width);
+    refreshCells(s, grid, x - 0.5, y - 0.5, x + 1.5, y + 1.5);
+  }
+  if (obstaclesMatch) return grid;
+  const gone = new Map(previous.map(o => [o.id, o]));
+  for (const o of grid.obstacles) {
+    const old = gone.get(o.id);
+    if (old && old.x === o.x && old.y === o.y && old.r === o.r) gone.delete(o.id);
+    else refreshAround(s, grid, o);
+  }
+  for (const o of gone.values()) refreshAround(s, grid, o);
   return grid;
+}
+
+/** Number the connected regions, so a search knows at once whether its goal can be reached. */
+function regionsOf(grid: Grid): Int32Array {
+  if (grid.regions) return grid.regions;
+  const { width, exits, blocked } = grid, cells = blocked.length;
+  const regions = grid.regionBuffer ??= new Int32Array(cells);
+  regions.fill(0);
+  const stack: number[] = [];
+  let region = 0;
+  for (let seed = 0; seed < cells; seed++) {
+    if (blocked[seed] || regions[seed]) continue;
+    regions[seed] = ++region;
+    stack.push(seed);
+    while (stack.length) {
+      const k = stack.pop()!, mask = exits[k];
+      for (let dir = 0; dir < 8; dir++) {
+        if (!(mask & (1 << dir))) continue;
+        const n = k + NEIGHBOR_DY[dir] * width + NEIGHBOR_DX[dir];
+        if (!regions[n]) { regions[n] = region; stack.push(n); }
+      }
+    }
+  }
+  return grid.regions = regions;
 }
 
 // Half-tile A* retains passages wide enough for a unit but missed by tile centers.
@@ -373,6 +443,34 @@ export function approachRoute(s: GameState, from: Vec, to: Vec, reach: number, s
   if (!Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(to.x) || !Number.isFinite(to.y) || !Number.isFinite(reach) || !sameLevel(from, to)) return [];
   const coarse = routeOnGrid(s, from, to, reach, 0.5, side);
   return coarse.length ? coarse : routeOnGrid(s, from, to, reach, 0.25, side, true);
+}
+
+/** Distance to a point from the closest cell that a search from these regions can reach. */
+function nearestApproach(grid: Grid, regions: Int32Array, startRegions: ReadonlySet<number>, toX: number, toY: number): number {
+  const { cell, width, height, blocked } = grid;
+  let nearest = Infinity;
+  for (let y = 0; y < height; y++) {
+    const dy = (y + 0.5) * cell - toY;
+    if (Math.abs(dy) >= nearest) continue;
+    for (let x = 0; x < width; x++) {
+      const k = y * width + x;
+      if (blocked[k] || !startRegions.has(regions[k])) continue;
+      const distance = length2D((x + 0.5) * cell - toX, dy);
+      if (distance < nearest) nearest = distance;
+    }
+  }
+  return nearest;
+}
+
+/** Travel time onto each terrain, straight then diagonal. */
+function stepCosts(cell: number, speeds?: Partial<Record<TerrainKind, number>>): Float64Array {
+  const costs = new Float64Array(TERRAIN_KINDS.length * 2);
+  TERRAIN_KINDS.forEach((kind, code) => {
+    const speed = Math.max(speeds?.[kind] ?? TERRAIN[kind].speed, 0.1);
+    costs[code * 2] = cell / speed;
+    costs[code * 2 + 1] = Math.SQRT2 * cell / speed;
+  });
+  return costs;
 }
 
 // Refine only failed searches: legal one-tile building gaps can fall between coarse centers.
@@ -423,7 +521,8 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
   const { score, parent, seenStamp, closedStamp, goalStamp } = search;
 
   const rr = Math.max(reach + 0.2, 0.4);
-  let goalCount = 0;
+  const regions = regionsOf(grid), startRegions = new Set(starts.map(k => regions[k]));
+  let goalCount = 0, reachable = false;
   const gy0 = Math.max(0, Math.floor((toY - rr) / CELL)), gy1 = Math.min(height, Math.ceil((toY + rr) / CELL));
   const gx0 = Math.max(0, Math.floor((toX - rr) / CELL)), gx1 = Math.min(width, Math.ceil((toX + rr) / CELL));
   for (let y = gy0; y < gy1; y++) {
@@ -433,10 +532,14 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
       if (!blocked[k] && length2D((x + 0.5) * CELL - toX, py - toY) <= rr) {
         goalStamp[k] = stamp;
         goalCount++;
+        reachable ||= startRegions.has(regions[k]);
       }
     }
   }
-  if (goalCount === 0 && !settle) return [];
+  if (!reachable && !settle) return [];
+  // Moving less than a tile closer is not worth leaving the current position for.
+  const nearest = reachable ? 0 : nearestApproach(grid, regions, startRegions, toX, toY);
+  if (!reachable && nearest >= length2D(fromX - toX, fromY - toY) - 1) return [];
 
   let heapKey = search.heapKey;
   let heapScore = search.heapScore;
@@ -475,13 +578,11 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
     push(k, g + h);
   }
 
-  const factionTerrainSpeeds = side !== undefined ? factionFor(s, side).terrainSpeeds : undefined;
-  const edges = grid.edges;
+  const speeds = side !== undefined ? factionFor(s, side).terrainSpeeds : undefined;
+  const costs = stepCosts(CELL, speeds), { exits, ground } = grid;
   let end = -1;
-  // Moving less than a tile closer is not worth leaving the current position for.
-  let nearest = -1, nearestDistance = length2D(fromX - toX, fromY - toY) - 1;
-  // With no open goal cell the search can only settle. It heads for the goal first, so a bounded one is enough.
-  let budget = goalCount === 0 ? SETTLE_BUDGET : Infinity;
+  // With no open goal cell a bounded search is enough: it heads for the goal first.
+  let budget = goalCount === 0 ? SETTLE_BUDGET : Infinity, settled = -1, settledDistance = length2D(fromX - toX, fromY - toY) - 1;
 
   while (openLen > 0 && budget-- > 0) {
     const k = heapKey[0];
@@ -510,43 +611,29 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
     closedStamp[k] = stamp;
     const x = k % width, y = Math.floor(k / width);
     const kxPos = (x + 0.5) * CELL, kyPos = (y + 0.5) * CELL;
-    const rowY = y * width;
-    const kScore = score[k];
-    if (settle) {
+    const kScore = score[k], mask = exits[k];
+    if (!reachable) {
       const remaining = length2D(kxPos - toX, kyPos - toY);
-      if (remaining < nearestDistance) { nearestDistance = remaining; nearest = k; }
+      if (remaining < settledDistance) { settledDistance = remaining; settled = k; }
+      if (remaining <= nearest) break;
     }
 
     for (let dir = 0; dir < 8; dir++) {
-      const dx = NEIGHBOR_DX[dir], dy = NEIGHBOR_DY[dir];
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-      const rowNY = ny * width;
-      const n = rowNY + nx;
-      if (blocked[n] || closedStamp[n] === stamp || (dx !== 0 && dy !== 0 && (blocked[rowY + nx] || blocked[rowNY + x]))) continue;
-      const lo = k < n ? k : n, hi = k < n ? n : k;
-      const edge = lo * totalCells + hi;
-      let clear = edges.get(edge);
-      const nxPos = (nx + 0.5) * CELL, nyPos = (ny + 0.5) * CELL;
-      if (clear === undefined) {
-        clear = segmentWalkableCoords(s, kxPos, kyPos, nxPos, nyPos, level);
-        edges.set(edge, clear);
-      }
-      if (!clear) continue;
-      const terrain = terrainAt(s, nxPos, nyPos, level);
-      const speed = factionTerrainSpeeds?.[terrain] ?? TERRAIN[terrain].speed;
-      const value = kScore + NEIGHBOR_COST[dir] * CELL / (speed > 0.1 ? speed : 0.1);
+      if (!(mask & (1 << dir))) continue;
+      const nx = x + NEIGHBOR_DX[dir], ny = y + NEIGHBOR_DY[dir], n = ny * width + nx;
+      if (closedStamp[n] === stamp) continue;
+      const value = kScore + costs[ground[n] * 2 + (dir < 4 ? 0 : 1)];
       if (seenStamp[n] !== stamp || value < score[n]) {
         seenStamp[n] = stamp;
         score[n] = value;
         parent[n] = k;
-        const h = Math.max(0, length2D(nxPos - toX, nyPos - toY) - rr) / 1.15;
+        const h = Math.max(0, length2D((nx + 0.5) * CELL - toX, (ny + 0.5) * CELL - toY) - rr) / 1.15;
         push(n, value + h);
       }
     }
   }
 
-  if (end === -1) end = nearest;
+  if (end === -1) end = settled;
   if (end === -1) return [];
   const result: Vec[] = [];
   for (let k = end; k !== -1; k = parent[k]) {
