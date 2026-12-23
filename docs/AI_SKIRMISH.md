@@ -44,7 +44,7 @@ At most one computer player decides in a simulation step; see `docs/SIMULATION_P
 
 ### Balance sample
 
-Rules 4.2.0 were tuned on seeds 5, 11 and 42. The final rules then played 240 games on seeds 606, 1701, 3141 and 8675, which no earlier run had used: every ordered pairing on small and medium maps.
+Rules 4.2.0 were tuned on seeds 5, 11 and 42. The resulting rules then played 240 games on seeds 606, 1701, 3141 and 8675, which no earlier run had used: every ordered pairing on small and medium maps.
 
 | Faction | Overall | Small | Medium |
 | --- | --- | --- | --- |
@@ -56,6 +56,19 @@ Rules 4.2.0 were tuned on seeds 5, 11 and 42. The final rules then played 240 ga
 | Automata | 38% | 38% | 38% |
 
 Every game finished, the longest in 21 minutes, and the first side won 115. Each overall figure rests on 80 games and each map figure on 40, so differences below about 11 and 16 points mean little. An earlier version of the tuning was rejected on its own fresh seeds because it left Automata at 29% and Tideborn at 66%, and another because it left Ashen Host at 19%.
+
+A review then made group orders keep their arrangement on short moves and fit the layout inside the map edge, and played 240 games under those final rules and 240 under 4.1.0 on the same new seeds: 9001, 271, 60601 and 7070.
+
+| Faction | 4.1.0 overall | 4.2.0 overall | 4.2.0 small | 4.2.0 medium |
+| --- | --- | --- | --- | --- |
+| Ironclad | 28% | 36% | 30% | 43% |
+| Wild Court | 71% | 56% | 53% | 60% |
+| Deepforge | 41% | 39% | 60% | 18% |
+| Ashen Host | 49% | 51% | 48% | 55% |
+| Tideborn | 71% | 61% | 53% | 70% |
+| Automata | 40% | 56% | 58% | 55% |
+
+By map size, 4.1.0 ran from 23% to 85%. Deepforge's 18% on medium maps was mostly chance: 100 more medium games on ten other seeds gave it 45%, so about 37% of 140. It still loses most medium games to Wild Court. Automata's 38% and 56% in the two samples show how far 80 games can wander.
 
 Small strength changes came with these rules. Fury builds at .14 for each attack (from .11). A point of unit shield stops 1.25 damage, and a machine repairs 4 hit points a second once its shield is full again. Ward Engines cast by themselves only when several allies need the charge. Illusions have 30% of the original's health (from 40%), and Tidecallers reach 3.5 tiles (from 5). Faction definitions did not change, so the built-in content hash is the same.
 

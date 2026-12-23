@@ -102,7 +102,7 @@ export const ABILITIES={
  'corpse-shell':{name:'Corpse Bombardment',description:'Consume a nearby visible corpse to charge the next area shell.',cooldown:0},
  'flood-shell':{name:'Flood Shell',description:'Spend 6 crystal to slow troops near the next impact for 6 seconds.',cooldown:0},
  'powered-beam':{name:'Power Beam',description:'Spend 8 crystal to power 4 beam shots. Beam damage pierces armor.',cooldown:0},
- surge:{name:'Returning Tide',description:'Restore 35 HP to allies within 5 tiles and grant 25% movement speed for 6 seconds.',cooldown:20},
+ surge:{name:'Returning Tide',description:'Restore 35 HP to allies within 3.5 tiles and grant 25% movement speed for 6 seconds.',cooldown:20},
  ward:{name:'Restore Wards',description:'Restore 24 shield to friendly machines within 5 tiles.',cooldown:20},
  entrench:{name:'Emplace / Pack up',description:'Hold position and prepare for 3 seconds to gain armor and damage. Cannons also gain range. Movement cancels emplacement.',cooldown:0},
  raise:{name:'Raise Fallen',description:'Consume up to two nearby corpses to raise temporary Boneguards. Requires free population.',cooldown:22},

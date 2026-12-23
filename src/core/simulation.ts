@@ -10,7 +10,7 @@ import { ageCharge, canAmbush, canCaptureSiege, canObserveTacticalEntity, cavalr
 import { absorbFactionShield, factionArmorBonus, factionCanFire, factionDamageFactor, factionMovementFactor, factionSplashRadius, initializeFactionSystems, isFactionCommand, issueFactionCommand, recordFactionDamage, recordFactionDeath, stepFactionActor, stepFactionSystems } from './faction-systems';
 import { factionSystemDefinition, TROPHY_STANDARD } from './faction-systems-content';
 import type { FactionSystemHooks } from './faction-systems';
-import { groupOffsets, groupRadius, personalSpace } from './group-slots';
+import { fitOffsets, groupOffsets, groupRadius, personalSpace } from './group-slots';
 import { DIRECTIONS_24, DIRECTIONS_32, facing8, length2D } from './geometry';
 import { commanderArtifact, creditCombat, dropArtifact, dropArtifacts, equipArtifact, promote, progressionStats, recordCombatExposure, recoverArtifact, stepVeterans, unequipArtifact } from './unit-progression';
 import { commanderDied, engineerBuild, fieldRepair, heroRecruitmentReason, launchSpecialistShot, specialistShotReady, resolveSpecialistShots, runSpecialistAI, specialistAbility, stepSpecialists, updateBeacons } from './specialist-systems';
@@ -484,7 +484,7 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  if(!Number.isFinite(c.x)||!Number.isFinite(c.y))return false;
  const formed=units.filter(e=>!!e.tactics?.formation&&levelOf(e)===(c.level??0));if(formed.length&&!c.queued){const f=formed[0].tactics!.formation!;setFormation(s,formed,f.kind,f.spacing,f.facing,{x:clamp(c.x,.6,s.width-.6),y:clamp(c.y,.6,s.height-.6),level:c.level??0});}
  const observed=observedCommandState(s,side),level=c.level===undefined?{}:{level:c.level};
- const offsets=groupOffsets(units,c,s.starts[side].y<s.height/2?1:-1);
+ const offsets=fitOffsets(groupOffsets(units,c,s.starts[side].y<s.height/2?1:-1),c,s.width,s.height,.6);
  const slot=(offset:Vec,share:number):Vec=>({x:clamp(c.x+offset.x*share,.6,s.width-.6),y:clamp(c.y+offset.y*share,.6,s.height-.6),...level});
  const centerOpen=units.length>1&&walkable(observed,c.x,c.y,c.level??0);
  const destinations=units.map((e,i)=>{

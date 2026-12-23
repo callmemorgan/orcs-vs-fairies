@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupOffsets, groupRadius, personalSpace } from '../src/core/group-slots';
+import { fitOffsets, groupOffsets, groupRadius, personalSpace } from '../src/core/group-slots';
 import type { SlotUnit } from '../src/core/group-slots';
 import { captureRuntime, createGame, createMatch, issueCommand, refreshVisibility, spawnEntity, stepGame } from '../src/core/simulation';
 import type { Entity, GameState, UnitRole } from '../src/core/types';
@@ -36,6 +36,17 @@ describe('places for a group order', () => {
       expect(ahead(['melee', 'spear', 'cavalry'])).toBeGreaterThan(ahead(['ranged']));
       expect(ahead(['ranged'])).toBeGreaterThan(ahead(['siege']));
     }
+  });
+  it('keeps the present arrangement after a short move in any direction', () => {
+    const units = group(16), offsets = groupOffsets(units, { x: 30, y: 24 }, 1), standing = units.map((u, i) => ({ ...u, x: 30 + offsets[i].x, y: 24 + offsets[i].y }));
+    for (const [dx, dy] of [[0, 0], [2, 0], [-2, 0], [0, -2], [1, -1]]) groupOffsets(standing, { x: 30 + dx, y: 24 + dy }, 1).forEach((offset, i) => expect(gap(offset, offsets[i])).toBeLessThan(.6));
+  });
+  it('moves the layout inward at the edge of the map instead of stacking units there', () => {
+    const units = group(16), corner = { x: 59, y: 1 }, places = fitOffsets(groupOffsets(units, corner, 1), corner, 60, 48, .6).map(o => ({ x: corner.x + o.x, y: corner.y + o.y }));
+    places.forEach((a, i) => {
+      expect(a.x).toBeGreaterThan(.59); expect(a.y).toBeGreaterThan(.59); expect(a.x).toBeLessThan(59.41); expect(a.y).toBeLessThan(47.41);
+      for (const b of places.slice(0, i)) expect(gap(a, b)).toBeGreaterThan(.9);
+    });
   });
 });
 
