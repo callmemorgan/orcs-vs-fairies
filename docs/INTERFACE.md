@@ -5,7 +5,7 @@ The interface supports 1280 × 720 and larger. Narrower windows keep every contr
 ## Start screen
 
 - The launch bar at the bottom is outside the scrolling area, so **Begin skirmish** is always visible.
-- Quick setup covers opponent, map size, seed and world. **Advanced options** holds difficulty, personality, opening, team setup, handicaps and mods, and its summary line shows the current AI choices while closed.
+- Quick setup covers opponent, map size, seed and world. **Advanced options** holds difficulty, personality, opening, team setup, handicaps and mods, and its summary line shows the current AI choices while closed. If a setup cannot start, the section opens and the reason appears above the launch bar.
 - The sidebar groups destinations as Play, Workshop, and Records and settings.
 
 ## In a match
@@ -22,7 +22,7 @@ The interface supports 1280 × 720 and larger. Narrower windows keep every contr
 | Faction powers | Shift+F |
 | Ally requests (team matches) | Shift+R |
 
-Shortcuts do nothing while a dialog is open or a text field has focus. They are fixed; a custom control profile that binds the same chord runs both actions. Saves, Replay, Analysis, Photo mode, Controls and Report a bug follow below a divider. **More tools** opens Missions, Online, Competitions, Tournaments, the editor, Community packages and Cosmetics. It stays open under a dialog it launched so that focus returns to the launcher; Escape or a click on the battlefield closes it.
+Shortcuts do nothing while a dialog is open or a text field has focus. They are fixed, but a control profile that binds the same chord to a game action takes priority. Focus stays on the battlefield, so its keys keep working after a tool closes. Saves, Replay, Analysis, Photo mode, Controls and Report a bug follow below a divider. **More tools** opens Missions, Online, Competitions, Tournaments, the editor, Community packages and Cosmetics. It stays open under a dialog it launched so that focus returns to the launcher; Escape or a click on the battlefield closes it.
 
 The practice coach writes out its first tip and lists the others by title. Hover or focus a title to read it, or press × to dismiss it. The checkbox turns the coach off.
 

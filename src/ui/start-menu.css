@@ -99,3 +99,5 @@ h1 span { margin: 0 4px; font-size: .55em; font-style: italic; color: var(--acce
   .faction-portrait { height: 112px; }
   .banner-brief { min-height: 30px; margin-top: 9px; }
 }
+/* Launch problems, such as an invalid team setup, are reported just above the launch bar. */
+[data-screen='menu'] .notice { z-index: 30; top: auto; bottom: 108px; background: var(--bad-surface); color: var(--bad-ink); left: calc(50% + var(--menu-rail) / 2); border-color: var(--bad-edge); }

@@ -5,3 +5,4 @@
 @media(max-width:600px){.objective-panel{top:104px;right:8px;width:250px;max-height:calc(100vh - 430px);font-size:11px}}
 
 .objective-overlay{position:absolute;inset:0;z-index:95;display:grid;place-items:center;background:var(--scrim);pointer-events:auto}.objective-overlay[hidden]{display:none!important}.objective-overlay .objective-panel{position:relative;top:auto;right:auto;width:min(550px,calc(100vw - 32px));max-height:calc(100dvh - 64px);box-shadow:var(--shadow-panel)}.photo-mode .objective-overlay{visibility:hidden}
+.objective-panel-close{float:right;margin:0 0 8px 12px}.objective-panel>.objective-panel-close+*{margin-top:4px}

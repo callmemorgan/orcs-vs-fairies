@@ -105,7 +105,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   let localSide:Side=0;let playerView=new PlayerView(localSide);
   let actionsKey='';
   let actionMode:'build'|'recruit'|'orders'='build';
-  let noticeUntil=0;
+  let noticeTimer:ReturnType<typeof setTimeout>|undefined;
   const actions:Array<{button:HTMLButtonElement; stateEl:HTMLElement; kbdEl:HTMLElement|null; lastCooldown?:string; cost?:Cost; train?:boolean; unitRole?:UnitRole; buildRole?:BuildingRole; definitionId?:string; entity?:Entity; ability?:boolean; upgrade?:UpgradeId; description:string; name:string; hotkey?:string}> = [];
   let lastStatsMarkup='';
   root.innerHTML=`
@@ -143,13 +143,13 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         <div class="match-clock" id="clock">00:00</div><button id="display-button" class="small-button">Display</button><button id="technology-button" class="small-button">Technologies</button><button id="sound-button" class="small-button" aria-pressed="false">Mute sound</button><button id="pause-button" class="small-button">Pause</button><button id="restart-button" class="small-button">Restart</button>
       </header>
       <div class="objective-tag">Destroy all enemy strongholds</div>
-      <div class="notice" role="status" aria-live="polite" hidden></div>
       <footer class="tactical-bar">
         <section class="minimap-panel panel"><div class="panel-label">ELDERWOOD <span>TACTICAL MAP</span></div><canvas id="minimap" width="216" height="216" title="Click to move your camera" aria-label="Tactical map; click to center the camera"></canvas><div class="minimap-alert-list" aria-label="Tactical alerts" hidden></div><span class="minimap-alert-status" role="status" aria-live="polite"></span></section>
         <section class="selection-panel panel"><div class="panel-label">SELECTION <span id="selection-count">NO UNITS</span></div><div class="selection-content"><div class="portrait" id="portrait">⚑</div><div class="selection-details"><h2 id="selection-name">Your command awaits</h2><div class="health-track" hidden><div id="health-fill"></div></div><div class="construction-track" hidden><i></i></div><p id="selection-status">Select a worker to gather resources or raise your first buildings.</p><p id="selection-description" hidden></p><div id="selection-stats"></div><p id="selection-veteran" hidden></p><p id="selection-beacon" role="status" hidden></p></div></div><div class="selection-roster" id="selection-roster"></div><div id="specialist-controls" role="group" aria-label="Promotions and equipment" hidden></div><div id="production-queue"></div><div class="saved-groups" id="saved-groups" aria-label="Control groups"></div><div class="key-guide"><span><kbd>F2</kbd> Army</span><span><kbd>Shift</kbd> Add selection</span><span><kbd>Ctrl + 1–9</kbd> Set group</span><span><kbd>1–9</kbd> Recall group</span><span><kbd>Space</kbd> Home</span></div></section>
         <section class="command-panel panel"><div class="panel-label">ORDERS <span id="command-hint">SELECT A UNIT</span><nav id="command-tabs" aria-label="Command category" hidden><button data-mode="build">Build</button><button data-mode="recruit">Recruit</button><button data-mode="orders">Orders</button></nav></div><div id="action-buttons"></div><div class="command-note"><span id="order-hint">Right-click to give orders</span> <span><kbd>Esc</kbd> Cancel</span></div></section>
       </footer>
     </section>
+    <div class="notice" role="status" aria-live="polite" hidden></div>
     <div class="loading-battle" role="status" hidden><div class="loading-card"><span id="loading-label">Preparing the battlefield…</span><div class="loading-track" hidden><i id="loading-fill"></i></div></div></div>
     <section class="game-overlay" hidden><div class="overlay-card panel"><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><button id="resume-button" class="primary">Return to battle</button><button id="overlay-restart" class="small-button">New skirmish</button></div></section>
   </main>`;
@@ -199,8 +199,8 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     if(pct===undefined){loadingTrack.hidden=true;loadingFill.style.width='0%';}
     else{loadingTrack.hidden=false;loadingFill.style.width=`${pct}%`;}
   };
-  const notice=(text:string)=>{setNodeText(noticeEl,text);noticeEl.hidden=false;noticeUntil=performance.now()+4500;};
-  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;noticeUntil=0;noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;setLoadingProgress();paused=false;overlay.hidden=true;actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
+  const notice=(text:string)=>{setNodeText(noticeEl,text);noticeEl.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{noticeEl.hidden=true;},4500);};
+  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;clearTimeout(noticeTimer);noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;setLoadingProgress();paused=false;overlay.hidden=true;actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
   factionCards.forEach(button=>button.addEventListener('click',()=>{
     faction=button.dataset.faction as FactionId;
     setNodeText(bannerBriefName,FACTIONS[faction].name);setNodeText(bannerBriefDesc,FACTIONS[faction].description);
@@ -370,7 +370,6 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
       setNodeText(factionNameEl,definition.name);const loadout=callbacks?.cosmetics?.()??{};attribute(bannerPortrait,'src',loadout.portrait?cosmeticImage(loadout.portrait):player.faction.includes(':')?art(definition.units.melee.id):`/assets/portrait-${player.faction}.png`);assign(bannerPortrait,'alt',loadout.portrait?.name??'');const bannerId=loadout.banner?.id??'';if(cosmeticBanner.dataset.cosmetic!==bannerId){cosmeticBanner.dataset.cosmetic=bannerId;cosmeticBanner.innerHTML=loadout.banner?`<img src="${cosmeticImage(loadout.banner)}" alt="${escape(loadout.banner.name)}" width="32" height="32" />`:'';}setNodeText(woodEl,Math.floor(player.wood).toString());setNodeText(oreEl,Math.floor(player.ore).toString());setNodeText(crystalEl,Math.floor(player.crystal).toString());setNodeText(populationEl,`${player.population} / ${player.cap}`);
       assign(objectiveTag,'textContent',`${AGE_NAMES[playerAge(s.players[localSide])]} · ${s.scenario?.definition.title ?? (s.rules?.mode==='hill'?'Capture and defend the hill':s.rules?.mode==='relic'?'Collect and defend the relics':s.rules?.mode==='survival'?'Defeat every survival wave':s.rules?.mode==='scenario'?'Complete the scenario objectives':'Destroy all enemy strongholds')} · ${s.mapSize} · seed ${s.seed}`);
       setNodeText(clockEl,`${Math.floor(s.time/60).toString().padStart(2,'0')}:${Math.floor(s.time%60).toString().padStart(2,'0')}`);
-      if(!noticeEl.hidden&&performance.now()>noticeUntil)assign(noticeEl,'hidden',true);
       const selectedSet=selected.length>1?new Set(selected):null;
       const entities:Entity[]=[];
       if(selected.length){

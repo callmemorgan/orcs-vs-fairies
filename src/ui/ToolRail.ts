@@ -10,8 +10,9 @@ const rank = (button: Element) => { const index = order.indexOf(nameOf(button));
  * Sorts every launcher that panels append to the shared toolbar into named groups.
  * The start screen shows the groups as a sidebar. A match shows an icon rail, with
  * destinations that leave the battlefield behind the "More tools" button.
+ * A control profile that binds a rail shortcut to a game action takes priority.
  */
-export function mountToolRail(toolbar: HTMLElement) {
+export function mountToolRail(toolbar: HTMLElement, isBoundByPlayer: (shortcut: string) => boolean = () => false) {
   const document = toolbar.ownerDocument;
   const groups = {} as Record<ToolGroup, HTMLElement>;
   for (const id of Object.keys(TOOL_GROUP_LABELS) as ToolGroup[]) {
@@ -62,7 +63,9 @@ export function mountToolRail(toolbar: HTMLElement) {
     if (!button || button.disabled || button.hidden || toolbar.getClientRects().length === 0 || getComputedStyle(toolbar).visibility === 'hidden') return;
     const modal = Array.from(document.querySelectorAll('[aria-modal="true"],dialog[open]')).some(dialog => !dialog.closest('[hidden]') && (dialog as HTMLElement).getClientRects().length > 0);
     if (modal) return;
-    event.preventDefault(); button.focus(); button.click();
+    if (isBoundByPlayer(button.dataset.shortcut!)) return;
+    // Focus stays where it was, so Space and the other battlefield keys keep working afterwards.
+    event.preventDefault(); button.click();
   };
   more.addEventListener('click', onMore); toolbar.addEventListener('keydown', onToolbarKey);
   document.addEventListener('pointerdown', onPointer, true); document.addEventListener('keydown', onShortcut);

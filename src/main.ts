@@ -206,7 +206,7 @@ function start(next:FactionId,nextOpponent:FactionId=opponent,mapSize:MapSize="m
   roster.setContent(modLibrary.bundle());
   const state=benchmark?createPerformanceGame():custom||roster.enabled?createMatch({...(custom||modLibrary.list().length?{content:modLibrary.bundle()}:{}),map:{seed,size:mapSize,biome:selectedBiome()},players:roster.getPlayers(next,nextOpponent,aiOptions.value),rules:roster.getRules()}):createGame(next,seed,nextOpponent,{mapSize,biome:selectedBiome(),ai:[{},aiOptions.value]});
   campaignHost.clear();replacementGeneration++;launch(state);
- }catch(error){shell.notice(error instanceof Error?error.message:'Cannot start this skirmish.');}
+ }catch(error){if(roster.enabled)root.querySelector<HTMLDetailsElement>('.menu-advanced')!.open=true;shell.notice(error instanceof Error?error.message:'Cannot start this skirmish.');}
 }
 /** Launch an admitted editor mission through the normal application host. */
 export function launchAuthoredScenario(definition:unknown,label?:string):GameState {

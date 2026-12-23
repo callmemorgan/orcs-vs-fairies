@@ -125,7 +125,7 @@ async function proveLegacy(page){
   for(const [key,value] of Object.entries(historical.game.runtime))assert.deepEqual(migrated.game.runtime[key],value,`Historical runtime.${key} must be preserved`);
   assert.deepEqual(migrated.game.state.teams,[0,1]);assert.deepEqual(migrated.game.state.incomeFactors,[1,1]);assert.deepEqual(migrated.game.state.populationLimits,[100,100]);assert.equal(migrated.game.state.sharedVision,true);
   assert.equal(migrated.replay.initial.state.tick,historical.game.state.tick);assert.equal(migrated.replay.finalTick,historical.game.state.tick);
-  assert.match(await page.locator('.war-hud .notice').textContent(),/older simulation rules/);
+  assert.match(await page.locator('.war-shell .notice').textContent(),/older simulation rules/);
   record('Unchanged historical version 1 session imports as version 4 with original state/runtime fields, team defaults and unit tactics defaults',{source:legacyPath,capturedSource,sourceSha256,sourceVersion:historical.game.version,migratedVersion:migrated.game.version,tick:migrated.game.state.tick,teams:migrated.game.state.teams,replayInitialTick:migrated.replay.initial.state.tick,tacticsDefaults:migrated.game.state.entities.filter(entity=>entity.kind==='unit').map(entity=>({id:entity.id,tactics:entity.tactics}))});
   await closeTool(page);await page.waitForFunction(()=>window.rts.paused===false);await page.waitForFunction(tick=>window.rts.state.tick>tick+4,historical.game.state.tick);
   assert.equal(await page.locator('.game-overlay').isVisible(),false);record('Historical save replacing a paused replay resumes its new local simulation');

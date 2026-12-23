@@ -108,7 +108,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   }
   const photoButton=button('Photo mode',()=>{try{close();callbacks.photo();}catch(error){open('report');showError(error);}});photoButton.dataset.sessionTool='photo';toolbar.append(photoButton);
   dialog.append(header,nav,notice,...panels.values());overlay.append(dialog);host.append(toolbar,overlay);root.append(host);
-  const rail=mountToolRail(toolbar);
+  const rail=mountToolRail(toolbar,shortcut=>callbacks.getBindings().some(binding=>binding.key.split(' or ').includes(shortcut)));
   const showMessage=(text:string,failed=false)=>{notice.textContent=text;notice.hidden=!text;notice.classList.toggle('session-error',failed);};
   const showError=(error:unknown)=>showMessage(errorText(error),true);
   async function run(operation:()=>MaybePromise<unknown>,success?:string,control?:HTMLButtonElement) {

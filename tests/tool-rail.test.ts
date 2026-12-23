@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountToolRail } from '../src/ui/ToolRail';
 import { TOOL_CATALOG } from '../src/ui/toolCatalog';
 
-let toolbar: HTMLElement, rail: ReturnType<typeof mountToolRail>;
+let toolbar: HTMLElement, rail: ReturnType<typeof mountToolRail>, bound: string | undefined;
 const launcher = (name: string, click = () => {}) => {
   const button = document.createElement('button'); button.type = 'button'; button.textContent = name; button.onclick = click;
   toolbar.append(button); return button;
@@ -14,7 +14,7 @@ const more = () => toolbar.querySelector<HTMLButtonElement>('.tool-more')!;
 
 beforeEach(() => {
   document.body.innerHTML = '<main class="war-shell"></main><nav class="session-toolbar"></nav>';
-  toolbar = document.querySelector('nav')!; launcher('Saves'); rail = mountToolRail(toolbar);
+  toolbar = document.querySelector('nav')!; launcher('Saves'); bound = undefined; rail = mountToolRail(toolbar, shortcut => shortcut === bound);
 });
 afterEach(() => { rail.dispose(); document.body.replaceChildren(); vi.restoreAllMocks(); });
 
@@ -69,8 +69,9 @@ describe('tool rail', () => {
     const dialog = document.createElement('section'); dialog.setAttribute('aria-modal', 'true'); document.body.append(dialog);
     vi.spyOn(dialog, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList); press(); dialog.remove();
     tactics.disabled = true; press(); tactics.disabled = false;
+    bound = 'Shift+T'; press(); bound = undefined;
     expect(click).not.toHaveBeenCalled();
-    press(); expect(click).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(tactics);
+    press(); expect(click).toHaveBeenCalledOnce(); expect(document.activeElement).not.toBe(tactics);
     rail.dispose(); press(); expect(click).toHaveBeenCalledOnce();
   });
 });
