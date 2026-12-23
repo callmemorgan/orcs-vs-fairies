@@ -9,6 +9,8 @@ import { createGame } from '../src/core/simulation';
 import type { Entity } from '../src/core/types';
 import { mountShell } from '../src/ui/Hud';
 
+const stream = vi.hoisted(() => ({ atlas: vi.fn() }));
+vi.mock('../src/game/AtlasStream', () => ({ streamAtlas: stream.atlas }));
 vi.mock('phaser', () => ({
   default: {
     Loader: { Events: { COMPLETE: 'complete' } },
@@ -30,6 +32,7 @@ describe('remote-friendly asset loading', () => {
   }
 
   beforeEach(() => {
+    stream.atlas.mockReset();
     images.length = 0;
     vi.stubGlobal('Image', StubImage);
     vi.stubGlobal('navigator', {});
@@ -43,18 +46,26 @@ describe('remote-friendly asset loading', () => {
     const textures = new Map<string, string[]>();
     const queuedAtlases: { key: string; image: string; data: string }[] = [];
     const emitter = new EventEmitter();
-    let deferExecution = false;
-    const pendingDeferred: { key: string; data: string }[] = [];
+    const addAtlas = ({ key, data }: { key: string; data: string }) => textures.set(key, Object.keys(readJson(data).frames));
+    const arriving: ((error?: Error) => void)[] = [];
+    stream.atlas.mockImplementation((_textures, atlas) => {
+      queuedAtlases.push(atlas);
+      return new Promise<void>((resolve, reject) => arriving.push(error => {
+        if (error) return reject(error);
+        addAtlas(atlas);
+        resolve();
+      }));
+    });
+    const settle = async (error?: Error) => {
+      arriving.splice(0).forEach(finish => finish(error));
+      await new Promise(resolve => setTimeout(resolve));
+    };
     const load = Object.assign(emitter, {
       json: vi.fn(),
       svg: vi.fn((key: string) => textures.set(key, [])),
       atlas: vi.fn((key: string, image: string, data: string) => {
         queuedAtlases.push({ key, image, data });
-        if (deferExecution) {
-          pendingDeferred.push({ key, data });
-        } else {
-          textures.set(key, Object.keys(readJson(data).frames));
-        }
+        addAtlas({ key, data });
       }),
       image: vi.fn((key: string) => textures.set(key, [])),
       spritesheet: vi.fn((key: string, url: string, config: { frameWidth: number }) => {
@@ -87,19 +98,13 @@ describe('remote-friendly asset loading', () => {
       load,
       textures,
       queuedAtlases,
-      setDefer(value: boolean) { deferExecution = value; },
-      completeDeferred() {
-        for (const item of pendingDeferred.splice(0)) {
-          textures.set(item.key, Object.keys(readJson(item.data).frames));
-          emitter.emit('filecomplete', item.key, 'atlasjson');
-        }
-        emitter.emit('complete');
-      },
+      /** The streamed sheets arrive, or fail with an error. */
+      settle,
       lastFrame: () => lastFrame,
     };
   }
 
-  it('uses AVIF atlases, skips manifest fetch when prefetched, defers retinue sheets until create(), and pauses 2x detail until deferred sheets arrive', () => {
+  it('uses AVIF atlases, skips manifest fetch when prefetched, defers retinue sheets until create(), and pauses 2x detail until deferred sheets arrive', async () => {
     const h = createHarness();
     const art = new ArtRuntime(h.scene);
     art.preload(['orcs', 'fairies'], undefined, {
@@ -117,9 +122,7 @@ describe('remote-friendly asset loading', () => {
     expect(h.textures.has('retinue-shared-0')).toBe(false);
 
     // Start streaming deferred retinue atlases after match becomes playable
-    h.setDefer(true);
     art.loadDeferred();
-    expect(h.load.start).toHaveBeenCalledOnce();
     expect(h.queuedAtlases.map(a => a.key).sort()).toEqual([
       'fairy-0', 'fairy-1', 'fairy-2', 'fairy-3', 'orc-0', 'orc-1', 'orc-2', 'orc-3',
       'retinue-fairies-0', 'retinue-fairies-1', 'retinue-orcs-0', 'retinue-orcs-1', 'retinue-shared-0', 'retinue-shared-1',
@@ -134,7 +137,7 @@ describe('remote-friendly asset loading', () => {
     expect(images).toHaveLength(0);
 
     // Deferred sheets finish -> commander & creatures render and 2x detail resumes
-    h.completeDeferred();
+    await h.settle();
     expect(art.creature(1, true, 120, 120, 0, 0)).toBe(true);
     expect(h.lastFrame()).toMatch(/^world-monster\/idle\/0\//);
     const commander = { ...hq, kind: 'unit', role: 'special', definitionId: 'core:orcs-commander', animation: 'idle', facing: 0 } as Entity;
@@ -145,8 +148,6 @@ describe('remote-friendly asset loading', () => {
     expect(images.length).toBeGreaterThan(0);
 
     art.dispose();
-    expect(h.load.listenerCount('filecomplete')).toBe(0);
-    expect(h.load.listenerCount('complete')).toBe(0);
   });
 
   it('loads a retinue sheet immediately during preload when one of its actors is already on the map', () => {
@@ -162,7 +163,7 @@ describe('remote-friendly asset loading', () => {
     expect(art.loaded).toBe(true);
   });
 
-  it('starts with the visible faction and streams a rival that is still in the fog', () => {
+  it('starts with the visible faction and streams a rival that is still in the fog', async () => {
     const h = createHarness();
     const art = new ArtRuntime(h.scene);
     art.preload(['orcs', 'fairies'], undefined, { manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq', 'orc-worker']) });
@@ -170,18 +171,17 @@ describe('remote-friendly asset loading', () => {
     art.ready();
     expect(art.loaded).toBe(true);
 
-    h.setDefer(true);
     art.loadDeferred();
     expect(h.queuedAtlases[1].key).toBe('fairy-0');
     const state = createGame('orcs', 4127, 'fairies');
     const rival = state.entities.find(e => e.side === 1 && e.role === 'hq')!;
     expect(art.entity(rival, state, 100, 100)).toBe(false);
-    h.completeDeferred();
+    await h.settle();
     expect(art.entity(rival, state, 100, 100)).toBe(true);
     expect(art.loaded).toBe(true);
   });
 
-  it('loads the sheets of a later age once a player reaches it, and keeps the rest out of memory', () => {
+  it('loads the sheets of a later age once a player reaches it, and keeps the rest out of memory', async () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     const h = createHarness(), state = createGame('orcs', 4127, 'fairies'), art = new ArtRuntime(h.scene);
@@ -189,47 +189,79 @@ describe('remote-friendly asset loading', () => {
       manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq', 'orc-worker']), wantedIds: () => wantedArtIds(state),
     });
     art.ready();
-    const pollArt = () => {
+    const pollArt = async () => {
       const before = new Set(h.textures.keys());
       now += 1000;
       art.begin();
       art.end();
-      h.completeDeferred();
+      await h.settle();
       return [...h.textures.keys()].filter(key => !before.has(key));
     };
-    h.setDefer(true);
     art.loadDeferred();
-    h.completeDeferred();
+    await h.settle();
     const opening = ['fairy-0', 'fairy-1', 'orc-0', 'orc-1', 'retinue-fairies-0', 'retinue-orcs-0', 'retinue-shared-0'];
     expect(h.queuedAtlases.map(a => a.key).sort()).toEqual(opening);
-    expect(pollArt()).toEqual([]);
+    expect(await pollArt()).toEqual([]);
 
     // A scenario or a captured engine can bring a unit in before its age.
     const barracks = { ...state.entities[0], id: 9001, queue: ['siege'] } as Entity;
     state.entities.push(barracks);
-    expect(pollArt()).toEqual(['orc-3']);
+    expect(await pollArt()).toEqual(['orc-3']);
     state.players[1].upgrades.push('town-age');
-    expect(pollArt()).toEqual(['fairy-2', 'orc-2', 'retinue-fairies-1', 'retinue-orcs-1']);
+    expect(await pollArt()).toEqual(['fairy-2', 'orc-2', 'retinue-fairies-1', 'retinue-orcs-1']);
     state.players[0].upgrades.push('citadel-age');
-    expect(pollArt()).toEqual(['fairy-3']);
+    expect(await pollArt()).toEqual(['fairy-3']);
     state.economy!.recruits.push({ producerId: 1, side: 0, readyAt: 1 });
-    expect(pollArt()).toEqual(['retinue-shared-1']);
+    expect(await pollArt()).toEqual(['retinue-shared-1']);
     expect(art.loaded).toBe(true);
     vi.restoreAllMocks();
   });
 
-  it('reports incomplete artwork when a streamed atlas fails', () => {
+  it('reports a sheet that fails to stream once, and tries again until it arrives', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const h = createHarness();
     const art = new ArtRuntime(h.scene);
     art.preload(['orcs', 'fairies'], undefined, { manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq']) });
     art.ready();
-    h.setDefer(true);
-    const onFailed = vi.fn();
+    const onFailed = vi.fn(), requests = () => stream.atlas.mock.calls.length;
     art.loadDeferred(onFailed);
-    expect(onFailed).not.toHaveBeenCalled();
-    h.load.emit('complete');
+    const firstTry = requests();
+    await h.settle(new Error('offline'));
     expect(art.loaded).toBe(false);
+    art.begin();
+    expect(requests()).toBe(firstTry);
+    now += 10_000;
+    art.begin();
+    expect(requests()).toBeGreaterThan(firstTry);
+    await h.settle(new Error('offline'));
+    now += 10_000;
+    art.begin();
+    await h.settle();
+    expect(art.loaded).toBe(true);
     expect(onFailed).toHaveBeenCalledOnce();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps 2x detail while a later sheet streams', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const h = createHarness(), state = createGame('orcs', 4127, 'fairies'), art = new ArtRuntime(h.scene);
+    art.preload(['orcs', 'fairies'], undefined, {
+      manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq']), wantedIds: () => wantedArtIds(state),
+    });
+    art.ready();
+    art.loadDeferred();
+    await h.settle();
+    state.players[0].upgrades.push('town-age');
+    now += 1000;
+    art.begin();
+    art.entity(state.entities.find(e => e.side === 0 && e.role === 'hq')!, state, 100, 100);
+    art.end();
+    expect(h.textures.has('orc-2')).toBe(false);
+    expect(images.length).toBeGreaterThan(0);
+    art.dispose();
+    vi.restoreAllMocks();
   });
 
   it('updates and resets the loading progress bar in the HUD overlay', () => {
