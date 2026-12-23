@@ -20,9 +20,19 @@ The script names one hashed manifest, and that manifest names the image and JSON
 
 The Node server, [nginx](../deploy/nginx.conf) and `vite preview` send hashed names with a one-year `immutable` lifetime. Every other file, including the plain `/assets/manifest.json` kept for scripts, is revalidated on each use. The build also writes `.br` and `.gz` files beside its HTML, JavaScript, CSS and JSON. The Node server sends them when they are at least as new as the source and compresses on request otherwise. nginx sends the `.gz` files. `scripts/verify_served_build.mjs` checks a running server for matching atlas hashes and headers.
 
-A match starts as soon as the scenery and the atlases of actors the player can already see have loaded. Retinues and rivals still in the fog stream in afterwards. Replays and spectators load every faction first, because they can change sides at once. If a streamed atlas cannot load, its actors keep placeholder shapes and a notice asks the player to refresh.
+A match starts as soon as the scenery and the atlases of actors the player can already see have loaded. Retinues and rivals still in the fog stream in afterwards, as described under [background uploads](#background-uploads). Replays and spectators load every faction first, because they can change sides at once. If a streamed atlas cannot load, its actors keep placeholder shapes and a notice asks the player to refresh.
 
 While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the scenery, the chosen faction's atlas and then the opponent's into the browser cache. It waits 600 ms after a faction change and stops when a match starts. It does nothing when the browser signals data saver or a 2G connection. The editor, community, online, competition and tournament panels are separate scripts that load on first use through [LazyPanel](../src/ui/LazyPanel.ts).
+
+## Background uploads
+
+Decoding a large atlas and copying it to the GPU in one call blocks the page for up to 0.3 seconds. The loading screen hides that for the first atlases. Everything that arrives later, including close-up sheets, goes through [TextureStream](../src/game/TextureStream.ts):
+
+1. [A worker](../src/game/texture-decoder.worker.ts) fetches and decodes one sheet at a time and cuts it into strips of about one million pixels, already flipped and premultiplied as Phaser expects.
+2. Each frame copies strips for about 2 ms with `texSubImage2D`.
+3. The atlas is registered with Phaser when its last strip is on the GPU. Until then its actors keep their placeholder shapes.
+
+A streamed atlas keeps no image in memory. Pointer tests use a mask with one bit per pixel that the worker prepares, and the first atlases get such a mask as well, along with trees, ore and crystal. After a lost WebGL context, streamed atlases, including half uploaded ones, are fetched again from the browser cache, so their actors are missing for a moment. Browsers without module workers or `OffscreenCanvas`, and any sheet the worker cannot load, use Phaser's ordinary loader.
 
 ## Image formats
 
@@ -40,13 +50,22 @@ Terrain uses the world-resolution ground cache described below, at either displa
 
 ## Terrain and fog
 
-[TerrainPainter](../src/game/TerrainPainter.ts) packs the tile images into one small sheet at startup and runs [a fragment shader](../src/game/TerrainShader.ts) once to paint the whole map into a cached texture. The shader feathers neighboring terrains along irregular borders, adds wet banks and foam, darkens deep water by distance from land, shades terraces and fades the map edge into mist. Boulders, conifer thickets and bridge decks mark the cliff, forest and bridge tiles. Frames only draw the finished texture.
+[TerrainPainter](../src/game/TerrainPainter.ts) packs the tile images into one small sheet at startup and runs [a fragment shader](../src/game/TerrainShader.ts) once to paint the whole map into a cached texture. The shader feathers neighboring terrains along irregular borders, adds wet banks and foam, darkens deep water by distance from land, shades terraces and fades the map edge into mist. Boulders and conifer thickets mark the cliff and forest tiles. Bridges are drawn by the shader itself: `bridgeDecks` in [TerrainCells](../src/game/TerrainCells.ts) joins bridge tiles that touch, corners included, and picks one direction of travel from the water beside them. The planks lie across that direction, side beams follow the open edges, and the deck casts a shadow on the water. Frames only draw the finished texture.
 
 Every pixel depends only on its position and nearby tiles. After a terrain change, `changedArea` in [TerrainCells](../src/game/TerrainCells.ts) finds the affected rectangle and only that part is repainted. Maps wider than the GPU texture limit, or 4,096 pixels, are split into chunks. A restored WebGL context repaints everything. The boulder outline in `TerrainPainter` follows `tile-rock.png` and the thicket crop follows `tree-pine.png`; update them if that art changes.
 
 If WebGL or a tile image is unavailable, `ArtRuntime.ground` stamps the plain tiles instead.
 
-[FogField](../src/game/FogField.ts) smooths visibility on the CPU at four samples per tile, and only when a tile changes. The unexplored fog and the space around the map share the noise and colors in [TerrainNoise](../src/game/TerrainNoise.ts), so no line shows where they meet.
+[FogField](../src/game/FogField.ts) smooths visibility on the CPU at four samples per tile, and only when a tile changes. The unexplored fog and the space around the map share the noise and colors in [TerrainNoise](../src/game/TerrainNoise.ts), so no line shows where they meet. Changes fade in over about a third of a second, in steps of 45 ms, and cost nothing once the fog has settled.
+
+## Marks, status bars and ambience
+
+[SceneSprites](../src/game/SceneSprites.ts) draws every shadow, ownership mark, bar and badge from one small generated sheet, so they batch together.
+
+- **Tactical marks** ([TacticsOverlay](../src/game/TacticsOverlay.ts)) lie on the ground beneath the sprites. A selected army shows only what its current order needs, such as places in a formation it is still walking to. Facing, the area behind a shield and terrain cover appear for the unit under the pointer, for a unit selected alone, or for the whole selection while the tactics panel is open.
+- **Status bars** ([StatusBars](../src/game/StatusBars.ts)) combine health in the owner's color, one activity line and the veteran rank. The line shows the most urgent of construction, capture, tunneling, corpse work, digging in, low morale, a charge, crew losses or a shield. Bars appear for the wounded, for the unit under the pointer and for selections of up to four. They shrink in crowds and when zoomed out, and move aside or disappear when they would overlap. The layout is decided five times per second.
+- **Silhouettes** show selected units, and the one under the pointer, when a building or tree hides at least two of three points on their body.
+- **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows (not in caverns) and smoke from chimneys. `CHIMNEYS` holds their positions; measure them again if that art changes. All of it, and the fog fade, is off when the system asks for reduced motion.
 
 ## Playback
 

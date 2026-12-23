@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import SpriteDetail, { type DetailGrid } from './SpriteDetail';
+import { TextureStream, type HitMask } from './TextureStream';
 import { facing8 } from '../core/geometry';
 import type { Entity, GameState, FactionId, Side, Vec } from '../core/types';
 import { factionArtIds } from './ArtPrefetch';
@@ -58,6 +59,14 @@ const ENVIRONMENT_IDS = [
   'world-fire', 'remains', 'objective-relic', 'objective-banner',
   'artifact-ember-blade', 'artifact-iron-aegis', 'artifact-wind-charm',
 ];
+/** Scenery that hides units or takes clicks often. */
+const RESOURCE_IDS = ['tree-pine', 'tree-oak', 'ore', 'crystal'];
+/** Addresses of atlases uploaded in strips. They keep no image in memory, so a lost context loads them again. */
+const streamed = new WeakMap<Phaser.Textures.Texture, string>();
+/** Solid pixels of each atlas, for the pointer. Reading them from a large image could decode all of it again. */
+const hitMasks = new WeakMap<Phaser.Textures.Texture, HitMask>();
+/** Above sprites and cosmetics, below the fog. */
+const GHOST_DEPTH = 99999.5;
 const FACING_STRINGS = ['0', '1', '2', '3', '4', '5', '6', '7'] as const;
 const MAX_SPRITE_POOL = 512;
 const STAMP_ORIGIN = { originX: 0, originY: 0 };
@@ -165,6 +174,9 @@ export default class ArtRuntime {
   private deferredLoading = false;
   public renderedUnits = 0;
   private readonly detail: SpriteDetail;
+  private stream: TextureStream | null = null;
+  private readonly ghosts: Phaser.GameObjects.Image[] = [];
+  private ghostCount = 0;
   constructor(private scene: Phaser.Scene, public enabled = true) {
     this.detail = new SpriteDetail(scene.textures);
   }
@@ -184,6 +196,52 @@ export default class ArtRuntime {
     this.indexAtlas(key);
   };
 
+  /** Decodes and uploads one atlas in the background. Reports false if the ordinary loader should try instead. */
+  private streamAtlas(stream: TextureStream, atlas: Manifest['atlases'][number], done: (ok: boolean) => void) {
+    const frames = fetch(atlas.data).then(response => response.ok ? response.json() as Promise<object> : null).catch(() => null);
+    stream.load(atlas.image, true, async result => {
+      const data = await frames, { textures } = this.scene;
+      const current = this.stream === stream;
+      if (!result || !data || !current || textures.exists(atlas.key)) {
+        if (result) stream.release(result.texture);
+        if (current) done(!!result && !!data);
+        return;
+      }
+      const texture = textures.addAtlasJSONHash(atlas.key, result.texture as unknown as HTMLImageElement, data);
+      if (texture) {
+        streamed.set(texture, atlas.image);
+        if (result.mask) hitMasks.set(texture, result.mask);
+      }
+      done(!!texture);
+    });
+  }
+
+  /** Prepares hit masks for the atlases and field resources that the loading screen brought in the ordinary way. */
+  private loadHitMasks() {
+    const { textures } = this.scene, sheets = [...this.manifest?.atlases ?? []];
+    for (const id of RESOURCE_IDS) {
+      const image = this.manifest?.assets[id]?.image;
+      if (image) sheets.push({ key: `env:${id}`, image, data: '' });
+    }
+    for (const { key, image } of sheets) {
+      if (!textures.exists(key)) continue;
+      const texture = textures.get(key);
+      if (!hitMasks.has(texture)) this.stream?.loadMask(image, mask => { if (mask) hitMasks.set(texture, mask); });
+    }
+  }
+
+  /** The GPU copy of a streamed atlas is gone after a lost context, so fetch it from the browser cache again. */
+  private readonly restoreStreamed = () => {
+    const { textures } = this.scene;
+    this.stream?.restart();
+    this.reset();
+    for (const { key } of this.manifest?.atlases ?? []) {
+      if (!textures.exists(key)) continue;
+      const texture = textures.get(key), image = streamed.get(texture), glTexture = texture.source[0]?.glTexture;
+      if (image && glTexture) this.stream?.load(image, false, () => {}, glTexture);
+    }
+  };
+
   private readonly onDeferredComplete = () => {
     this.deferredLoading = false;
     this.scene.load.off(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
@@ -194,6 +252,7 @@ export default class ArtRuntime {
       }
     }
     // Those actors keep their placeholder shapes, and diagnostics report the gap.
+    this.loadHitMasks();
     const incomplete = this.deferredPages.size > 0;
     if (incomplete) this.complete = false;
     this.deferredPages.clear();
@@ -315,11 +374,28 @@ export default class ArtRuntime {
         this.hasEnvironment(id) && (!asset.frames || this.scene.textures.get(`env:${id}`).getFrameNames().length === asset.frames));
   }
 
+  /** Prepares background uploads. Call once the renderer exists and before loadDeferred(). */
+  private openStream() {
+    if (this.stream) return;
+    this.stream = TextureStream.create(this.scene);
+    if (!this.stream) return;
+    this.detail.stream = this.stream;
+    this.scene.game.renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL, this.restoreStreamed);
+  }
+
   /** Stream deferred atlases after the battlefield is playable. */
   loadDeferred(onFailed?: () => void) {
-    if (!this.enabled || !this.manifest || !this.deferredPages.size || this.deferredLoading) return;
+    if (this.enabled) this.openStream();
+    if (!this.enabled || !this.manifest || this.deferredLoading) return;
+    if (!this.deferredPages.size) { this.loadHitMasks(); return; }
     if (typeof this.scene.load.start !== 'function') return;
-    let queued = 0;
+    const stream = this.stream;
+    let queued = 0, streaming = 0;
+    const loadPlainly = () => {
+      this.scene.load.on(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
+      this.scene.load.once(LOADER_COMPLETE, this.onDeferredComplete);
+      this.scene.load.start();
+    };
     for (const atlas of this.manifest.atlases) {
       if (!this.deferredPages.has(atlas.key)) continue;
       if (this.scene.textures.exists(atlas.key)) {
@@ -327,15 +403,27 @@ export default class ArtRuntime {
         this.indexAtlas(atlas.key);
         continue;
       }
-      this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
-      queued++;
+      if (!stream) {
+        this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
+        queued++;
+        continue;
+      }
+      streaming++;
+      this.streamAtlas(stream, atlas, ok => {
+        if (ok) this.onDeferredFileComplete(atlas.key);
+        else {
+          this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
+          queued++;
+        }
+        if (--streaming) return;
+        if (queued) loadPlainly();
+        else this.onDeferredComplete();
+      });
     }
-    if (!queued) return;
+    if (!queued && !streaming) return;
     this.deferredLoading = true;
     this.deferredFailed = onFailed;
-    this.scene.load.on(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
-    this.scene.load.once(LOADER_COMPLETE, this.onDeferredComplete);
-    this.scene.load.start();
+    if (!stream) loadPlainly();
   }
 
   /** Reuse cached artwork and request any missing pages for an in-place match restart. */
@@ -378,10 +466,12 @@ export default class ArtRuntime {
     return this.manifest?.assets[id]?.kind === 'environment' && this.scene.textures.exists(`env:${id}`);
   }
   begin() {
+    this.stream?.pump();
     const camera = this.scene.cameras?.main;
     if (this.deferredPages.size > 0) this.detail.begin(0, camera?.worldView);
     else this.detail.begin(camera?.zoom ?? 1, camera?.worldView);
     this.seen.clear();
+    this.ghostCount = 0;
     this.renderedUnits = 0;
   }
   private hide(entry: SpriteEntry) {
@@ -407,6 +497,7 @@ export default class ArtRuntime {
         entry.sprite.destroy();
       }
     }
+    for (let i = this.ghostCount; i < this.ghosts.length; i++) this.ghosts[i].setVisible(false);
     this.detail.end();
   }
   reset() {
@@ -414,6 +505,8 @@ export default class ArtRuntime {
     this.sprites.clear();
     for (let i = 0; i < this.spritePool.length; i++) this.spritePool[i].sprite.destroy();
     this.spritePool.length = 0;
+    for (const ghost of this.ghosts) ghost.destroy();
+    this.ghosts.length = 0;
     this.detail.clear();
     this.begin();
   }
@@ -432,13 +525,40 @@ export default class ArtRuntime {
     this.deferredPages.clear();
     this.deferredLoading = false;
     this.factionsReady = this.deferredFailed = undefined;
+    if (this.stream) this.scene.game.renderer.off(Phaser.Renderer.Events.RESTORE_WEBGL, this.restoreStreamed);
     this.reset();
+    this.stream?.dispose();
+    this.stream = this.detail.stream = null;
     this.destroyTerrain();
   }
   top(key: string): number | null {
     const entry = this.sprites.get(key);
     if (!entry || entry.asset.visualTop === undefined) return null;
     return entry.y + (entry.asset.visualTop - entry.asset.anchor[1]) * entry.scale;
+  }
+  /** Which of these units a building or tree in front mostly covers. Tests pixels, so call it a few times per second. */
+  covered(ids: readonly number[]): number[] {
+    if (!ids.length) return [];
+    const screens = [...this.sprites].filter(([key, entry]) =>
+      entry.visible && entry.alpha === 1 && (entry.asset.kind === 'building' || key.startsWith('resource:')));
+    return ids.filter(id => {
+      const unit = this.sprites.get(`entity:${id}`);
+      if (!unit?.visible) return false;
+      const top = unit.asset.visualTop ?? unit.asset.anchor[1] - 50, height = (unit.asset.anchor[1] - top) * unit.scale;
+      const near = screens.filter(([, entry]) => entry.depth > unit.depth && Math.abs(entry.x - unit.x) <= entry.asset.width / 2);
+      // Head, chest and knees: two of the three must be hidden.
+      const hidden = [0.85, 0.5, 0.2].filter(share => near.some(([key]) => this.contains(key, unit.x, unit.y - height * share) === true));
+      return hidden.length >= 2;
+    });
+  }
+  /** Repeats a covered unit as a flat silhouette above whatever hides it. */
+  ghost(key: string, color: number) {
+    const entry = this.sprites.get(key);
+    if (!entry?.visible) return;
+    let image = this.ghosts[this.ghostCount];
+    if (!image) this.ghosts.push(image = this.scene.add.image(0, 0, entry.texture, entry.frame).setDepth(GHOST_DEPTH).setAlpha(0.55).setTintMode(Phaser.TintModes.FILL));
+    this.ghostCount++;
+    image.setTexture(entry.texture, entry.frame).setOrigin(entry.originX, entry.originY).setPosition(entry.x, entry.y).setScale(entry.scale).setTint(color).setVisible(true);
   }
   /** Null means this object is still using placeholder art. Sample only on clicks. */
   contains(key: string, x: number, y: number, usePixelAlpha = true): boolean | null {
@@ -451,7 +571,13 @@ export default class ArtRuntime {
     const py = Math.floor((y - entry.y) / scale + asset.anchor[1]);
     if (px < 0 || py < 0 || px >= asset.width || py >= asset.height) return false;
     if (!usePixelAlpha) return true;
-    return (this.scene.textures.getPixelAlpha(px, py, entry.texture, entry.frame) ?? 0) > 32;
+    const mask = hitMasks.get(this.scene.textures.get(entry.texture));
+    if (!mask) return (this.scene.textures.getPixelAlpha(px, py, entry.texture, entry.frame) ?? 0) > 32;
+    const frame = this.scene.textures.getFrame(entry.texture, entry.frame);
+    if (!frame) return false;
+    // Move from the logical canvas to the cropped rectangle on the sheet.
+    const fx = px - frame.x, fy = py - frame.y;
+    return fx >= 0 && fy >= 0 && fx < frame.cutWidth && fy < frame.cutHeight && mask.solid(frame.cutX + fx, frame.cutY + fy);
   }
   private place(key: string, asset: Asset, texture: string, frame: string | undefined, x: number, y: number, depth: number, alpha = 1, inView = true, tint = 0xffffff, scale = 1) {
     let entry = this.sprites.get(key);

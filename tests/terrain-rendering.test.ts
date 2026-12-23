@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generateMap } from '../src/core/maps';
 import type { TerrainKind } from '../src/core/types';
 import { FOG_DETAIL, FOG_MARGIN, FogField } from '../src/game/FogField';
-import { TERRAIN_CODES, changedArea, packTerrain } from '../src/game/TerrainCells';
+import { BRIDGE_AXES, TERRAIN_CODES, bridgeDecks, changedArea, packTerrain } from '../src/game/TerrainCells';
 import { NOISE_SIZE, sampleNoise } from '../src/game/TerrainNoise';
 
 const code = (packed: Uint8ClampedArray, tile: number) => packed[tile * 4] % 16;
@@ -30,6 +30,28 @@ describe('terrain texture data', () => {
     expect(code(packTerrain(map, 1), 12)).toBe(TERRAIN_CODES.shallows);
     map.terrain[11] = 'water';
     expect(code(packTerrain(map, 1), 12)).toBe(TERRAIN_CODES.water);
+  });
+
+  it('turns bridge planks across the crossing and joins neighboring tiles into one deck', () => {
+    // Rows of `~` water, `#` bridge and `.` road.
+    const decks = (...rows: string[]) => bridgeDecks({
+      width: rows[0].length, height: rows.length, terrain: [...rows.join('')].map(c => c === '#' ? 'bridge' : c === '~' ? 'water' : 'road'),
+    });
+    const axes = (layout: Map<number, number>) => new Set([...layout.values()].map(bits => bits % 4));
+    expect(axes(decks('~~~~', '.##.', '~~~~'))).toEqual(new Set([0]));
+    const wide = decks('~..~', '~##~', '~##~', '~..~');
+    expect(axes(wide)).toEqual(new Set([1]));
+    // The upper left tile joins right, down and across the corner, and rests on the road behind it.
+    expect(wide.get(5)).toBe(1 | 4 | 8 | 16 | 64);
+    expect(BRIDGE_AXES[[...decks('.~~~', '~#~~', '~~#~', '~~~.').values()][0] % 4]).toEqual([1, 1]);
+  });
+
+  it('marks the ground around a bridge for the shader without disturbing its depth', () => {
+    const map = field(5, 5, 'water');
+    map.terrain[12] = 'bridge';
+    const packed = packTerrain(map, 1);
+    expect(packed[12 * 4 + 1] % 4).toBe(2);
+    expect([0, 6, 12, 18, 24].map(tile => packed[tile * 4 + 1] >= 32)).toEqual([false, true, true, true, false]);
   });
 
   it('limits a repaint to the changed tile and the borders blending into it', () => {
@@ -85,6 +107,23 @@ describe('fog field', () => {
     const fresh = new FogField(W, H);
     fresh.update(visible, explored);
     expect(fog.pixels).toEqual(fresh.pixels);
+  });
+
+  it('fades a gradual change in over several uploads and ends at the exact state', () => {
+    const fog = new FogField(W, H), explored = all();
+    expect(fog.update(new Set(), explored, 0, true)).toBe(true);
+    const before = alpha(fog, 6, 5), visible = all();
+    expect(fog.update(visible, explored, 0, true)).toBe(false);
+    expect(alpha(fog, 6, 5)).toBe(before);
+    expect(fog.ease(10)).toBe(false);
+    expect(fog.ease(50)).toBe(true);
+    expect(alpha(fog, 6, 5)).toBeLessThan(before);
+    expect(alpha(fog, 6, 5)).toBeGreaterThan(0);
+    for (let i = 0; i < 12; i++) fog.ease(60);
+    const settled = new FogField(W, H);
+    settled.update(visible, explored);
+    expect(fog.pixels).toEqual(settled.pixels);
+    expect(fog.ease(1000)).toBe(false);
   });
 
   it('reads the tiles of the selected map level', () => {
