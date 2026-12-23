@@ -13,6 +13,7 @@ import type { FactionSystemHooks } from './faction-systems';
 import { DIRECTIONS_24, DIRECTIONS_32, facing8, length2D } from './geometry';
 import { commanderArtifact, creditCombat, dropArtifact, dropArtifacts, equipArtifact, promote, progressionStats, recordCombatExposure, recoverArtifact, stepVeterans, unequipArtifact } from './unit-progression';
 import { commanderDied, engineerBuild, fieldRepair, heroRecruitmentReason, launchSpecialistShot, specialistShotReady, resolveSpecialistShots, runSpecialistAI, specialistAbility, stepSpecialists, updateBeacons } from './specialist-systems';
+import { BaseLayout, isPocket } from './base-layout';
 import type { SpecialistHooks } from './specialist-systems';
 import type { SpecialistSource } from './specialist-types';
 import { aiProfile, chooseAiRecruit, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from './ai-policy';
@@ -24,7 +25,7 @@ import type { TeamAiReport, TeamAiState } from './team-ai';
 import { alliedAiObservation, applyAlliedPlayerCommand, processAllyDirectives } from './ally-directives';
 import { ECONOMY, FACTIONS, UPGRADES } from './content';
 import { availableBuildings, availableUnits, buildingFor, contentFactions, decodeContentBundle, factionFor, isNormalBuildingDefinition, queuedUnitFor, unitFor, upgradeFor } from './content-registry';
-import { walkable, segmentWalkable, openDestination, route } from './navigation';
+import { approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
 import { generateMatchMap, terrainAt, TERRAIN } from './maps';
 import { notifyCommand, notifyStep } from './history-hooks';
 import { validateCommand } from './commands';
@@ -115,8 +116,8 @@ function stepHooksFor(s:GameState):StepHooks{
   faction:{
    assignOrder:(e,order)=>interruptWorldOrder(s,e,order),
    recordPaid:(e,cost)=>recordEconomyPaid(s,e,cost),
-   canPlace:(side,p,id)=>{const d=factionSystemDefinition(id);return !!d&&!('trainTime' in d)&&canPlace(s,side,d.role,p.x,p.y,id,levelOf(p))&&s.entities.filter(e=>alive(e)&&e.kind==='unit'&&sameLevel(e,p)&&isAllied(s,e.side,side)&&footprintOverlap(e,p.x,p.y,d.size)).every(()=>!!shovePoint(s,p.x,p.y,d.size,levelOf(p)));},
-   spawnDefinition:(side,id,p,progress)=>{const d=factionSystemDefinition(id) as BuildingDef;if(progress===0)for(const e of s.entities.filter(e=>alive(e)&&e.kind==='unit'&&sameLevel(e,p)&&isAllied(s,e.side,side)&&footprintOverlap(e,p.x,p.y,d.size))){const point=shovePoint(s,p.x,p.y,d.size,levelOf(p))!;e.x=point.x;e.y=point.y;e.path=[];e.entrenchedAt=undefined;runtime(s).routes.delete(e.id);}return spawnFactionDefinition(s,side,id,p,progress);},
+   canPlace:(side,p,id)=>{const d=factionSystemDefinition(id);return !!d&&!('trainTime' in d)&&canPlace(s,side,d.role,p.x,p.y,id,levelOf(p))&&s.entities.filter(e=>alive(e)&&e.kind==='unit'&&sameLevel(e,p)&&isAllied(s,e.side,side)&&footprintOverlap(e,p.x,p.y,d.size)).every(()=>!!shovePoint(s,{side,role:d.role,definitionId:id},p.x,p.y,d.size,levelOf(p)));},
+   spawnDefinition:(side,id,p,progress)=>{const d=factionSystemDefinition(id) as BuildingDef;if(progress===0)for(const e of s.entities.filter(e=>alive(e)&&e.kind==='unit'&&sameLevel(e,p)&&isAllied(s,e.side,side)&&footprintOverlap(e,p.x,p.y,d.size))){const point=shovePoint(s,{side,role:d.role,definitionId:id},p.x,p.y,d.size,levelOf(p))!;e.x=point.x;e.y=point.y;e.path=[];e.entrenchedAt=undefined;runtime(s).routes.delete(e.id);}return spawnFactionDefinition(s,side,id,p,progress);},
    move:moveHook,openDestination:(to,from)=>openDestination(s,to,from),
    terrainAt:p=>terrainAt(s,p.x,p.y,levelOf(p)),setTerrain:(p,kind)=>setWorldTerrain(s,p,kind)
   },
@@ -305,14 +306,27 @@ function updatePopulation(s:GameState):void{
 }
 function reserved(s:GameState,side:Side):number{return s.entities.filter(e=>e.side===side&&alive(e)).reduce((v,e)=>v+e.queue.length,0)+(economicState(s)?.recruits.filter(r=>r.side===side).length??0);}
 function footprintOverlap(e:Entity,x:number,y:number,size:number):boolean{return Math.abs(e.x-x)<size/2+.35&&Math.abs(e.y-y)<size/2+.35;}
-function shovePoint(s:GameState,x:number,y:number,size:number,level=0):Vec|undefined{
+function shovePoint(s:GameState,site:Pick<Entity,'side'|'role'|'definitionId'>,x:number,y:number,size:number,level=0):Vec|undefined{
+ // Judge pockets as if the building already stood, so nobody is pushed into the gap it closes.
+ const built={...s,entities:[...s.entities,{...site,id:-1,kind:'building',hp:1,x,y,level} as Entity]};let fallback:Vec|undefined;
  // The building is not spawned yet; exclude its collision box, including navigation's .27 unit clearance.
- for(let ring=size/2+1;ring<size/2+5;ring+=.5)for(const [dx,dy] of DIRECTIONS_32){const px=x+dx*ring,py=y+dy*ring;if((Math.abs(px-x)>=size/2+.27||Math.abs(py-y)>=size/2+.27)&&walkable(s,px,py,level))return {x:px,y:py,...(level?{level}:{})};}
+ for(let ring=size/2+1;ring<size/2+5;ring+=.5)for(const [dx,dy] of DIRECTIONS_32){const px=x+dx*ring,py=y+dy*ring;if((Math.abs(px-x)>=size/2+.27||Math.abs(py-y)>=size/2+.27)&&walkable(s,px,py,level)){const point={x:px,y:py,...(level?{level}:{})};fallback??=point;if(!isPocket(built,point))return point;}}
+ return fallback;
 }
 function rallyWalkable(s:GameState,side:Side,x:number,y:number,level=0):boolean{
  const fogged=new Set<Entity>();for(const e of s.entities)if(e.kind==='building'&&alive(e)&&isHostile(s,e.side,side)&&!isVisible(s,side,e.x,e.y,levelOf(e)))fogged.add(e);
  if(!fogged.size)return walkable(s,x,y,level);
  return walkable({...s,entities:s.entities.filter(e=>!fogged.has(e))},x,y,level);
+}
+const RALLY_DEPOSIT_REACH=1.3,RETALIATE_SECONDS=3,DEPOT_GATHER_RADIUS=8;
+/** Live deposits the owner can currently see, nearest first with a stable tie-break. */
+function visibleDeposit(s:GameState,side:Side,at:Vec,reach:number,kind?:ResourceNode['kind']):ResourceNode|undefined{
+ let best:ResourceNode|undefined,bestDistance=Infinity;
+ for(const node of s.resources){
+  if(node.amount<=0||kind&&node.kind!==kind||!sameLevel(node,at)||!isVisible(s,side,node.x,node.y,levelOf(node)))continue;
+  const d=distance(node,at);if(d<=reach&&d<bestDistance){best=node;bestDistance=d;}
+ }
+ return best;
 }
 /** Destination choices exposed in owned orders use only permitted obstacles. */
 function observedCommandState(s:GameState,side:Side):GameState{
@@ -394,7 +408,7 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
   if(c.type==='setRally'){
    if(!Number.isFinite(c.x)||!Number.isFinite(c.y)||c.x<.5||c.y<.5||c.x>s.width-.5||c.y>s.height-.5)return false;
    if(!s.explored[side].has(fogKey(s,c)))return false;
-   if(!rallyWalkable(s,side,c.x,c.y,c.level??0))return false;
+   if(!rallyWalkable(s,side,c.x,c.y,c.level??0)&&!visibleDeposit(s,side,c,RALLY_DEPOSIT_REACH))return false;
   }
   for(const e of producers){if(c.type==='clearRally')delete e.rally;else e.rally={x:c.x,y:c.y,...(c.level===undefined?{}:{level:c.level})};}return true;
  }
@@ -448,7 +462,7 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  const level=c.level??0,workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&levelOf(e)===level);const d=c.definitionId?availableBuildings(s,side).find(d=>d.id===c.definitionId&&d.role===c.role):f.buildings[c.role];if(!workers.length||!d||!isNormalBuildingDefinition(d)||playerAge(p)<buildingAgeRequired(d)||p.wood<d.cost.wood||p.ore<d.cost.ore||p.crystal<d.cost.crystal||!canPlace(s,side,c.role,c.x,c.y,c.definitionId,level))return false;
  const overlapping=s.entities.filter(e=>e.kind==='unit'&&alive(e)&&levelOf(e)===level&&isAllied(s,e.side,side)&&footprintOverlap(e,c.x,c.y,d.size));
  const shoves:{e:Entity;x:number;y:number}[]=[];
- for(const u of overlapping){const dest=shovePoint(s,c.x,c.y,d.size,level);if(!dest)return false;shoves.push({e:u,...dest});}
+ for(const u of overlapping){const dest=shovePoint(s,{side,role:c.role,definitionId:c.definitionId},c.x,c.y,d.size,level);if(!dest)return false;shoves.push({e:u,...dest});}
  p.wood-=d.cost.wood;p.ore-=d.cost.ore;p.crystal-=d.cost.crystal;const b=spawnEntity(s,side,'building',c.role,c.x,c.y,0,c.definitionId,level);recordEconomyPaid(s,b,d.cost);for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;invalidateNavigation(s,shove.e);}for(const e of workers)commandOrder(s,e,{type:'build',target:b.id});emit(s,'build',b);return true;
  }
  if(c.type==='ability'){let success=false;for(const e of units){const special=specialistAbility(s,e,c,specialistHooks(s));if(special??useAbility(s,e))success=true;}return success;}
@@ -539,7 +553,7 @@ function move(s:GameState,e:Entity,to:Vec,dt:number,reach=.45):boolean{
  if(distTo<=reach){e.path=[];return true;}
  if(distTo<reach+.85){const amount=Math.min(distTo-reach+.02,movementSpeed(s,e)*dt),x=e.x+(to.x-e.x)/distTo*amount,y=e.y+(to.y-e.y)/distTo*amount;if(segmentWalkable(s,e,{x,y,level:levelOf(e)})){walkTo(e,x,y);return length2D(e.x-to.x,e.y-to.y)<=reach;}}
  const rt=runtime(s),key=`${s.world?.revision??0},${levelOf(to)},${Math.floor(to.x*2)},${Math.floor(to.y*2)},${reach.toFixed(1)}`,cache=rt.routes.get(e.id);
- if(!cache||cache.key!==key||(!e.path.length&&s.time-cache.at>1.3)||s.time-cache.at>5){e.path=route(s,e,to,reach,e.side);rt.routes.set(e.id,{key,at:s.time});}
+ if(!cache||cache.key!==key||(!e.path.length&&s.time-cache.at>1.3)||s.time-cache.at>5){e.path=approachRoute(s,e,to,reach,e.side);rt.routes.set(e.id,{key,at:s.time});}
  // Nearby troops may converge on the same grid center. Skip a nearby waypoint
  // when the following segment is already clear, rather than requiring exact arrival.
  while(e.path.length>1&&distance(e,e.path[0])<.6&&segmentWalkable(s,e,e.path[1]))e.path.shift();
@@ -576,7 +590,7 @@ function damage(s:GameState,a:Entity,b:CombatTarget):void {
   queueWeaponHit(s,a,b,raw*multiplier*impact.factor*(modification==='stone'&&building?1.25:modification==='grapeshot'&&!building?1.5:1),(d?.range??7)>2.2,crew);
   if(impact.pikeDamage>0&&entity){queueWeaponHit(s,b,a,impact.pikeDamage,false);emit(s,'message',a,b.id,'Charge stopped by braced pikes');}
  }
- a.cooldown=(d?.cooldown??1.4)/(d?.ability==='momentum'?1+a.momentum*.15:1);if(d?.ability==='momentum')a.momentum=Math.min(1,a.momentum+.15);a.animation='attack';a.animTime=0;
+ a.cooldown=(d?.cooldown??1.4)/(d?.ability==='momentum'?1+a.momentum*.15:1);if(d?.ability==='momentum')a.momentum=Math.min(1,a.momentum+FURY_PER_ATTACK);a.animation='attack';a.animTime=0;
 }
 function resolveProjectiles(s:GameState):void {
  const list=s.projectiles;if(!list||!list.length)return;
@@ -612,7 +626,17 @@ function enemy(s:GameState,e:Entity,max:number,onlyInRange=false):Entity|undefin
  }
  return best;
 }
-function fight(s:GameState,e:Entity,b:Entity,dt:number):void{if(!factionCanFire(s,e))return;const range=weaponRange(s,e)*((e.kind==='building'||unitDef(s,e).range>2)?projectileEnvironment(s,e,b).rangeFactor:1);if(!sameLevel(e,b))return;if(near(s,e,b,range)&&terrainLineOfSight(s,e,b)){if(e.order.type!=='hold'&&e.tactics?.formation?.phase!=='formed')e.facing=facing8(b.x-e.x,b.y-e.y);if(e.cooldown<=0)damage(s,e,b);}else if(e.kind==='unit')move(s,e,b,dt,range+(b.kind==='building'?radius(s,b):0)-.1);}
+/** An idle or attack-moving soldier answers a visible attacker that outranges its normal watch radius. */
+function recentAttacker(s:GameState,e:Entity):Entity|undefined{
+ if(e.role==='worker'||e.lastAttacker===undefined||s.time-(e.lastDamagedAt??-Infinity)>RETALIATE_SECONDS)return undefined;
+ const attacker=getEntityById(s,e.lastAttacker);
+ return attacker&&attacker.hp>0&&isHostile(s,attacker.side,e.side)&&!isCrewless(attacker)&&sameLevel(e,attacker)&&canObserveTacticalEntity(s,e.side,attacker)?attacker:undefined;
+}
+function fight(s:GameState,e:Entity,b:Entity,dt:number):void{if(!factionCanFire(s,e))return;const range=weaponRange(s,e)*((e.kind==='building'||unitDef(s,e).range>2)?projectileEnvironment(s,e,b).rangeFactor:1);if(!sameLevel(e,b))return;if(near(s,e,b,range)&&terrainLineOfSight(s,e,b)){if(e.order.type!=='hold'&&e.tactics?.formation?.phase!=='formed')e.facing=facing8(b.x-e.x,b.y-e.y);if(e.cooldown<=0)damage(s,e,b);}else if(e.kind==='unit'){
+  // Within range but without a clear shot, keep closing in rather than standing behind cover.
+  const reach=range+(b.kind==='building'?radius(s,b):0)-.1,blocked=near(s,e,b,range);
+  move(s,e,b,dt,blocked?Math.max(radius(s,b)+1,Math.min(reach,distance(e,b)-.5)):reach);
+ }}
 function gather(s:GameState,e:Entity,target:number,dt:number):void{
  const rawNode=getResourceById(s,target);
  const node=rawNode&&sameLevel(rawNode,e)?rawNode:undefined;
@@ -632,16 +656,35 @@ function construct(s:GameState,e:Entity,id:number,dt:number):void{
  if(!b){finishOrder(s,e);return;}if(!near(s,e,b,1.2)){move(s,e,b,dt,radius(s,b)+1.1);return;}
  const def=buildingDef(s,b);e.animation='attack';if(b.progress<1){const amount=Math.min(1-b.progress,dt/def.buildTime);b.progress+=amount;b.hp=Math.min(b.maxHp,b.hp+amount*b.maxHp*.9);if(b.progress>=1){b.progress=1;emit(s,'build',b,undefined,'Construction complete');updatePopulation(s);}}
  else if(b.hp<b.maxHp){const p=s.players[e.side],amount=Math.min(b.maxHp-b.hp,dt*18,p.wood*10);p.wood=Math.max(0,p.wood-amount*.1);b.hp+=amount;}
- else finishOrder(s,e);
+ else{
+  finishOrder(s,e);
+  // Builders of a drop-off begin using it instead of standing beside it.
+  if(e.order.type==='idle'&&(b.role==='hq'||b.role==='depot')&&b.side===e.side&&isNormalBuildingDefinition(def)){
+   const deposit=e.carried>0&&visibleDeposit(s,e.side,b,DEPOT_GATHER_RADIUS,e.carriedKind)||visibleDeposit(s,e.side,b,DEPOT_GATHER_RADIUS);
+   if(deposit)assign(s,e,{type:'gather',target:deposit.id});
+  }
+ }
 }
 function production(s:GameState,e:Entity,dt:number):void{
  if(e.progress<1||!e.queue.length)return;const role=e.queue[0],d=queuedUnitFor(s,e,0);if(s.players[e.side].population>=s.players[e.side].cap)return;
  if(e.trainProgress<1)e.trainProgress=Math.min(1,e.trainProgress+dt*economyProductionFactor(s,e)/d.trainTime);if(e.trainProgress<1)return;
- let point:Vec|undefined;const direction=e.side===0?1:-1;for(let ring=radius(s,e)+1;ring<=radius(s,e)+6&&!point;ring+=.5)for(const [dx,dy] of DIRECTIONS_24){const p={x:e.x+dx*ring*direction,y:e.y+dy*ring*direction,...(e.level===undefined?{}:{level:e.level})};if(walkable(s,p.x,p.y,levelOf(e))){point=p;break;}}
+ let point:Vec|undefined,fallback:Vec|undefined;const direction=e.side===0?1:-1;
+ for(let ring=radius(s,e)+1;ring<=radius(s,e)+6&&!point;ring+=.5)for(const [dx,dy] of DIRECTIONS_24){
+  const p={x:e.x+dx*ring*direction,y:e.y+dy*ring*direction,...(e.level===undefined?{}:{level:e.level})};
+  if(!walkable(s,p.x,p.y,levelOf(e)))continue;
+  fallback??=p;if(!isPocket(s,p)){point=p;break;}
+ }
+ point??=fallback;
  if(!point){refundCost(s,e.side,role,e.queueDefinitionIds?.[0],e.queuePaidCosts?.[0]);e.queue.shift();e.queueDefinitionIds?.shift();e.queuePaidCosts?.shift();e.trainProgress=0;return;}
- const u=spawnEntity(s,e.side,'unit',role,point.x,point.y,1,e.queueDefinitionIds?.[0],levelOf(e));recordEconomyPaid(s,u,e.queuePaidCosts?.[0]??d.cost);if(role!=='worker')runtime(s).producedFighters[e.side]++;e.trainProgress=0;e.queue.shift();e.queueDefinitionIds?.shift();e.queuePaidCosts?.shift();emit(s,'train',u);updatePopulation(s);if(e.rally)issueCommand(s,e.side,{type:'move',ids:[u.id],...e.rally});
+ const u=spawnEntity(s,e.side,'unit',role,point.x,point.y,1,e.queueDefinitionIds?.[0],levelOf(e));recordEconomyPaid(s,u,e.queuePaidCosts?.[0]??d.cost);if(role!=='worker')runtime(s).producedFighters[e.side]++;e.trainProgress=0;e.queue.shift();e.queueDefinitionIds?.shift();e.queuePaidCosts?.shift();emit(s,'train',u);updatePopulation(s);if(e.rally){
+  // A rally flag on a deposit puts new workers straight to work.
+  const deposit=role==='worker'&&!economyUnitDefinition(s,u)?visibleDeposit(s,e.side,e.rally,RALLY_DEPOSIT_REACH):undefined;
+  if(!deposit||!issueCommand(s,e.side,{type:'gather',ids:[u.id],target:deposit.id}))issueCommand(s,e.side,{type:'move',ids:[u.id],...e.rally});
+ }
 }
 const sepCandidates:number[]=[];
+/** Harvesting, approaching and returning workers pass through each other so a narrow deposit cannot jam. */
+function gatherPhase(s:GameState,e:Entity):number{return e.role!=='worker'||e.order.type!=='gather'?0:runtime(s).returning.has(e.id)?1:e.animation==='attack'?2:3;}
 function separateUnits(s:GameState):void{
  const entities=s.entities,units:Entity[]=[];
  for(let i=0;i<entities.length;i++){const e=entities[i];if(e.kind==='unit'&&e.hp>0)units.push(e);}
@@ -651,6 +694,7 @@ function separateUnits(s:GameState):void{
   if(Math.abs(a.x-b.x)>=.58||Math.abs(a.y-b.y)>=.58||(a.level??0)!==(b.level??0))return false;
   const d=length2D(a.x-b.x,a.y-b.y);
   if(d>=.58)return false;
+  if(a.side===b.side){const phase=gatherPhase(s,a),other=gatherPhase(s,b);if(phase&&other&&phase!==other)return false;}
   const dx=d>.001?(a.x-b.x)/d:(a.id%2?1:-1),dy=d>.001?(a.y-b.y)/d:.3,push=(.58-d)*.22;
   const ax=a.x+dx*push,ay=a.y+dy*push,bx=b.x-dx*push,by=b.y-dy*push;
   let moved=false;
@@ -792,6 +836,8 @@ export function stepGame(s:GameState,dt:number):void{
  if(s.tick!==before){const scenario=scenarioSessionForState(s);if(scenario)afterScenarioStep(scenario,Math.min(dt,.25));}
  if(s.tick!==before)notifyStep(s,Math.min(dt,.25));
 }
+/** Full Fury fades in about 29 seconds without attacking, so it rewards one long fight rather than a whole campaign. */
+const FURY_DECAY=.035,FURY_PER_ATTACK=.11;
 function applyStep(s:GameState,dt:number):void{
  if(isGameOver(s)||!Number.isFinite(dt)||dt<=0)return;s.events=[];
  if(s.draft.status==='drafting'){tickDraft(s.draft,s.rules,draftPlayers(s),s.content);for(const side of playerSides(s))if(s.controllers[side]==='ai'&&s.draft.order[s.draft.turn]?.side===side){for(const id of s.draft.pool)if(applyDraftChoice(s.draft,s.rules,draftPlayers(s),side,id,s.content))break;}s.tick++;if(s.draft.turn===s.draft.order.length)finalizeDraft(s);return;}
@@ -851,7 +897,7 @@ function applyStep(s:GameState,dt:number):void{
    if(e.expires&&s.time>=e.expires){die(s,e);continue;}
    e.cooldown=e.cooldown>dt?e.cooldown-dt:0;
    if(e.animation!=='attack'||e.animTime>.4)e.animation='idle';
-   e.momentum=e.momentum>dt*.014?e.momentum-dt*.014:0;
+   e.momentum=e.momentum>dt*FURY_DECAY?e.momentum-dt*FURY_DECAY:0;
    if(e.kind==='building'){
     const bdef=buildingDef(s,e);
     if(e.progress===1&&bdef.ability==='heal'){
@@ -906,7 +952,7 @@ function applyStep(s:GameState,dt:number):void{
     if(!b||!sameLevel(e,b)||!canObserveTacticalEntity(s,e.side,b)){finishOrder(s,e);continue;}
     fight(s,e,b,dt);if(isCavalry)updateCharge(s,e,beforePos,dt);continue;
    }
-   const b=enemy(s,e,d.role==='worker'?2:Math.min(d.sight,7));
+   const b=enemy(s,e,d.role==='worker'?2:Math.min(d.sight,7))??recentAttacker(s,e);
    if(b){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<5)))useAbility(s,e);}
    else if(o.type==='attackMove'&&movementOrder(s,e,o,dt,.65))finishOrder(s,e);
    if(isCavalry)updateCharge(s,e,beforePos,dt);
@@ -1104,6 +1150,9 @@ function runTeamCoordination(s:GameState):void {
  }
 }
 
+/** Seconds a regrouped soldier waits for reinforcements before fighting on without them. */
+const RETREAT_LIMIT=45;
+const MUSTER_DISTANCE=9;
 /** AI issues exactly the commands accepted for humans, using current visibility only. */
 export function runAI(s:GameState,side:Side=1):void{
  if(isGameOver(s)||!s.players[side]||s.eliminated[side])return;const owned=s.entities.filter(e=>e.side===side&&alive(e)),workers=owned.filter(e=>e.kind==='unit'&&e.role==='worker'&&!economyUnitDefinition(s,e)),buildings=owned.filter(e=>e.kind==='building'),hq=buildings.find(e=>e.role==='hq');if(!hq)return;
@@ -1143,12 +1192,12 @@ export function runAI(s:GameState,side:Side=1):void{
  const queued=reserved(s,side);
  let buildRole:BuildingRole|undefined=openingBuilding(config,buildings.map(b=>b.role as BuildingRole));
  if(!buildRole){if(p.cap-p.population-queued<5&&p.cap<s.populationLimits[side]&&!buildings.some(b=>b.role==='depot'&&b.progress<1))buildRole='depot';else if(s.time>100&&!buildings.some(b=>b.role==='tower'))buildRole='tower';else if(s.time>180&&buildings.filter(b=>b.role==='barracks').length<(age===3&&p.wood>700&&p.ore>300?5:(age>=2||s.time>420)&&p.wood>400?3:2))buildRole='barracks';}
- if(buildRole&&!workers.some(e=>e.order.type==='build')){const builder=workers[0];if(builder){const dir=s.starts[side].y<s.height/2?1:-1;let placed=false;for(let r=5;r<=10&&!placed;r+=2)for(let i=0;i<32&&!placed;i+=2){const [dx,dy]=DIRECTIONS_32[i],x=hq.x+Math.round(dx*r)*dir,y=hq.y+Math.round(dy*r)*dir;if(canPlace(s,side,buildRole,x,y))placed=issueCommand(s,side,{type:'build',ids:[builder.id],role:buildRole,x,y});}}}
+ if(buildRole&&!workers.some(e=>e.order.type==='build')){const builder=workers[0];if(builder){const dir=s.starts[side].y<s.height/2?1:-1,size=f.buildings[buildRole].size;let placed=false,layout:BaseLayout|undefined;for(let r=5;r<=10&&!placed;r+=2)for(let i=0;i<32&&!placed;i+=2){const [dx,dy]=DIRECTIONS_32[i],x=hq.x+Math.round(dx*r)*dir,y=hq.y+Math.round(dy*r)*dir;if(canPlace(s,side,buildRole,x,y)&&(layout??=new BaseLayout(s,side,hq)).keepsPassage(x,y,size))placed=issueCommand(s,side,{type:'build',ids:[builder.id],role:buildRole,x,y});}}}
  // A short defensive screen beside the tower leaves a gate in the army's route.
  if(age>=2&&p.wood>220&&p.ore>160&&!workers.some(w=>w.order.type==='build')){
   const tower=buildings.find(b=>b.role==='tower'&&b.progress===1),builder=workers.find(w=>w.order.type==='gather'||w.order.type==='idle');
   if(tower&&builder){const dir=s.starts[side].y<s.height/2?1:-1;const slots:[BuildingRole,number,number][]=[['gate',0,3.5],['wall',-1.5,3.5],['wall',1.5,3.5],['wall',-2.5,3.5],['wall',2.5,3.5]];
-   for(const [role,dx,dy] of slots){const x=tower.x+dx*dir,y=tower.y+dy*dir;if(buildings.some(b=>length2D(b.x-x,b.y-y)<.4))continue;if(canPlace(s,side,role,x,y)&&issueCommand(s,side,{type:'build',ids:[builder.id],role,x,y}))break;}
+   for(const [role,dx,dy] of slots){const x=tower.x+dx*dir,y=tower.y+dy*dir;if(buildings.some(b=>length2D(b.x-x,b.y-y)<.4))continue;if(canPlace(s,side,role,x,y)&&(role==='gate'||new BaseLayout(s,side,hq).keepsPassage(x,y,1))&&issueCommand(s,side,{type:'build',ids:[builder.id],role,x,y}))break;}
   }
  }
  for(const gate of buildings.filter(b=>b.role==='gate'&&b.progress===1)){
@@ -1177,21 +1226,24 @@ export function runAI(s:GameState,side:Side=1):void{
  // Count finite owned cargo and paid queues, but never inspect deposits in the fog.
  const incomeRecoverable=hasRecoverableAiIncome(s,side);
  // Emplace within firing distance, and pack up when the position has no targets.
+ const packed=new Set<number>();
  for(const unit of army.filter(e=>unitDef(s,e).ability==='entrench')){
  const target=enemy(s,unit,unitDef(s,unit).range+(unit.role==='special'?3:0),true);
  if(target&&unit.entrenchedAt===undefined)issueCommand(s,side,{type:'ability',ids:[unit.id]});
- else if(!target&&unit.entrenchedAt!==undefined)issueCommand(s,side,{type:'ability',ids:[unit.id]});
+ else if(!target&&unit.entrenchedAt!==undefined&&issueCommand(s,side,{type:'ability',ids:[unit.id]}))packed.add(unit.id);
  }
  const seen=s.entities.filter(e=>isHostile(s,e.side,side)&&alive(e)&&isVisible(s,side,e.x,e.y,levelOf(e)));const threat=seen.find(e=>distance(e,hq)<12);
  const remembered=rt.knownEnemyBuildings[side];
  for(const [id,point] of remembered)if(isVisible(s,side,point.x,point.y,levelOf(point))&&!seen.some(e=>e.id===id))remembered.delete(id);
  for(const e of seen)if(e.kind==='building')remembered.set(e.id,{x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level}),role:e.role});
  const enemySides=playerSides(s).filter(other=>isHostile(s,side,other)&&!s.eliminated[other]);const enemySide=enemySides.sort((a,b)=>distance(hq,s.starts[a])-distance(hq,s.starts[b]))[0];if(enemySide===undefined)return;const enemyStart=s.starts[enemySide];
- const forward={x:hq.x+(enemyStart.x-hq.x)*.12,y:hq.y+(enemyStart.y-hq.y)*.12};
+ // Muster ahead of the buildings. Closer in, later construction closes round the waiting troops.
+ const enemyDistance=distance(hq,enemyStart)||1,muster=Math.min(MUSTER_DISTANCE,enemyDistance*.3)/enemyDistance;
+ const forward={x:hq.x+(enemyStart.x-hq.x)*muster,y:hq.y+(enemyStart.y-hq.y)*muster};
  const rally=commandDestination(s,side,forward,hq)??{x:hq.x+4,y:hq.y};
- for(const producer of buildings.filter(e=>e.role==='barracks'&&e.progress===1&&!e.rally))issueCommand(s,side,{type:'setRally',ids:[producer.id],...rally});
+ for(const producer of buildings.filter(e=>e.role==='barracks'&&e.progress===1&&(!e.rally||isPocket(s,e.rally))))issueCommand(s,side,{type:'setRally',ids:[producer.id],...rally});
  const retreats=rt.retreating[side];
- for(const [id,record] of retreats){const soldier=army.find(e=>e.id===id);if(!soldier){retreats.delete(id);continue;}if(s.time>=record.until&&(!incomeRecoverable||rt.producedFighters[side]>record.produced&&distance(soldier,rally)<9&&army.some(reinforcement=>!reinforcement.raised&&reinforcement.id>record.afterId&&distance(reinforcement,rally)<6&&!retreats.has(reinforcement.id))))retreats.delete(id);}
+ for(const [id,record] of retreats){const soldier=army.find(e=>e.id===id);if(!soldier){retreats.delete(id);continue;}if(s.time>=record.until&&(!incomeRecoverable||s.time>=record.until+RETREAT_LIMIT||rt.producedFighters[side]>record.produced&&distance(soldier,rally)<9&&army.some(reinforcement=>!reinforcement.raised&&reinforcement.id>record.afterId&&distance(reinforcement,rally)<6&&!retreats.has(reinforcement.id))))retreats.delete(id);}
  for(const soldier of army){
   if(!incomeRecoverable||retreats.has(soldier.id)||distance(soldier,hq)<9)continue;
   const enemies=seen.filter(e=>(e.kind==='unit'&&e.role!=='worker'||e.role==='tower')&&distance(e,soldier)<7);
@@ -1214,10 +1266,17 @@ export function runAI(s:GameState,side:Side=1):void{
  }
  if(rt.expansionScout[side]!==null&&!army.some(e=>e.id===rt.expansionScout[side]&&e.order.type==='move'))rt.expansionScout[side]=null;
 
- if(threat){const ready=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined);if(ready.length)issueCommand(s,side,{type:'attackMove',ids:ready.map(e=>e.id),x:threat.x,y:threat.y});}
- else if(readyArmy.length>=(incomeRecoverable?Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)):1)&&s.time-rt.aiWave[side]>Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor)){
  const raidTarget=config.personality==='raid'?seen.find(e=>e.role==='worker')??seen.find(e=>e.role==='depot'):undefined;
  const target=raidTarget??seen.find(e=>e.kind==='building'&&e.role==='hq')??[...remembered.values()].find(e=>e.role==='hq')??seen[0]??[...remembered.values()][0];
+ // Packing up or finishing a skirmish leaves troops idle in the field. Send them on with
+ // the wave instead of leaving them exposed until the next one gathers at home.
+ const advance:Vec|undefined=target??(rt.enemyStartCleared[side]?undefined:enemyStart);
+ const inField=readyArmy.filter(e=>e.order.type==='idle'&&e.entrenchedAt===undefined&&e.id!==rt.expansionScout[side]&&distance(e,hq)>14);
+ const rejoining=inField.length>=3?inField:inField.filter(e=>packed.has(e.id));
+ if(!threat&&advance&&rejoining.length)issueCommand(s,side,{type:'attackMove',ids:rejoining.map(e=>e.id),x:advance.x,y:advance.y});
+
+ if(threat){const ready=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined);if(ready.length)issueCommand(s,side,{type:'attackMove',ids:ready.map(e=>e.id),x:threat.x,y:threat.y});}
+ else if(readyArmy.length>=(incomeRecoverable?Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)):1)&&s.time-rt.aiWave[side]>Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor)){
  let destination:Vec=target??enemyStart;
  if(!target&&rt.enemyStartCleared[side]){
   // Search the fog after clearing the known enemy base. Never inspect hidden HQs.

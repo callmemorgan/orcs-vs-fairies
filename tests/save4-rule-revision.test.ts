@@ -19,11 +19,11 @@ const capturedRules401Session = () => {
   return JSON.parse(bytes.toString());
 };
 
-describe('SAVE4 historical rules under 4.0.2', () => {
+describe('SAVE4 historical rules under 4.1.0', () => {
   it('preserves the genuine browser game and replay while requiring new history for continuation', () => {
     const source = capturedSession(), before = JSON.stringify(source);
     const restored = decodeSessionFile(source);
-    expect(SIMULATION_REVISION).toBe('4.0.2');
+    expect(SIMULATION_REVISION).toBe('4.1.0');
     expect(restored.file).toEqual(source);
     expect(restored.file.game.version).toBe(4);
     expect(checksumSaveEnvelope(restored.file.game)).toBe('00ac2f44');
@@ -39,7 +39,7 @@ describe('SAVE4 historical rules under 4.0.2', () => {
       expect(issueCommand(restored.state, 0, { type: 'hold', ids: [worker.id] })).toBe(true);
       for (let tick = 0; tick < 20; tick++) stepGame(restored.state, .05);
       const continued = createSessionFile(restored.state, fresh.export());
-      expect(continued.replay!.simulationRevision).toBe('4.0.2');
+      expect(continued.replay!.simulationRevision).toBe('4.1.0');
       expect(continued.game.state.tick).toBe(126);
       const playback = new ReplayPlayer(continued.replay);
       try {
@@ -65,7 +65,7 @@ describe('SAVE4 historical rules under 4.0.2', () => {
     expect(JSON.stringify(replay)).toBe(before);
   });
 
-  it('preserves genuine 4.0.1 browser history and starts 4.0.2 history from its ordinary saved match', () => {
+  it('preserves genuine 4.0.1 browser history and starts 4.1.0 history from its ordinary saved match', () => {
     const source = capturedRules401Session(), before = JSON.stringify(source), restored = decodeSessionFile(source);
     expect(restored.file).toEqual(source);
     expect(checksumSaveEnvelope(restored.file.game)).toBe('bf34812d');
@@ -81,7 +81,7 @@ describe('SAVE4 historical rules under 4.0.2', () => {
       expect(issueCommand(restored.state, 0, { type: 'hold', ids: [actor.id] })).toBe(true);
       for (let tick = 0; tick < 20; tick++) stepGame(restored.state, .05);
       const current = createSessionFile(restored.state, recorder.export());
-      expect(current.replay!.simulationRevision).toBe('4.0.2');
+      expect(current.replay!.simulationRevision).toBe('4.1.0');
       expect(current.replay!.initial).toEqual(source.game);
       const player = new ReplayPlayer(current.replay);
       try {

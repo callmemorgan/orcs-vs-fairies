@@ -43,7 +43,7 @@ Wrap one ordinary game command in `{"op":"command","command":...}`. IDs refer to
 | `gather` | `ids`, `target` | Workers gather a currently visible wood, ore or crystal node and return loads to a completed HQ or depot. |
 | `build` | `ids`, `role`, `x`, `y` | Workers place and construct `hq`, `depot`, `barracks`, `tower`, `wall` or `gate`. Expansion HQs, walls and gates require Town Age. Costs are paid on placement. The entire footprint must be visible and buildable. |
 | `repair` | `ids`, `target` | Workers resume a friendly foundation or repair a damaged friendly building. Repairs consume wood. |
-| `setRally` | `ids`, `x`, `y` | Set an open-ground destination on your HQs or barracks. Newly produced units receive a move order to that point. |
+| `setRally` | `ids`, `x`, `y` | Set a destination on your HQs or barracks: open ground, or a visible deposit. Newly produced units receive a move order to that point. A new worker instead gathers from a visible deposit within 1.3 tiles of it. |
 | `toggleGate` | `ids` | Open or close completed owned gates. Open gates admit both sides; closing is rejected while a unit occupies the footprint. |
 | `clearRally` | `ids` | Remove rally points from your production buildings. |
 | `train` | `id`, `role` | A completed HQ trains `worker`; a completed barracks trains `melee`, `ranged`, `special`, `spear`, `cavalry` or `siege`. Specialists and cavalry require Town Age; siege requires Citadel Age. Costs and population slots are reserved immediately. |
