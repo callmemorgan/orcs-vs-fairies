@@ -115,6 +115,17 @@ it('walks an idle unit slowly while it drifts, and stands still when it only jos
   expect(clip(second(i => i % 2 ? .3 : -.3), 'idle')).toBe(true);
 });
 
+it('places the health bar of a building site above its picture, not above the finished roof', () => {
+  const { art, scene } = loadArt('orcs'), state = match('orcs');
+  const hq = { ...state.entities.find(e => e.side === 0 && e.role === 'hq')!, progress: .1 } as Entity;
+  scene.textures.getFrame = vi.fn(() => ({ y: 200 })) as unknown as typeof scene.textures.getFrame;
+  const top = () => { expect(art.entity(hq, state, 100, 300)).toBe(true); return art.top(`entity:${hq.id}`)!; };
+  const asset = art.manifest!.assets[entityDefinition(state, hq).artId ?? entityDefinition(state, hq).id];
+  expect(top()).toBe(300 + 200 - asset.anchor[1]);
+  hq.progress = 1;
+  expect(top()).toBe(300 + asset.visualTop! - asset.anchor[1]);
+});
+
 it('keeps package art when an author changes a bundled mod, even with identical IDs', () => {
   const { hash, ...body } = structuredClone(exampleMod());
   expect(hash).toBe(read('/mods/lantern/manifest.json').hash);

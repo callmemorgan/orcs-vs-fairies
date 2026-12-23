@@ -566,7 +566,10 @@ export default class ArtRuntime {
   top(key: string): number | null {
     const entry = this.sprites.get(key);
     if (!entry || entry.asset.visualTop === undefined) return null;
-    return entry.y + (entry.asset.visualTop - entry.asset.anchor[1]) * entry.scale;
+    // A building site is lower than the finished building. The sheet records where its picture starts.
+    const site = entry.frame?.includes('/construction/') ? this.scene.textures.getFrame?.(entry.texture, entry.frame) : undefined;
+    const top = site ? Math.max(entry.asset.visualTop, site.y) : entry.asset.visualTop;
+    return entry.y + (top - entry.asset.anchor[1]) * entry.scale;
   }
   /** Which of these units a building or tree in front mostly covers. Tests pixels, so call it a few times per second. */
   covered(ids: readonly number[]): number[] {
