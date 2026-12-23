@@ -11,13 +11,15 @@ import './theme.css';
 import './style.css';
 import './start-menu.css';
 import './factionChrome.css';
+import './resource-icons.css';
+import { Minimap } from './Minimap';
+import { loadingMarkup, showLoadingScene, type LoadingScene } from './LoadingScreen';
+import { matchDuration, renderMatchResult, type PlayerResult } from './MatchResult';
 import { createTooltip } from './Tooltip';
 import { abilityTargetReason } from './availability';
-import { AppearancePreferences, appearancePreferences, MARKER_SHAPES, ownershipStyle } from '../game/Appearance';
+import { AppearancePreferences, appearancePreferences } from '../game/Appearance';
 import { displaySettings } from './DisplaySettings';
-import { fogKey, levelOf, terrainRevision } from '../core/world-map';
-import { visibilityRevision } from '../core/step-cache';
-import { terrainAt } from '../core/maps';
+import { levelOf } from '../core/world-map';
 import { MinimapAlerts, type MinimapAlertKind } from './MinimapAlerts';
 import { heroRecruitmentReason } from '../core/specialist-systems';
 import { ARTIFACTS, PROMOTIONS, RANK_THRESHOLDS, equipmentEligible, observedArtifacts, progressionStats, promotionChoices } from '../core/unit-progression';
@@ -36,6 +38,10 @@ export interface HudCallbacks {
   build:(role:BuildingRole,definitionId?:string)=>void; train:(role:UnitRole,definitionId?:string)=>void; cancelTrain:(id:number,index:number,expectedQueue:string)=>void; research:(upgrade:UpgradeId,building?:number)=>void; ability:()=>void; clearRally:()=>void; toggleGate?:()=>void;
   stop:()=>void; hold:()=>void; attackMove:()=>void; select:(ids:number[])=>void; pause:()=>void; restart:()=>void; center:(x:number,y:number,level?:number)=>void; orderOnMap?:(x:number,y:number,secondary:boolean,queued:boolean)=>boolean;
   toggleMuted:()=>void; isMuted:()=>boolean; isPaused?:()=>boolean; side?:()=>Side;level?:()=>number; bindingLabel?:(action:string)=>string;
+  /** Each player's totals once the match has ended. */
+  matchResult?:()=>PlayerResult[];
+  /** Present only while the current match can be played again or watched. */
+  rematch?:()=>(()=>void)|undefined; watchReplay?:()=>(()=>void)|undefined; openAnalysis?:()=>void;
   cameraCorners:()=>Array<{x:number;y:number}>; groups:()=>Record<string,number[]>; recallGroup:(group:string)=>void;
 }
 const traits:Record<FactionId,string>={orcs:'Armored troops • Battle momentum',fairies:'Swift archers • Illusions & healing',dwarves:'Engineers • Emplaced firepower',undead:'Expendable ranks • Raise the fallen',tideborn:'Amphibious troops • Healing surge',automata:'Recharging shields • Ward Engines'};
@@ -43,9 +49,8 @@ const costMarkup=(cost:Cost)=>`<span class="cost wood">${cost.wood}<i>wood</i></
 const escape = (value:string) => value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const costText = (cost:Cost) => `${cost.wood} wood · ${cost.ore} ore${cost.crystal?` · ${cost.crystal} crystal`:""}`;
 const rankName=(rank:number)=>['Recruit','Veteran','Elite','Champion'][rank]??'Recruit';
-const MINIMAP_PALETTE:Record<string,string>={grass:'#45654a',road:'#8e8058',mud:'#69593f',water:'#316579',shallows:'#609690',rock:'#7c8386',bridge:'#b49a6b',sand:'#c3a568',snow:'#c8d9db',forest:'#2e4931',ice:'#94c9d9'};
 const MINIMAP_ALERT_LABELS:Record<MinimapAlertKind,string>={raid:'Raid',expansion:'Expansion',idle:'Idle'};
-function specialistControls(host:HTMLElement,s:GameState,own:Entity[],side:Side,paused:boolean,cb:HudCallbacks,getPanelRect:()=>DOMRect){
+function specialistControls(host:HTMLElement,s:GameState,own:Entity[],side:Side,paused:boolean,cb:HudCallbacks){
   let hasSpecialists=false,hasPendingPromotion=false;
   for(let i=0;i<own.length;i++){
     const e=own[i];
@@ -64,16 +69,22 @@ function specialistControls(host:HTMLElement,s:GameState,own:Entity[],side:Side,
   const specialists=hasSpecialists?own.filter(e=>e.kind==='unit'&&equipmentEligible(s,e)):[];
   const artifactVisible=(p:Vec)=>s.visible[side].has((p.level??0)*s.width*s.height+Math.floor(p.y)*s.width+Math.floor(p.x)),artifactDistance=(e:Entity,p:Vec)=>(e.level??0)===(p.level??0)?Math.hypot(e.x-p.x,e.y-p.y):Infinity;
   const artifacts=hasSpecialists?observedArtifacts(s,side):[],eligible=hasPendingPromotion?own.filter(e=>e.kind==='unit'&&!e.illusion&&!e.raised):[];
-  const key=JSON.stringify([eligible.map(e=>[e.id,unitFor(s,e).id,e.veteran?.pendingPromotion,e.equipment]),specialists.map(e=>[e.id,e.level,e.equipment]),artifacts.map(item=>[item.id,item.holder,item.owner,item.position,item.position&&artifactVisible(item.position),specialists.map(e=>item.position&&artifactDistance(e,item.position)<=2)]),s.players[side].faction,s.content?.hash,paused,!!cb.isReplay?.(),s.winner,s.draw,!!cb.command]);
+  const key=JSON.stringify([eligible.map(e=>[e.id,unitFor(s,e).id,e.veteran?.pendingPromotion,e.equipment]),specialists.map(e=>[e.id,e.level,e.equipment]),artifacts.map(item=>[item.id,item.holder,item.owner,item.position,item.position&&artifactVisible(item.position),specialists.map(e=>item.position&&Math.min(3,Math.floor(artifactDistance(e,item.position)*2)/2))]),s.players[side].faction,s.content?.hash,paused,!!cb.isReplay?.(),s.winner,s.draw,!!cb.command]);
   if(host.dataset.key!==key){
     host.dataset.key=key;
     const focused=(document.activeElement as HTMLElement)?.dataset.specialistAction;host.replaceChildren();
     const blocked=paused||!!cb.isReplay?.()||s.winner!==null||s.draw||!cb.command;
     const add=(label:string,actionKey:string,command:Command,reason='',description='')=>{const button=document.createElement('button');button.type='button';button.className='small-button';button.textContent=label;button.dataset.specialistAction=actionKey;button.disabled=blocked||!!reason;button.title=reason||description;button.onclick=()=>cb.command?.(command);host.append(button);};
     for(const e of eligible)for(const promotion of promotionChoices(s,e)){const def=PROMOTIONS[promotion];add(`Promote ${unitFor(s,e).name}: ${def.name}`,`promote:${e.id}:${promotion}`,{type:'promote',id:e.id,promotion},'',def.description);}
+    // One button for each artifact on the ground, offered to the specialist who is closest to it.
+    for(const item of artifacts.filter(item=>item.position&&artifactVisible(item.position))){
+      const closest=specialists.reduce((best,e)=>artifactDistance(e,item.position!)<artifactDistance(best,item.position!)?e:best);
+      const def=ARTIFACTS[item.definitionId],carried=artifacts.filter(other=>other.owner===side&&other.holder===closest.id).length;
+      const reason=item.owner!==undefined&&item.owner!==side?'Claimed by another player':carried>=12?'Inventory full (12 artifacts)':artifactDistance(closest,item.position!)>2?'Move within 2 tiles to recover':'';
+      add(`Recover ${def.name}`,`recover:${closest.id}:${item.id}`,{type:'recoverArtifact',id:closest.id,artifact:item.id},reason,`Recover for ${unitFor(s,closest).name}.`);
+    }
     for(const e of specialists){
-      const held=artifacts.filter(item=>item.owner===side&&item.holder===e.id),ground=artifacts.filter(item=>item.position&&artifactVisible(item.position));
-      for(const item of ground){const def=ARTIFACTS[item.definitionId];const reason=item.owner!==undefined&&item.owner!==side?'Claimed by another player':held.length>=12?'Inventory full (12 artifacts)':artifactDistance(e,item.position!)>2?'Move within 2 tiles to recover':'';add(`Recover ${def.name}`,`recover:${e.id}:${item.id}`,{type:'recoverArtifact',id:e.id,artifact:item.id},reason,`Recover for ${unitFor(s,e).name}.`);}
+      const held=artifacts.filter(item=>item.owner===side&&item.holder===e.id);
       for(const item of held){const def=ARTIFACTS[item.definitionId],equipped=e.equipment?.[def.slot]===item.id;const name=unitFor(s,e).name;
         if(equipped)add(`Unequip ${def.name}`,`unequip:${e.id}:${def.slot}`,{type:'unequipArtifact',id:e.id,slot:def.slot},'',`${name}'s ${def.slot} slot.`);
         else add(`Equip ${def.name}`,`equip:${e.id}:${item.id}`,{type:'equipArtifact',id:e.id,artifact:item.id},def.roles.includes(unitFor(s,e).role)?'':'This unit cannot equip this artifact',`${name}'s ${def.slot} slot.`);
@@ -81,9 +92,6 @@ function specialistControls(host:HTMLElement,s:GameState,own:Entity[],side:Side,
       }
     }
     assign(host,'hidden',!host.childElementCount);if(focused)host.querySelector<HTMLElement>(`[data-specialist-action="${focused}"]`)?.focus({preventScroll:true});
-  }
-  if(!host.hidden){
-    const panel=getPanelRect();assign(host.style,'left',`${panel.left}px`);assign(host.style,'bottom',`${innerHeight-panel.top+8}px`);assign(host.style,'width',`${panel.width}px`);
   }
 }
 function assign<T,K extends keyof T>(target:T,key:K,value:T[K]){
@@ -124,7 +132,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         <div class="match-settings map-settings">
           <div class="menu-field"><label class="opponent-label" for="opponent">AI opponent</label><select id="opponent">${Object.values(FACTIONS).map(f=>`<option value="${f.id}" ${f.id==='fairies'?'selected':''}>${escape(f.id[0].toUpperCase()+f.id.slice(1))} · ${escape(f.name)}</option>`).join('')}</select></div>
           <div class="menu-field"><label for="map-size">Map size</label><select id="map-size"><option value="small">Small · 36 × 36</option><option value="medium" selected>Medium · 48 × 48</option><option value="large">Large · 64 × 64</option><option value="huge">Huge · 88 × 88</option></select></div>
-          <div class="menu-field"><label for="map-seed">Seed</label><input id="map-seed" type="number" min="0" max="4294967295" step="1" value="4127" /></div>
+          <div class="menu-field"><label for="map-seed">Seed</label><div class="seed-row"><input id="map-seed" type="number" min="0" max="4294967295" step="1" value="4127" /><button type="button" id="random-seed" aria-label="Random seed" title="Random seed"></button></div></div>
         </div>
         <details class="menu-advanced"><summary><span>Advanced options</span><span class="menu-advanced-summary">Difficulty, teams and mods</span></summary><div class="menu-advanced-body"></div></details>
       </div></div>
@@ -136,22 +144,23 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     </section>
     <section class="war-hud" hidden aria-label="Game controls">
       <header class="resource-bar panel"><div class="banner"><img class="banner-icon" id="banner-portrait" src="/assets/portrait-orcs.webp" alt="" /><span class="cosmetic-banner" aria-label="Equipped faction banner"></span><div><small>YOUR FACTION</small><strong id="faction-name"></strong></div></div>
-        <div class="resource" title="Workers gather wood from trees"><span class="wood-symbol">♠</span><div><small>WOOD</small><b id="wood">0</b></div></div>
-        <div class="resource" title="Workers gather ore from deposits"><span class="ore-symbol">◆</span><div><small>ORE</small><b id="ore">0</b></div></div>
-        <div class="resource" title="Crystal funds advanced troops and defensive towers"><span class="crystal-symbol">◆</span><div><small>CRYSTAL</small><b id="crystal">0</b></div></div>
-        <div class="resource" title="Build a depot to raise your population limit"><span>⚑</span><div><small id="supply-label">SUPPLY</small><b id="population">0 / 0</b></div></div>
+        <div class="resource" title="Workers gather wood from trees"><span class="resource-icon wood"></span><div><small>WOOD</small><b id="wood">0</b></div></div>
+        <div class="resource" title="Workers gather ore from deposits"><span class="resource-icon ore"></span><div><small>ORE</small><b id="ore">0</b></div></div>
+        <div class="resource" title="Crystal funds advanced troops and defensive towers"><span class="resource-icon crystal"></span><div><small>CRYSTAL</small><b id="crystal">0</b></div></div>
+        <div class="resource" title="Build a depot to raise your population limit"><span class="resource-icon supply"></span><div><small id="supply-label">SUPPLY</small><b id="population">0 / 0</b></div></div>
         <div class="match-clock" id="clock">00:00</div><button id="display-button" class="small-button">Display</button><button id="technology-button" class="small-button">Technologies</button><button id="sound-button" class="small-button" aria-pressed="false">Mute sound</button><button id="pause-button" class="small-button">Pause</button><button id="restart-button" class="small-button">Restart</button>
       </header>
       <div class="objective-tag">Destroy all enemy strongholds</div>
       <footer class="tactical-bar">
         <section class="minimap-panel panel"><div class="panel-label">ELDERWOOD <span>TACTICAL MAP</span></div><canvas id="minimap" width="216" height="216" title="Click to move your camera. Right-click to send the selection." aria-label="Tactical map; click to center the camera, right-click to order the selection"></canvas><div class="minimap-alert-list" aria-label="Tactical alerts" hidden></div><span class="minimap-alert-status" role="status" aria-live="polite"></span></section>
-        <section class="selection-panel panel"><div class="panel-label">SELECTION <span id="selection-count">NO UNITS</span></div><div class="selection-content"><div class="portrait" id="portrait">⚑</div><div class="selection-details"><h2 id="selection-name">Your command awaits</h2><div class="health-track" hidden><div id="health-fill"></div></div><div class="construction-track" hidden><i></i></div><p id="selection-status">Select a worker to gather resources or raise your first buildings.</p><p id="selection-description" hidden></p><div id="selection-stats"></div><p id="selection-veteran" hidden></p><p id="selection-beacon" role="status" hidden></p></div></div><div class="selection-roster" id="selection-roster"></div><div id="specialist-controls" role="group" aria-label="Promotions and equipment" hidden></div><div id="production-queue"></div><div class="saved-groups" id="saved-groups" aria-label="Control groups"></div><div class="key-guide"><span><kbd>F2</kbd> Army</span><span><kbd>Shift</kbd> Add selection</span><span><kbd>Ctrl + 1–9</kbd> Set group</span><span><kbd>1–9</kbd> Recall group</span><span><kbd>Space</kbd> Home</span></div></section>
-        <section class="command-panel panel"><div class="panel-label">ORDERS <span id="command-hint">SELECT A UNIT</span><nav id="command-tabs" aria-label="Command category" hidden><button data-mode="build">Build</button><button data-mode="recruit">Recruit</button><button data-mode="orders">Orders</button></nav></div><div id="action-buttons"></div><div class="command-note"><span id="order-hint">Right-click to give orders</span> <span><kbd>Esc</kbd> Cancel</span></div></section>
+        <section class="selection-panel panel"><div class="panel-label">SELECTION <span id="selection-count">NO UNITS</span></div><div class="selection-content"><div class="portrait" id="portrait"><span class="portrait-empty"></span></div><div class="selection-details"><h2 id="selection-name">Your command awaits</h2><div class="health-track" hidden><div id="health-fill"></div></div><div class="construction-track" hidden><i></i></div><p id="selection-status">Select a worker to gather resources or raise your first buildings.</p><p id="selection-description" hidden></p><div id="selection-stats"></div><p id="selection-veteran" hidden></p><p id="selection-beacon" role="status" hidden></p></div></div><div class="selection-roster" id="selection-roster"></div><div id="production-queue"></div><div class="saved-groups" id="saved-groups" aria-label="Control groups"></div><div class="key-guide"><span><kbd data-binding="selectArmy">F2</kbd> Army</span><span><kbd data-binding="selectIdleWorker">.</kbd> Idle worker</span><span><kbd data-binding="lastAlert">E</kbd> Last alert</span><span><kbd data-binding="centerHQ">Space</kbd> Home</span><span><kbd>Ctrl + 1–9</kbd> Set group</span></div></section>
+        <section class="command-panel panel"><div class="panel-label">ORDERS <span id="command-hint">SELECT A UNIT</span><nav id="command-tabs" aria-label="Command category" hidden><button data-mode="build">Build</button><button data-mode="recruit">Recruit</button><button data-mode="orders">Orders</button></nav></div><div id="action-buttons"></div><div id="specialist-controls" role="group" aria-label="Promotions and equipment" hidden></div><div class="command-note"><span id="order-hint">Right-click to give orders</span> <span><kbd>Esc</kbd> Cancel</span></div></section>
       </footer>
     </section>
     <div class="notice" role="status" aria-live="polite" hidden></div>
-    <div class="loading-battle" role="status" hidden><div class="loading-card"><span id="loading-label">Preparing the battlefield…</span><div class="loading-track" hidden><i id="loading-fill"></i></div></div></div>
-    <section class="game-overlay" hidden><div class="overlay-card panel"><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><button id="resume-button" class="primary">Return to battle</button><button id="overlay-restart" class="small-button">New skirmish</button></div></section>
+    ${loadingMarkup}
+    <section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="overlay-stats" id="overlay-stats" hidden></div>
+      <div class="overlay-actions"><button id="resume-button" class="primary">Return to battle</button><button id="overlay-rematch" class="primary" hidden>Rematch</button><button id="overlay-restart" class="small-button">New skirmish</button><button id="overlay-replay" class="small-button" hidden>Watch replay</button><button id="overlay-analysis" class="small-button" hidden>Full analysis</button></div></div></section>
   </main>`;
   const tree=technologyTree(root,(id,building)=>callbacks?.research(id,building));
   const display=displaySettings(root,appearance),minimapAlerts=new MinimapAlerts();
@@ -171,17 +180,17 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   const commandHintEl=el('#command-hint'),commandTabsEl=el('#command-tabs'),actionButtonsEl=el('#action-buttons'),orderHintEl=el('#order-hint');
   const minimapAlertListEl=el('.minimap-alert-list'),minimapAlertStatusEl=el('.minimap-alert-status');
   const overlayEyebrowEl=el('#overlay-eyebrow'),overlayTitleEl=el('#overlay-title'),overlayDescEl=el('#overlay-description'),overlayRestartEl=el('#overlay-restart'),resumeButtonEl=el('#resume-button');
+  const overlayCardEl=el('.overlay-card'),overlayPortraitEl=el<HTMLImageElement>('.overlay-portrait'),overlayDurationEl=el('#overlay-duration'),overlayStatsEl=el('#overlay-stats'),overlayRematchEl=el('#overlay-rematch'),overlayReplayEl=el('#overlay-replay'),overlayAnalysisEl=el('#overlay-analysis');
+  const keyHints=Array.from(root.querySelectorAll<HTMLElement>('.key-guide [data-binding]'));
   const modeButtons=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode]'));
   const factionCards=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-faction]'));
   const bannerBriefName=el('#banner-brief-name'),bannerBriefDesc=el('#banner-brief-description');
   const mapSeedInput=el<HTMLInputElement>('#map-seed'),opponentSelect=el<HTMLSelectElement>('#opponent'),mapSizeSelect=el<HTMLSelectElement>('#map-size');
   let cachedBounds:{top:number;bottom:number}|null=null;
-  let cachedSelectionRect:DOMRect|null=null;
-  const invalidateLayout=()=>{cachedBounds=null;cachedSelectionRect=null;};
+  const invalidateLayout=()=>{cachedBounds=null;};
   const layoutObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(invalidateLayout):null;
-  layoutObserver?.observe(resourceBar);layoutObserver?.observe(tacticalBar);layoutObserver?.observe(selectionPanel);
+  layoutObserver?.observe(resourceBar);layoutObserver?.observe(tacticalBar);
   window.addEventListener('resize',invalidateLayout);
-  const getSelectionRect=():DOMRect=>{if(!cachedSelectionRect){const r=selectionPanel.getBoundingClientRect();if(r.width||r.height)cachedSelectionRect=r;return r;}return cachedSelectionRect;};
   const setNodeText=(node:HTMLElement,text:string)=>{if(node.textContent!==text)node.textContent=text;};
   // The host also owns the tooltip and native technology dialog.
   const applyFaction=(id:FactionId)=>{
@@ -200,7 +209,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     else{loadingTrack.hidden=false;loadingFill.style.width=`${pct}%`;}
   };
   const notice=(text:string)=>{setNodeText(noticeEl,text);noticeEl.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{noticeEl.hidden=true;},4500);};
-  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;clearTimeout(noticeTimer);noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;setLoadingProgress();paused=false;overlay.hidden=true;actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
+  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;clearTimeout(noticeTimer);noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;setLoadingProgress();paused=false;overlay.hidden=true;clearResult();actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
   factionCards.forEach(button=>button.addEventListener('click',()=>{
     faction=button.dataset.faction as FactionId;
     setNodeText(bannerBriefName,FACTIONS[faction].name);setNodeText(bannerBriefDesc,FACTIONS[faction].description);
@@ -227,7 +236,10 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   resumeButtonEl.addEventListener('click',togglePause);
   el('#restart-button').addEventListener('click',()=>{reset();callbacks?.restart();});
   overlayRestartEl.addEventListener('click',()=>{reset();callbacks?.restart();});
-  const map=el<HTMLCanvasElement>('#minimap'),ctx=map.getContext('2d')!;
+  overlayRematchEl.addEventListener('click',()=>callbacks?.rematch?.()?.());
+  overlayReplayEl.addEventListener('click',()=>callbacks?.watchReplay?.()?.());
+  overlayAnalysisEl.addEventListener('click',()=>callbacks?.openAnalysis?.());
+  const map=el<HTMLCanvasElement>('#minimap'),minimap=new Minimap(map);
   let pointer:number|undefined;
   function pan(event:MouseEvent){
     if(!state)return;
@@ -259,79 +271,13 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   map.addEventListener('pointercancel',release);
   map.addEventListener('lostpointercapture',release);
   map.addEventListener('click',event=>{if(event.detail===0)pan(event);});
-  const tiles=document.createElement('canvas'),terrain=tiles.getContext('2d')!;
-  let previous:GameState|undefined,lastLevel=-1,lastSide=-1,colors=new Map<number,string>();
-  let lastTileTick=-1,lastTileVisRev=-1,lastTileTerrainRev=-1,lastTileWorldRev=-1,lastTileVisSize=-1,lastTileExpSize=-1;
-  const raidCells=new Set<number>();
   function drawMinimap(s:GameState) {
     if(document.visibilityState==='hidden')return;
-    const cw=map.width/s.width,ch=map.height/s.height;
-    const level=callbacks?.level?.()??0,area=s.width*s.height;
-    const explored=s.explored[localSide],visible=s.visible[localSide];
-    const visRev=visibilityRevision(s),tRev=terrainRevision(s),wRev=s.world?.revision??0;
-    const resetTiles=previous!==s||lastLevel!==level||lastSide!==localSide||colors.size>explored.size;
-    if(resetTiles){
-      previous=s;lastLevel=level;lastSide=localSide;colors.clear();
-      tiles.width=s.width;tiles.height=s.height;
-      terrain.fillStyle='#070e10';terrain.fillRect(0,0,s.width,s.height);
-    }
-    if(resetTiles||s.tick!==lastTileTick||visRev!==lastTileVisRev||tRev!==lastTileTerrainRev||wRev!==lastTileWorldRev||visible.size!==lastTileVisSize||explored.size!==lastTileExpSize){
-      lastTileTick=s.tick;lastTileVisRev=visRev;lastTileTerrainRev=tRev;lastTileWorldRev=wRev;lastTileVisSize=visible.size;lastTileExpSize=explored.size;
-      if(colors.size>0){
-        for(const i of colors.keys())if(!explored.has(i)){
-          colors.delete(i);const tile=i%area;terrain.fillStyle='#070e10';terrain.fillRect(tile%s.width,Math.floor(tile/s.width),1,1);
-        }
-      }
-      for(const i of explored){
-        if(Math.floor(i/area)!==level)continue;
-        const tile=i%area,x=tile%s.width,y=Math.floor(tile/s.width);
-        const color=visible.has(i)?MINIMAP_PALETTE[terrainAt(s,x+.5,y+.5,level)]:'#22342d';
-        if(colors.get(i)===color)continue;
-        colors.set(i,color);terrain.fillStyle=color;terrain.fillRect(x,y,1,1);
-      }
-    }
-    ctx.imageSmoothingEnabled=false;ctx.drawImage(tiles,0,0,map.width,map.height);
-    const drawRes=(r:{x:number;y:number;kind:string;amount:number;level?:number})=>{
-      if(levelOf(r)!==level||r.amount<=0||!explored.has(fogKey(s,r)))return;
-      ctx.fillStyle=r.kind==='wood'?'#688c53':r.kind==='crystal'?'#b497e7':'#b49c76';
-      ctx.fillRect(r.x*cw-1,r.y*ch-1,2,2);
-    };
-    const resMem=callbacks?.resourceMemory?.();
-    if(resMem){for(let i=0;i<resMem.length;i++)drawRes(resMem[i]);}
-    else playerView.forEachResource(s,drawRes);
-    const settings=appearance.current,teams=(s as GameState&{teams?:number[]}).teams;
-    ctx.lineWidth=settings.outlines?1.1:.7;
-    const entities=s.entities;
-    for(let i=0;i<entities.length;i++){
-      const e=entities[i];
-      if(levelOf(e)!==level||e.hp<=0||!canObserveTacticalEntity(s,localSide,e))continue;
-      const style=ownershipStyle(e.side,localSide,settings,teams),size=e.kind==='building'?3.5:2.3;
-      const shapeIdx=settings.patterns?((Math.trunc(e.side)%8)+8)%8:1,shape=MARKER_SHAPES[shapeIdx];
-      const cx=e.x*cw,cy=e.y*ch;
-      ctx.beginPath();
-      for(let k=0;k<shape.length;k++){
-        const px=cx+shape[k][0]*size,py=cy+shape[k][1]*size;
-        if(k===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
-      }
-      ctx.closePath();ctx.fillStyle=isCrewless(e)?'#aab4bd':style.css;ctx.fill();ctx.strokeStyle=settings.outlines?style.outlineCss:'#101820';ctx.stroke();
-    }
-    const alerts=minimapAlerts.update(s,localSide),pulse=.7+.3*Math.sin(s.time*5);
-    raidCells.clear();
-    for(let i=0;i<alerts.length;i++){
-      const alert=alerts[i];
-      if(levelOf(alert)!==level)continue;
-      const x=alert.x*cw,y=alert.y*ch;
-      if(alert.kind==='raid'){
-        const cell=((Math.round(x*0.25)&1023)<<10)|(Math.round(y*0.25)&1023);
-        if(raidCells.has(cell))continue;
-        raidCells.add(cell);
-      }
-      ctx.strokeStyle=alert.kind==='idle'?'#f5de8c':alert.kind==='expansion'?'#78dfff':'#ffffff';ctx.lineWidth=2;ctx.globalAlpha=alert.kind==='idle'?1:pulse;ctx.beginPath();
-      if(alert.kind==='idle'){ctx.rect(x-5,y-5,10,10);ctx.moveTo(x-1.5,y-2.5);ctx.lineTo(x-1.5,y+2.5);ctx.moveTo(x+1.5,y-2.5);ctx.lineTo(x+1.5,y+2.5);}
-      else if(alert.kind==='expansion'){ctx.moveTo(x,y-8);ctx.lineTo(x+8,y);ctx.lineTo(x,y+8);ctx.lineTo(x-8,y);ctx.closePath();}
-      else{ctx.arc(x,y,7,0,Math.PI*2);ctx.moveTo(x,y-3);ctx.lineTo(x,y+1);ctx.moveTo(x,y+3);ctx.lineTo(x,y+3.5);}
-      ctx.stroke();ctx.globalAlpha=1;
-    }
+    const alerts=minimapAlerts.update(s,localSide),memory=callbacks?.resourceMemory?.();
+    minimap.draw(s,{
+      side:localSide,level:callbacks?.level?.()??0,appearance:appearance.current,alerts,corners:callbacks?.cameraCorners()??[],
+      forEachResource:visit=>{if(memory)memory.forEach(visit);else playerView.forEachResource(s,visit);},
+    });
     const list=minimapAlertListEl;
     const key=alerts.length?JSON.stringify([s.world?.levels.map(lvl=>lvl.title),alerts.map(a=>[a.id,levelOf(a)])]):'[]';
     if(list.dataset.alerts!==key){
@@ -351,15 +297,28 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
       }
       minimapAlertStatusEl.textContent=announcements.join('. ');
     }
-    const corners=callbacks?.cameraCorners()??[];if(corners.length){ctx.strokeStyle='#fff0b6';ctx.lineWidth=1.5;ctx.beginPath();corners.forEach((p,i)=>{if(i===0)ctx.moveTo(p.x*cw,p.y*ch);else ctx.lineTo(p.x*cw,p.y*ch);});ctx.closePath();ctx.stroke();}
+  }
+  function showResult(s:GameState,cb:HudCallbacks){
+    const rematch=!!cb.rematch?.();
+    overlayCardEl.dataset.result=s.draw?'draw':s.winningTeam===s.teams[localSide]?'victory':'defeat';
+    assign(overlayPortraitEl,'src',bannerPortrait.src);
+    setNodeText(overlayDurationEl,`Battle time ${matchDuration(s.time)}`);
+    renderMatchResult(overlayStatsEl,cb.matchResult?.()??[]);
+    assign(overlayRematchEl,'hidden',!rematch);overlayRestartEl.className=rematch?'small-button':'primary';
+    assign(overlayReplayEl,'hidden',!cb.watchReplay?.());assign(overlayAnalysisEl,'hidden',!cb.openAnalysis||overlayStatsEl.hidden);
+    assign(overlayDurationEl,'hidden',false);
+  }
+  function clearResult(){
+    delete overlayCardEl.dataset.result;overlayRestartEl.className='small-button';
+    for(const part of [overlayDurationEl,overlayStatsEl,overlayRematchEl,overlayReplayEl,overlayAnalysisEl])part.hidden=true;
   }
   return {
     appearance,
-    destroy:()=>{layoutObserver?.disconnect();window.removeEventListener('resize',invalidateLayout);reset();tree.close();tooltip.destroy();root.replaceChildren();},
+    destroy:()=>{layoutObserver?.disconnect();minimap.dispose();window.removeEventListener('resize',invalidateLayout);reset();tree.close();tooltip.destroy();root.replaceChildren();},
     minimapAlerts,
     openDisplaySettings:()=>display.open(),
     showMenu:()=>{tree.close();reset();delete root.dataset.uiFaction;root.dataset.screen='menu';menu.hidden=false;hud.hidden=true;invalidateLayout();},
-    showGame:(id:FactionId=faction)=>{reset();applyFaction(id);root.dataset.screen='loading';menu.hidden=true;hud.hidden=false;hud.inert=true;loadingBattle.hidden=false;invalidateLayout();},
+    showGame:(id:FactionId=faction,scene:LoadingScene={})=>{reset();applyFaction(id);showLoadingScene(loadingBattle,id,scene);root.dataset.screen='loading';menu.hidden=true;hud.hidden=false;hud.inert=true;loadingBattle.hidden=false;invalidateLayout();},
     setLoadingProgress,
     ready:()=>{root.dataset.screen='match';hud.inert=false;loadingBattle.hidden=true;setLoadingProgress();invalidateLayout();},
     battlefieldBounds:()=>{
@@ -395,7 +354,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
       const entityDef=first?entityDefinition(s,first):null;
       setNodeText(selectionCountEl,entities.length?`${entities.length} SELECTED`:'NO UNITS');
       setNodeText(selectionNameEl,entities.length>1?`${entities.length} selected`:entityDef?.name??'Your command awaits');
-      const portraitId=entityDef?.id??'';if(portraitEl.dataset.asset!==portraitId){portraitEl.dataset.asset=portraitId;portraitEl.innerHTML=portraitId?`<img src="${art(portraitId)}" alt="${escape(entityDef!.name)}" />`:'⚑';}
+      const portraitId=entityDef?.id??'';if(portraitEl.dataset.asset!==portraitId){portraitEl.dataset.asset=portraitId;portraitEl.innerHTML=portraitId?`<img src="${art(portraitId)}" alt="${escape(entityDef!.name)}" />`:'<span class="portrait-empty"></span>';}
       assign(healthTrack,'hidden',!first);
       if(first&&entities.length===1){
         assign(healthFill.style,'width',`${Math.max(0,first.hp/first.maxHp)*100}%`);
@@ -449,7 +408,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
       const beacon=selectionBeaconEl,isBeacon=first?.kind==='building'&&buildingFor(s,first).tags?.includes('beacon');assign(beacon,'hidden',!isBeacon);
       if(isBeacon)assign(beacon,'textContent',first.side===localSide?`${first.progress<1?'Beacon under construction':first.beacon?.connected?'Beacon connected · Team vision shared':'Beacon disconnected · Link within 12 tiles of a headquarters, depot or connected beacon'}${(first.beacon?.nextAlertAt??0)>s.time?' · Invasion alert':''}`:'Signal beacon');
       assign(selectionDescEl,'hidden',!entityDef?.description||!!v||!!isBeacon);
-      specialistControls(specialistControlsEl,s,own,localSide,paused,cb,getSelectionRect);
+      specialistControls(specialistControlsEl,s,own,localSide,paused,cb);
       const roster=selectionRosterEl;
       const rosterKey=entities.length>1?entities.map(e=>e.id).join(','):'';
       if(roster.dataset.ids!==rosterKey){roster.dataset.ids=rosterKey;const previous=new Map(Array.from(roster.querySelectorAll<HTMLButtonElement>('.roster-unit'),button=>[button.dataset.id,button]));
@@ -563,19 +522,22 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
       if(actions.length&&cb.bindingLabel){
         for(const action of actions){const slot=['Z','C','B','V','N','M'].indexOf(action.hotkey??'');const id=slot>=0?`action${slot+1}`:({A:'attackMove',X:'stop',H:'hold',Q:'ability'} as Record<string,string>)[action.hotkey??''];const label=id?cb.bindingLabel(id):undefined;if(label!==undefined&&action.kbdEl)assign(action.kbdEl,'textContent',label);}
       }
+      if(cb.bindingLabel)for(const hint of keyHints){const label=cb.bindingLabel(hint.dataset.binding!).replace('Spacebar','Space').replace('Period','.');setNodeText(hint,label);assign(hint.parentElement!,'hidden',!label);}
       tooltip.refresh();
       const wasHidden=overlay.hidden;
       assign(overlay,'hidden',!!cb.isInspection?.()||!!cb.isReplay?.()||!paused&&s.winner===null&&!s.draw);
       if(!overlay.hidden){
         const ended=s.winner!==null||s.draw,mission=scenarioSessionForState(s);
+        if(!ended)clearResult();
         setNodeText(overlayTitleEl,ended?s.draw?'Draw':s.winningTeam===s.teams[localSide]?'Victory':'Defeat':'Battle paused');
         setNodeText(overlayEyebrowEl,ended?mission?mission.runtime.outcome==='won'?'MISSION COMPLETE':'MISSION FAILED':'THE BATTLE IS OVER':mission?'MISSION':'SKIRMISH');
         const description=mission&&ended?(mission.runtime.reason||(mission.runtime.outcome==='won'?mission.definition.successText:mission.definition.failureText)):
           ended?s.draw?'Both sides lost their last stronghold in the same exchange.':s.winningTeam===s.teams[localSide]?'The last enemy stronghold has fallen. The Elderwood is yours.':'Your team has lost its last stronghold. Raise your banner and try again.':'Take a moment to plan your next move.';
         setNodeText(overlayDescEl,description);
         setNodeText(overlayRestartEl,mission?'Return to menu':'New skirmish');assign(resumeButtonEl,'hidden',ended);
+        if(ended&&(wasHidden||!overlayCardEl.dataset.result))showResult(s,cb);
         tree.close();
-        if(wasHidden)(ended?overlayRestartEl:resumeButtonEl).focus();
+        if(wasHidden)(!ended?resumeButtonEl:overlayRematchEl.hidden?overlayRestartEl:overlayRematchEl).focus();
       }
       assign(pauseButton,'disabled',cb.canPause?.()===false);setNodeText(pauseButton,paused?'Resume':'Pause');drawMinimap(s);
     }

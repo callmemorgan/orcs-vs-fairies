@@ -1,4 +1,6 @@
-export type ControlAction = 'cameraLeft'|'cameraRight'|'cameraUp'|'cameraDown'|'zoomIn'|'zoomOut'|'centerHQ'|'selectArmy'|'selectIdleWorker'|'lastAlert'|'edgeScroll'|'attackMove'|'hold'|'stop'|'ability'|'cancel'|'pause'|'photoMode'|'queueModifier'|`action${1|2|3|4|5|6}`|`groupRecall${0|1|2|3|4|5|6|7|8|9}`|`groupAssign${0|1|2|3|4|5|6|7|8|9}`;
+/** Panels on the tool rail. The rail itself opens them, so the scene ignores these actions. */
+export type ToolAction = 'toolObjectives'|'toolProduction'|'toolEconomy'|'toolPlanning'|'toolTactics'|'toolFaction'|'toolAllies';
+export type ControlAction = 'cameraLeft'|'cameraRight'|'cameraUp'|'cameraDown'|'zoomIn'|'zoomOut'|'centerHQ'|'selectArmy'|'selectIdleWorker'|'lastAlert'|'edgeScroll'|'attackMove'|'hold'|'stop'|'ability'|'cancel'|'pause'|'photoMode'|'queueModifier'|ToolAction|`action${1|2|3|4|5|6}`|`groupRecall${0|1|2|3|4|5|6|7|8|9}`|`groupAssign${0|1|2|3|4|5|6|7|8|9}`;
 type Context = 'camera'|'play'|'selected'|'global';
 export interface ControlDefinition {id:ControlAction;label:string;context:Context;defaultBindings:readonly string[]}
 export const CONTROL_ACTIONS:readonly ControlDefinition[] = [
@@ -22,11 +24,27 @@ export const CONTROL_ACTIONS:readonly ControlDefinition[] = [
   {id:'photoMode',label:'Photo mode',context:'global',defaultBindings:['F9']},
   {id:'queueModifier',label:'Queue orders / add selection',context:'global',defaultBindings:['ShiftLeft','ShiftRight']},
   ...(['KeyZ','KeyC','KeyB','KeyV','KeyN','KeyM'] as const).map((code,i)=>({id:`action${i+1}` as ControlAction,label:`Action slot ${i+1}`,context:'play' as const,defaultBindings:[code]})),
+  {id:'toolObjectives',label:'Open objectives',context:'play',defaultBindings:['Shift+KeyO']},
+  {id:'toolProduction',label:'Open production',context:'play',defaultBindings:['Shift+KeyP']},
+  {id:'toolEconomy',label:'Open economy and settlements',context:'play',defaultBindings:['Shift+KeyE']},
+  {id:'toolPlanning',label:'Open settlement planning',context:'play',defaultBindings:['Shift+KeyB']},
+  {id:'toolTactics',label:'Open tactics',context:'play',defaultBindings:['Shift+KeyT']},
+  {id:'toolFaction',label:'Open faction powers',context:'play',defaultBindings:['Shift+KeyF']},
+  {id:'toolAllies',label:'Open ally requests',context:'play',defaultBindings:['Shift+KeyR']},
   ...Array.from({length:10},(_,i)=>({id:`groupRecall${i}` as ControlAction,label:`Recall group ${i} (press twice to center)`,context:'play' as const,defaultBindings:[`Digit${i}`]})),
   ...Array.from({length:10},(_,i)=>({id:`groupAssign${i}` as ControlAction,label:`Assign group ${i}`,context:'play' as const,defaultBindings:[`Primary+Digit${i}`]})),
 ];
 /** Actions introduced after profiles were first saved. Add new actions here too. */
-const LATER_ACTIONS:ReadonlySet<ControlAction> = new Set(['selectIdleWorker','lastAlert','edgeScroll']);
+const LATER_ACTIONS:ReadonlySet<ControlAction> = new Set(['selectIdleWorker','lastAlert','edgeScroll','toolObjectives','toolProduction','toolEconomy','toolPlanning','toolTactics','toolFaction','toolAllies']);
+/** Heading for an action in the controls editor. */
+export function controlGroup(action:ControlAction):string {
+  if(action.startsWith('camera')||action.startsWith('zoom')||['centerHQ','lastAlert','edgeScroll'].includes(action))return 'Camera';
+  if(action.startsWith('tool'))return 'Tool panels';
+  if(/^group(Recall|Assign)/.test(action))return 'Control groups';
+  if(/^action\d$/.test(action))return 'Build and recruit slots';
+  if(['cancel','pause','photoMode'].includes(action))return 'Match';
+  return 'Selection and orders';
+}
 export type ControlBindings = Record<ControlAction,string[]>;
 export interface KeyboardSample {code:string;ctrlKey?:boolean;metaKey?:boolean;altKey?:boolean;shiftKey?:boolean}
 export interface ControlContext {selected:boolean;playable:boolean}

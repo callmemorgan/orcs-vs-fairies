@@ -60,7 +60,7 @@ function attack(state: GameState, target: Entity) {
 }
 function setup(state = fixture()) {
   const paths: Array<{ style: string; path: Array<[string, ...number[]]> }> = []; let path: Array<[string, ...number[]]> = [];
-  const context = { drawImage(){}, fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, fillRect() {}, beginPath() { path = []; },
+  const context = { drawImage(){}, clearRect() {}, putImageData() {}, createImageData: (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }), fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, fillRect() {}, beginPath() { path = []; },
     moveTo(...args: number[]) { path.push(['moveTo', ...args]); }, lineTo(...args: number[]) { path.push(['lineTo', ...args]); }, closePath() { path.push(['closePath']); },
     rect(...args: number[]) { path.push(['rect', ...args]); }, arc(...args: number[]) { path.push(['arc', ...args]); }, fill() {},
     stroke() { if (context.lineWidth === 2) paths.push({ style: context.strokeStyle, path: structuredClone(path) }); } };

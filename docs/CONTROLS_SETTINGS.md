@@ -151,3 +151,10 @@ Shift queued movement and attack move, photo-mode pause restoration, form and
 modal suppression, read-only side-one selection, and controller movement and
 selection without held-button repeats. It also rebinds the queue modifier and
 checks that a click followed immediately by key release retains the queued order.
+
+## Tool panels
+
+`toolObjectives`, `toolProduction`, `toolEconomy`, `toolPlanning`, `toolTactics`,
+`toolFaction` and `toolAllies` are normal bindings, so they share profiles and
+conflict checks with the rest. The tool rail acts on them; the scene ignores them.
+`controlGroup(action)` names the heading an action sits under in the editor.

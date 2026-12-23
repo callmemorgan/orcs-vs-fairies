@@ -1,0 +1,16 @@
+.loading-battle { position: absolute; inset: 0; z-index: 25; display: grid; align-content: center; justify-items: center; gap: 26px; padding: 24px; overflow: hidden; pointer-events: auto; color: var(--ink); background: radial-gradient(ellipse at 50% 34%, #48634c, #1c2e26 42%, #0b1512 78%); }
+.loading-battle::before { content: ''; position: absolute; inset: 0; background: url('./elderwood.svg') center bottom / cover no-repeat; opacity: .75; pointer-events: none; }
+.loading-battle > * { position: relative; }
+.loading-scene { display: flex; align-items: center; gap: clamp(16px, 5vw, 80px); }
+.loading-banner { margin: 0; text-align: center; }
+.loading-banner img { display: block; width: clamp(130px, 34vh, 340px); height: clamp(130px, 34vh, 340px); object-fit: contain; filter: drop-shadow(0 18px 16px #000a); }
+.loading-banner.foe img { scale: -1 1; }
+.loading-banner figcaption { margin-top: 8px; font: 28px var(--font-display); color: #f8ecce; text-shadow: 0 2px 10px #000; }
+.loading-versus { font: italic 30px var(--font-display); color: var(--accent); }
+.loading-card { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(560px, 100%); padding: 18px 28px 20px; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--surface-sunken) 90%, transparent); box-shadow: var(--shadow-float); text-align: center; }
+.loading-place { margin: 0; font-size: 12px; color: var(--ink-soft); }
+.loading-place:empty { display: none; }
+#loading-label { font: 21px var(--font-display); font-variant-numeric: tabular-nums; }
+.loading-track { width: 100%; height: 8px; border: 1px solid var(--edge); border-radius: 5px; background: #060c0a; overflow: hidden; }
+.loading-track i { display: block; width: 0; height: 100%; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, #6b4a1e), var(--accent)); transition: width .12s linear; }
+.loading-tip { margin: 4px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink); text-wrap: balance; }
