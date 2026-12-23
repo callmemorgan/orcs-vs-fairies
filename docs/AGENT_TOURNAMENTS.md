@@ -174,7 +174,7 @@ Account ownership is stored separately in `owners/run-....json` under the output
 
 ## Dashboard integration
 
-`src/main.ts` mounts the dashboard with the shared replay importer. Opening it pauses local play and blocks game input through the existing modal owner set. Opening another modal blocks its launch control, and photo mode hides the dashboard. Inspecting a verified match installs the archive in the ordinary replay viewer.
+`src/app/toolbar-panels.ts` mounts the dashboard with the shared replay importer. Opening it pauses local play and blocks game input through the existing modal owner set. Opening another modal blocks its launch control, and photo mode hides the dashboard. Inspecting a verified match installs the archive in the ordinary replay viewer.
 
 `createTournamentDashboardSource` in `src/tournament/client.ts` implements the dashboard's `choices`, `start`, `status`, `result`, and `cancel` methods over HTTP. Its default base URL is empty for same-origin requests, which include same-origin authentication cookies. The service supplies no authentication UI or cross-origin credential handling.
 

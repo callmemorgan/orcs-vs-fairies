@@ -1,5 +1,5 @@
 /* Playback controls, centred under the resource bar while a replay is on screen. */
-.replay-bar { position: absolute; z-index: 40; top: var(--hud-top); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 10px; width: min(620px, calc(100vw - 480px)); min-width: 440px; padding: 6px 8px; box-sizing: border-box; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-panel); box-shadow: var(--shadow-float); color: var(--ink); font: 12px var(--font-body); }
+.replay-bar { position: absolute; z-index: 40; top: var(--hud-top); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 10px; width: clamp(440px, 100vw - 760px, 620px); padding: 6px 8px; box-sizing: border-box; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-panel); box-shadow: var(--shadow-float); color: var(--ink); font: 12px var(--font-body); }
 .replay-bar[hidden], [data-screen]:not([data-screen='match']) .replay-bar { display: none; }
 .replay-bar button { height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-control); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .replay-bar button:hover { border-color: var(--edge); background: var(--control-hover); }
@@ -18,5 +18,8 @@
 .replay-bar .replay-bar-speeds button { padding: 0 6px; color: var(--ink-soft); }
 .replay-bar .replay-bar-speeds button[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
 .replay-bar .replay-bar-exit { border-color: var(--edge); background: var(--control); }
+/* Narrow windows put the bar below the objective line. */
+@media (max-width: 1360px) { .replay-bar { top: calc(var(--hud-top) + 40px); } }
 /* Notices keep clear of the bar. */
 [data-replay] .notice { top: calc(var(--hud-top) + 50px); }
+@media (max-width: 1360px) { [data-replay] .notice { top: calc(var(--hud-top) + 92px); } }
