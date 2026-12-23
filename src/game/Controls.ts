@@ -1,4 +1,4 @@
-export type ControlAction = 'cameraLeft'|'cameraRight'|'cameraUp'|'cameraDown'|'zoomIn'|'zoomOut'|'centerHQ'|'selectArmy'|'attackMove'|'hold'|'stop'|'ability'|'cancel'|'pause'|'photoMode'|'queueModifier'|`action${1|2|3|4|5|6}`|`groupRecall${0|1|2|3|4|5|6|7|8|9}`|`groupAssign${0|1|2|3|4|5|6|7|8|9}`;
+export type ControlAction = 'cameraLeft'|'cameraRight'|'cameraUp'|'cameraDown'|'zoomIn'|'zoomOut'|'centerHQ'|'selectArmy'|'selectIdleWorker'|'lastAlert'|'edgeScroll'|'attackMove'|'hold'|'stop'|'ability'|'cancel'|'pause'|'photoMode'|'queueModifier'|`action${1|2|3|4|5|6}`|`groupRecall${0|1|2|3|4|5|6|7|8|9}`|`groupAssign${0|1|2|3|4|5|6|7|8|9}`;
 type Context = 'camera'|'play'|'selected'|'global';
 export interface ControlDefinition {id:ControlAction;label:string;context:Context;defaultBindings:readonly string[]}
 export const CONTROL_ACTIONS:readonly ControlDefinition[] = [
@@ -9,8 +9,11 @@ export const CONTROL_ACTIONS:readonly ControlDefinition[] = [
   {id:'zoomIn',label:'Zoom in',context:'camera',defaultBindings:['PageUp']},
   {id:'zoomOut',label:'Zoom out',context:'camera',defaultBindings:['PageDown']},
   {id:'centerHQ',label:'Center on stronghold',context:'camera',defaultBindings:['Space']},
-  {id:'selectArmy',label:'Select army',context:'play',defaultBindings:['F2']},
-  {id:'attackMove',label:'Attack move',context:'selected',defaultBindings:['KeyA']},
+  {id:'selectArmy',label:'Select army (box and double-click also select)',context:'play',defaultBindings:['F2']},
+  {id:'selectIdleWorker',label:'Select next idle worker',context:'play',defaultBindings:['Period']},
+  {id:'lastAlert',label:'Jump to last alert',context:'camera',defaultBindings:['KeyE']},
+  {id:'edgeScroll',label:'Edge scrolling on / off',context:'global',defaultBindings:['F8']},
+  {id:'attackMove',label:'Attack move (map or minimap)',context:'selected',defaultBindings:['KeyA']},
   {id:'hold',label:'Hold position',context:'selected',defaultBindings:['KeyH']},
   {id:'stop',label:'Stop',context:'selected',defaultBindings:['KeyX']},
   {id:'ability',label:'Use ability',context:'selected',defaultBindings:['KeyQ','KeyF']},
@@ -19,9 +22,11 @@ export const CONTROL_ACTIONS:readonly ControlDefinition[] = [
   {id:'photoMode',label:'Photo mode',context:'global',defaultBindings:['F9']},
   {id:'queueModifier',label:'Queue orders / add selection',context:'global',defaultBindings:['ShiftLeft','ShiftRight']},
   ...(['KeyZ','KeyC','KeyB','KeyV','KeyN','KeyM'] as const).map((code,i)=>({id:`action${i+1}` as ControlAction,label:`Action slot ${i+1}`,context:'play' as const,defaultBindings:[code]})),
-  ...Array.from({length:10},(_,i)=>({id:`groupRecall${i}` as ControlAction,label:`Recall group ${i}`,context:'play' as const,defaultBindings:[`Digit${i}`]})),
+  ...Array.from({length:10},(_,i)=>({id:`groupRecall${i}` as ControlAction,label:`Recall group ${i} (press twice to center)`,context:'play' as const,defaultBindings:[`Digit${i}`]})),
   ...Array.from({length:10},(_,i)=>({id:`groupAssign${i}` as ControlAction,label:`Assign group ${i}`,context:'play' as const,defaultBindings:[`Primary+Digit${i}`]})),
 ];
+/** Actions introduced after profiles were first saved. Add new actions here too. */
+const LATER_ACTIONS:ReadonlySet<ControlAction> = new Set(['selectIdleWorker','lastAlert','edgeScroll']);
 export type ControlBindings = Record<ControlAction,string[]>;
 export interface KeyboardSample {code:string;ctrlKey?:boolean;metaKey?:boolean;altKey?:boolean;shiftKey?:boolean}
 export interface ControlContext {selected:boolean;playable:boolean}
@@ -87,6 +92,7 @@ export class ControlProfiles {
   private saved:Record<string,ControlBindings> = Object.create(null);
   private parsedCache = new WeakMap<readonly string[], ParsedBinding[]>();
   private active='Default';
+  private edgeScrolling=false;
   private storage:ProfileStorage|null;
   public persistenceError:string|null=null;
   constructor(storage?:ProfileStorage|null){
@@ -105,14 +111,19 @@ export class ControlProfiles {
           if(!Array.isArray(rawBinding)||rawBinding.some(binding=>typeof binding!=='string'||!normalizeBinding(binding))){valid=false;break;}
           bindings[action.id]=[...new Set(rawBinding.map(binding=>normalizeBinding(binding)!))];
         }
+        this.yieldNewDefaults(bindings,source as Record<string,unknown>);
         if(valid&&!this.findConflicts(bindings).length)this.saved[name]=bindings;
       }
+      this.edgeScrolling='edgeScroll' in data&&data.edgeScroll===true;
       if('active' in data&&typeof data.active==='string'&&Object.hasOwn(this.saved,data.active))this.active=data.active;
     }catch{this.persistenceError='Saved controls could not be read.';}
   }
   get activeProfile(){return this.active;}
   get profiles(){return Object.keys(this.saved);}
   get bindings(){return copyBindings(this.saved[this.active]);}
+  /** Moves the camera when the pointer rests against the window edge. Shared by every profile. */
+  get edgeScroll(){return this.edgeScrolling;}
+  setEdgeScroll(enabled:boolean){this.edgeScrolling=enabled;this.persist();}
   bindingsFor(action:ControlAction):string[]{return [...this.saved[this.active][action]];}
   setBinding(action:ControlAction,value:string|readonly string[]):BindingResult {
     if(!CONTROL_ACTIONS.some(definition=>definition.id===action))return {ok:false,error:'Unknown control action.'};
@@ -156,6 +167,14 @@ export class ControlProfiles {
     return false;
   }
   private validName(name:string){return name.length>0&&name.length<=40&&name.trim()===name&&!/[\u0000-\u001f]/.test(name)&&!['__proto__','prototype','constructor'].includes(name);}
+  /** A profile saved before these actions existed keeps its own keys; the new default gives way. */
+  private yieldNewDefaults(bindings:ControlBindings,source:Record<string,unknown>){
+    for(const added of CONTROL_ACTIONS){
+      if(!LATER_ACTIONS.has(added.id)||source[added.id]!==undefined)continue;
+      bindings[added.id]=bindings[added.id].filter(binding=>!CONTROL_ACTIONS.some(other=>
+        source[other.id]!==undefined&&bindings[other.id].includes(binding)&&overlaps(added,other,binding)));
+    }
+  }
   private findConflicts(bindings:ControlBindings,edited?:ControlAction):ControlAction[]{
     const conflicts=new Set<ControlAction>();
     for(let i=0;i<CONTROL_ACTIONS.length;i++)for(let j=i+1;j<CONTROL_ACTIONS.length;j++){
@@ -164,5 +183,5 @@ export class ControlProfiles {
     }
     return [...conflicts];
   }
-  private persist(){try{this.storage?.setItem(CONTROL_STORAGE_KEY,JSON.stringify({version:1,active:this.active,profiles:this.saved}));this.persistenceError=null;}catch{this.persistenceError='Controls changed, but browser storage is unavailable.';}}
+  private persist(){try{this.storage?.setItem(CONTROL_STORAGE_KEY,JSON.stringify({version:1,active:this.active,...(this.edgeScrolling?{edgeScroll:true}:{}),profiles:this.saved}));this.persistenceError=null;}catch{this.persistenceError='Controls changed, but browser storage is unavailable.';}}
 }

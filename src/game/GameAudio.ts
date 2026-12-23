@@ -1,15 +1,25 @@
-export type GameCue = 'selection' | 'order' | 'attack' | 'build' | 'train' | 'victory' | 'defeat';
+export type GameCue = 'selection' | 'order' | 'denied' | 'attack' | 'shot' | 'death' | 'collapse' | 'alert' | 'build' | 'train' | 'victory' | 'defeat';
 type Note = readonly [frequency:number, offset:number, duration:number, volume:number];
 const PREFERENCE = 'orcs-vs-fairies.audio-muted';
 const CUES:Record<GameCue,readonly Note[]> = {
   selection:[[520,0,.055,.14]],
   order:[[350,0,.065,.14],[465,.055,.07,.11]],
+  denied:[[196,0,.07,.10],[165,.07,.09,.10]],
   attack:[[145,0,.07,.18],[92,.025,.065,.12]],
+  shot:[[620,0,.05,.055],[310,.012,.06,.05]],
+  death:[[170,0,.13,.11],[110,.05,.16,.10]],
+  collapse:[[82,0,.34,.24],[55,.06,.46,.22],[123,.02,.16,.10]],
+  alert:[[587,0,.11,.13],[440,.13,.11,.13],[587,.26,.16,.13]],
   build:[[392,0,.13,.15],[494,.08,.13,.13],[587,.16,.16,.12]],
   train:[[523,0,.10,.14],[698,.09,.17,.13]],
   victory:[[392,0,.20,.14],[494,.12,.20,.13],[587,.24,.30,.13]],
   defeat:[[330,0,.20,.14],[294,.14,.20,.13],[220,.28,.28,.13]],
 };
+
+/** Shortest gap between two plays of a cue, so a large battle stays readable. */
+const INTERVALS:Partial<Record<GameCue,number>> = {attack:.18,shot:.16,death:.25,collapse:.4,selection:.075,order:.10,denied:.25,alert:4};
+/** Combat cues slide down in pitch and vary slightly between plays. */
+const COMBAT:ReadonlySet<GameCue> = new Set(['attack','shot','death','collapse']);
 
 /** Quiet procedural cues. A trusted input gesture must create/resume the graph. */
 export default class GameAudio {
@@ -93,11 +103,11 @@ export default class GameAudio {
     }
   }
 
-  play(cue: GameCue) {
+  play(cue: GameCue, level = 1) {
     const context = this.context, master = this.master;
     if (this.disposed || this._muted || !context || context.state !== 'running' || !master) return;
     const now = context.currentTime;
-    const interval = cue === 'attack' ? .18 : cue === 'selection' ? .075 : cue === 'order' ? .10 : .3;
+    const interval = INTERVALS[cue] ?? .3, combat = COMBAT.has(cue), pitch = combat ? .92 + Math.random() * .16 : 1;
     if (now - (this.lastCue.get(cue) ?? -Infinity) < interval) return;
     this.lastCue.set(cue, now);
     try {
@@ -107,11 +117,11 @@ export default class GameAudio {
         oscillator.onended = () => this.release(oscillator);
         try {
           const start = now + offset, end = start + duration;
-          oscillator.type = cue === 'attack' ? 'triangle' : 'sine';
-          oscillator.frequency.setValueAtTime(frequency, start);
-          if (cue === 'attack') oscillator.frequency.exponentialRampToValueAtTime(frequency * .65, end);
+          oscillator.type = combat ? 'triangle' : 'sine';
+          oscillator.frequency.setValueAtTime(frequency * pitch, start);
+          if (combat) oscillator.frequency.exponentialRampToValueAtTime(frequency * pitch * .65, end);
           gain.gain.setValueAtTime(0, start);
-          gain.gain.linearRampToValueAtTime(volume, start + .008);
+          gain.gain.linearRampToValueAtTime(volume * level, start + .008);
           gain.gain.exponentialRampToValueAtTime(.0001, end);
           oscillator.connect(gain);
           gain.connect(master);
