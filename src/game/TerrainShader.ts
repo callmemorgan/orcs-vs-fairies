@@ -1,7 +1,14 @@
 import { MIST_DARK, MIST_FINE, MIST_LIGHT, MIST_WIDE } from './TerrainNoise';
 
-/** Layout of the tile sheet built by TerrainPainter. Its sides are deliberately not powers of two, so it gets no mipmaps. */
-export const SHEET = { cell: 72, columns: 8, width: 576, height: 228, centerX: 36, centerY: 48, meanY: 216, meanSize: 12 } as const;
+/**
+ * Layout of terrain-sheet.webp in world pixels, matching scripts/pack_terrain.py. The picture has SHEET_DENSITY
+ * texels for each of them. Its sides are deliberately not powers of two, so it gets no mipmaps.
+ */
+export const SHEET = {
+  cell: 72, columns: 8, width: 576, height: 296, centerX: 36, centerY: 48, meanY: 216, meanSize: 12,
+  dressY: 230, dressWidth: 48, dressHeight: 32, dressColumns: 12, dressX: 24, dressFoot: 24,
+} as const;
+export const SHEET_DENSITY = 2;
 export const SHEET_SLOTS = {
   water: 0, shallows: 1, ice: 2, mud: 3, road: 4, sand: 5, rock: 6, snow: 7, grass: 8, forest: 9,
   grass1: 10, grass2: 11, grass3: 12, road1: 13, road2: 14, stones: 15, thicket: 16,
@@ -24,9 +31,12 @@ varying vec2 outTexCoord;
 uniform sampler2D uMap;
 uniform sampler2D uSheet;
 uniform sampler2D uNoise;
+uniform sampler2D uDressing;
 uniform vec2 uGrid;
 uniform vec4 uRect;
 uniform vec4 uBounds;
+// Half the width of an antialiased edge, in tiles.
+uniform float uSoft;
 
 vec4 cell(vec2 c) {
   c = clamp(c, vec2(0.0), uGrid - 1.0);
@@ -43,6 +53,11 @@ vec4 sheet(float slot, vec2 local) {
 }
 vec3 mean(float slot) {
   return texture2D(uSheet, vec2((slot + 0.5) * ${SHEET.meanSize}.0 / ${SHEET.width}.0, 1.0 - (${SHEET.meanY}.0 + ${SHEET.meanSize / 2}.0) / ${SHEET.height}.0)).rgb;
+}
+vec4 dressing(float slot, vec2 local) {
+  vec2 p = vec2(mod(slot, ${SHEET.dressColumns}.0) * ${SHEET.dressWidth}.0, ${SHEET.dressY}.0 + floor(slot / ${SHEET.dressColumns}.0) * ${SHEET.dressHeight}.0);
+  p += clamp(local + vec2(${SHEET.dressX}.0, ${SHEET.dressFoot}.0), vec2(0.5), vec2(${SHEET.dressWidth}.0, ${SHEET.dressHeight}.0) - 0.5);
+  return texture2D(uSheet, vec2(p.x / ${SHEET.width}.0, 1.0 - p.y / ${SHEET.height}.0));
 }
 float same(float a, float b) { return 1.0 - step(0.5, abs(a - b)); }
 
@@ -87,18 +102,18 @@ vec3 bridge(vec3 ground, vec2 rel, vec3 grain) {
   float board = dot(m, axis) * 6.0, index = floor(board), gap = abs(fract(board) - 0.5);
   float tone = fract(sin(index * 12.9898 + 4.1) * 43758.5453);
   vec3 wood = mix(vec3(0.47, 0.33, 0.21), vec3(0.62, 0.46, 0.30), tone) * (0.88 + grain.g * 0.24);
-  if (top.x < 0.0) {
-    vec3 planks = wood * mix(1.0, 0.45, smoothstep(0.36, 0.48, gap));
-    // The ends stay open: only edges that run along the crossing carry a beam.
-    float side = 1.0 - step(0.0, max(deck(m + axis * 0.11).x, deck(m - axis * 0.11).x));
-    float rail = side * smoothstep(-0.115, -0.095, top.x), inner = side * smoothstep(-0.19, -0.115, top.x);
-    planks *= 1.0 - 0.38 * inner;
-    float post = 1.0 - smoothstep(0.07, 0.10, abs(fract(dot(m, axis) * 2.0) - 0.5));
-    vec3 beamColor = vec3(0.70, 0.54, 0.36) * (0.92 + grain.r * 0.16) * mix(1.0, 0.62, post);
-    return mix(planks, beamColor, rail) * (0.90 + 0.10 * smoothstep(0.0, -0.03, top.x));
-  }
   float face = min(deck(toMap(rel + vec2(0.0, lift * 0.6))).x, deck(toMap(rel)).x);
-  return face < 0.0 ? vec3(0.27, 0.18, 0.12) * (0.85 + grain.g * 0.3) : ground;
+  ground = mix(vec3(0.27, 0.18, 0.12) * (0.85 + grain.g * 0.3), ground, smoothstep(-uSoft, uSoft, face));
+  if (top.x > uSoft) return ground;
+  vec3 planks = wood * mix(1.0, 0.45, smoothstep(0.36, 0.48, gap));
+  // The ends stay open: only edges that run along the crossing carry a beam.
+  float side = 1.0 - step(0.0, max(deck(m + axis * 0.11).x, deck(m - axis * 0.11).x));
+  float rail = side * smoothstep(-0.115, -0.095, top.x), inner = side * smoothstep(-0.19, -0.115, top.x);
+  planks *= 1.0 - 0.38 * inner;
+  float post = 1.0 - smoothstep(0.07, 0.10, abs(fract(dot(m, axis) * 2.0) - 0.5));
+  vec3 beamColor = vec3(0.70, 0.54, 0.36) * (0.92 + grain.r * 0.16) * mix(1.0, 0.62, post);
+  vec3 boards = mix(planks, beamColor, rail) * (0.90 + 0.10 * smoothstep(0.0, -0.03, top.x));
+  return mix(boards, ground, smoothstep(-uSoft, uSoft, top.x));
 }
 
 vec3 mist(vec2 m, vec2 rel) {
@@ -115,7 +130,7 @@ vec3 land(float code, float variant, float motif, vec2 local, vec3 grain) {
   if (same(code, 8.0) > 0.5 && variant > 0.5) slot = 9.0 + variant;
   if (same(code, 4.0) > 0.5 && variant > 1.5) slot = 11.0 + variant;
   vec3 plain = mean(code);
-  if (same(code, 6.0) > 0.5) return plain * (0.72 + grain.r * 0.42);
+  if (same(code, 6.0) > 0.5) return plain * vec3(0.66, 0.65, 0.60) * (0.72 + grain.r * 0.42);
   if (same(code, 9.0) > 0.5) return mix(plain, sheet(slot, local).rgb, motif) * 0.84;
   // Fade the repeated motif by a different amount in each tile.
   return mix(plain * (0.95 + grain.g * 0.1), sheet(slot, local).rgb, motif);
@@ -199,6 +214,24 @@ void main() {
     float foam = smoothstep(0.475, 0.525, shore) * (1.0 - smoothstep(0.55, 0.64 + grain.r * 0.08, shore));
     sea = mix(sea, vec3(0.90, 0.96, 0.92), foam * (0.16 + 0.62 * smoothstep(0.30, 0.62, fine.g)));
     ground = mix(ground, sea, smoothstep(0.46, 0.51, shore));
+  }
+
+  // Tufts, flowers and stones, back to front. They end at the water line.
+  float dry = 1.0 - smoothstep(0.40, 0.48, shore);
+  if (dry > 0.0) for (int i = 0; i < 8; i++) {
+    vec2 at = home + (i == 0 ? vec2(-1.0, 0.0) : i == 1 ? vec2(0.0, -1.0) : i == 2 ? vec2(1.0, -1.0) : i == 3 ? vec2(-1.0, 1.0)
+      : i == 4 ? vec2(0.0) : i == 5 ? vec2(1.0, 0.0) : i == 6 ? vec2(0.0, 1.0) : vec2(1.0));
+    vec4 item = floor(texture2D(uDressing, vec2((at.x + 0.5) / uGrid.x, 1.0 - (at.y + 0.5) / uGrid.y)) * 255.0 + 0.5);
+    if (item.r < 0.5 || at != clamp(at, vec2(0.0), uGrid - 1.0)) continue;
+    vec2 spot = (vec2(mod(item.g, 16.0), floor(item.g / 16.0)) / 15.0 - 0.5) * 0.6;
+    vec2 p = (rel - center(at) - vec2((spot.x - spot.y) * 32.0, (spot.x + spot.y) * 16.0)) / (0.72 + 0.26 * fract(item.b * 0.213));
+    if (abs(p.x) > 23.0 || p.y < -23.0 || p.y > 7.0) continue;
+    if (mod(item.b, 2.0) > 0.5) p.x = -p.x;
+    ground *= 1.0 - 0.20 * dry * (1.0 - smoothstep(0.2, 1.0, length((p - vec2(1.0, 0.0)) / vec2(14.0, 6.0))));
+    vec4 object = dressing(item.r - 1.0, p) * dry;
+    // Take on a little of the ground below, so the details stay behind units and resources.
+    vec3 lit = object.rgb * (0.80 + 0.18 * fract(item.b * 0.617));
+    ground = ground * (1.0 - object.a) + mix(lit, ground * object.a, 0.16);
   }
 
   if (here.g > 31.5) ground = bridge(ground, rel, grain);

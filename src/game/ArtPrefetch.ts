@@ -1,4 +1,4 @@
-import { CREATURE_ART, factionArtIds } from './ArtDemand';
+import { CREATURE_ART, TERRAIN_SHEET, factionArtIds } from './ArtDemand';
 import type { FactionId } from '../core/types';
 
 interface ArtSource { pages?: string[]; image?: string }
@@ -22,7 +22,7 @@ export function battleArtUrls(manifest: unknown, factions: FactionId[]): string[
   const pagesOf = (ids: readonly string[]) => [...new Set(ids.flatMap(id => assets[id]?.pages ?? []))].sort();
   const pages = new Set([...factions.flatMap(faction => pagesOf(factionArtIds(faction, undefined, 1))), ...pagesOf(CREATURE_ART)]);
   const sheets = [...pages].flatMap(key => atlases.find(atlas => atlas.key === key) ?? []);
-  return [scenery, ...sheets.map(sheet => [sheet.data, sheet.image])];
+  return [[TERRAIN_SHEET.url, ...scenery], ...sheets.map(sheet => [sheet.data, sheet.image])];
 }
 
 /**

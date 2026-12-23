@@ -102,13 +102,13 @@ describe('tactical ground marks', () => {
 describe('ambience', () => {
   const view = { left: -500, right: 500, top: -500, bottom: 500 };
   const run = (still: boolean) => {
-    const sprites = { addGlint: vi.fn(), addCloud: vi.fn(), addPuff: vi.fn() }, ambience = new Ambience(sprites as unknown as SceneSprites, still);
+    const sprites = { addGlint: vi.fn(), addCloud: vi.fn(), addPuff: vi.fn(), addBubble: vi.fn() }, ambience = new Ambience(sprites as unknown as SceneSprites, still);
     const water = Array.from({ length: 400 }, (_, tile) => ({ tile, x: tile % 20 * 20, y: Math.floor(tile / 20) * 20 }));
     ambience.advance(3);
     ambience.water(water, view, tile => tile < 300);
     ambience.clouds(view);
-    ambience.smoke(1, 'orc-hq', 0, 0);
-    ambience.smoke(2, 'orc-wall', 0, 0);
+    ambience.building(1, 'orc-hq', 0, 0);
+    ambience.building(2, 'orc-wall', 0, 0);
     return sprites;
   };
 
