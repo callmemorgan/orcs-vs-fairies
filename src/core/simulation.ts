@@ -25,7 +25,7 @@ import type { TeamAiReport, TeamAiState } from './team-ai';
 import { alliedAiObservation, applyAlliedPlayerCommand, processAllyDirectives } from './ally-directives';
 import { ECONOMY, FACTIONS, UPGRADES } from './content';
 import { availableBuildings, availableUnits, buildingFor, contentFactions, decodeContentBundle, factionFor, isNormalBuildingDefinition, queuedUnitFor, unitFor, upgradeFor } from './content-registry';
-import { hasRoute, approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
+import { hasRoute, routeEnds, approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
 import { generateMatchMap, terrainAt, TERRAIN } from './maps';
 import { notifyCommand, notifyStep } from './history-hooks';
 import { validateCommand } from './commands';
@@ -1056,6 +1056,10 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   cachedView.view.entities=viewEntities;cachedView.view.resources=nodes;cachedView.view.players=s.players;cachedView.view.teams=s.teams;cachedView.view.content=s.content;cachedView.view.width=s.width;cachedView.view.height=s.height;
  }
  const view=cachedView.view;
+ // Nothing in the view changes while it is searched, so index it once like the state of a step.
+ beginActiveIndex(view);
+ try{return canRecoverIncome();}finally{endActiveIndex(view);}
+ function canRecoverIncome():boolean{
  // Mirror production's first permitted spawn point, rather than the blocked
  // center. Each payable-worker budget charges its full cost once.
  const spawnPoint=(producer:Entity):Vec|undefined=>{
@@ -1090,6 +1094,15 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   if(distance(endpoint,node)<=1.2)return endpoint;
   return route(view,from,node,1,side).at(-1);
  };
+ // Most often every place to stand at a deposit can deliver, so no search is needed to pick one.
+ const canHarvest=(from:Vec,node:ResourceNode):boolean=>{
+  const ends=distance(from,node)>1.2?routeEnds(view,from,node,1.1):undefined;
+  if(ends?.some(end=>distance(end,node)<=1.2)&&ends.every(delivery)){
+   const d=distance(from,node),approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
+   return !segmentWalkable(view,from,approach)||delivery(approach);
+  }
+  const point=harvestPoint(from,node);return !!point&&delivery(point);
+ };
  for(const worker of workers){
   if(worker.carried<=0||!delivery(worker))continue;
   const gathering=worker.order.type==='gather',available=worker.order.type==='idle'||gathering;
@@ -1097,7 +1110,7 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   const returning=gathering&&(runtime(s).returning.has(worker.id)||worker.carried>=18||!!current&&(current.amount<=0||current.kind!==worker.carriedKind));
   // A different-kind gather command sends cargo home before collection. A
   // partial same-kind load needs a collection route that fills or exhausts it.
-  const trigger=available&&nodes.some(node=>sameLevel(node,worker)&&(node.kind!==worker.carriedKind||(()=>{const point=harvestPoint(worker,node);return !!point&&delivery(point);})()));
+  const trigger=available&&nodes.some(node=>sameLevel(node,worker)&&(node.kind!==worker.carriedKind||canHarvest(worker,node)));
   if(returning||trigger)cargo[worker.carriedKind]+=worker.carried*s.incomeFactors[side];
  }
  // Each deposit and each cargo load is finite and can be counted only once.
@@ -1106,12 +1119,13 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   for(const kind of kinds){
    const required=Math.max(...recruits.map(d=>d.cost[kind]));if(obtainable[kind]>=required)continue;
    for(const node of nodes.filter(n=>n.kind===kind)){
-    if(budget.collectors.some(worker=>{const point=harvestPoint(worker,node);return !!point&&delivery(point);}))obtainable[kind]+=node.amount*s.incomeFactors[side];
+    if(budget.collectors.some(worker=>canHarvest(worker,node)))obtainable[kind]+=node.amount*s.incomeFactors[side];
     if(obtainable[kind]>=required)break;
    }
   }
   return recruits.some(d=>kinds.every(kind=>obtainable[kind]>=d.cost[kind]));
  });
+ }
 }
 function coordinatedAiTeam(s:GameState,side:Side):boolean {
  return s.rules.mode==='annihilation'&&hasRecoverableAiIncome(s,side)&&playerSides(s).filter(other=>s.controllers[other]==='ai'&&!s.eliminated[other]&&isAllied(s,side,other)&&hasRecoverableAiIncome(s,other)).length>1;

@@ -591,6 +591,20 @@ export function hasRoute(s: GameState, from: Vec, to: Vec, reach: number, side?:
   return false;
 }
 
+/**
+ * Every place where the first half-tile search of route() may end, or undefined when that is not
+ * certain: the way needs the finer grid, or the unit already stands within reach.
+ */
+export function routeEnds(s: GameState, from: Vec, to: Vec, reach: number): Vec[] | undefined {
+  if (!searchable(from, to, reach)) return undefined;
+  const level = levelOf(from), grid = gridFor(s, 0.5, level), { cell, width } = grid, regions = regionsOf(grid);
+  const starts = startCells(s, grid, from), goals = goalCells(grid, to, goalReach(reach));
+  if (!starts.length || goals.some(k => starts.includes(k)) || starts.some(k => regions[k] !== regions[starts[0]])) return undefined;
+  const ends = goals.filter(k => regions[k] === regions[starts[0]]);
+  if (!ends.length) return undefined;
+  return ends.map(k => ({ x: (k % width + 0.5) * cell, y: (Math.floor(k / width) + 0.5) * cell, ...(level ? { level } : {}) }));
+}
+
 // Refine only failed searches: legal one-tile building gaps can fall between coarse centers.
 function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, cell: number, side?: Side, settle = false): Vec[] {
   const level = levelOf(from), grid = gridFor(s, cell, level);
