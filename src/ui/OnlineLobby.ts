@@ -164,8 +164,13 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     const epoch=requestEpoch,accountId=account.id,currentId=current?.id;
     try {
       const nextLobbies=await api.lobbies();
-      let nextCurrent=currentId?(nextLobbies.find(lobby=>lobby.id===currentId)??await api.lobby(currentId)):null;
+      let nextCurrent=currentId?nextLobbies.find(lobby=>lobby.id===currentId)??await api.lobby(currentId).catch(error=>{
+        // The server removes a lobby that its members have left alone for too long.
+        if(error instanceof OnlineRequestError&&error.status===404)return null;
+        throw error;
+      }):null;
       if(disposed||epoch!==requestEpoch||account?.id!==accountId)return;
+      if(currentId&&!nextCurrent){configDirty=false;message('That lobby has closed.');}
       if(nextCurrent&&!ownsSeat(nextCurrent))nextCurrent=null;
       const started=current&&!current.matchId&&nextCurrent?.matchId&&!nextCurrent.finished?nextCurrent.matchId:undefined;
       lobbies=nextLobbies;current=nextCurrent;render();
@@ -183,7 +188,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     catch(error) {
       if(error instanceof OnlineRequestError&&error.status===401){setAccount(null);current=null;lobbies=[];}
       message(error instanceof Error?error.message:'Online request failed.');
-      if(error instanceof OnlineRequestError&&error.status===409)try{await refresh();}catch{}
+      if(error instanceof OnlineRequestError&&(error.status===409||error.status===404))try{await refresh();}catch{}
       return false;
     }finally {busy=false;if(!disposed)render();}
   }

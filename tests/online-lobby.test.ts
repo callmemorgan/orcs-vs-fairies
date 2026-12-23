@@ -52,6 +52,11 @@ describe('server-backed online lobby UI',()=>{
     button(root,/^View lobby/).click();await vi.waitFor(()=>expect(view.currentLobby?.id).toBe('lobby-1'));expect(onJoinMatch).not.toHaveBeenCalled();
     current.matchId='match-1';await vi.waitFor(()=>expect(onJoinMatch).toHaveBeenCalledExactlyOnceWith({matchId:'match-1',role:'player'}));expect(view.visible).toBe(false);
   });
+  it('returns to the list when the server has removed the lobby',async()=>{
+    const {view,root,api}=setup();await view.show();button(root,/^View lobby/).click();await vi.waitFor(()=>expect(view.currentLobby).not.toBeNull());
+    vi.mocked(api.lobbies).mockResolvedValue([]);vi.mocked(api.lobby).mockRejectedValue(new OnlineRequestError(404,'Lobby not found.'));await view.refresh();
+    expect(view.currentLobby).toBeNull();expect(root.querySelector('.online-message')!.textContent).toBe('That lobby has closed.');
+  });
   it('offers a rematch after the match, or the way back to the list',async()=>{
     const {view,root,api,current}=setup();current.matchId='match-1';current.finished=true;await view.show();
     button(root,/^View lobby/).click();await vi.waitFor(()=>expect(button(root,'Rematch').hidden).toBe(false));

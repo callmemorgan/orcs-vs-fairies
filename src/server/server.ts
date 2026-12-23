@@ -208,7 +208,9 @@ export async function createRtsServer(options:ServerOptions){
         if(state.tick%4===0)eventBuffers.forEach(events=>{events.length=0;});
         if(isGameOver(state)&&state.tick<saved.tick)throw new Error(`Stored match ${saved.id} ended before its journal.`);
       }
-      matches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,state,views,frames:store.frames(saved.id,Math.max(0,state.tick-delayTicks-80)),generations:saved.generation,pending:[],receipts,lastSeq,peers:new Set(),eventBuffers,failed:false,finishedAt:saved.finished?Date.now():undefined,attendedAt:Date.now()});
+      matches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,state,views,frames:store.frames(saved.id,Math.max(0,state.tick-delayTicks-80)),generations:saved.generation,pending:[],receipts,lastSeq,peers:new Set(),eventBuffers,failed:false,finishedAt:saved.finished?Date.now():undefined,
+        // An unfinished match waits for its players instead of running without them after a restart.
+        attendedAt:Date.now()-(saved.finished?0:retention.idleMatchPauseMs)});
     }catch(error){
       const detail=error instanceof Error?error.message:String(error);
       archivedMatches.set(saved.id,{id:saved.id,lobbyId:saved.lobbyId,tick:saved.tick,finished:saved.finished,engineHash:saved.engineHash,reason:'recovery-failed',detail});
@@ -274,7 +276,7 @@ export async function createRtsServer(options:ServerOptions){
   }
   function matchCapacity(user:Account){
     if([...matches.values()].filter(running).length>=limits.runningMatches)throw new HttpError(503,'The server is running as many matches as it can. Try again shortly.');
-    if([...matches.values()].filter(match=>!isGameOver(match.state)&&seated(lobbies.get(match.lobbyId)!,user)).length>=limits.unfinishedMatchesPerAccount)throw new HttpError(429,'You have too many unfinished matches. Rejoin one and finish or surrender it first.');
+    if([...matches.values()].filter(match=>!match.failed&&!isGameOver(match.state)&&seated(lobbies.get(match.lobbyId)!,user)).length>=limits.unfinishedMatchesPerAccount)throw new HttpError(429,'You have too many unfinished matches. Rejoin one and finish or surrender it first.');
   }
   function settings(value:unknown):LobbySettings{
     if(!record(value)||!keys(value,['mapSize','factions','players','sharedVision','startingAge','rules'])||!MAP_SIZES.includes(value.mapSize as string))throw new HttpError(400,'Expected a supported map size and player roster.');
@@ -504,7 +506,9 @@ export async function createRtsServer(options:ServerOptions){
         }else if(action==='leave'){
           if(!own)throw new HttpError(403,'You are not in this lobby.');
           if(!keys(value,['expectedRevision']))throw new HttpError(400,'Unknown leave field.');own.account=null;own.ready=false;lobby.seats.forEach(seat=>{seat.ready=false;});
-          if(user.id===lobby.hostId)lobby.hostId=lobby.seats.find(seat=>seat.account)?.account?.id??'';resetDraft(lobby);changed(lobby);
+          if(user.id===lobby.hostId)lobby.hostId=lobby.seats.find(seat=>seat.account)?.account?.id??'';resetDraft(lobby);
+          // Nobody is left to use or expire it.
+          if(!lobby.seats.some(seat=>seat.account)){store.deleteLobby(lobby.id);lobbies.delete(lobby.id);lobbySeen.delete(lobby.id);}else changed(lobby);
         }else if(action==='draft'){
           if(!own)throw new HttpError(403,'Join a seat first.');
           if(!keys(value,['expectedRevision','definitionId'])||typeof value.definitionId!=='string')throw new HttpError(400,'Expected a definition ID.');

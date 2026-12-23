@@ -65,7 +65,6 @@ Paths are relative to the server process's working directory unless they are abs
 
 Compose also accepts `RTS_PUBLISHED_PORT` (default `8787`), `RTS_IMAGE_TAG` (default `local`) and `RTS_VOLUME_NAME` (default `orcs-vs-fairies-server-data`). Use a distinct volume name for each independent environment. Record these values in the host's deployment configuration so subsequent releases use the same volume.
 
-
 ## Limits and retention
 
 One process serves every match, so it bounds what a client can use. The values live in [limits.ts](../src/server/limits.ts).
@@ -80,9 +79,9 @@ One process serves every match, so it bounds what a client can use. The values l
 | Spectators | 64 for each match |
 | WebSocket messages | 100 a second and 64 KiB each. A client that falls 4 MiB behind is disconnected. |
 
-The server also reclaims what nobody uses. A match with no connected player or spectator pauses after two minutes and resumes when a player returns. After 24 hours it leaves memory. A finished match leaves memory 15 minutes after its last viewer, together with its spectator frames; its record, result and rewards stay in the database. An unstarted lobby disappears 30 minutes after its members last looked at it. Expired sessions are deleted. Clients that stop answering pings are disconnected within a minute.
+The server also reclaims what nobody uses. A match with no connected player or spectator pauses after two minutes and resumes when a player returns. After 24 hours it leaves memory. A finished match leaves memory 15 minutes after its last viewer, together with its spectator frames; its record, result and rewards stay in the database. An unstarted lobby disappears when its last member leaves, or 30 minutes after its members last looked at it. Expired sessions are deleted. Clients that stop answering pings are disconnected within a minute.
 
-The state and its SHA-256 hash are written once a second, with every command in between. After a crash the server checks the last checkpoint against the hash and replays the commands that followed.
+The state and its SHA-256 hash are written once a second, with every command in between. After a crash the server checks the last checkpoint against the hash and replays the commands that followed. An unfinished match then waits until a player or spectator connects.
 
 ## Run with Docker Compose
 

@@ -23,28 +23,31 @@ async function setup(options: Partial<ServerOptions> = {}) {
 
 async function player(url: string, username: string) {
   let cookie = '';
-  const request = async (path: string, body?: unknown) => {
-    const response = await fetch(url + path, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    cookie = response.headers.get('set-cookie')?.split(';')[0] ?? cookie;
-    return { status: response.status, data: await response.json() as Record<string, any> };
+  const client = (url: string) => {
+    const request = async (path: string, body?: unknown) => {
+      const response = await fetch(url + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      cookie = response.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+      return { status: response.status, data: await response.json() as Record<string, any> };
+    };
+    return {
+      request,
+      async join(matchId: string, role = 'player') {
+        const { data } = await request(`/api/matches/${matchId}/ticket`, { role });
+        const socket = new WebSocket(`${url.replace('http', 'ws')}/ws?ticket=${data.ticket}`, { headers: { Cookie: cookie } });
+        cleanup.push(() => socket.terminate());
+        await new Promise((resolve, reject) => { socket.once('message', resolve); socket.once('error', reject); });
+        return socket;
+      },
+    };
   };
-  const account = (await request('/api/auth/register', { username, password: 'correct-horse-battery' })).data.account;
-  return {
-    account, request,
-    async join(matchId: string, role = 'player') {
-      const { data } = await request(`/api/matches/${matchId}/ticket`, { role });
-      const socket = new WebSocket(`${url.replace('http', 'ws')}/ws?ticket=${data.ticket}`, { headers: { Cookie: cookie } });
-      cleanup.push(() => socket.terminate());
-      await new Promise((resolve, reject) => { socket.once('message', resolve); socket.once('error', reject); });
-      return socket;
-    },
-  };
+  const { data: { account } } = await client(url).request('/api/auth/register', { username, password: 'correct-horse-battery' });
+  return { account, at: client, ...client(url) };
 }
-type Player = Awaited<ReturnType<typeof player>>;
+type Player = Pick<Awaited<ReturnType<typeof player>>, 'request' | 'join'>;
 const soloSettings = { mapSize: 'small', players: [{ factionId: 'orcs', teamId: 0, controller: 'human' }, { factionId: 'fairies', teamId: 1, controller: 'ai' }] };
 
 /** A one-person match against the computer. */
@@ -129,6 +132,25 @@ describe('server limits', () => {
     const { data: { lobby } } = await host.request('/api/lobbies', {});
     for (let i = 0; i < 4; i++) { await wait(100); expect((await host.request('/api/lobbies')).data.lobbies.map((entry: { id: string }) => entry.id)).toContain(lobby.id); }
     await wait(450); expect((await other.request(`/api/lobbies/${lobby.id}`)).status).toBe(404);
+  });
+
+  it('removes a lobby when its last member leaves', async () => {
+    const { server } = await setup(), host = await player(server.url, 'host');
+    const { data: { lobby } } = await host.request('/api/lobbies', {});
+    expect((await host.request(`/api/lobbies/${lobby.id}/leave`, { expectedRevision: lobby.revision })).status).toBe(200);
+    expect((await host.request(`/api/lobbies/${lobby.id}`)).status).toBe(404);
+  });
+
+  it('holds an unfinished match after a restart until a player returns', async () => {
+    const { server, dataDir } = await setup({ tickIntervalMs: 5 });
+    const host = await player(server.url, 'host'), { matchId } = await soloMatch(host);
+    await host.join(matchId); await wait(300); await server.close();
+    const restarted = await createRtsServer({ dataDir, port: 0, tickIntervalMs: 5 }); cleanup.push(() => restarted.close());
+    // The session cookie was issued by the first server and is still valid.
+    const back = host.at(restarted.url), held = (await tickOf(back, matchId)).tick;
+    expect(held).toBeGreaterThan(0);
+    await wait(150); expect((await tickOf(back, matchId)).tick).toBe(held);
+    await back.join(matchId); await wait(150); expect((await tickOf(back, matchId)).tick).toBeGreaterThan(held);
   });
 
   it('opens one rematch lobby with the same settings for all former players', async () => {
