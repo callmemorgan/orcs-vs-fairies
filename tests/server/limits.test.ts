@@ -75,7 +75,7 @@ async function surrender(socket: WebSocket) {
   await acknowledged;
 }
 
-describe('server limits', { retry: 2 }, () => {
+describe('server limits', () => {
   it('counts requests in windows and forgets expired ones', () => {
     const limiter = new RateLimiter(2, 1000);
     expect([limiter.allow('a', 0), limiter.allow('a', 1), limiter.allow('a', 2), limiter.allow('b', 2)]).toEqual([true, true, false, true]);
