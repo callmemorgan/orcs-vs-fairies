@@ -30,7 +30,7 @@ try {
   await first.getByRole('button',{name:'Refresh lobbies',exact:true}).click();await first.getByRole('button',{name:'Ready',exact:true}).click();await first.waitForFunction(()=>window.onlineFixture.lobby.currentLobby.seats[0].ready);
   await second.getByRole('button',{name:'Refresh lobbies',exact:true}).click();await second.getByRole('button',{name:'Ready',exact:true}).click();await second.waitForFunction(()=>window.onlineFixture.lobby.currentLobby.seats.every(seat=>seat.controller==='ai'||seat.ready));
   await first.getByRole('button',{name:'Refresh lobbies',exact:true}).click();await first.getByRole('button',{name:'Start match',exact:true}).click({trial:true});await first.screenshot({path:join(directory,'lobby-ready.png')});await first.getByRole('button',{name:'Start match',exact:true}).click();await first.waitForFunction(()=>window.onlineFixture.view?.tick>=0);
-  await second.getByRole('button',{name:'Refresh lobbies',exact:true}).click();await second.getByRole('button',{name:'Rejoin match',exact:true}).last().click();await second.waitForFunction(()=>window.onlineFixture.view?.side===1);
+  await second.waitForFunction(()=>window.onlineFixture.view?.side===1);
   const matchId=await first.evaluate(()=>window.onlineFixture.connection.matchId);
   const views=await Promise.all([first,second].map(page=>page.evaluate(()=>window.onlineFixture.view)));
   assert.equal(views[0].side,0);assert.equal(views[1].side,1);

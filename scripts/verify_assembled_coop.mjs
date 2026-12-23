@@ -158,7 +158,7 @@ try {
   const seats=await first.page.locator('.online-seats li').allTextContents();assert.equal(seats.length,4);assert.ok(seats.slice(0,2).every(text=>/Guest.*Team 1/.test(text)));assert.ok(seats.slice(2).every(text=>/AI.*Team 2.*AI ready/.test(text)));
   await first.page.screenshot({path:join(out,'cooperative-lobby.png')});record('Server lobby has two human teammates and two AI opponents',{lobbyId,seats});
   await first.page.getByRole('button',{name:'Start match',exact:true}).click();await battlefield(first,0);
-  await refresh(second);await second.page.locator('.online-current [data-online="rejoin"]').click();await battlefield(second,1);
+  /* Waiting players follow the host in. */ await battlefield(second,1);
   evidence.matchId=first.hellos.at(-1).matchId;assert.equal(second.hellos.at(-1).matchId,evidence.matchId);
   record('Both playable clients join the same authoritative cooperative match',{matchId:evidence.matchId,teams:[0,0,1,1]});
   phase='checking initial shared vision and human commands';

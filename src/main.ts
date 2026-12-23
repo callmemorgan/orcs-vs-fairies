@@ -195,7 +195,6 @@ async function joinOnline(request:OnlineMatchRequest){
  const connection=new OnlineMatchConnection({api:onlineApi,...request,
   onObservation:view=>{latest=observationToRenderState(view,request.role);if(onlineConnection===connection){onlineRender=latest;scene?.applyRemoteFrame(latest);}},
   onStatus:(_status,message)=>{if(onlineConnection===connection||onlineConnecting===connection)shell.notice(message);},
-  onReceipt:receipt=>{if(onlineConnection!==connection)return;shell.notice(receipt.accepted?'The server accepted the order.':`The server rejected the order (${receipt.reason??'unavailable'}).`);},
   onNotice:message=>{if(onlineConnection===connection||onlineConnecting===connection)shell.notice(message);}
  });
  onlineConnecting=connection;
@@ -429,7 +428,8 @@ const competitions=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
 });
 mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
  launchers:[{label:'Online',className:'online-open small-button'}],
- mount:async toolbar=>(await import('./ui/OnlineLobby')).mountOnlineLobby(root,{api:onlineApi,toolbar,onJoinMatch:joinOnline,onVisibility:open=>setModal('online',open),onAccount:accountChanged})
+ mount:async toolbar=>(await import('./ui/OnlineLobby')).mountOnlineLobby(root,{api:onlineApi,toolbar,onJoinMatch:joinOnline,onVisibility:open=>setModal('online',open),onAccount:accountChanged,
+  surrender:()=>{const connection=onlineConnection;return connection&&scene&&!scene.readOnly&&!scene.state.eliminated[playerSide()]&&!isGameOver(scene.state)?()=>{connection.dispatch({type:'surrender'});}:undefined;}})
 });
 const tournaments=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
  launchers:[{label:'Tournaments',attributes:{'data-tournament-tool':'dashboard','aria-haspopup':'dialog','aria-expanded':'false'}}],

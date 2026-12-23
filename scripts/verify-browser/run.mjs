@@ -89,7 +89,7 @@ let sealedProblem;
 async function prepareSealed() {
   if (git('status', '--porcelain')) return 'commit or remove local changes first';
   const modules = join(output, 'modules');
-  const receipt = JSON.parse(execFileSync(process.execPath, ['scripts/world/prepare.mjs', context.head, modules], { encoding: 'utf8' }));
+  const receipt = JSON.parse(execFileSync(process.execPath, ['scripts/world/prepare.mjs', context.head, modules], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   const env = { OVF_PRODUCTION_SOURCE_COMMIT: context.head, OVF_WORLD_MODULES: modules, OVF_WORLD_PREPARATION_SHA256: receipt.preparationSha256 };
   context.sealed = { env, native: (...rest) => [process.execPath, 'scripts/world/run-native.mjs', context.head, modules, receipt.preparationSha256, ...rest] };
 }
@@ -97,7 +97,7 @@ async function prepareSealed() {
 try {
   if (needs('hosted') || needs('sealed')) {
     if (!existsSync('dist/index.html') || !existsSync('dist-server/rts-server.js')) throw new Error('Run npm run build && npm run build:server first.');
-    if (needs('sealed')) sealedProblem = await prepareSealed();
+    if (needs('sealed')) sealedProblem = await prepareSealed().catch(error => `the sealed inputs could not be prepared: ${/^\w*Error.*$/m.exec(error.stderr ?? '')?.[0] ?? error.message}`);
     urls.hosted = urls.sealed = await serve('hosted', () => [process.execPath, 'dist-server/rts-server.js'],
       port => ({ RTS_HOST: '127.0.0.1', RTS_PORT: String(port), RTS_DATA_DIR: join(output, 'server-data'), RTS_STATIC_DIR: 'dist', RTS_SPECTATOR_DELAY_SECONDS: '30' }));
   }

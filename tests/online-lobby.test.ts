@@ -47,6 +47,26 @@ describe('server-backed online lobby UI',()=>{
     vi.mocked(api.lobbies).mockResolvedValue([current]);await view.refresh();expect(button(root,'Start match').disabled).toBe(false);
     button(root,'Start match').click();await vi.waitFor(()=>expect(onJoinMatch).toHaveBeenCalledWith({matchId:'match-1',role:'player'}));expect(view.visible).toBe(false);
   });
+  it('takes a waiting player into the match when the host starts it',async()=>{
+    const {view,root,current,onJoinMatch}=setup();current.hostId='a2';await view.show();
+    button(root,/^View lobby/).click();await vi.waitFor(()=>expect(view.currentLobby?.id).toBe('lobby-1'));expect(onJoinMatch).not.toHaveBeenCalled();
+    current.matchId='match-1';await vi.waitFor(()=>expect(onJoinMatch).toHaveBeenCalledExactlyOnceWith({matchId:'match-1',role:'player'}));expect(view.visible).toBe(false);
+  });
+  it('offers a rematch after the match, or the way back to the list',async()=>{
+    const {view,root,api,current}=setup();current.matchId='match-1';current.finished=true;await view.show();
+    button(root,/^View lobby/).click();await vi.waitFor(()=>expect(button(root,'Rematch').hidden).toBe(false));
+    expect(button(root,/^Rejoin match$/).hidden).toBe(true);
+    button(root,'Back to lobbies').click();expect(view.currentLobby).toBeNull();expect(root.querySelector<HTMLElement>('.online-create')!.hidden).toBe(false);
+    button(root,/^View lobby/).click();await vi.waitFor(()=>expect(view.currentLobby).not.toBeNull());await vi.waitFor(()=>expect(button(root,'Rematch').disabled).toBe(false));
+    button(root,'Rematch').click();await vi.waitFor(()=>expect(api.changeLobby).toHaveBeenCalledWith(expect.objectContaining({id:'lobby-1'}),'rematch'));
+  });
+  it('surrenders only after a second press, and only in a live match',async()=>{
+    const surrender=vi.fn(),api=new OnlineApi();vi.spyOn(api,'session').mockResolvedValue(account);vi.spyOn(api,'lobbies').mockResolvedValue([]);
+    let live=true;const root=document.createElement('div');document.body.append(root);
+    const view=mountOnlineLobby(root,{api,onJoinMatch:vi.fn(),surrender:()=>live?surrender:undefined});mounted.push(view);await view.show();
+    button(root,'Surrender').click();expect(surrender).not.toHaveBeenCalled();button(root,'Confirm surrender').click();expect(surrender).toHaveBeenCalledOnce();expect(view.visible).toBe(false);
+    live=false;await view.show();expect(root.querySelector<HTMLElement>('.online-live')!.hidden).toBe(true);
+  });
   it('keeps a rejected revision visible and refreshes rather than replaying the action',async()=>{
     const {view,root,api}=setup();await view.show();button(root,/View lobby lobby-1/).click();await vi.waitFor(()=>expect(view.currentLobby).not.toBeNull());
     vi.mocked(api.changeLobby).mockRejectedValueOnce(new OnlineRequestError(409,'Lobby changed. Refresh its current revision.'));

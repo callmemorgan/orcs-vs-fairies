@@ -14,6 +14,8 @@ export interface OnlineLobbyOptions {
   onVisibility?:(visible:boolean)=>void;pollIntervalMs?:number;
   toolbar?:HTMLElement;
   onAccount?:(account:Account|null)=>void;
+  /** Set while this browser plays an unfinished match. Spectators have nothing to surrender. */
+  surrender?:()=>(()=>void)|undefined;
 }
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
 const factionOptions=(selected:FactionId)=>Object.values(FACTIONS).map(faction=>`<option value="${faction.id}"${faction.id===selected?' selected':''}>${escape(faction.name)}</option>`).join('');
@@ -34,6 +36,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
         <div class="online-actions"><button type="submit" class="primary">Sign in</button><button type="button" data-online="register">Create account</button><button type="button" data-online="guest">Play as guest</button></div>
       </form>
       <section class="online-account" hidden><p>Signed in as <strong class="online-username"></strong></p><button type="button" data-online="logout">Sign out</button></section>
+      <section class="online-live" hidden><p>You are playing a match.</p><button type="button" data-online="surrender">Surrender</button></section>
       <section class="online-browser" hidden><div class="online-heading"><h3>Lobbies</h3><button type="button" data-online="refresh">Refresh lobbies</button></div>
         <p class="online-rules">Matches run on the server. Opening menus or taking a photo keeps the match clock running. Spectators receive a delayed view.</p>
         <form class="online-create" aria-label="Create online lobby"><label>Map size<select aria-label="Lobby map size"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option><option value="huge">Huge</option></select></label>
@@ -105,8 +108,10 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     line(rules.draft.enabled?`Army draft: On · ${rules.draft.banRounds} ban rounds · ${rules.draft.pickRounds} pick rounds · Turn: ${seconds(rules.draft.turnTicks)}. Each player starts with one combat soldier, replaced by their first picked combat unit. Every player must pick a combat unit. Recruitment and research are limited to that player’s picks. Workers and age technologies do not require a pick; disabled definitions and bans still apply.`:'Army draft: Off');
     defaultPlayers(lobby.settings).forEach((player,index)=>{const row=line(`Player ${index+1} · ${FACTIONS[player.factionId].name} · Team ${player.teamId+1} · ${player.controller==='ai'?'Computer':'Human'} · Starting resources: ${resources(player.handicap?.startingResources??rules.startingResources)} · Income ×${player.handicap?.incomeFactor??1} · Population limit ${player.handicap?.populationCap??100}`,'online-received-player');row.dataset.receivedPlayer=String(index);});
   }
+  function armSurrender(armed:boolean){const button=element<HTMLButtonElement>('[data-online="surrender"]');button.dataset.armed=String(armed);button.textContent=armed?'Confirm surrender':'Surrender';}
   function render() {
     element('.online-auth').hidden=!!account;element('.online-account').hidden=!account;element('.online-browser').hidden=!account;
+    const live=element('.online-live'),playing=!!account&&!!options.surrender?.();if(live.hidden===playing){live.hidden=!playing;armSurrender(false);}
     element('.online-username').textContent=account?.username??'';
     for(const node of Array.from(host.querySelectorAll<HTMLButtonElement>('button')))node.disabled=busy;
     const list=element('.online-lobby-list'),listKey=JSON.stringify({accountId:account?.id,busy,lobbies});
@@ -162,7 +167,10 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
       let nextCurrent=currentId?(nextLobbies.find(lobby=>lobby.id===currentId)??await api.lobby(currentId)):null;
       if(disposed||epoch!==requestEpoch||account?.id!==accountId)return;
       if(nextCurrent&&!ownsSeat(nextCurrent))nextCurrent=null;
+      const started=current&&!current.matchId&&nextCurrent?.matchId&&!nextCurrent.finished?nextCurrent.matchId:undefined;
       lobbies=nextLobbies;current=nextCurrent;render();
+      // The host started the match while this player waited here.
+      if(started&&!overlay.hidden)await enterMatch({matchId:started,role:'player'});
     }catch(error) {
       if(disposed||epoch!==requestEpoch||account?.id!==accountId)return;
       if(error instanceof OnlineRequestError&&error.status===401){setAccount(null);current=null;lobbies=[];render();}
@@ -197,7 +205,7 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
     if(polling)clearTimeout(polling);pollLater();
   }
   function hide() {
-    if(overlay.hidden)return;overlay.hidden=true;if(polling)clearTimeout(polling);polling=undefined;options.onVisibility?.(false);previousFocus?.focus();
+    if(overlay.hidden)return;overlay.hidden=true;armSurrender(false);if(polling)clearTimeout(polling);polling=undefined;options.onVisibility?.(false);previousFocus?.focus();
   }
   const credentials=()=>({username:element<HTMLInputElement>('[aria-label="Online username"]').value.trim(),password:element<HTMLInputElement>('[aria-label="Online password"]').value});
   async function authenticate(mode:'login'|'register'|'guest') {
@@ -236,6 +244,11 @@ export function mountOnlineLobby(root:HTMLElement,options:OnlineLobbyOptions) {
   element<HTMLButtonElement>('[data-online="start"]').onclick=()=>{if(current)void run(async()=>{current=await api.changeLobby(current!,'start');await enterMatch({matchId:current.matchId!,role:'player'});});};
   element<HTMLButtonElement>('[data-online="leave"]').onclick=()=>{if(current)void run(async()=>{await api.changeLobby(current!,'leave');current=null;configDirty=false;message('Left the lobby.');await refresh();});};
   element<HTMLButtonElement>('[data-online="rejoin"]').onclick=()=>{if(current?.matchId)void run(()=>enterMatch({matchId:current!.matchId!,role:'player'}));};
+  element<HTMLButtonElement>('[data-online="surrender"]').onclick=event=>{
+    const surrender=options.surrender?.();if(!surrender){render();return;}
+    if((event.currentTarget as HTMLElement).dataset.armed!=='true'){armSurrender(true);message('Surrendering destroys your army and buildings. Your allies play on.');return;}
+    surrender();hide();
+  };
   // The first player to choose this opens the lobby. The others then join the same one.
   element<HTMLButtonElement>('[data-online="rematch"]').onclick=()=>{if(current)void run(async()=>{current=await api.changeLobby(current!,'rematch');configDirty=false;message('Rematch lobby ready. It has the same settings and a new map.');await refresh();});};
   element<HTMLButtonElement>('[data-online="back"]').onclick=()=>{current=null;configDirty=false;render();};

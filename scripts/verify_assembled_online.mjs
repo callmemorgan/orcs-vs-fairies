@@ -171,7 +171,7 @@ try {
   await refresh(second);await second.page.locator('[data-online="ready"]').click();await second.page.waitForFunction(()=>document.querySelector('[data-online="ready"]')?.getAttribute('aria-pressed')==='true');
   await refresh(first);await first.page.getByRole('button',{name:'Start match',exact:true}).click({trial:true});await first.page.screenshot({path:join(out,'eight-player-lobby.png')});
   await first.page.getByRole('button',{name:'Start match',exact:true}).click();await waitBattlefield(first,0);
-  await refresh(second);await second.page.locator('.online-current [data-online="rejoin"]').click();await waitBattlefield(second,1);
+  /* Waiting players follow the host in. */ await waitBattlefield(second,1);
   const matchId=first.hellos.at(-1).matchId;assert.equal(second.hellos.at(-1).matchId,matchId);evidence.matchId=matchId;evidence.lobbyId=lobbyId;
   record('Normal lobby starts eight-slot server match and both Phaser clients join',{matchId,teams:[0,1,0,1,0,1,0,1]});
   for(const [profile,source] of [[first,'local'],[second,'replay']]) {
