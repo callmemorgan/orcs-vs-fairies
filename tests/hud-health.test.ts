@@ -48,3 +48,21 @@ it('includes pending caravan places in recruitment capacity and refreshes replac
  const s=createGame('orcs',4127,'fairies',{controllers:['external','external']}),hq=s.entities.find(e=>e.side===0&&e.role==='hq')!;s.players[0].cap=s.players[0].population+1;s.economy!.recruits.push({producerId:hq.id,side:0,readyAt:18});shell.update(s,[hq.id],cb);const recruit=root.querySelector<HTMLButtonElement>('[aria-label="Scrapper"]')!;expect(recruit.getAttribute('aria-disabled')).toBe('true');expect(root.querySelector('#supply-label')?.textContent).toContain('+1');
  s.economy!.recruits=[];s.players[0].cap=100;const replacement={...hq,queue:Array(5).fill('worker')};s.entities=s.entities.map(e=>e.id===hq.id?replacement:e);shell.update(s,[hq.id],cb);expect(recruit.getAttribute('aria-disabled')).toBe('true');expect(recruit.dataset.tooltip).toContain('Queue full');
 });
+
+it('labels a spectated match and addresses the viewer neutrally',()=>{
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(canvasContextStub());
+  const root=document.createElement('div');document.body.append(root);
+  const shell=mountShell(root,()=>{});shell.showGame();shell.ready();
+  let watching=true;
+  const callbacks={isMuted:()=>false,groups:()=>({}),cameraCorners:()=>[],isInspection:()=>watching,canCommand:()=>!watching} as unknown as HudCallbacks;
+  const s=createGame('orcs',4127,'fairies',{controllers:['external','external']}),text=(id:string)=>root.querySelector(id)!.textContent;
+  shell.update(s,[],callbacks);
+  expect([text('#faction-label'),text('#selection-name'),text('#selection-status')]).toEqual(['SPECTATING','Nothing selected','Select a unit or building to inspect it.']);
+  // Narrow screens hide the banner, so the orders panel repeats the label, also with a unit selected.
+  expect(text('#command-hint')).toBe('SPECTATING');
+  shell.update(s,[s.entities.find(e=>e.side===0&&e.role==='worker')!.id],callbacks);expect(text('#command-hint')).toBe('SPECTATING');
+  watching=false;shell.update(s,[],callbacks);
+  expect(text('#command-hint')).toBe('SELECT A UNIT');
+  expect([text('#faction-label'),text('#selection-name')]).toEqual(['YOUR FACTION','Your command awaits']);
+  expect(text('#selection-status')).toContain('Select a worker');
+});

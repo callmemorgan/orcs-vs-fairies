@@ -71,10 +71,11 @@ One process serves every match, so it bounds what a client can use. The values l
 
 | What | Bound |
 | --- | --- |
-| Sign-in, registration and guest accounts | 30 a minute for each client address |
+| Sign-in, registration and guest accounts | 30 a minute for each client address. Addresses in one IPv6 /64 count as one client. |
 | API writes | 240 a minute for each account |
 | Open lobbies | 8 for each host |
 | Unfinished matches | 10 for each account |
+| Running matches | 3 for each account. Starting or resuming another answers 429 until one ends or pauses. |
 | Matches simulated at once | 24. Starting another answers 503. |
 | Spectators | 64 for each match |
 | WebSocket messages | 100 a second and 64 KiB each. A client that falls 4 MiB behind is disconnected. |

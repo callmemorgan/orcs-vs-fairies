@@ -449,10 +449,11 @@ describe('local skirmish roster', () => {
     expect(onChange).toHaveBeenCalledTimes(4);
   });
 
-  it.each(['Siege friendly fire', 'Allow damage to allied units'])('turns friendly fire off from "%s"', label => {
+  it('has one friendly-fire choice, among the custom rules', () => {
     const { root, roster } = setup(); enable(root);
     expect(roster.getRules().friendlyFire).toBe(true);
-    change(field(root, label), false);
+    expect(root.querySelector('[aria-label="Siege friendly fire"]')).toBeNull();
+    change(field(root, 'Allow damage to allied units'), false);
     expect(roster.getRules().friendlyFire).toBe(false);
   });
 

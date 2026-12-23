@@ -86,7 +86,7 @@ export class ServerStore {
   frames(matchId:string,minimumTick:number):StoredFrame[]{return this.db.prepare('SELECT tick,views FROM frames WHERE match_id=? AND tick>=? ORDER BY tick').all(matchId,minimumTick).map(row=>({tick:row.tick as number,views:JSON.parse(row.views as string)}));}
   generation(matchId:string,generation:number[]){this.db.prepare('UPDATE matches SET generation=? WHERE id=?').run(JSON.stringify(generation),matchId);}
   matchConfiguration(matchId:string):MatchConfig|undefined{const row=this.db.prepare('SELECT config FROM matches WHERE id=?').get(matchId);return row?JSON.parse(row.config as string):undefined;}
-  commitTick(matchId:string,state:GameState,commands:StoredCommand[],memory:ResourceMemory[],frame?:StoredFrame,checkpoint=false,keepFrameTicks=2400){
+  commitTick(matchId:string,state:GameState,commands:StoredCommand[],memory:ResourceMemory[]=[],frame?:StoredFrame,checkpoint=false,keepFrameTicks=2400){
     this.db.exec('BEGIN IMMEDIATE');
     try{
       const insert=this.db.prepare('INSERT INTO commands(match_id,side,client_seq,payload,tick,ordinal,command,ack) VALUES(?,?,?,?,?,?,?,?)');

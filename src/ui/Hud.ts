@@ -78,7 +78,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   let lastStatsMarkup='';
   menu.insertAdjacentHTML('beforebegin','<div id="game-canvas" aria-label="Skirmish battlefield"></div>');
   menu.insertAdjacentHTML('afterend',`<section class="war-hud" hidden aria-label="Game controls">
-      <header class="resource-bar panel"><div class="banner"><img class="banner-icon" id="banner-portrait" src="/assets/portrait-orcs.webp" alt="" /><span class="cosmetic-banner" aria-label="Equipped faction banner"></span><div><small>YOUR FACTION</small><strong id="faction-name"></strong></div></div>
+      <header class="resource-bar panel"><div class="banner"><img class="banner-icon" id="banner-portrait" src="/assets/portrait-orcs.webp" alt="" /><span class="cosmetic-banner" aria-label="Equipped faction banner"></span><div><small id="faction-label">YOUR FACTION</small><strong id="faction-name"></strong></div></div>
         <div class="resource" title="Workers gather wood from trees"><span class="resource-icon wood"></span><div><small>WOOD</small><b id="wood">0</b></div></div>
         <div class="resource" title="Workers gather ore from deposits"><span class="resource-icon ore"></span><div><small>ORE</small><b id="ore">0</b></div></div>
         <div class="resource" title="Crystal funds advanced troops and defensive towers"><span class="resource-icon crystal"></span><div><small>CRYSTAL</small><b id="crystal">0</b></div></div>
@@ -103,7 +103,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   const tooltip=createTooltip(root);
   const hud=el('.war-hud'),overlay=el('.game-overlay');
   const resourceBar=el('.resource-bar'),tacticalBar=el('.tactical-bar'),selectionPanel=el('.selection-panel');
-  const bannerPortrait=el<HTMLImageElement>('#banner-portrait'),cosmeticBanner=el('.cosmetic-banner'),factionNameEl=el('#faction-name');
+  const bannerPortrait=el<HTMLImageElement>('#banner-portrait'),cosmeticBanner=el('.cosmetic-banner'),factionNameEl=el('#faction-name'),factionLabelEl=el('#faction-label');
   const woodEl=el('#wood'),oreEl=el('#ore'),crystalEl=el('#crystal'),supplyLabelEl=el('#supply-label'),populationEl=el('#population'),populationTile=populationEl.parentElement!.parentElement!;
   const clockEl=el('#clock'),soundButton=el<HTMLButtonElement>('#sound-button'),pauseButton=el<HTMLButtonElement>('#pause-button'),objectiveTag=el('.objective-tag');
   const selectionCountEl=el('#selection-count'),selectionNameEl=el('#selection-name'),portraitEl=el('#portrait'),healthTrack=el('.health-track'),healthFill=el('#health-fill');
@@ -238,6 +238,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
     update:(s:GameState,selected:number[],cb:HudCallbacks)=>{
       if(cb.isReplay?.()&&state!==s)minimapAlerts.reset();state=s;callbacks=cb;paused=cb.isPaused?.()??paused;const nextSide=cb.side?.()??0;if(nextSide!==localSide){localSide=nextSide;playerView=new PlayerView(localSide);actionsKey='';}tree.update(s,paused,localSide,cb.canCommand?.()===false);if(!menu.hidden)return;const player=s.players[localSide],definition=factionFor(s,localSide);applyFaction(player.faction);const art=(id:string)=>id.includes(':')?contentAssetUrl(s,id):`/assets/selection-${id}.webp`;
       setNodeText(soundButton,cb.isMuted()?'Enable sound':'Mute sound');attribute(soundButton,'aria-pressed',String(cb.isMuted()));
+      const watching=!!cb.isInspection?.();toggle(hud,'watching',watching);setNodeText(factionLabelEl,watching?'SPECTATING':'YOUR FACTION');
       setNodeText(factionNameEl,definition.name);const loadout=callbacks?.cosmetics?.()??{};attribute(bannerPortrait,'src',loadout.portrait?cosmeticImage(loadout.portrait):player.faction.includes(':')?art(definition.units.melee.id):`/assets/portrait-${player.faction}.webp`);assign(bannerPortrait,'alt',loadout.portrait?.name??'');const bannerId=loadout.banner?.id??'';if(cosmeticBanner.dataset.cosmetic!==bannerId){cosmeticBanner.dataset.cosmetic=bannerId;cosmeticBanner.innerHTML=loadout.banner?`<img src="${cosmeticImage(loadout.banner)}" alt="${escape(loadout.banner.name)}" width="32" height="32" />`:'';}setNodeText(woodEl,Math.floor(player.wood).toString());setNodeText(oreEl,Math.floor(player.ore).toString());setNodeText(crystalEl,Math.floor(player.crystal).toString());setNodeText(populationEl,`${player.population} / ${player.cap}`);
       assign(objectiveTag,'textContent',`${AGE_NAMES[playerAge(s.players[localSide])]} · ${s.scenario?.definition.title ?? (s.rules?.mode==='hill'?'Capture and defend the hill':s.rules?.mode==='relic'?'Collect and defend the relics':s.rules?.mode==='survival'?'Defeat every survival wave':s.rules?.mode==='scenario'?'Complete the scenario objectives':'Destroy all enemy strongholds')} · ${s.mapSize}${cb.showsSeed?.()===false?'':` · seed ${s.seed}`}`);
       setNodeText(clockEl,`${Math.floor(s.time/60).toString().padStart(2,'0')}:${Math.floor(s.time%60).toString().padStart(2,'0')}`);
@@ -258,7 +259,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       const entityDef=first?entityDefinition(s,first):null;
       setNodeText(selectionCountEl,entities.length?`${entities.length} SELECTED`:'NO UNITS');
       const unitNames=entities.length>1?entities.map(e=>entityDefinition(s,e).name):null;
-      setNodeText(selectionNameEl,unitNames?selectionSummary(unitNames):entityDef?.name??'Your command awaits');
+      setNodeText(selectionNameEl,unitNames?selectionSummary(unitNames):entityDef?.name??(watching?'Nothing selected':'Your command awaits'));
       assign(selectionNameEl,'title',unitNames?selectionSummary(unitNames,Infinity):'');
       const portraitId=entityDef?.id??'';if(portraitEl.dataset.asset!==portraitId){portraitEl.dataset.asset=portraitId;portraitEl.innerHTML=portraitId?`<img src="${art(portraitId)}" alt="${escape(entityDef!.name)}" />`:'<span class="portrait-empty"></span>';}
       assign(healthTrack,'hidden',!first);
@@ -282,7 +283,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         setNodeText(selectionStatusEl,`${Math.ceil(hp)} / ${maxHp} group health`);
         assign(constructionTrack,'hidden',true);
       }else{
-        setNodeText(selectionStatusEl,'Select a worker to gather resources or raise your first buildings.');
+        setNodeText(selectionStatusEl,watching?'Select a unit or building to inspect it.':'Select a worker to gather resources or raise your first buildings.');
         assign(constructionTrack,'hidden',true);
       }
       const groupHost=savedGroupsEl,groups=cb.groups();const groupKey=JSON.stringify(groups);
@@ -357,9 +358,9 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         if(selectedProducer&&actionMode==='recruit'&&own.some(e=>e.rally))add('Clear rally','/assets/ui-halt.webp','Remove the rally point. New recruits will wait outside this building.',()=>callbacks?.clearRally());
         if(hasUnits&&actionMode==='orders'){if(own.some(ordinaryUnit))add('Attack move',art(definition.units.melee.id),'Move to a destination and fight enemies along the way. Click a destination after choosing this order.',()=>callbacks?.attackMove(),undefined,false,undefined,'A');add('Halt','/assets/ui-halt.webp','Stop current orders. Units may pursue nearby enemies.',()=>callbacks?.stop(),undefined,false,undefined,'X');add('Hold position','/assets/ui-hold.webp','Attack enemies in weapon range without pursuing.',()=>callbacks?.hold(),undefined,false,undefined,'H');if(casters.length){add(abilityName,art(unitFor(s,casters[0]).id),abilityIds.map(id=>`${ABILITIES[id].name}: ${ABILITIES[id].description} (${ABILITIES[id].cooldown}s cooldown)`).join(' • '),()=>callbacks?.ability(),undefined,false,undefined,'Q');actions[actions.length-1].ability=true;}}
         if(engineers.length&&actionMode==='orders'){add('Temporary bridge',art(unitFor(s,engineers[0]).id),'Bridge three tiles for 60 seconds. Click visible ground within 4 tiles; the span must cross water.',()=>callbacks?.engineerBuild?.('bridge'),{wood:60,ore:0,crystal:0});add('Field barricade',art('core:field-barricade'),'Place a temporary obstacle for 60 seconds. Click open visible ground within 4 tiles.',()=>callbacks?.engineerBuild?.('barricade'),{wood:35,ore:15,crystal:0});add('Field repair','/assets/ui-hold.webp','Click a damaged allied building or siege engine within 4 tiles. Restore up to 60 health for up to 6 ore.',()=>callbacks?.fieldRepair?.());}
-        setNodeText(commandHintEl,hasWorkers&&selectedProducer?'':own.length?'YOUR ORDERS':'SELECT A UNIT');
+        setNodeText(commandHintEl,watching?'SPECTATING':hasWorkers&&selectedProducer?'':own.length?'YOUR ORDERS':'SELECT A UNIT');
       }
-      assign(orderHintEl,'textContent',selectedProducer?'Right-click ground to set rally':'Right-click to give orders');
+      assign(orderHintEl,'textContent',watching?'Watching only':selectedProducer?'Right-click ground to set rally':'Right-click to give orders');
       let reserved=0;
       for(let i=0;i<s.entities.length;i++){const e=s.entities[i];if(e.side===localSide&&e.hp>0)reserved+=e.queue.length;}
       const econReserved=cb.economyReserved?.();
