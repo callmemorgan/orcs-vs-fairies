@@ -18,3 +18,5 @@
 .replay-bar .replay-bar-speeds button { padding: 0 6px; color: var(--ink-soft); }
 .replay-bar .replay-bar-speeds button[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
 .replay-bar .replay-bar-exit { border-color: var(--edge); background: var(--control); }
+/* Notices keep clear of the bar. */
+[data-replay] .notice { top: calc(var(--hud-top) + 50px); }

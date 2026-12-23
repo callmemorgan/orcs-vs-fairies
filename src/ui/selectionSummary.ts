@@ -2,7 +2,7 @@
 export function pluralName(name: string): string {
   if (/(s|sh|ch|x)$/i.test(name)) return `${name}es`;
   if (/[^aeiou]y$/i.test(name)) return `${name.slice(0, -1)}ies`;
-  if (/(^|[^r])man$/.test(name)) return `${name.slice(0, -2)}en`;
+  if (/sman$/.test(name)) return `${name.slice(0, -2)}en`;
   return `${name}s`;
 }
 

@@ -132,7 +132,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
     setNodeText(factionNameEl,known.name);
     bannerPortrait.src=`/assets/portrait-${id}.webp`;
   };
-  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;frame.clearNotice();savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();frame.hideLoading();paused=false;overlay.hidden=true;clearResult();actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
+  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;frame.clearNotice();savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();frame.hideLoading();paused=false;overlay.hidden=true;clearResult();actionsKey='';actionMode='build';lastStatsMarkup='';selectionStatsEl.replaceChildren();specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
   modeButtons.forEach(button=>button.addEventListener('click',()=>{actionMode=button.dataset.mode as 'build'|'recruit'|'orders';actionsKey='';}));
   const togglePause=()=>{if(!callbacks||callbacks.canPause?.()===false||(state?.winner!==null||state?.draw))return;paused=!paused;callbacks.pause();paused=callbacks.isPaused?.()??paused;overlay.hidden=!paused||!!callbacks.isReplay?.()||!!callbacks.isInspection?.();};
   pauseButton.addEventListener('click',togglePause);
@@ -257,7 +257,9 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       const first=entities[0];
       const entityDef=first?entityDefinition(s,first):null;
       setNodeText(selectionCountEl,entities.length?`${entities.length} SELECTED`:'NO UNITS');
-      setNodeText(selectionNameEl,entities.length>1?selectionSummary(entities.map(e=>entityDefinition(s,e).name)):entityDef?.name??'Your command awaits');
+      const unitNames=entities.length>1?entities.map(e=>entityDefinition(s,e).name):null;
+      setNodeText(selectionNameEl,unitNames?selectionSummary(unitNames):entityDef?.name??'Your command awaits');
+      assign(selectionNameEl,'title',unitNames?selectionSummary(unitNames,Infinity):'');
       const portraitId=entityDef?.id??'';if(portraitEl.dataset.asset!==portraitId){portraitEl.dataset.asset=portraitId;portraitEl.innerHTML=portraitId?`<img src="${art(portraitId)}" alt="${escape(entityDef!.name)}" />`:'<span class="portrait-empty"></span>';}
       assign(healthTrack,'hidden',!first);
       if(first&&entities.length===1){
