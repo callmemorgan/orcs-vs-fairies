@@ -98,10 +98,10 @@ it('limits building life to its budget and gives every faction some', () => {
   expect(sprites.addPuff.mock.calls.every(([x, y]) => Math.abs(x) <= 76 && Math.abs(y + 76) <= 58)).toBe(true);
 });
 
-it('repaints the visible ground at twice the resolution, a little per frame and within its memory limit', () => {
-  const surfaces: { width: number; visible: boolean }[] = [];
+function ground() {
+  const surfaces: { width: number; visible: boolean; draws: number }[] = [];
   const renderTexture = (_x: number, _y: number, width: number) => {
-    const surface = { width, visible: true, draw() { return this; }, render() {}, destroy() {}, setOrigin() { return this; }, setDepth() { return this; }, setScale() { return this; }, setPosition() { return this; }, setVisible(v: boolean) { this.visible = v; return this; } };
+    const surface = { width, visible: true, draws: 0, draw() { this.draws++; return this; }, render() {}, destroy() {}, setOrigin() { return this; }, setDepth() { return this; }, setScale() { return this; }, setPosition() { return this; }, setVisible(v: boolean) { this.visible = v; return this; } };
     surfaces.push(surface);
     return surface;
   };
@@ -111,7 +111,11 @@ it('repaints the visible ground at twice the resolution, a little per frame and 
     textures: { exists: () => true, get: () => canvas, createCanvas: () => canvas, remove() {} },
     game: { renderer: { type: 2, getMaxTextureSize: () => 8192 } }, make: { shader: () => shader }, add: { renderTexture },
   } as unknown as Phaser.Scene;
-  const painter = new TerrainPainter(scene, 0, 0), state = createGame('orcs', 4127, 'fairies');
+  return { surfaces, painter: new TerrainPainter(scene, 0, 0) };
+}
+
+it('repaints the visible ground at twice the resolution, a little per frame and within its memory limit', () => {
+  const { surfaces, painter } = ground(), state = createGame('orcs', 4127, 'fairies');
   expect(painter.paint(state, 0)).toBe(true);
   const base = surfaces.length, patches = () => surfaces.slice(base), look = (left: number, top: number) => ({ left, top, right: left + 1600, bottom: top + 900 });
   painter.focus(look(-800, 300), 1);
@@ -130,4 +134,45 @@ it('repaints the visible ground at twice the resolution, a little per frame and 
   expect(patches().every(patch => Math.log2(patch.width) % 1 !== 0)).toBe(true);
   painter.focus(look(0, 0), 1);
   expect(patches().every(patch => !patch.visible)).toBe(true);
+});
+
+it('keeps sharp ground through online frames and repaints only what is on screen', () => {
+  const { surfaces, painter } = ground(), state = createGame('orcs', 4127, 'undead'), view = { left: -800, right: 800, top: 300, bottom: 1200 };
+  const hidden = new Set([1 as const]), start = state.starts[1];
+  state.starts[1] = { x: state.width / 2, y: state.height / 2 };
+  painter.paint(state, 0, hidden);
+  const base = surfaces.length, drawn = () => surfaces.reduce((sum, surface) => sum + surface.draws, 0);
+  for (let i = 0; i < 40; i++) painter.focus(view, 2);
+  const settled = surfaces.length, before = drawn();
+  // A new array with the same terrain, and a rival's start that is only a placeholder.
+  state.terrain = [...state.terrain];
+  expect(painter.patch(state, 0, hidden)).toBe(true);
+  expect(drawn()).toBe(before);
+  // Seeing the rival's base dresses the ground there once. It stays dressed when the base is hidden again.
+  state.starts[1] = start;
+  painter.patch(state, 0);
+  const seen = drawn();
+  expect(seen).toBeGreaterThan(before);
+  state.starts[1] = { x: state.width / 2, y: state.height / 2 };
+  painter.patch(state, 0, hidden);
+  expect(drawn()).toBe(seen);
+  // While zoomed out, a change drops the patches it touches, and their surfaces are used again.
+  painter.focus(view, 1);
+  const close = surfaces.slice(base).reduce((sum, surface) => sum + surface.draws, 0);
+  state.terrain = state.terrain.map(() => 'sand' as const);
+  painter.patch(state, 0, hidden);
+  expect(surfaces.slice(base).reduce((sum, surface) => sum + surface.draws, 0)).toBe(close);
+  for (let i = 0; i < 40; i++) painter.focus(view, 2);
+  expect(surfaces).toHaveLength(settled);
+});
+
+it('sharpens all of a very large screen, or none of it', () => {
+  const { surfaces, painter } = ground();
+  painter.paint(createGame('orcs', 4127, 'fairies', { mapSize: 'huge' }), 0);
+  const base = surfaces.length, look = (width: number, height: number) => { for (let i = 0; i < 60; i++) painter.focus({ left: -width / 2, right: width / 2, top: 800, bottom: 800 + height }, 2); };
+  look(4200, 2600);
+  expect(surfaces).toHaveLength(base);
+  look(2560, 1440);
+  expect(surfaces.length - base).toBeGreaterThan(12);
+  expect(surfaces.length - base).toBeLessThanOrEqual(40);
 });

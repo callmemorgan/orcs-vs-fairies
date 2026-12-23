@@ -49,9 +49,9 @@ const TERRAIN_COLORS:Record<string,number> = {
   rock:0x697980,bridge:0x95734e,sand:0xc3a568,snow:0xc8d9db,forest:0x2e4931,ice:0x94c9d9,
 };
 const HOVER_INTERVAL = 80;
-/** Milliseconds between decisions about crowded status bars and covered units. In between they only follow their units. */
 /** Health of neutral creatures, which belong to nobody. */
 const CREATURE_BAR=0xd47760;
+/** Milliseconds between decisions about crowded status bars and covered units. In between they only follow their units. */
 const PLAN_INTERVAL = 200;
 /** A larger selection shows bars only for its wounded; the ground rings already mark the rest. */
 const SMALL_SELECTION = 4;
@@ -792,7 +792,9 @@ export default class GameScene extends Phaser.Scene {
     this.lastGroundTerrain=levelTerrain;
 
     const g=this.ground;g.clear();
-    if(dirtyTiles?this.terrainPainter?.patch(this.state,this.viewLevel):this.terrainPainter?.paint(this.state,this.viewLevel)){
+    // An online frame replaces the terrain array each time, so let the painter look for actual changes first.
+    const painter=this.terrainPainter,hidden=this.remoteFrame?.hiddenStarts;
+    if(painter?.patch(this.state,this.viewLevel,hidden)||painter?.paint(this.state,this.viewLevel,hidden)){
       this.rememberGround(levelTerrain);
       return;
     }

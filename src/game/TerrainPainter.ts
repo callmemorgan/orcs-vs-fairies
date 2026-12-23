@@ -1,10 +1,10 @@
 import Phaser from 'phaser';
-import type { GameState } from '../core/types';
+import type { GameState, Side } from '../core/types';
 import { changedArea, packTerrain, type PixelRect } from './TerrainCells';
 import { NOISE_SIZE, terrainNoise } from './TerrainNoise';
 import { TERRAIN_FRAGMENT } from './TerrainShader';
 import { TERRAIN_SHEET } from './ArtDemand';
-import { packDressing } from './TerrainDressing';
+import { packDressing, type DressingInput } from './TerrainDressing';
 
 const MAP_KEY = '__ovf_terrain_map', DRESSING_KEY = '__ovf_terrain_dressing', NOISE_KEY = '__ovf_terrain_noise';
 /** Space around the map diamond, equal to the camera bounds set by GameScene. */
@@ -15,8 +15,8 @@ const MAX_CHUNK = 4096;
  * The texture side is not a power of two: Phaser would repeat it, and the opposite edge would show in the seam.
  */
 const PATCH = 500, PATCH_DENSITY = 2;
-/** The most patches kept: 92 MiB, or 46 MiB on a device with little memory. */
-const PATCHES = 24, FEW_PATCHES = 12;
+/** The most patches kept: 92 MiB, or 46 MiB on a device with little memory. A screen that shows more at once may keep up to 153 MiB. */
+const PATCHES = 24, FEW_PATCHES = 12, MANY_PATCHES = 40;
 
 interface Chunk extends PixelRect { surface: Phaser.GameObjects.RenderTexture }
 interface Patch extends Chunk { /** Order of last use, to replace the oldest. */ used: number }
@@ -33,6 +33,10 @@ export class TerrainPainter {
   private packed: Uint8ClampedArray | null = null;
   private dressing: Uint8ClampedArray | null = null;
   private patches = new Map<string, Patch>();
+  /** Surfaces of discarded patches, for the next ones. */
+  private spare: Phaser.GameObjects.RenderTexture[] = [];
+  private homes = new Map<Side, NonNullable<DressingInput['homes']>[number]>();
+  private homesOf: GameState | null = null;
   private sharp = false;
   private frame = 0;
   private width = 0;
@@ -45,8 +49,9 @@ export class TerrainPainter {
   /** Whether the shader currently supplies the visible ground. */
   get active(): boolean { return this.chunks.length > 0; }
 
-  paint(state: GameState, level: number): boolean {
-    const layers = this.prepare() ? this.pack(state, level) : null;
+  /** `hidden` lists sides whose starting place the player has not been told. */
+  paint(state: GameState, level: number, hidden?: ReadonlySet<Side>): boolean {
+    const layers = this.prepare() ? this.pack(state, level, hidden) : null;
     if (!layers) return false;
     try {
       this.upload(MAP_KEY, layers.packed, state.width, state.height);
@@ -68,9 +73,9 @@ export class TerrainPainter {
   }
 
   /** Repaints what a terrain change affects. Returns false if a full paint is needed. */
-  patch(state: GameState, level: number): boolean {
+  patch(state: GameState, level: number, hidden?: ReadonlySet<Side>): boolean {
     if (!this.active || !this.packed || !this.dressing || level !== this.level || state.width !== this.width || state.height !== this.height) return false;
-    const layers = this.pack(state, level);
+    const layers = this.pack(state, level, hidden);
     if (!layers) return false;
     const areas = [changedArea(this.packed, layers.packed, state.width), changedArea(this.dressing, layers.dressing, state.width)];
     this.packed = layers.packed;
@@ -88,7 +93,11 @@ export class TerrainPainter {
   focus(view: { left: number; right: number; top: number; bottom: number }, zoom: number): void {
     if (!this.active) return;
     // The same thresholds as SpriteDetail, so that ground and sprites sharpen together.
-    const sharp = zoom >= (this.sharp ? 1.1 : 1.25);
+    // The most patches this view can touch, wherever it moves, so that panning never switches between sharp and soft.
+    const across = (length: number) => Math.ceil(length / PATCH) + 1, needed = across(view.right - view.left) * across(view.bottom - view.top);
+    const little = ((globalThis.navigator as Navigator & { deviceMemory?: number } | undefined)?.deviceMemory ?? 8) <= 4;
+    const limit = little ? FEW_PATCHES : Math.max(PATCHES, needed);
+    const sharp = zoom >= (this.sharp ? 1.1 : 1.25) && needed <= (little ? FEW_PATCHES : MANY_PATCHES);
     if (!sharp) {
       if (this.sharp) for (const patch of this.patches.values()) patch.surface.setVisible(false);
       this.sharp = false;
@@ -97,14 +106,11 @@ export class TerrainPainter {
     if (!this.sharp) for (const patch of this.patches.values()) patch.surface.setVisible(true);
     this.sharp = true;
     this.frame++;
-    const limit = ((globalThis.navigator as Navigator & { deviceMemory?: number } | undefined)?.deviceMemory ?? 8) <= 4 ? FEW_PATCHES : PATCHES;
     const left = view.left - this.ox, right = view.right - this.ox, top = view.top - this.oy, bottom = view.bottom - this.oy;
     const missing: PixelRect[] = [];
-    let wanted = 0;
     for (let y = Math.floor(top / PATCH) * PATCH; y < bottom; y += PATCH) for (let x = Math.floor(left / PATCH) * PATCH; x < right; x += PATCH) {
       if (!this.crossesMap(x, y)) continue;
       const patch = this.patches.get(`${x},${y}`);
-      if (++wanted > limit) return;
       if (patch) patch.used = this.frame;
       else missing.push({ x, y, width: PATCH, height: PATCH });
     }
@@ -121,6 +127,8 @@ export class TerrainPainter {
 
   /** A new surface, or the one that has been out of view the longest. */
   private patchSurface(limit: number): Phaser.GameObjects.RenderTexture {
+    const spare = this.spare.pop();
+    if (spare) return spare.setVisible(true);
     if (this.patches.size < limit) {
       return this.scene.add.renderTexture(0, 0, PATCH * PATCH_DENSITY, PATCH * PATCH_DENSITY).setOrigin(0, 0).setScale(1 / PATCH_DENSITY).setDepth(-99.5);
     }
@@ -135,10 +143,21 @@ export class TerrainPainter {
     return right / 64 + bottom / 32 > 0 && x / 64 + y / 32 < this.width && bottom / 32 - x / 64 > 0 && y / 32 - right / 64 < this.height;
   }
 
-  private pack(state: GameState, level: number): { packed: Uint8ClampedArray; dressing: Uint8ClampedArray } | null {
-    const { width, height, seed, starts, players } = state, terrain = level === 0 ? state.terrain : state.world?.levels[level]?.terrain;
+  /** Starting places the player knows of. One stays known, even after a rival's base is out of sight again. */
+  private knownHomes(state: GameState, hidden?: ReadonlySet<Side>): DressingInput['homes'] {
+    if (state !== this.homesOf) this.homes.clear();
+    this.homesOf = state;
+    state.starts.forEach(({ x, y }, index) => {
+      const side = index as Side, faction = state.players[side]?.faction;
+      if (faction && !hidden?.has(side)) this.homes.set(side, { x, y, faction });
+    });
+    return [...this.homes].sort(([a], [b]) => a - b).map(([, home]) => home);
+  }
+
+  private pack(state: GameState, level: number, hidden?: ReadonlySet<Side>): { packed: Uint8ClampedArray; dressing: Uint8ClampedArray } | null {
+    const { width, height, seed } = state, terrain = level === 0 ? state.terrain : state.world?.levels[level]?.terrain;
     if (!terrain) return null;
-    const homes = level === 0 ? starts.map((at, side) => ({ x: at.x, y: at.y, faction: players[side]?.faction })).filter(home => home.faction) : [];
+    const homes = level === 0 ? this.knownHomes(state, hidden) : [];
     return {
       packed: packTerrain({ width, height, terrain, elevation: state.world?.levels[level]?.elevation }, seed || 7),
       // Level 1 is a cavern.
@@ -168,6 +187,8 @@ export class TerrainPainter {
     this.chunks = [];
     for (const patch of this.patches.values()) patch.surface.destroy();
     this.patches.clear();
+    for (const surface of this.spare) surface.destroy();
+    this.spare = [];
     this.sharp = false;
     this.shader?.destroy();
     this.shader = null;
@@ -226,7 +247,13 @@ export class TerrainPainter {
 
   private draw(area: PixelRect): void {
     for (const chunk of this.chunks) this.drawInto(chunk, area, 1);
-    for (const patch of this.patches.values()) this.drawInto(patch, area, PATCH_DENSITY);
+    for (const [key, patch] of this.patches) {
+      if (patch.x >= area.x + area.width || patch.x + PATCH <= area.x || patch.y >= area.y + area.height || patch.y + PATCH <= area.y) continue;
+      // Repaint what is on screen. The rest is only painted again when the camera returns to it.
+      if (this.sharp && patch.used === this.frame) { this.drawInto(patch, area, PATCH_DENSITY); continue; }
+      this.spare.push(patch.surface.setVisible(false));
+      this.patches.delete(key);
+    }
   }
 
   private drawInto(target: Chunk, area: PixelRect, density: number): void {
