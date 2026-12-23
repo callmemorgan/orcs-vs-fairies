@@ -48,7 +48,7 @@ With the dev server running, `node scripts/dev/shots.mjs work/shots 'menu|/' 'ba
 npm run --silent lab -- bench --runs 5 --ticks 1300
 ```
 
-The 100-unit fixture runs once to warm up, then reports individual timings and the median in milliseconds. Timing excludes setup and hashing. A different final hash across runs fails the command. Compare runs on the same machine under similar load. For rendering performance use the separate browser benchmark at `/?benchmark=1`.
+The 100-unit fixture runs once to warm up, then reports individual timings and the median in milliseconds. Timing excludes setup and hashing. A different final hash across runs fails the command. Compare runs on the same machine under similar load. For rendering performance use the separate browser benchmark at `/?benchmark=1`. [Simulation performance](docs/SIMULATION_PERFORMANCE.md) explains the step-time target and the navigation caches.
 
 Both commands bundle current source in memory. Add `--expect <previous-hash>` to catch changes to the final state across edits. Use `npm run --silent lab -- match` for JSON without npm's banner.
 
