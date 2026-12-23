@@ -1,0 +1,25 @@
+/* Playback controls, centred under the resource bar while a replay is on screen. */
+.replay-bar { position: absolute; z-index: 40; top: var(--hud-top); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 10px; width: clamp(440px, 100vw - 760px, 620px); padding: 6px 8px; box-sizing: border-box; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-panel); box-shadow: var(--shadow-float); color: var(--ink); font: 12px var(--font-body); }
+.replay-bar[hidden], [data-screen]:not([data-screen='match']) .replay-bar { display: none; }
+.replay-bar button { height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-control); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.replay-bar button:hover { border-color: var(--edge); background: var(--control-hover); }
+.replay-bar .replay-bar-play { display: grid; flex: 0 0 32px; place-items: center; padding: 0; border-color: var(--edge); background: var(--control); color: var(--accent); }
+.replay-bar-play::before { content: ''; width: 14px; height: 14px; background: currentColor; clip-path: polygon(15% 0, 100% 50%, 15% 100%); }
+.replay-bar-play[data-action='pause']::before { clip-path: polygon(10% 0, 38% 0, 38% 100%, 10% 100%, 10% 0, 62% 0, 90% 0, 90% 100%, 62% 100%, 62% 0); }
+.replay-bar-play[data-action='again']::before { width: 16px; height: 16px; clip-path: none; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12a8 8 0 1 0 2.5-5.8M4 3.5v4.5h4.5'/%3E%3C/svg%3E") center / contain no-repeat; }
+.replay-bar :is(.replay-bar-time, .replay-bar-total) { min-width: 34px; font-variant-numeric: tabular-nums; }
+.replay-bar-time { text-align: right; }
+.replay-bar-total { color: var(--ink-soft); }
+.replay-bar-position { flex: 1; min-width: 60px; height: 20px; margin: 0; appearance: none; background: linear-gradient(90deg, var(--accent) var(--played, 0%), var(--edge-soft) var(--played, 0%)) center / 100% 4px no-repeat; cursor: pointer; }
+.replay-bar-position::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+.replay-bar-position::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--accent); }
+.replay-bar[aria-busy] .replay-bar-position { opacity: .5; }
+.replay-bar-speeds { display: flex; }
+.replay-bar .replay-bar-speeds button { padding: 0 6px; color: var(--ink-soft); }
+.replay-bar .replay-bar-speeds button[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
+.replay-bar .replay-bar-exit { border-color: var(--edge); background: var(--control); }
+/* Narrow windows put the bar below the objective line. */
+@media (max-width: 1360px) { .replay-bar { top: calc(var(--hud-top) + 40px); } }
+/* Notices keep clear of the bar. */
+[data-replay] .notice { top: calc(var(--hud-top) + 50px); }
+@media (max-width: 1360px) { [data-replay] .notice { top: calc(var(--hud-top) + 92px); } }

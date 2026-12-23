@@ -6,7 +6,7 @@ The baseline inspected for this design is commit `76ba5fd6500ea4e9273442eae1f9a5
 
 ## Current implementation
 
-The browser and terminal already share `src/core/simulation.ts`. Phaser draws the battlefield; `src/main.ts`, `src/game/GameScene.ts` and `src/ui/Hud.ts` issue commands against the simulation. The browser accumulates time and advances at 20 ticks per second. The terminal also advances in 0.05-second increments. This is a useful starting point for a headless match server, but `stepGame` still accepts arbitrary positive durations, and the simulation has no enforced tick protocol.
+The browser and terminal already share `src/core/simulation.ts`. Phaser draws the battlefield; the modules in `src/app`, `src/game/GameScene.ts` and `src/ui/Hud.ts` issue commands against the simulation. The browser accumulates time and advances at 20 ticks per second. The terminal also advances in 0.05-second increments. This is a useful starting point for a headless match server, but `stepGame` still accepts arbitrary positive durations, and the simulation has no enforced tick protocol.
 
 `src/core/types.ts` defines `Side = 0 | 1`; controllers, players, starting points and fog are pairs. Simulation loops enumerate `[0,1]`; AI selects an enemy start with `1-side`; `PlayerView` exposes one opponent. Browser commands, minimap colors, selection ownership and the victory overlay assume the local player is side 0. Those assumptions must change for eight-player teams, co-op, allies, neutral actors, campaigns and spectators. A third entry added to an array does not implement team battles.
 

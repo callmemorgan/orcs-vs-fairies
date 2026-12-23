@@ -1,14 +1,9 @@
 import { CREATURE_ART, TERRAIN_SHEET, factionArtIds } from './ArtDemand';
 import type { FactionId } from '../core/types';
+import { savesData } from './data-saver';
 
 interface ArtSource { pages?: string[]; image?: string }
 interface AtlasSource { key: string; image: string; data: string }
-
-/** The player asked for less traffic, or the link is too slow for speculative downloads. */
-export function savesData(): boolean {
-  const connection = (globalThis.navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } } | undefined)?.connection;
-  return !!connection?.saveData || !!connection?.effectiveType?.endsWith('2g');
-}
 
 /**
  * Files for the first age of a match, in download order: terrain and props together,

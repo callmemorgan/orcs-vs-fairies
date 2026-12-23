@@ -79,6 +79,27 @@ it('offers earned role promotions and updates the rank, experience and combat st
   expect(root.querySelector('#specialist-controls')!.childElementCount).toBe(0);
 });
 
+it('gathers promotions into one row for each kind of unit', () => {
+  const { root, state, commands, update, button, train } = setup();
+  const target = state.entities.find(e => e.side === 1 && e.role === 'melee')!;
+  const first = train('fairy-ranged'), others = [1, 2].map(() => {
+    const copy = structuredClone(first); copy.id = state.nextId++; state.entities.push(copy); return copy;
+  });
+  const archers = [first, ...others];
+  for (const archer of archers) for (let kill = 0; kill < 2; kill++) creditCombat(state, archer, target, 30, true);
+  others[0].veteran!.experience += 5;
+  update(archers.map(e => e.id));
+  expect(root.querySelector('#selection-name')!.textContent).toBe('3 Mothbows');
+  expect(root.querySelectorAll('.promotion-row')).toHaveLength(1);
+  expect(root.querySelector('.promotion-unit')!.textContent).toBe('Mothbow ×3');
+  button('Promote Mothbow: Sharpshooter').click(); update(archers.map(e => e.id));
+  expect(commands).toEqual([{ type: 'promote', id: others[0].id, promotion: 'sharpshooter' }]);
+  expect(root.querySelector('.promotion-unit')!.textContent).toBe('Mothbow ×2');
+  button('Promote Mothbow: Pathfinder').dispatchEvent(new MouseEvent('click', { shiftKey: true })); update(archers.map(e => e.id));
+  expect(archers.every(archer => archer.veteran!.promotions.length === 1)).toBe(true);
+  expect(root.querySelector('.promotion-row')).toBeNull();
+});
+
 it('recovers, equips, unequips and drops an observed artifact through the selected commander controls', () => {
   const { root, state, commands, update, button, train } = setup();
   const hero = train('core:fairies-commander'), item = createArtifact(state, 'core:ember-blade', hero);
