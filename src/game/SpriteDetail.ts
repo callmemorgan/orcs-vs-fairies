@@ -60,15 +60,15 @@ export default class SpriteDetail {
     this.wanted.clear();
   }
 
-  resolve(name: string, left = 0, top = 0, scale = 1) {
+  resolve(name: string, left = 0, top = 0, scale = 1, flip = false) {
     if (!this.active) return;
     const sheet = this.sheets.get(name);
     if (!sheet || this.failed.has(sheet.key)) return;
     // The regular sprite pool also keeps actors just outside the camera.
     // Only spend bandwidth when some part of this facing can be on screen.
-    const view = this.view, factor = scale / 2;
-    if (view && (left + sheet.x * factor > view.right || top + sheet.y * factor > view.bottom ||
-        left + (sheet.x + sheet.w) * factor < view.left || top + (sheet.y + sheet.h) * factor < view.top)) return;
+    const view = this.view, factor = scale / 2, crop = flip ? sheet.width * 2 - sheet.x - sheet.w : sheet.x;
+    if (view && (left + crop * factor > view.right || top + sheet.y * factor > view.bottom ||
+        left + (crop + sheet.w) * factor < view.left || top + (sheet.y + sheet.h) * factor < view.top)) return;
     this.wanted.set(sheet.key, sheet);
     if (this.resident.has(sheet.key)) return sheet.key;
   }

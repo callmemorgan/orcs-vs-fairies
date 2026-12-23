@@ -4,7 +4,7 @@ import SpriteDetail, { type DetailGrid } from './SpriteDetail';
 import { TextureStream, type HitMask } from './TextureStream';
 import { facing8 } from '../core/geometry';
 import type { Entity, GameState, FactionId, Side, Vec } from '../core/types';
-import { CREATURE_ART, factionArtIds } from './ArtDemand';
+import { CREATURE_ART, TERRAIN_SHEET, factionArtIds } from './ArtDemand';
 import { contentArt, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
 import type { ContentArt, ContentBundle } from '../core/content-registry';
 
@@ -31,7 +31,7 @@ interface Asset {
   fps?: number;
 }
 
-interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number }
+export interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number; /** Mirror the picture around its anchor. */ flip?: boolean }
 
 export interface ArtPreloadOptions {
   /** Art IDs the player can already see at launch. Without this set, only retinue atlases are deferred. */
@@ -132,6 +132,7 @@ interface SpriteEntry {
   alpha: number;
   tint: number;
   scale: number;
+  flip: boolean;
   visible: boolean;
   asset: Asset;
   detail?: string;
@@ -176,6 +177,8 @@ export default class ArtRuntime {
   private deferredPages = new Set<string>();
   private failedPages = new Set<string>();
   private streaming?: AbortController;
+  /** Set while atlases stream in behind the loading screen. */
+  private opening?: AbortController;
   private openingStreamed = false;
   private masksRequested = false;
   private nextDemandCheck = Infinity;
@@ -218,7 +221,7 @@ export default class ArtRuntime {
     }));
   }
 
-  /** Prepares hit masks for the atlases and field resources that the loading screen brought in the ordinary way. */
+  /** Prepares hit masks for the field resources, and for atlases that the loading screen brought in the ordinary way. */
   private loadHitMasks() {
     if (!this.stream || this.masksRequested) return;
     this.masksRequested = true;
@@ -277,6 +280,7 @@ export default class ArtRuntime {
     const manifest = this.manifest = parseManifest(data);
     this.assetsInManifest = manifest ? Object.keys(manifest.assets).length : 0;
     if (!manifest) return;
+    if (!this.scene.textures.exists(TERRAIN_SHEET.key)) this.scene.load.image(TERRAIN_SHEET.key, TERRAIN_SHEET.url);
     const options = this.preloadOptions;
     const immediatePages = new Set<string>();
     const pages = new Set<string>();
@@ -290,13 +294,12 @@ export default class ArtRuntime {
         if (isImmediate) immediatePages.add(page);
       }
     }
+    if (immediatePages.size) this.openStream();
     for (const atlas of manifest.atlases) {
       if (!pages.has(atlas.key) || this.scene.textures.exists(atlas.key)) continue;
-      if (immediatePages.has(atlas.key)) {
-        this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
-      } else {
-        this.deferredPages.add(atlas.key);
-      }
+      if (!immediatePages.has(atlas.key)) this.deferredPages.add(atlas.key);
+      else if (this.stream) this.loadBehindScreen(atlas);
+      else this.scene.load.atlas(atlas.key, atlas.image, atlas.data);
     }
     for (const [id, asset] of Object.entries(manifest.assets)) {
       if (Array.isArray(asset.detail) && asset.detail.length === (asset.kind === 'unit' ? 8 : 1)) {
@@ -321,6 +324,33 @@ export default class ArtRuntime {
     }
   }
 
+  /** Makes the loading screen wait for an atlas that streams in like the later ones, so its progress bar keeps moving. */
+  private loadBehindScreen(atlas: AtlasFiles) {
+    const { load, game } = this.scene;
+    if (!this.opening) {
+      this.opening = new AbortController();
+      // The scene is not updating yet, and begin() with it.
+      game.events.on(Phaser.Core.Events.STEP, this.pumpOpening);
+    }
+    const { signal } = this.opening, file = new Phaser.Loader.File(load, { type: 'streamed', key: `streamed:${atlas.key}`, url: atlas.image, cache: false });
+    // If it fails now, the match asks for it again like for any other missing sheet.
+    this.deferredPages.add(atlas.key);
+    file.load = () => {
+      file.state = Phaser.Loader.FILE_LOADING;
+      void this.streamPage(atlas, signal).then(() => { if (!signal.aborted) load.nextFile(file, true); });
+    };
+    file.addToCache = () => {};
+    load.addFile(file);
+  }
+
+  private readonly pumpOpening = () => this.stream?.pump(true);
+
+  private stopOpening() {
+    this.opening?.abort();
+    this.opening = undefined;
+    this.scene.game?.events?.off(Phaser.Core.Events.STEP, this.pumpOpening);
+  }
+
   private indexAtlas(key: string): boolean {
     if (!this.scene.textures.exists(key)) return true;
     const texture = this.scene.textures.get(key);
@@ -336,6 +366,7 @@ export default class ArtRuntime {
   }
 
   ready() {
+    if (this.opening) this.stopOpening();
     this.scene.load.off(MANIFEST_LOADED, this.loadManifest);
     this.frames.clear();
     this.complete = false;
@@ -359,7 +390,7 @@ export default class ArtRuntime {
         this.hasEnvironment(id) && (!asset.frames || this.scene.textures.get(`env:${id}`).getFrameNames().length === asset.frames));
   }
 
-  /** Prepares background uploads. Call once the renderer exists and before loadDeferred(). */
+  /** Prepares background uploads, once the renderer exists. */
   private openStream() {
     if (this.stream) return;
     this.stream = TextureStream.create(this.scene);
@@ -510,6 +541,7 @@ export default class ArtRuntime {
     this.scene.load.off(Phaser.Loader.Events.COMPLETE, this.onFactionsLoaded);
     this.streaming?.abort();
     this.streaming = undefined;
+    if (this.opening) this.stopOpening();
     this.openingStreamed = this.masksRequested = false;
     this.deferredPages.clear();
     this.failedPages.clear();
@@ -557,7 +589,7 @@ export default class ArtRuntime {
     if (!entry.visible) return false;
     // Use logical coordinates and the original alpha mask at either density.
     const { asset, scale } = entry;
-    const px = Math.floor((x - entry.x) / scale + asset.anchor[0]);
+    const px = Math.floor((entry.flip ? entry.x - x : x - entry.x) / scale + asset.anchor[0]);
     const py = Math.floor((y - entry.y) / scale + asset.anchor[1]);
     if (px < 0 || py < 0 || px >= asset.width || py >= asset.height) return false;
     if (!usePixelAlpha) return true;
@@ -569,7 +601,7 @@ export default class ArtRuntime {
     const fx = px - frame.x, fy = py - frame.y;
     return fx >= 0 && fy >= 0 && fx < frame.cutWidth && fy < frame.cutHeight && mask.solid(frame.cutX + fx, frame.cutY + fy);
   }
-  private place(key: string, asset: Asset, texture: string, frame: string | undefined, x: number, y: number, depth: number, alpha = 1, inView = true, tint = 0xffffff, scale = 1) {
+  private place(key: string, asset: Asset, texture: string, frame: string | undefined, x: number, y: number, depth: number, alpha = 1, inView = true, tint = 0xffffff, scale = 1, flip = false) {
     let entry = this.sprites.get(key);
     if (!inView) {
       if (entry) {
@@ -580,7 +612,7 @@ export default class ArtRuntime {
     }
     const originX = asset.anchor[0] / asset.width, originY = asset.anchor[1] / asset.height;
     const detail = this.detail.active ? this.detail.resolve(
-      asset.kind === 'environment' ? texture : frame ?? '', x - asset.anchor[0] * scale, y - asset.anchor[1] * scale, scale,
+      asset.kind === 'environment' ? texture : frame ?? '', x - asset.anchor[0] * scale, y - asset.anchor[1] * scale, scale, flip,
     ) : undefined;
     if (!entry) {
       const pooled = this.spritePool.pop();
@@ -590,7 +622,7 @@ export default class ArtRuntime {
         entry.sprite.setActive(true);
       } else {
         const sprite = this.scene.add.image(x, y, texture, frame);
-        entry = { sprite, texture, frame, originX: sprite.originX, originY: sprite.originY, x, y, depth: sprite.depth, alpha: sprite.alpha, tint: 0xffffff, scale: 1, visible: true, asset };
+        entry = { sprite, texture, frame, originX: sprite.originX, originY: sprite.originY, x, y, depth: sprite.depth, alpha: sprite.alpha, tint: 0xffffff, scale: 1, flip: false, visible: true, asset };
       }
       this.sprites.set(key, entry);
     }
@@ -626,6 +658,10 @@ export default class ArtRuntime {
       sprite.setTint(tint);
       entry.tint = tint;
     }
+    if (entry.flip !== flip) {
+      sprite.setFlipX(flip);
+      entry.flip = flip;
+    }
     if (densityChanged || entry.scale !== scale) {
       sprite.setScale(detail ? scale / 2 : scale);
       entry.scale = scale;
@@ -639,14 +675,15 @@ export default class ArtRuntime {
     if (!asset || !this.hasEnvironment(id)) return false;
     const texture = `env:${id}`;
     const existing = this.sprites.get(key);
-    if (!this.detail.active && !style && !asset.frames && existing && !existing.detail && inView && existing.visible && existing.texture === texture &&
-        existing.x === x && existing.y === y && existing.depth === y && existing.scale === 1 && existing.tint === 0xffffff) {
+    if (!this.detail.active && (!style || style.depth === undefined) && !asset.frames && existing && !existing.detail && inView && existing.visible && existing.texture === texture &&
+        existing.x === x && existing.y === y && existing.depth === y &&
+        existing.scale === (style?.scale ?? 1) && existing.tint === (style?.tint ?? 0xffffff) && existing.flip === !!style?.flip) {
       this.seen.add(key);
       return true;
     }
     const frame = asset.frames && asset.fps
       ? String(Math.floor(Math.max(0, style?.time ?? 0) * asset.fps) % asset.frames) : undefined;
-    return this.place(key, asset, texture, frame, x, y, style?.depth ?? y, 1, inView, style?.tint, style?.scale);
+    return this.place(key, asset, texture, frame, x, y, style?.depth ?? y, 1, inView, style?.tint, style?.scale, style?.flip);
   }
   /** Infer motion from visible positions, including online snapshots without AI paths. */
   creature(id: number, monster: boolean, x: number, y: number, time: number, cooldown: number, fallen = false) {

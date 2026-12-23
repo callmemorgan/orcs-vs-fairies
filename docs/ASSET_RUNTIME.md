@@ -32,7 +32,7 @@ Each faction's actors are split over four sheets by when a match first needs the
 | `retinue-orcs-1` | Commander and engineer | 13.0 MiB |
 | `retinue-shared-0`, `-1` | Creatures and trade buildings, then caravans | 6.9 and 9.1 MiB |
 
-A match starts as soon as the scenery and the sheets of actors the player can already see have loaded. Replays and spectators wait for every actor on the map, because they can change sides at once. Afterwards [ArtDemand](../src/game/ArtDemand.ts) lists the art the match needs twice a second, and `ArtRuntime` loads only those sheets: everything the most advanced player's age allows, plus whatever is on the map or in a queue already. The shortest training time leaves several seconds for a sheet to arrive. An online client cannot see a hidden rival's age, so a rival who is an age ahead can appear as a placeholder shape for a moment. If a sheet cannot load, its actors keep placeholder shapes, a notice appears, and the game tries again every 10 seconds.
+While the loading screen is up, those first sheets go through [background uploads](#background-uploads) too, so the progress bar keeps moving. Where that is not possible, Phaser's loader brings them in. A match starts as soon as the scenery and the sheets of actors the player can already see have loaded. Replays and spectators wait for every actor on the map, because they can change sides at once. Afterwards [ArtDemand](../src/game/ArtDemand.ts) lists the art the match needs twice a second, and `ArtRuntime` loads only those sheets: everything the most advanced player's age allows, plus whatever is on the map or in a queue already. The shortest training time leaves several seconds for a sheet to arrive. An online client cannot see a hidden rival's age, so a rival who is an age ahead can appear as a placeholder shape for a moment. If a sheet cannot load, its actors keep placeholder shapes, a notice appears, and the game tries again every 10 seconds.
 
 Sheets that arrive during a match are uploaded in the background, as described under [background uploads](#background-uploads).
 
@@ -44,13 +44,13 @@ While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the 
 
 ## Background uploads
 
-Decoding a large atlas and copying it to the GPU in one call blocks the page for up to 0.3 seconds. The loading screen hides that for the first atlases. Everything that arrives later, including close-up sheets, goes through [TextureStream](../src/game/TextureStream.ts):
+Decoding a large atlas and copying it to the GPU in one call blocks the page for up to 0.3 seconds. Every actor sheet, including close-up sheets, goes through [TextureStream](../src/game/TextureStream.ts):
 
 1. [A worker](../src/game/texture-decoder.worker.ts) fetches and decodes one sheet at a time and cuts it into strips of about one million pixels, already flipped and premultiplied as Phaser expects.
-2. Each frame copies strips for about 2 ms with `texSubImage2D`.
+2. Each frame copies strips for about 2 ms with `texSubImage2D`, or for about 9 ms behind the loading screen.
 3. The atlas is registered with Phaser when its last strip is on the GPU. Until then its actors keep their placeholder shapes.
 
-A streamed atlas keeps no image in memory. Pointer tests use a mask with one bit per pixel that the worker prepares, and the first atlases get such a mask as well, along with trees, ore and crystal. After a lost WebGL context, streamed atlases, including half uploaded ones, are fetched again from the browser cache, so their actors are missing for a moment. Browsers without module workers or `OffscreenCanvas`, and any sheet the worker cannot load, use [AtlasStream](../src/game/AtlasStream.ts): it also decodes in the background, but uploads the whole sheet at once and keeps the compressed picture for clicks and context restoration.
+A streamed atlas keeps no image in memory. Pointer tests use a mask with one bit per pixel that the worker prepares, and trees, ore and crystal get such a mask as well. After a lost WebGL context, streamed atlases, including half uploaded ones, are fetched again from the browser cache, so their actors are missing for a moment. Browsers without module workers or `OffscreenCanvas`, and any sheet the worker cannot load, use [AtlasStream](../src/game/AtlasStream.ts): it also decodes in the background, but uploads the whole sheet at once and keeps the compressed picture for clicks and context restoration.
 
 ## Image formats
 
@@ -64,15 +64,19 @@ Each actor and non-terrain prop can also have a `detail` array. Each entry names
 
 The cache reserves up to 96 MiB of RGBA pixels, including at most two downloads in progress. It evicts offscreen sheets first. The regular artwork stays available during loading, when a file fails, when the browser signals data saver, or when a crowd fills the budget. Switching resolution keeps the original world-space size, anchor, overhead markers and 1× selection mask. A match restart releases the cache. The memory limit describes the optional images only and excludes renderer overhead and browser caches.
 
-Terrain uses the world-resolution ground cache described below, at either display density.
+The ground sharpens at the same zoom levels, as described below.
 
 ## Terrain and fog
 
-[TerrainPainter](../src/game/TerrainPainter.ts) packs the tile images into one small sheet at startup and runs [a fragment shader](../src/game/TerrainShader.ts) once to paint the whole map into a cached texture. The shader feathers neighboring terrains along irregular borders, adds wet banks and foam, darkens deep water by distance from land, shades terraces and fades the map edge into mist. Boulders and conifer thickets mark the cliff and forest tiles. Bridges are drawn by the shader itself: `bridgeDecks` in [TerrainCells](../src/game/TerrainCells.ts) joins bridge tiles that touch, corners included, and picks one direction of travel from the water beside them. The planks lie across that direction, side beams follow the open edges, and the deck casts a shadow on the water. Frames only draw the finished texture.
+[TerrainPainter](../src/game/TerrainPainter.ts) takes its artwork from [one sheet](../public/assets/terrain-sheet.webp) with two texels per world pixel. It runs [a fragment shader](../src/game/TerrainShader.ts) once to paint the whole map into a cached texture. The shader feathers neighboring terrains along irregular borders, adds wet banks and foam, darkens deep water by distance from land, shades terraces and fades the map edge into mist. Boulders and conifer thickets mark the cliff and forest tiles. Bridges are drawn by the shader itself: `bridgeDecks` in [TerrainCells](../src/game/TerrainCells.ts) joins bridge tiles that touch, corners included, and picks one direction of travel from the water beside them. The planks lie across that direction, side beams follow the open edges, and the deck casts a shadow on the water. Frames only draw the finished texture.
 
-Every pixel depends only on its position and nearby tiles. After a terrain change, `changedArea` in [TerrainCells](../src/game/TerrainCells.ts) finds the affected rectangle and only that part is repainted. Maps wider than the GPU texture limit, or 4,096 pixels, are split into chunks. A restored WebGL context repaints everything. The boulder outline in `TerrainPainter` follows `tile-rock.png` and the thicket crop follows `tree-pine.png`; update them if that art changes.
+That texture has one texel per world pixel: 24 MB for a medium map and 72 MB for a huge one. At double resolution it would need four times as much. Instead, `focus` paints patches of 500 × 500 world pixels at double resolution where the camera is close, at most two per frame and only once each. It keeps up to 24 patches (92 MB), or 12 where the browser reports 4 GB of memory or less, and then reuses the one that has been out of view the longest. A patch takes 4 to 6 ms on an integrated Radeon GPU. The texture sides are deliberately not powers of two, because Phaser repeats those and the opposite edge would show in the seams.
 
-If WebGL or a tile image is unavailable, `ArtRuntime.ground` stamps the plain tiles instead.
+[TerrainDressing](../src/game/TerrainDressing.ts) scatters grass tufts, flowers, stones, mushrooms, driftwood, bones and similar details. The map seed, the terrain and the starting places decide what lies where, so every player sees the same ground. Details keep one tile away from roads and bridges and are part of the painted ground, below every sprite. They cost nothing per frame. Nothing about resources, buildings or other hidden facts may influence them.
+
+Every pixel depends only on its position and nearby tiles. After a terrain change, `changedArea` in [TerrainCells](../src/game/TerrainCells.ts) finds the affected rectangle and only that part is repainted. Maps wider than the GPU texture limit, or 4,096 pixels, are split into chunks. A restored WebGL context repaints everything. After changing the tile, rock or pine scenes, [pack the terrain sheet](REGENERATING_ASSETS.md#terrain-sheet) again.
+
+If WebGL or the sheet is unavailable, `ArtRuntime.ground` stamps the plain `tile-*.webp` images instead.
 
 [FogField](../src/game/FogField.ts) smooths visibility on the CPU at four samples per tile, and only when a tile changes. The unexplored fog and the space around the map share the noise and colors in [TerrainNoise](../src/game/TerrainNoise.ts), so no line shows where they meet. Changes fade in over about a third of a second, in steps of 45 ms, and cost nothing once the fog has settled.
 
@@ -82,8 +86,11 @@ If WebGL or a tile image is unavailable, `ArtRuntime.ground` stamps the plain ti
 
 - **Tactical marks** ([TacticsOverlay](../src/game/TacticsOverlay.ts)) lie on the ground beneath the sprites. A selected army shows only what its current order needs, such as places in a formation it is still walking to. Facing, the area behind a shield and terrain cover appear for the unit under the pointer, for a unit selected alone, or for the whole selection while the tactics panel is open.
 - **Status bars** ([StatusBars](../src/game/StatusBars.ts)) combine health in the owner's color, one activity line and the veteran rank. The line shows the most urgent of construction, capture, tunneling, corpse work, digging in, low morale, a charge, crew losses or a shield. Bars appear for the wounded, for the unit under the pointer and for selections of up to four. They shrink in crowds and when zoomed out, and move aside or disappear when they would overlap. The layout is decided five times per second.
+  Wounded creatures use the same bars and layout. A site that is being captured fills a bar in the color of whoever is taking it.
 - **Silhouettes** show selected units, and the one under the pointer, when a building or tree hides at least two of three points on their body.
-- **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows (not in caverns) and smoke from chimneys. `CHIMNEYS` holds their positions; measure them again if that art changes. All of it, and the fog fade, is off when the system asks for reduced motion.
+- **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows (not in caverns) and life at finished buildings: smoke or steam from chimneys, motes around Fairy buildings, bubbles at Tideborn ones and wisps over Undead flames. `BUILDING_LIFE` holds their positions; measure them again if that art changes. At most 96 sprites per frame go to buildings. All of it, and the fog fade, is off when the system asks for reduced motion.
+
+[ResourceLook](../src/game/ResourceLook.ts) mirrors, sizes and tints each tree and deposit by its number. `ArtRuntime.contains` applies the same mirroring and size, so clicks still follow the visible pixels. Mirroring expects the anchor in the middle of the canvas.
 
 ## Playback
 

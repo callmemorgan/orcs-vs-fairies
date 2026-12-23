@@ -57,7 +57,7 @@ module.exports = Extend(false, {
   },
   Geom: { Rectangle: require('phaser/src/geom/rectangle') },
   Input: { Events: require('phaser/src/input/events'), Pointer: require('phaser/src/input/Pointer') },
-  Loader: { Events: require('phaser/src/loader/events') },
+  Loader: { Events: require('phaser/src/loader/events'), File: require('phaser/src/loader/File'), FILE_LOADING: require('phaser/src/loader/const').FILE_LOADING },
   Math: {
     Clamp: require('phaser/src/math/Clamp'),
     Vector2: require('phaser/src/math/Vector2'),
