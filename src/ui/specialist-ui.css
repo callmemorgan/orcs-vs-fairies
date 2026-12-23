@@ -1,6 +1,8 @@
-#specialist-controls{position:fixed;z-index:7;display:flex;flex-wrap:wrap;gap:6px;max-height:220px;max-width:calc(100vw - 20px);overflow:auto;padding:10px;border:1px solid var(--edge);background:linear-gradient(135deg,#25322dfa,#101b19fa);box-shadow:0 4px 18px #0008}
-#specialist-controls button{flex:1 1 150px;text-align:left;line-height:1.3}
+/* Promotions and artifacts share the orders panel, below the command buttons. */
+#specialist-controls{display:flex;flex:0 1 auto;flex-wrap:wrap;gap:4px;min-height:34px;max-height:72px;overflow:auto;padding:5px;border-top:1px solid var(--edge-soft)}
+.command-panel:has(#specialist-controls:not([hidden])) .command-note{display:none}
+#specialist-controls button{flex:1 1 130px;padding:5px 8px;font-size:11px;text-align:left;line-height:1.25}
 #specialist-controls button:disabled{opacity:.6;cursor:default}
 #selection-veteran{color:var(--accent);font-size:11px}
 #selection-beacon{color:var(--ink-soft);font-size:11px}
-#action-buttons{min-height:0;overflow-y:auto}
+#action-buttons{min-height:74px;overflow-y:auto}

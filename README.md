@@ -22,7 +22,7 @@ On this workstation, the preview is managed by the user service `orcs-vs-fairies
 
 The start screen keeps **Begin skirmish** in view at the bottom. Difficulty, AI personality and opening, team setup, handicaps and mods are under **Advanced options**; online play, missions, saves and the editor are in the sidebar. In a match the same tools become an icon rail on the right edge. Hover or focus an icon for its name and shortcut, and use **More tools** for destinations outside the battle. See [the interface guide](docs/INTERFACE.md).
 
-Choose your faction, AI opponent, map size and seed in the menu. Small maps are 36 × 36 tiles, medium 48 × 48 and large 64 × 64, and huge 88 × 88. A seed reproduces the terrain and resource layout. Starting locations and resource placement are rotationally symmetric.
+Choose your faction, AI opponent, map size and seed in the menu. Your first battle uses seed 4127; later visits offer a random one, and a `?seed=` link presets it. Small maps are 36 × 36 tiles, medium 48 × 48 and large 64 × 64, and huge 88 × 88. A seed reproduces the terrain and resource layout. Starting locations and resource placement are rotationally symmetric.
 
 ## Fast development loop
 
@@ -73,7 +73,7 @@ Drag a box to select units. A box over a mixed crowd takes the soldiers; hold Ct
 
 Right-click to move, gather, repair or attack. A then click orders attack-move. Both also work on the minimap: right-click sends the selection there, and A then click attack-moves. A ring blinks around the target of an attack, repair or gather order. X cancels orders; H holds position without pursuing enemies. Q activates selected abilities. Escape cancels placement or attack-move. Hold Shift to queue orders.
 
-Use arrows or W/S/D to pan; A pans left when no units are selected. Middle-drag pans, and the mouse wheel zooms toward the cursor. F8 turns edge scrolling on or off; it starts off and the choice is remembered. Space centers the headquarters and E jumps to the last attack alert. Click the minimap to center the camera. Ctrl+number saves a control group; number recalls it, and pressing it twice centers the group. F2 twice centers the army. Every key can be changed under Controls.
+Use arrows or W/S/D to pan; A pans left when no units are selected. Middle-drag pans, and the mouse wheel zooms toward the cursor. F8 or the checkbox in Controls turns edge scrolling on or off; it starts off and the choice is remembered. Space centers the headquarters, E jumps to the last attack alert and the period key selects the next idle worker. Click the minimap to center the camera. Ctrl+number saves a control group; number recalls it, and pressing it twice centers the group. F2 twice centers the army. Every key can be changed under Controls.
 
 Select a headquarters or barracks and right-click to set its rally point. A flag marks the destination while the building is selected; new recruits move there automatically. Rally a headquarters onto a tree, ore or crystal deposit and new workers start gathering from it. Workers that finish a headquarters or resource drop-off start on the nearest visible deposit within 8 tiles. Use Clear rally to return to leaving recruits outside the building.
 

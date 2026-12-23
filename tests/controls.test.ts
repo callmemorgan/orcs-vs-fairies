@@ -11,7 +11,7 @@ describe('configurable controls',()=>{
   });
   it('keeps every keyboard action in one registry including all action slots and group keys',()=>{
     const controls=new ControlProfiles(null);
-    expect(CONTROL_ACTIONS).toHaveLength(45);
+    expect(CONTROL_ACTIONS).toHaveLength(52);
     for(let i=0;i<10;i++){
       expect(controls.matchKeyboard({code:`Digit${i}`},playing)).toBe(`groupRecall${i}`);
       expect(controls.matchKeyboard({code:`Digit${i}`,metaKey:true},playing)).toBe(`groupAssign${i}`);
@@ -31,12 +31,12 @@ describe('configurable controls',()=>{
   it('rebinds camera, actions and control groups and persists profiles independently',()=>{
     const store=storage(),controls=new ControlProfiles(store);
     expect(controls.saveProfile('Left hand').ok).toBe(true);
-    expect(controls.setBinding('action1','Shift+KeyR').ok).toBe(true);
+    expect(controls.setBinding('action1','Shift+KeyG').ok).toBe(true);
     expect(controls.setBinding('cameraUp','KeyI').ok).toBe(true);
     expect(controls.setBinding('groupAssign1','Alt+Digit1').ok).toBe(true);
     const reload=new ControlProfiles(store);
     expect(reload.activeProfile).toBe('Left hand');
-    expect(reload.matchKeyboard({code:'KeyR',shiftKey:true},playing)).toBe('action1');
+    expect(reload.matchKeyboard({code:'KeyG',shiftKey:true},playing)).toBe('action1');
     expect(reload.matchKeyboard({code:'KeyZ'},playing)).toBe(null);
     expect(reload.matchKeyboard({code:'Digit1',altKey:true},playing)).toBe('groupAssign1');
     expect(reload.selectProfile('Default')).toBe(true);
@@ -63,6 +63,16 @@ describe('configurable controls',()=>{
     expect(reload.matchKeyboard({code:'KeyE'},playing)).toBe('stop');
     expect(reload.bindingsFor('lastAlert')).toEqual([]);
     expect(reload.bindingsFor('selectIdleWorker')).toEqual(['Period']);
+  });
+  it('rebinds tool panels, reports clashes and lets an older profile keep its own chord',()=>{
+    const store=storage(),controls=new ControlProfiles(store);
+    expect(controls.bindingsFor('toolTactics')).toEqual(['Shift+KeyT']);
+    expect(controls.setBinding('action1','Shift+KeyT')).toEqual(expect.objectContaining({ok:false,conflicts:['toolTactics']}));
+    expect(controls.setBinding('toolTactics','KeyG').ok).toBe(true);
+    expect(new ControlProfiles(store).bindingsFor('toolTactics')).toEqual(['KeyG']);
+    store.setItem(CONTROL_STORAGE_KEY,JSON.stringify({version:1,active:'Mine',profiles:{Mine:{hold:['Shift+KeyF']}}}));
+    const older=new ControlProfiles(store);
+    expect(older.bindingsFor('hold')).toEqual(['Shift+KeyF']);expect(older.bindingsFor('toolFaction')).toEqual([]);
   });
   it('remembers edge scrolling, which starts off',()=>{
     const store=storage(),controls=new ControlProfiles(store);

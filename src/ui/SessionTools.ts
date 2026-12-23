@@ -16,7 +16,7 @@ export interface SessionAnalysisPlayer { wood:number; ore:number; crystal:number
 export interface SessionAnalysisSample { tick:number; time:number; players:SessionAnalysisPlayer[] }
 export interface SessionTechnologyTiming { side:Side; tick:number; time:number; name:string }
 export interface SessionAnalysis { complete:boolean; samples:SessionAnalysisSample[]; technologies:SessionTechnologyTiming[]; playerNames?:string[] }
-export interface SessionBinding { action:string; label:string; key:string }
+export interface SessionBinding { action:string; label:string; key:string; group?:string }
 export interface SessionToolsStatus { side?:Side; paused?:boolean; replaySpectator?:boolean; notice?:string; remoteMatch?:boolean }
 /** All mutation callbacks must reject or return false on failure. Imports must validate their full schemas before replacing a match. */
 export interface SessionToolsCallbacks {
@@ -48,6 +48,8 @@ export interface SessionToolsCallbacks {
   saveBindingProfile:(name:string)=>ActionResult;
   loadBindingProfile:(name:string)=>ActionResult;
   resetBindings:()=>ActionResult;
+  getEdgeScroll?:()=>boolean;
+  setEdgeScroll?:(enabled:boolean)=>void;
   bugReport:(description:string)=>MaybePromise<unknown>;
   photo:()=>void;
   onModal:(open:boolean)=>void;
@@ -108,7 +110,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   }
   const photoButton=button('Photo mode',()=>{try{close();callbacks.photo();}catch(error){open('report');showError(error);}});photoButton.dataset.sessionTool='photo';toolbar.append(photoButton);
   dialog.append(header,nav,notice,...panels.values());overlay.append(dialog);host.append(toolbar,overlay);root.append(host);
-  const rail=mountToolRail(toolbar,shortcut=>callbacks.getBindings().some(binding=>binding.key.split(' or ').includes(shortcut)));
+  const rail=mountToolRail(toolbar,action=>callbacks.getBindings().find(binding=>binding.action===action)?.key.split(' or ').filter(Boolean));
   const showMessage=(text:string,failed=false)=>{notice.textContent=text;notice.hidden=!text;notice.classList.toggle('session-error',failed);};
   const showError=(error:unknown)=>showMessage(errorText(error),true);
   async function run(operation:()=>MaybePromise<unknown>,success?:string,control?:HTMLButtonElement) {
@@ -270,13 +272,16 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const saveProfile=button('Save control profile',()=>{const name=profileName.value.trim();if(!name){showError(new Error('Enter a control profile name.'));profileName.focus();return;}void run(()=>callbacks.saveBindingProfile(name),'Control profile saved.',saveProfile);});
   const loadProfile=button('Load control profile',()=>{if(!profiles.value){showError(new Error('Choose a saved control profile.'));return;}void run(async()=>{if(await callbacks.loadBindingProfile(profiles.value)===false)throw new Error('The control profile could not be loaded.');bindingsKey='';},'Control profile loaded.',loadProfile);});
   const reset=button('Restore default controls',()=>{void run(async()=>{if(await callbacks.resetBindings()===false)throw new Error('Default controls could not be restored.');bindingsKey='';},'Default controls restored.',reset);});
+  const edgeScroll=create('input');edgeScroll.type='checkbox';edgeScroll.setAttribute('aria-label','Edge scrolling');edgeScroll.addEventListener('change',()=>callbacks.setEdgeScroll?.(edgeScroll.checked));
+  const edgeScrollField=field('Edge scrolling: move the camera when the pointer rests against the window edge',edgeScroll);edgeScrollField.hidden=!callbacks.setEdgeScroll;
   const gamepadHelp=create('dl',undefined,'session-gamepad-help'),photoHelp=create('p');
-  controlsPanel.append(create('p','Click a shortcut field and press the new key combination, then Apply. Ctrl, Alt and Shift are supported. Conflicts are reported without changing the existing binding.'),bindingsList,field('Control profile name',profileName),saveProfile,field('Saved control profiles',profiles),loadProfile,reset,create('h3','Gamepad'),create('p','Connect a standard controller and press a button to enable it. The right stick moves the battlefield cursor.'),gamepadHelp,create('h3','Photo mode'),photoHelp);
+  controlsPanel.append(create('p','Click a shortcut field and press the new key combination, then Apply. Ctrl, Alt and Shift are supported. Conflicts are reported without changing the existing binding.'),edgeScrollField,bindingsList,field('Control profile name',profileName),saveProfile,field('Saved control profiles',profiles),loadProfile,reset,create('h3','Gamepad'),create('p','Connect a standard controller and press a button to enable it. The right stick moves the battlefield cursor.'),gamepadHelp,create('h3','Photo mode'),photoHelp);
   function refreshBindings(){
+    edgeScroll.checked=!!callbacks.getEdgeScroll?.();
     photoHelp.textContent=`Photo mode hides the HUD so you can compose a screenshot. ${callbacks.photoExitHint?.()??'Press Escape or Select / View to leave photo mode.'}`;
     const help=callbacks.getGamepadHelp?.()??defaultGamepadHelp,helpKey=JSON.stringify(help);
     if(gamepadHelp.dataset.key!==helpKey){gamepadHelp.dataset.key=helpKey;gamepadHelp.replaceChildren();for(const item of help)gamepadHelp.append(create('dt',item.control),create('dd',item.action));}
-    const bindings=callbacks.getBindings(),key=JSON.stringify(bindings);if(key!==bindingsKey&&!(document.activeElement instanceof HTMLInputElement&&bindingsList.contains(document.activeElement))){bindingsKey=key;bindingsList.replaceChildren();for(const binding of bindings){const input=create('input');input.value=binding.key;input.maxLength=60;input.setAttribute('aria-label',`${binding.label} shortcut`);input.dataset.bindingAction=binding.action;input.addEventListener('keydown',event=>{if(event.key==='Tab')return;if(event.key==='Escape'){event.stopPropagation();input.blur();return;}event.preventDefault();event.stopPropagation();const modifier=/^(Shift|Control|Alt|Meta)(Left|Right)$/.test(event.code)?event.code.replace(/(Left|Right)$/,''):null;if(modifier||['Shift','Control','Alt','Meta','AltGraph'].includes(event.key)){if(binding.action!=='queueModifier'||!modifier)return;}input.value=[event.ctrlKey&&modifier!=='Control'?'Ctrl':'',event.altKey&&modifier!=='Alt'?'Alt':'',event.shiftKey&&modifier!=='Shift'?'Shift':'',event.metaKey&&modifier!=='Meta'?'Meta':'',shortcutKey(event)].filter(Boolean).join('+');});const apply=button('Apply',()=>{const value=input.value.trim();if(!value){showError(new Error('Choose a shortcut before applying it.'));return;}void run(()=>callbacks.setBinding(binding.action,value),`Updated ${binding.label}.`,apply);});apply.setAttribute('aria-label',`Apply ${binding.label} shortcut`);const row=create('div',undefined,'session-binding-row');row.append(field(binding.label,input),apply);bindingsList.append(row);}}
+    const bindings=callbacks.getBindings(),key=JSON.stringify(bindings);if(key!==bindingsKey&&!(document.activeElement instanceof HTMLInputElement&&bindingsList.contains(document.activeElement))){bindingsKey=key;rail.refreshShortcuts();bindingsList.replaceChildren();let group='';for(const binding of bindings){if(binding.group&&binding.group!==group){group=binding.group;bindingsList.append(create('h3',group));}const input=create('input');input.value=binding.key;input.maxLength=60;input.setAttribute('aria-label',`${binding.label} shortcut`);input.dataset.bindingAction=binding.action;input.addEventListener('keydown',event=>{if(event.key==='Tab')return;if(event.key==='Escape'){event.stopPropagation();input.blur();return;}event.preventDefault();event.stopPropagation();const modifier=/^(Shift|Control|Alt|Meta)(Left|Right)$/.test(event.code)?event.code.replace(/(Left|Right)$/,''):null;if(modifier||['Shift','Control','Alt','Meta','AltGraph'].includes(event.key)){if(binding.action!=='queueModifier'||!modifier)return;}input.value=[event.ctrlKey&&modifier!=='Control'?'Ctrl':'',event.altKey&&modifier!=='Alt'?'Alt':'',event.shiftKey&&modifier!=='Shift'?'Shift':'',event.metaKey&&modifier!=='Meta'?'Meta':'',shortcutKey(event)].filter(Boolean).join('+');});const apply=button('Apply',()=>{const value=input.value.trim();if(!value){showError(new Error('Choose a shortcut before applying it.'));return;}void run(()=>callbacks.setBinding(binding.action,value),`Updated ${binding.label}.`,apply);});apply.setAttribute('aria-label',`Apply ${binding.label} shortcut`);const row=create('div',undefined,'session-binding-row');row.append(field(binding.label,input),apply);bindingsList.append(row);}}
     const names=callbacks.getBindingProfiles(),profileKey=JSON.stringify(names);if(profiles.dataset.key!==profileKey){const selected=profiles.value;profiles.dataset.key=profileKey;profiles.replaceChildren();if(!names.length){const empty=create('option','No saved profiles');empty.value='';profiles.append(empty);}for(const name of names){const option=create('option',name);option.value=name;profiles.append(option);}if(names.includes(selected))profiles.value=selected;}loadProfile.disabled=!names.length||loadProfile.dataset.busy==='true';
   }
 
