@@ -18,7 +18,7 @@ Source code, stylesheets and the manifest use plain URLs such as `/assets/orc-0.
 
 The script names one hashed manifest, and that manifest names the image and JSON of each atlas. A page therefore cannot combine two repacks of one atlas. After a deployment, an old page either finds its exact file in the cache or gets a 404 for it.
 
-The Node server, [nginx](../deploy/nginx.conf) and `vite preview` send hashed names with a one-year `immutable` lifetime. Every other file, including the plain `/assets/manifest.json` kept for scripts, is revalidated on each use. The build also writes `.br` and `.gz` files beside its HTML, JavaScript, CSS and JSON. The Node server sends them when they are at least as new as the source and compresses on request otherwise. nginx sends the `.gz` files. `scripts/verify_served_build.mjs` checks a running server for matching atlas hashes and headers.
+The Node server and `vite preview` send hashed names with a one-year `immutable` lifetime. Every other file, including the plain `/assets/manifest.json` kept for scripts, is revalidated on each use. The build also writes `.br` and `.gz` files beside its HTML, JavaScript, CSS and JSON. The Node server sends them when they are at least as new as the source and compresses on request otherwise. `scripts/verify_served_build.mjs` checks a running server for matching atlas hashes and headers.
 
 Each faction's actors are split over four sheets by when a match first needs them:
 
