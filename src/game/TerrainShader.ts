@@ -4,7 +4,7 @@ import { MIST_DARK, MIST_FINE, MIST_LIGHT, MIST_WIDE } from './TerrainNoise';
 export const SHEET = { cell: 72, columns: 8, width: 576, height: 228, centerX: 36, centerY: 48, meanY: 216, meanSize: 12 } as const;
 export const SHEET_SLOTS = {
   water: 0, shallows: 1, ice: 2, mud: 3, road: 4, sand: 5, rock: 6, snow: 7, grass: 8, forest: 9,
-  grass1: 10, grass2: 11, grass3: 12, road1: 13, road2: 14, stones: 15, bridge: 16, thicket: 17,
+  grass1: 10, grass2: 11, grass3: 12, road1: 13, road2: 14, stones: 15, thicket: 16,
 } as const;
 
 const vec3 = (rgb: readonly number[]) => `vec3(${rgb.map(v => (v / 255).toFixed(5)).join(',')})`;
@@ -46,6 +46,61 @@ vec3 mean(float slot) {
 }
 float same(float a, float b) { return 1.0 - step(0.5, abs(a - b)); }
 
+vec2 toMap(vec2 rel) { return vec2(rel.x / 32.0 + rel.y / 16.0, rel.y / 16.0 - rel.x / 32.0) * 0.5; }
+
+float bit(float bits, float value) { return step(0.5, mod(floor(bits / value), 2.0)); }
+vec2 deckAxis(float bits) {
+  float axis = mod(bits, 4.0);
+  return axis < 0.5 ? vec2(1.0, 0.0) : axis < 1.5 ? vec2(0.0, 1.0) : axis < 2.5 ? vec2(0.7071, 0.7071) : vec2(0.7071, -0.7071);
+}
+float beam(vec2 p, vec2 to) { return length(p - to * clamp(dot(p, to) / dot(to, to), 0.0, 1.0)) - 0.46; }
+float plate(vec2 p, vec2 axis, float side) {
+  vec2 q = abs(vec2(dot(p, axis) - side * 0.29, dot(p, vec2(-axis.y, axis.x)))) - vec2(0.33, 0.46);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+// Distance in tiles to the nearest bridge deck, negative inside. Joined tiles share one outline.
+// Returns the layout of the closest tile as well.
+vec2 deck(vec2 m) {
+  vec2 found = vec2(9.0, 0.0), home = floor(m);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 at = home + vec2(float(x), float(y));
+    vec4 tile = cell(at);
+    if (abs(mod(tile.g, 4.0) - 2.0) > 0.5 || at != clamp(at, vec2(0.0), uGrid - 1.0)) continue;
+    vec2 p = m - at - 0.5, axis = deckAxis(tile.b);
+    float d = length(p) - 0.46;
+    if (bit(tile.b, 4.0) > 0.5) d = min(d, beam(p, vec2(1.0, 0.0)));
+    if (bit(tile.b, 8.0) > 0.5) d = min(d, beam(p, vec2(0.0, 1.0)));
+    if (bit(tile.b, 16.0) > 0.5) d = min(d, beam(p, vec2(1.0, 1.0)));
+    if (bit(tile.b, 32.0) > 0.5) d = min(d, beam(p, vec2(1.0, -1.0)));
+    if (bit(tile.b, 64.0) > 0.5) d = min(d, plate(p, axis, -1.0));
+    if (bit(tile.b, 128.0) > 0.5) d = min(d, plate(p, axis, 1.0));
+    if (d < found.x) found = vec2(d, tile.b);
+  }
+  return found;
+}
+// Planks lie across the direction of travel, between two raised side beams.
+vec3 bridge(vec3 ground, vec2 rel, vec3 grain) {
+  float lift = 5.0;
+  vec2 m = toMap(rel + vec2(0.0, lift)), top = deck(m), axis = deckAxis(top.y), across = vec2(-axis.y, axis.x);
+  float shadow = deck(toMap(rel - vec2(7.0, 4.0))).x;
+  ground *= 1.0 - 0.52 * (1.0 - smoothstep(-0.10, 0.12, shadow));
+  float board = dot(m, axis) * 6.0, index = floor(board), gap = abs(fract(board) - 0.5);
+  float tone = fract(sin(index * 12.9898 + 4.1) * 43758.5453);
+  vec3 wood = mix(vec3(0.47, 0.33, 0.21), vec3(0.62, 0.46, 0.30), tone) * (0.88 + grain.g * 0.24);
+  if (top.x < 0.0) {
+    vec3 planks = wood * mix(1.0, 0.45, smoothstep(0.36, 0.48, gap));
+    // The ends stay open: only edges that run along the crossing carry a beam.
+    float side = 1.0 - step(0.0, max(deck(m + axis * 0.11).x, deck(m - axis * 0.11).x));
+    float rail = side * smoothstep(-0.115, -0.095, top.x), inner = side * smoothstep(-0.19, -0.115, top.x);
+    planks *= 1.0 - 0.38 * inner;
+    float post = 1.0 - smoothstep(0.07, 0.10, abs(fract(dot(m, axis) * 2.0) - 0.5));
+    vec3 beamColor = vec3(0.70, 0.54, 0.36) * (0.92 + grain.r * 0.16) * mix(1.0, 0.62, post);
+    return mix(planks, beamColor, rail) * (0.90 + 0.10 * smoothstep(0.0, -0.03, top.x));
+  }
+  float face = min(deck(toMap(rel + vec2(0.0, lift * 0.6))).x, deck(toMap(rel)).x);
+  return face < 0.0 ? vec3(0.27, 0.18, 0.12) * (0.85 + grain.g * 0.3) : ground;
+}
+
 vec3 mist(vec2 m, vec2 rel) {
   float cloud = noise(m, ${MIST_WIDE}.0).r * 0.65 + noise(m, ${MIST_FINE}.0).g * 0.35;
   // Settle on the canvas background color where the painted area ends.
@@ -68,7 +123,7 @@ vec3 land(float code, float variant, float motif, vec2 local, vec3 grain) {
 
 void main() {
   vec2 rel = uRect.xy + vec2(outTexCoord.x, 1.0 - outTexCoord.y) * uRect.zw;
-  vec2 m = vec2(rel.x / 32.0 + rel.y / 16.0, rel.y / 16.0 - rel.x / 32.0) * 0.5;
+  vec2 m = toMap(rel);
   float edge = min(min(m.x, m.y), min(uGrid.x - m.x, uGrid.y - m.y));
   vec3 haze = mist(m, rel);
   if (edge <= 0.0) { gl_FragColor = vec4(haze, 1.0); return; }
@@ -132,7 +187,7 @@ void main() {
   float wetness = smoothstep(0.22, 0.47, shore);
   ground *= mix(vec3(1.0), vec3(0.62, 0.62, 0.60), wetness * (1.0 - icy));
   if (shore > 0.44) {
-    float depth = dot(weight, floor(vec4(c0.g, c1.g, c2.g, c3.g) / 4.0));
+    float depth = dot(weight, mod(floor(vec4(c0.g, c1.g, c2.g, c3.g) / 4.0), 8.0));
     float deepShare = smoothstep(0.40, 0.58, deep / max(water, 0.001) + (coarse.b - 0.5) * 0.18);
     vec3 pale = mix(mean(1.0), sheet(1.0, turned).rgb, 0.55 * motif) * vec3(0.80, 0.88, 0.90);
     pale = mix(vec3(0.66, 0.68, 0.52), pale, smoothstep(0.46, 0.86, shore));
@@ -146,7 +201,9 @@ void main() {
     ground = mix(ground, sea, smoothstep(0.46, 0.51, shore));
   }
 
-  // Boulders, thickets and bridge decks overlap the tiles behind them, back to front.
+  if (here.g > 31.5) ground = bridge(ground, rel, grain);
+
+  // Boulders and thickets overlap the tiles behind them, back to front.
   for (int i = 0; i < 6; i++) {
     vec2 step_ = i == 0 ? vec2(-1.0, 0.0) : i == 1 ? vec2(0.0, -1.0) : i == 2 ? vec2(0.0) : i == 3 ? vec2(1.0, 0.0) : i == 4 ? vec2(0.0, 1.0) : vec2(1.0);
     vec2 at = home + step_;
@@ -154,16 +211,13 @@ void main() {
     vec4 tile = cell(at);
     float overlay = mod(tile.g, 4.0);
     vec2 p = rel - center(at);
-    if (overlay < 0.5) continue;
-    bool deck = overlay > 1.5 && overlay < 2.5;
-    if (!deck) {
-      float size = 0.94 + 0.24 * fract(tile.b * 0.213);
-      p = vec2(mod(tile.b, 2.0) > 0.5 ? -p.x : p.x, p.y) / size;
-      p.x += fract(tile.b * 0.391) * 8.0 - 4.0;
-    }
-    vec4 object = sheet(deck ? 16.0 : overlay < 1.5 ? 15.0 : 17.0, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
+    if (overlay < 0.5 || abs(overlay - 2.0) < 0.5) continue;
+    float size = 0.94 + 0.24 * fract(tile.b * 0.213);
+    p = vec2(mod(tile.b, 2.0) > 0.5 ? -p.x : p.x, p.y) / size;
+    p.x += fract(tile.b * 0.391) * 8.0 - 4.0;
+    vec4 object = sheet(overlay < 1.5 ? 15.0 : 16.0, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
     if (object.a <= 0.0) continue;
-    float shade = deck ? 1.0 : (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2);
+    float shade = (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2);
     ground = mix(ground, object.rgb / object.a * shade, object.a);
   }
 
