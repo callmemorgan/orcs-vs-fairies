@@ -262,6 +262,32 @@ it('rejects empty, fractional and out-of-range seeds and clears the validation e
   }
 });
 
+it('waits for the pointer to move before explaining a button that appeared under it', () => {
+  const root = document.createElement('div');
+  document.body.append(root);
+  root.innerHTML = '<canvas></canvas><button data-tooltip="<p>Halt</p>">Halt</button>';
+  const [canvas, button] = Array.from(root.children);
+  const tooltip = createTooltip(root), tip = root.querySelector<HTMLElement>('[role=tooltip]')!;
+  disposers.push(tooltip.destroy);
+  const send = (target: Element, type: string, clientX: number) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, clientY: 40 }));
+  send(canvas, 'pointermove', 30);
+  // A hotkey selects a unit, and its orders appear below the pointer.
+  send(button, 'pointerover', 30);
+  tooltip.refresh();
+  expect(tip.hidden).toBe(true);
+  send(button, 'pointermove', 30);
+  expect(tip.hidden).toBe(true);
+  send(button, 'pointermove', 31);
+  expect(tip.textContent).toBe('Halt');
+  // A click dismisses it until the pointer leaves and comes back.
+  send(button, 'pointerdown', 31);
+  send(button, 'pointermove', 32);
+  expect(tip.hidden).toBe(true);
+  send(canvas, 'pointerover', 60);
+  send(button, 'pointerover', 33);
+  expect(tip.hidden).toBe(false);
+});
+
 it('keeps tooltip ownership, placement and content in sync across focus, hover and removal', () => {
   const root = document.createElement('div');
   document.body.append(root);
@@ -292,7 +318,7 @@ it('keeps tooltip ownership, placement and content in sync across focus, hover a
   tooltip.refresh();
   expect(tip.hidden).toBe(true);
   first.style.display = '';
-  first.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  first.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, clientX: 5 }));
   expect(tip.hidden).toBe(false);
   first.disabled = true;
   tooltip.refresh();

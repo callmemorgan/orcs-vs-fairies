@@ -120,6 +120,15 @@ function parseManifest(value: unknown): Manifest | null {
   return { schemaVersion: 1, assets, atlases };
 }
 
+/** Where an idle unit stood when its speed was last measured. */
+interface Drift { x: number; y: number; time: number; walking: boolean }
+/** Seconds between measurements. Shorter ones would pick up units that only jostle. */
+const DRIFT_SAMPLE = 0.15;
+/** Tiles a second at which an idle unit starts to walk, and below which it stands again. */
+const DRIFT_START = 0.14, DRIFT_STOP = 0.07;
+/** Frames a second of a walk at drifting speed. A marching unit takes 10. */
+const DRIFT_FPS = 5;
+
 interface SpriteEntry {
   sprite: Phaser.GameObjects.Image;
   texture: string;
@@ -137,6 +146,7 @@ interface SpriteEntry {
   asset: Asset;
   detail?: string;
   movement?: { facing: number; lastMove: number; cooldown: number; lastAttack: number; fallStart?: number };
+  drift?: Drift;
 }
 
 interface TerrainChunk {
@@ -619,6 +629,7 @@ export default class ArtRuntime {
       if (pooled) {
         entry = pooled;
         entry.movement = undefined;
+        entry.drift = undefined;
         entry.sprite.setActive(true);
       } else {
         const sprite = this.scene.add.image(x, y, texture, frame);
@@ -724,6 +735,17 @@ export default class ArtRuntime {
     this.sprites.get(key)!.movement = movement;
     return true;
   }
+  /** Idle units make room for each other without an order, so only their position tells that they walk. */
+  private drifts(entry: SpriteEntry, x: number, y: number, time: number): boolean {
+    const drift = entry.drift, elapsed = drift ? time - drift.time : -1;
+    if (!drift || elapsed < 0 || elapsed > 1) { entry.drift = { x, y, time, walking: false }; return false; }
+    if (elapsed < DRIFT_SAMPLE) return drift.walking;
+    const across = (x - drift.x) / 32, down = (y - drift.y) / 16;
+    const speed = Math.sqrt((across * across + down * down) / 2) / elapsed;
+    drift.walking = speed > (drift.walking ? DRIFT_STOP : DRIFT_START);
+    drift.x = x; drift.y = y; drift.time = time;
+    return drift.walking;
+  }
   entity(e: Entity, state: GameState, x: number, y: number, viewSide: Side = 0, inView = true, animTime = e.animTime) {
     const definition = entityDefinition(state, e), id = definition.artId ?? definition.id, custom = this.customArt[id];
     if (custom) {
@@ -752,8 +774,15 @@ export default class ArtRuntime {
       const working = name === 'attack' && e.role === 'worker' && (order === 'gather' || order === 'build');
       index = animation.loop || working ? tick % frames.length : Math.min(tick, frames.length - 1);
     }
-    const frame = frames[index], texture = this.frames.get(frame);
+    let frame = frames[index], texture = this.frames.get(frame);
     if (!texture) return false;
+    if (e.kind === 'unit' && name === 'idle' && inView) {
+      const entry = this.sprites.get(`entity:${e.id}`), steps = animations.walk?.directions[direction];
+      if (entry && steps?.length && this.drifts(entry, x, y, animTime)) {
+        const step = steps[Math.floor((animTime + e.id * 0.13) * DRIFT_FPS) % steps.length], stepTexture = this.frames.get(step);
+        if (stepTexture) { frame = step; texture = stepTexture; }
+      }
+    }
     if (e.kind === 'unit' && e.hp > 0) this.renderedUnits++;
     return this.place(`entity:${e.id}`, asset, texture, frame, x, y, y, e.illusion && e.side === viewSide ? 0.55 : 1, inView);
   }

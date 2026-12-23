@@ -62,13 +62,17 @@ async function begin(faction: FactionId, opponent: FactionId, mapSize: MapSize, 
   } catch { /* Reported by loadApplication. */ }
 }
 
-function whenIdle(run: () => void) {
-  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 1500 });
-  else setTimeout(run, 800);
+/** The first frame callback runs before the start screen is drawn, and the timer after it. */
+function afterFirstPaint(run: () => void) { requestAnimationFrame(() => setTimeout(run)); }
+
+/** Downloads everything a battle needs at once, so that a player who starts straight away waits less. */
+function warmUp() {
+  loadEngine().catch(() => {});
+  loadApplication().then(app => app.warm()).catch(() => {});
 }
 
 if (!pageOptions.benchmark && !pageOptions.lab) mountDeviceNotice(root);
 if (pageOptions.benchmark) void loadApplication().then(app => app.startBenchmark());
 else if (pageOptions.lab) void loadApplication().then(app => app.startDevelopmentMatch());
 else if (pageOptions.editor) void loadApplication().then(app => { void app.openEditor(); return app.warm(); });
-else if (!savesData()) whenIdle(() => void loadApplication().then(app => app.warm()).catch(() => {}));
+else if (!savesData()) afterFirstPaint(warmUp);

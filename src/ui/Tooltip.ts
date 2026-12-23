@@ -15,6 +15,10 @@ export function createTooltip(root: HTMLElement) {
   let lastPositionedTarget: HTMLElement | null = null;
   let lastViewportW = -1;
   let lastViewportH = -1;
+  let pointerX = NaN;
+  let pointerY = NaN;
+  /** Something with a tooltip appeared under a pointer at rest. It waits for the pointer to move. */
+  let resting = false;
 
   function describe(element: HTMLElement, active: boolean) {
     const ids = new Set(element.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean));
@@ -74,6 +78,7 @@ export function createTooltip(root: HTMLElement) {
   }
   function hide() {
     hovered = focused = null;
+    resting = false;
     refresh();
   }
   const owner = (target: EventTarget | null) =>
@@ -81,10 +86,34 @@ export function createTooltip(root: HTMLElement) {
   root.addEventListener(
     'pointerover',
     (e) => {
-      hovered = owner(e.target);
+      const next = owner(e.target);
+      // The browser also sends this event when the page changes below a pointer at rest.
+      const moved = e.clientX !== pointerX || e.clientY !== pointerY;
+      pointerX = e.clientX;
+      pointerY = e.clientY;
+      if (!moved && next !== hovered) {
+        hovered = null;
+        resting = !!next;
+      } else {
+        hovered = next;
+        resting = false;
+      }
       refresh();
     },
     options,
+  );
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.clientX === pointerX && e.clientY === pointerY) return;
+      pointerX = e.clientX;
+      pointerY = e.clientY;
+      if (!resting) return;
+      resting = false;
+      hovered = owner(e.target);
+      refresh();
+    },
+    { ...options, capture: true, passive: true },
   );
   root.addEventListener(
     'pointerout',

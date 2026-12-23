@@ -4,6 +4,8 @@ import type { Vec } from '../core/types';
 import { GuideProgress, GUIDE_STORAGE_KEY } from './FirstMatchGuide';
 import './practice-coach.css';
 
+/** Seconds of match time. A match first seen after this was loaded, and its opening is over. */
+const OPENING_SECONDS = 10;
 export const PRACTICE_COACH_STORAGE_KEY = 'orcs-vs-fairies/practice-coach/v1';
 export interface CoachPreferences { version: 1; enabled: boolean; cooldownSeconds: 30 | 60 | 120 }
 export interface PracticeCoachCallbacks { /** Whether this match suits the opening guide. Without it the guide never appears. */ firstMatchGuide?: () => boolean; focus?: (entityIds: readonly number[], point?: Vec) => void }
@@ -43,6 +45,7 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
   for (const button of [guideShow, guideSkip, guideAgain]) button.type = 'button';
   guideText.setAttribute('aria-live', 'polite'); guideActions.append(guideShow, guideSkip); guide.append(guideSteps, guideTitle, guideText, guideActions);
   let progress = new GuideProgress(), guideDone = !callbacks.firstMatchGuide || guideFinished(), guideFocus: { ids: number[]; point?: Vec } = { ids: [] };
+  let seenFromStart = false;
   if (callbacks.firstMatchGuide) controls.append(guideAgain);
   host.append(header, controls, notice, guide, empty, list); root.append(host);
   function guideFinished() { try { return !!storage?.getItem(GUIDE_STORAGE_KEY); } catch { return false; } }
@@ -52,8 +55,8 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
   }
   /** One step at a time, checked against the match itself. */
   function renderGuide(): boolean {
-    guideAgain.hidden = !guideDone;
-    if (guideDone || !view || !callbacks.firstMatchGuide?.()) { guide.hidden = true; return false; }
+    guideAgain.hidden = !guideDone && seenFromStart;
+    if (guideDone || !seenFromStart || !view || !callbacks.firstMatchGuide?.()) { guide.hidden = true; return false; }
     const steps = progress.steps(view), current = steps.find(step => !step.done);
     if (!current) { endGuide('finished'); guide.hidden = true; guideAgain.hidden = false; return false; }
     const key = steps.map(step => step.done).join();
@@ -84,7 +87,7 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
   listen(guideSkip, 'click', () => { if (disposed) return; endGuide('skipped'); render(); enable.focus(); });
   listen(guideAgain, 'click', () => {
     if (disposed) return;
-    guideDone = false; progress = new GuideProgress(); controls.open = false;
+    guideDone = false; seenFromStart = true; progress = new GuideProgress(); controls.open = false;
     try { storage?.removeItem(GUIDE_STORAGE_KEY); } catch { /* It still shows for this match. */ }
     render();
   });
@@ -139,7 +142,7 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
     update(observation: CoachObservation | null) {
       if (disposed) return;
       if (!observation) { view = null; memory = null; render(); return; }
-      if (!view || view.side !== observation.side || view.map.seed !== observation.map.seed || view.map.width !== observation.map.width || observation.time < view.time) { memory = createCoachMemory(observation.side); progress = new GuideProgress(); }
+      if (!view || view.side !== observation.side || view.map.seed !== observation.map.seed || view.map.width !== observation.map.width || observation.time < view.time) { memory = createCoachMemory(observation.side); progress = new GuideProgress(); seenFromStart = observation.time < OPENING_SECONDS; }
       view = observation; render();
     },
     getPreferences(): CoachPreferences { return { ...settings }; },

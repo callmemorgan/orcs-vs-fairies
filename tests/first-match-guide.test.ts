@@ -49,4 +49,13 @@ describe('first battle guide', () => {
     const second = setup(); expect(second.title()).toBeNull();
     second.button('Show the first battle guide again').click(); expect(second.title()).toBe('Step 1 of 4: Gather');
   });
+
+  it('stays out of a loaded match unless the player asks for it', () => {
+    const { state, root, coach, title, button } = setup();
+    advance(state, 60);
+    coach.update(null); coach.update(new PlayerView(0).observe(state));
+    expect(root.querySelector<HTMLElement>('.practice-coach')!.hidden).toBe(false);
+    expect(title()).toBeNull(); expect(localStorage.getItem(GUIDE_STORAGE_KEY)).toBeNull();
+    button('Show the first battle guide again').click(); expect(title()).toBe('Step 1 of 4: Gather');
+  });
 });
