@@ -1204,7 +1204,7 @@ export function runAI(s:GameState,side:Side=1):void{
   const danger=s.entities.some(e=>isHostile(s,e.side,side)&&alive(e)&&isVisible(s,side,e.x,e.y,levelOf(e))&&distance(e,gate)<9);
   if(!!gate.gateOpen===danger)issueCommand(s,side,{type:'toggleGate',ids:[gate.id]});
  }
- const army=owned.filter(e=>e.kind==='unit'&&e.role!=='worker'&&!e.illusion);
+ const army=owned.filter(e=>e.kind==='unit'&&e.role!=='worker'&&!e.illusion&&!isCrewless(e));
  const visibleEnemy=s.entities.filter(e=>isHostile(s,e.side,side)&&alive(e)&&e.kind==='unit'&&isVisible(s,side,e.x,e.y,levelOf(e)));
  const planned=[...army.filter(e=>!e.raised).map(e=>e.role),...buildings.flatMap(e=>e.queue).filter(r=>r!=='worker')];
  rememberObservedUnits(rt.knownEnemyUnits[side],visibleEnemy,s.time);
@@ -1232,7 +1232,8 @@ export function runAI(s:GameState,side:Side=1):void{
  if(target&&unit.entrenchedAt===undefined)issueCommand(s,side,{type:'ability',ids:[unit.id]});
  else if(!target&&unit.entrenchedAt!==undefined&&issueCommand(s,side,{type:'ability',ids:[unit.id]}))packed.add(unit.id);
  }
- const seen=s.entities.filter(e=>isHostile(s,e.side,side)&&alive(e)&&isVisible(s,side,e.x,e.y,levelOf(e)));const threat=seen.find(e=>distance(e,hq)<12);
+ // Troops ignore an abandoned siege engine, so one must not draw every wave or alarm the base.
+ const seen=s.entities.filter(e=>isHostile(s,e.side,side)&&alive(e)&&!isCrewless(e)&&isVisible(s,side,e.x,e.y,levelOf(e)));const threat=seen.find(e=>distance(e,hq)<12);
  const remembered=rt.knownEnemyBuildings[side];
  for(const [id,point] of remembered)if(isVisible(s,side,point.x,point.y,levelOf(point))&&!seen.some(e=>e.id===id))remembered.delete(id);
  for(const e of seen)if(e.kind==='building')remembered.set(e.id,{x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level}),role:e.role});
@@ -1241,7 +1242,9 @@ export function runAI(s:GameState,side:Side=1):void{
  const enemyDistance=distance(hq,enemyStart)||1,muster=Math.min(MUSTER_DISTANCE,enemyDistance*.3)/enemyDistance;
  const forward={x:hq.x+(enemyStart.x-hq.x)*muster,y:hq.y+(enemyStart.y-hq.y)*muster};
  const rally=commandDestination(s,side,forward,hq)??{x:hq.x+4,y:hq.y};
- for(const producer of buildings.filter(e=>e.role==='barracks'&&e.progress===1&&(!e.rally||isPocket(s,e.rally))))issueCommand(s,side,{type:'setRally',ids:[producer.id],...rally});
+ // Production buildings usually share one flag, so judge each flag once.
+ const flags=new Map<string,boolean>(),sealed=(at:Vec)=>{const key=`${at.x},${at.y},${levelOf(at)}`;let pocket=flags.get(key);if(pocket===undefined)flags.set(key,pocket=isPocket(s,at));return pocket;};
+ for(const producer of buildings.filter(e=>e.role==='barracks'&&e.progress===1&&(!e.rally||sealed(e.rally))))issueCommand(s,side,{type:'setRally',ids:[producer.id],...rally});
  const retreats=rt.retreating[side];
  for(const [id,record] of retreats){const soldier=army.find(e=>e.id===id);if(!soldier){retreats.delete(id);continue;}if(s.time>=record.until&&(!incomeRecoverable||s.time>=record.until+RETREAT_LIMIT||rt.producedFighters[side]>record.produced&&distance(soldier,rally)<9&&army.some(reinforcement=>!reinforcement.raised&&reinforcement.id>record.afterId&&distance(reinforcement,rally)<6&&!retreats.has(reinforcement.id))))retreats.delete(id);}
  for(const soldier of army){

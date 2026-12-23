@@ -325,8 +325,8 @@ export default class GameScene extends Phaser.Scene {
     window.addEventListener('blur',clearPointerDrag);
     this.input.on('wheel',(p:Phaser.Input.Pointer,_o:unknown,_dx:number,dy:number)=>{
       if(this.inputSuppressed())return;
-      // Some mice report hundreds of pixels per notch; keep one event to a readable step.
-      this.zoomBy(Math.exp(-Phaser.Math.Clamp(dy,-200,200)*.0011),p);
+      // One event can carry several notches when the browser merges them, or a runaway free-spinning wheel.
+      this.zoomBy(Math.exp(-Phaser.Math.Clamp(dy,-400,400)*.0011),p);
     });
     const trackEdge=(event:MouseEvent)=>{this.edgePointer={x:event.clientX,y:event.clientY};},leaveWindow=()=>{this.edgePointer=null;};
     window.addEventListener('mousemove',trackEdge);document.documentElement.addEventListener('mouseleave',leaveWindow);window.addEventListener('blur',leaveWindow);
@@ -497,9 +497,11 @@ export default class GameScene extends Phaser.Scene {
     }
     if(hit&&(isHostile(this.state,this.viewSide,hit.side)||isCrewless(hit))){ok=this.command({type:'attack',ids:this.selected,target:hit.id,queued});if(ok)target=hit;}
     else {
-      // Only workers repair and gather. When none are selected, fall through to an ordinary move.
-      if(hit&&hit.side===this.viewSide&&hit.kind==='building'&&hit.hp<hit.maxHp&&this.command({type:'repair',ids:this.selected,target:hit.id,queued})){ok=true;target=hit;}
-      const resource=ok||attack?undefined:this.depositAt(world.x,world.y);
+      // Only workers repair and gather. Anyone else makes an ordinary move. An online match accepts
+      // every order until the server answers, so check the roles here instead of waiting for a refusal.
+      const workers=own.some(e=>e.kind==='unit'&&e.role==='worker');
+      if(workers&&hit&&hit.side===this.viewSide&&hit.kind==='building'&&hit.hp<hit.maxHp&&this.command({type:'repair',ids:this.selected,target:hit.id,queued})){ok=true;target=hit;}
+      const resource=!workers||ok||attack?undefined:this.depositAt(world.x,world.y);
       if(resource&&this.command({type:'gather',ids:this.selected,target:resource.id,queued})){ok=true;target=resource;}
       if(!ok)ok=this.command({type:attack?'attackMove':'move',ids:this.selected,x:Phaser.Math.Clamp(pos.x,.5,this.state.width-.5),y:Phaser.Math.Clamp(pos.y,.5,this.state.height-.5),level:this.viewLevel,queued});
     }

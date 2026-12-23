@@ -32,7 +32,7 @@ Version 3 saves preserve the actual AI decision batch count and each player's de
 
 Buildings may stand .4 tiles apart, but a unit needs .54 tiles to pass. Before placing a building, the commander fills the walkable ground around its base (`src/core/base-layout.ts`). It rejects a site that would cut off a unit, building, deposit or rally point from open country, or that its builder could not reach. Troops gather nine tiles ahead of the headquarters, beyond the usual building ring. A rally point that becomes enclosed is replaced. Recruits and units displaced by a foundation, for every player, avoid sealed gaps when any other place is free.
 
-Soldiers left idle in the field rejoin the attack instead of waiting for the next wave. This covers Deepforge troops that pack up an emplacement and any group of three or more that has run out of targets.
+Soldiers left idle in the field rejoin the attack instead of waiting for the next wave. This covers Deepforge troops that pack up an emplacement and any group of three or more that has run out of targets. The commander ignores siege engines that have lost their crew, on either side, when it counts its army and picks targets.
 
 ### Balance sample
 
@@ -48,6 +48,8 @@ Normal, Balanced commanders played every ordered cross-faction pairing on small 
 | Automata | 29% | 49% | 76% | 22% |
 
 Five of the 179 earlier games were unfinished; none of the 300 later ones were, and the longest ran 19 minutes. Most of the change comes from the base layout, regrouping and movement fixes. The only change to unit strength is that Fury builds a little slower (.11 for each attack, from .15) and fades in 29 seconds instead of 71. Results still depend on map size: fast factions do better on medium maps, and Automata do well on small ones. The sample shows how this AI uses each faction, not how balanced they are between people.
+
+A second check used seeds 901 and 5150, with 120 games under each set of rules. Win shares ran from 23% to 85% under 4.0.2 and from 38% to 60% under 4.1.0: Ironclad 48%, Wild Court 60%, Deepforge 53%, Ashen Host 38%, Tideborn 58%, Automata 45%. Every game finished, the longest in 25 minutes. Automata won 80% on small maps but only 10% on medium ones. This check includes the abandoned-engine rule; the 300-game sample was played before it.
 
 ## Allied coordination
 

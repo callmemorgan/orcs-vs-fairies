@@ -106,10 +106,15 @@ describe('selection', () => {
 
 describe('orders', () => {
   it('lets soldiers move when the click lands on a deposit or damaged building they cannot use', () => {
-    const { state, scene, accepts, click, soldier } = setup();
+    const { state, scene, accepts, click, soldier, worker } = setup();
     state.resources = [{ id: 900, kind: 'wood', x: 12.5, y: 12.5, amount: 100, maxAmount: 100 }]; refreshVisibility(state);
-    accepts.mockImplementation(command => command.type !== 'gather');
+    // Online matches accept every order at first, so the scene must not rely on a refusal.
     scene.selectEntities([soldier.id]); click({ x: 12.5, y: 12.5 }, 2);
+    expect(accepts.mock.calls.map(([command]) => command.type)).toEqual(['move']);
+    accepts.mockClear(); scene.selectEntities([soldier.id, worker.id]); click({ x: 12.5, y: 12.5 }, 2);
+    expect(accepts.mock.calls.map(([command]) => command.type)).toEqual(['gather']);
+    // A worker that may not use the deposit still walks there.
+    accepts.mockClear(); accepts.mockImplementation(command => command.type !== 'gather'); click({ x: 12.5, y: 12.5 }, 2);
     expect(accepts.mock.calls.map(([command]) => command.type)).toEqual(['gather', 'move']);
   });
   it('rallies onto a clicked deposit and announces that workers will gather', () => {

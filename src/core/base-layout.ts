@@ -1,4 +1,5 @@
 import { buildingFor } from './content-registry';
+import { length2D } from './geometry';
 import { TERRAIN, terrainAt } from './maps';
 import { walkable } from './navigation';
 import { levelOf } from './world-map';
@@ -17,15 +18,16 @@ export function isPocket(state: GameState, at: Vec): boolean {
   const level = levelOf(at), seen = new Set<number>(), queue: [number, number][] = [];
   const visit = (column: number, row: number) => {
     const key = row * 4096 + column;
-    if (seen.has(key) || !walkable(state, at.x + column * CELL, at.y + row * CELL, level)) return;
-    seen.add(key); queue.push([column, row]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (walkable(state, at.x + column * CELL, at.y + row * CELL, level)) queue.push([column, row]);
   };
   visit(0, 0);
-  for (let head = 0; head < queue.length && seen.size < POCKET_CELLS; head++) {
+  for (let head = 0; head < queue.length && queue.length < POCKET_CELLS; head++) {
     const [column, row] = queue[head];
     visit(column + 1, row); visit(column - 1, row); visit(column, row + 1); visit(column, row - 1);
   }
-  return seen.size < POCKET_CELLS;
+  return queue.length < POCKET_CELLS;
 }
 
 /**
@@ -96,7 +98,7 @@ export class BaseLayout {
     }
     for (const node of state.resources) if (node.amount > 0 && levelOf(node) === level) for (const cell of this.cellsAround(node, .7)) {
       const x = this.left + (cell % this.columns + .5) * CELL, y = this.top + (Math.floor(cell / this.columns) + .5) * CELL;
-      if (Math.hypot(x - node.x, y - node.y) < .7) this.open[cell] = 0;
+      if (length2D(x - node.x, y - node.y) < .7) this.open[cell] = 0;
     }
   }
 

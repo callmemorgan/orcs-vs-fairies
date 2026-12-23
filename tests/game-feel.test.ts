@@ -91,6 +91,16 @@ describe('long matches', () => {
     advance(state, 40); expect(captureRuntime(state).retreating![0]).toHaveLength(1);
     advance(state, 13); expect(captureRuntime(state).retreating![0]).toHaveLength(0);
   });
+  it('marches on the stronghold instead of gathering round an abandoned siege engine', () => {
+    const state = field('dwarves'), [home, target] = state.entities.filter(e => e.role === 'hq');
+    state.controllers = ['ai', 'external']; state.players[0].wood = 0;
+    const archer = spawnEntity(state, 0, 'unit', 'ranged', 18, 18), engine = spawnEntity(state, 1, 'unit', 'siege', 13, 17);
+    engine.tactics = { morale: 100, recentLoss: 0, siegeCrew: { hp: 0, maxHp: 42, uncrewed: true } }; refreshVisibility(state);
+    const gap = Math.hypot(archer.x - target.x, archer.y - target.y); state.time = 200;
+    advance(state, 6);
+    expect(home.hp).toBeGreaterThan(0);
+    expect(Math.hypot(archer.x - target.x, archer.y - target.y)).toBeLessThan(gap - 3);
+  });
   it('lets Fury fade within half a minute of the last attack', () => {
     const state = field(), orc = spawnEntity(state, 0, 'unit', 'melee', 14, 14); orc.momentum = 1; refreshVisibility(state);
     advance(state, 10); expect(orc.momentum).toBeCloseTo(.65, 2);
