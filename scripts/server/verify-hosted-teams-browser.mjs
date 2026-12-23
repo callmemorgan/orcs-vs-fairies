@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { revealTools } from '../ui-tools.mjs';
 
 // Production browser driver. Accounts, roster, readiness, entry, F2/Stop and
 // spectator mode use native controls. Rejected ownership and resource transfer
@@ -154,11 +155,11 @@ async function profile(browser, base, name, errors, cookies, appDirectory) {
 }
 async function online(actor) {
   const dialog = actor.page.getByRole('dialog', { name: 'Online play', exact: true });
-  if (!(await dialog.isVisible())) { await enabled(actor.page.locator('.online-open')); await actor.page.locator('.online-open').click(); }
+  if (!(await dialog.isVisible())) { await revealTools(actor.page); await enabled(actor.page.locator('.online-open')); await actor.page.locator('.online-open').click(); }
   await enabled(dialog.locator('[data-online="refresh"]')); return dialog;
 }
 async function guest(actor, base) {
-  await actor.page.locator('.online-open').click();
+  await revealTools(actor.page); await actor.page.locator('.online-open').click();
   const dialog = actor.page.getByRole('dialog', { name: 'Online play', exact: true }), button = dialog.locator('[data-online="guest"]');
   await enabled(button);
   const result = await uiResponse(actor.page, 'POST', '/api/auth/guest', () => button.click()); assert.equal(result.status, 200);

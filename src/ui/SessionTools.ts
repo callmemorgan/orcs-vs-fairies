@@ -1,7 +1,9 @@
 import { availableUnits, entityDefinition, factionFor, productionQueueKey, queuedUnitFor, unitFor } from '../core/content-registry';
 import { AGE_NAMES, playerAge } from '../core/progression';
 import type { Entity, GameState, Side, UnitRole } from '../core/types';
+import './theme.css';
 import './session-tools.css';
+import { mountToolRail } from './ToolRail';
 
 type MaybePromise<T> = T | Promise<T>;
 type ActionResult = MaybePromise<void | boolean>;
@@ -106,6 +108,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   }
   const photoButton=button('Photo mode',()=>{try{close();callbacks.photo();}catch(error){open('report');showError(error);}});photoButton.dataset.sessionTool='photo';toolbar.append(photoButton);
   dialog.append(header,nav,notice,...panels.values());overlay.append(dialog);host.append(toolbar,overlay);root.append(host);
+  const rail=mountToolRail(toolbar);
   const showMessage=(text:string,failed=false)=>{notice.textContent=text;notice.hidden=!text;notice.classList.toggle('session-error',failed);};
   const showError=(error:unknown)=>showMessage(errorText(error),true);
   async function run(operation:()=>MaybePromise<unknown>,success?:string,control?:HTMLButtonElement) {
@@ -315,8 +318,8 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const stop=(event:Event)=>event.stopPropagation();for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','contextmenu','wheel'])host.addEventListener(type,stop);
   host.addEventListener('keydown',event=>{if(opened||event.target instanceof HTMLButtonElement&&['Enter',' ','Spacebar'].includes(event.key))event.stopPropagation();});
   return {
-    update(nextState:GameState|null,nextStatus:SessionToolsStatus={}){if(disposed)return;state=nextState;status=nextStatus;host.classList.toggle('session-in-match',!!state);photoButton.disabled=!state;try{for(const tab of ['production','analysis'] as Tab[]){const disabled=tab==='production'?!state:!state&&!callbacks.getAnalysis();toolbarButtons.get(tab)!.disabled=disabled;}}catch(error){showError(error);}if(nextStatus.notice&&nextStatus.notice!==statusNotice)showMessage(nextStatus.notice);statusNotice=nextStatus.notice??'';refreshActive();},
-    dispose(){if(disposed)return;close();disposed=true;++saveRequest;document.removeEventListener('keydown',keyboard,true);host.remove();}
+    update(nextState:GameState|null,nextStatus:SessionToolsStatus={}){if(disposed)return;state=nextState;status=nextStatus;host.classList.toggle('session-in-match',!!state);rail.setInMatch(!!state);photoButton.disabled=!state;try{for(const tab of ['production','analysis'] as Tab[]){const disabled=tab==='production'?!state:!state&&!callbacks.getAnalysis();toolbarButtons.get(tab)!.disabled=disabled;}}catch(error){showError(error);}if(nextStatus.notice&&nextStatus.notice!==statusNotice)showMessage(nextStatus.notice);statusNotice=nextStatus.notice??'';refreshActive();},
+    dispose(){if(disposed)return;close();disposed=true;++saveRequest;document.removeEventListener('keydown',keyboard,true);rail.dispose();host.remove();}
   };
 }
 function costText(cost:{wood:number;ore:number;crystal:number}):string {return `${cost.wood} wood · ${cost.ore} ore${cost.crystal?` · ${cost.crystal} crystal`:''}`;}

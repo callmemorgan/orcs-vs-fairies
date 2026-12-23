@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { revealTools } from '../ui-tools.mjs';
 
 // Native browser driver for the canonical packaged server proof. All account, lobby,
 // equipment, and match entry actions use the actual main UI. Main has no surrender
@@ -120,7 +121,7 @@ export async function verifyBrowser({ browser, base, output, protocolVersion, ch
     return { context, page };
   }
   async function authenticate(page, label, mode = 'register') {
-    await enabled(page.locator('.online-open')); await page.locator('.online-open').click();
+    await revealTools(page); await enabled(page.locator('.online-open')); await page.locator('.online-open').click();
     const dialog = page.getByRole('dialog', { name: 'Online play', exact: true });
     await dialog.waitFor({ state: 'visible' });
     await dialog.getByLabel('Online username', { exact: true }).fill(names[label]);
@@ -137,7 +138,7 @@ export async function verifyBrowser({ browser, base, output, protocolVersion, ch
     return result.data.account;
   }
   async function openCompetition(page) {
-    await enabled(page.locator('.competition-open')); await page.locator('.competition-open').focus(); await page.locator('.competition-open').click();
+    await revealTools(page); await enabled(page.locator('.competition-open')); await page.locator('.competition-open').focus(); await page.locator('.competition-open').click();
     const dialog = page.getByRole('dialog', { name: 'Competitions', exact: true });
     await dialog.waitFor({ state: 'visible' });
     await enabled(dialog.getByLabel('Ranked host faction', { exact: true }));
@@ -225,7 +226,7 @@ export async function verifyBrowser({ browser, base, output, protocolVersion, ch
     const data = await get(context, '/api/cosmetics'); assert.equal(data.account.id, accountId); return data;
   }
   async function openCosmetics(page) {
-    await enabled(page.locator('.cosmetic-open')); await page.locator('.cosmetic-open').focus(); await page.locator('.cosmetic-open').click();
+    await revealTools(page); await enabled(page.locator('.cosmetic-open')); await page.locator('.cosmetic-open').focus(); await page.locator('.cosmetic-open').click();
     const dialog = page.getByRole('dialog', { name: 'Cosmetic unlocks', exact: true }); await dialog.waitFor({ state: 'visible' });
     await enabled(dialog.getByRole('button', { name: 'Apply cosmetic choices', exact: true }));
     assert.equal(await dialog.getByLabel('Cosmetic faction', { exact: true }).inputValue(), 'orcs');
@@ -434,7 +435,7 @@ export async function verifyBrowser({ browser, base, output, protocolVersion, ch
     for (const actor of [host, guest]) {
       assert(await actor.page.evaluate(() => {
         const launchers = ['.online-open', '.competition-open', '.cosmetic-open'].map(selector => document.querySelector(selector));
-        return launchers.every(node => node?.parentElement === document.querySelector('.session-toolbar'));
+        return launchers.every(node => node?.closest('.session-toolbar'));
       }));
     }
     assert.equal((await inventory(host.context, summary.accounts.host.id)).profile.wins.orcs ?? 0, 0);
@@ -459,7 +460,7 @@ export async function verifyBrowser({ browser, base, output, protocolVersion, ch
     await host.page.locator('[data-session-tool="saves"]').click(); await host.page.waitForFunction(() => document.querySelector('.competition-open').disabled && document.querySelector('.cosmetic-open').disabled);
     await host.page.getByRole('button', { name: 'Close session tools', exact: true }).click(); await enabled(host.page.locator('.competition-open'));
     await host.page.locator('[data-session-tool="photo"]').click(); await host.page.locator('.competition-open').waitFor({ state: 'hidden' }); await host.page.locator('.cosmetic-open').waitFor({ state: 'hidden' }); await host.page.locator('.online-open').waitFor({ state: 'hidden' });
-    await host.page.keyboard.press('Escape'); await host.page.locator('.competition-open').waitFor({ state: 'visible' }); await host.page.locator('.cosmetic-open').waitFor({ state: 'visible' });
+    await host.page.keyboard.press('Escape'); await host.page.waitForSelector('.photo-mode', { state: 'detached' }); await revealTools(host.page); await host.page.locator('.competition-open').waitFor({ state: 'visible' }); await host.page.locator('.cosmetic-open').waitFor({ state: 'visible' });
     record('competition and cosmetics modal focus, Escape, blocked input, both local pause states, shared modal blocking, and photo visibility work in main');
 
     for (let wins = 1; wins <= 5; wins++) {
@@ -568,7 +569,7 @@ export async function verifyBrowser({ browser, base, output, protocolVersion, ch
     await restartMatch(host.page); await host.page.locator('.begin-match').click();
     await host.page.waitForFunction(id => window.rts?.mode === 'local' && window.rts.cosmetics.players.find(row => row.side === 0)?.portrait === id, equipment.portrait);
     await host.page.locator('#pause-button').click(); await host.page.waitForFunction(() => window.rts.paused);
-    await enabled(host.page.locator('.online-open')); await host.page.locator('.online-open').click();
+    await revealTools(host.page); await enabled(host.page.locator('.online-open')); await host.page.locator('.online-open').click();
     const online = host.page.getByRole('dialog', { name: 'Online play', exact: true }), logout = online.locator('[data-online="logout"]'); await enabled(logout);
     const signedOut = await uiResponse(host.page, 'POST', '/api/auth/logout', () => logout.click()); assert.equal(signedOut.status, 200);
     await host.page.waitForFunction(() => window.rts.cosmetics.players.every(row => ['banner', 'decoration', 'portrait'].every(slot => row[slot] === undefined)) && window.rts.cosmetics.buildings.length === 0);

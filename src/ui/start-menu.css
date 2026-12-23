@@ -1,0 +1,101 @@
+/* Start screen: sidebar of destinations, scrolling setup, and an always-visible launch bar. */
+:root { --menu-rail: 232px; --menu-strip: 0px; }
+.war-menu { position: absolute; inset: 0; z-index: 20; display: grid; grid-template-rows: minmax(0, 1fr) auto; padding-left: var(--menu-rail); background: radial-gradient(ellipse at 58% 24%, #58775c 0, #2f4b3d 30%, transparent 68%), linear-gradient(180deg, #16261f, #0b1512); }
+.war-menu::before { content: ''; position: absolute; inset: 0; background: url('./elderwood.svg') center bottom / cover no-repeat; opacity: .8; pointer-events: none; }
+.menu-mist { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, transparent 40%, #7f9c8018 62%, transparent 78%), radial-gradient(ellipse at 58% 45%, #0b151299 0, #0b151266 45%, transparent 75%); }
+.menu-scroll { position: relative; display: grid; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+.menu-content { width: min(1240px, 100%); margin: auto; padding: 20px 32px; text-align: center; }
+.menu-title .eyebrow { color: var(--accent); }
+h1 { margin: 4px 0 0; font-size: clamp(40px, 5.6vh, 72px); line-height: 1.12; letter-spacing: -1px; color: #f8ebcb; text-shadow: 0 3px 14px #000a; }
+h1 span { margin: 0 4px; font-size: .55em; font-style: italic; color: var(--accent); }
+.menu-heading { display: flex; align-items: center; gap: 16px; margin: 14px 0 10px; font: 600 12px var(--font-body); letter-spacing: 2px; text-transform: uppercase; color: #d3dac8; }
+.menu-heading::before, .menu-heading::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #b99c6080); }
+.menu-heading::after { scale: -1 1; }
+
+.faction-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.faction-card { --glow: #65724a; --base: #1b2b23; position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 12px 8px; border: 1px solid #7d785a; border-radius: var(--radius-panel); background: radial-gradient(ellipse at 50% 24%, color-mix(in srgb, var(--glow) 62%, transparent), transparent 72%), linear-gradient(180deg, var(--base), #0e1814); box-shadow: inset 0 0 26px #0006, 0 6px 18px #0005; transition: translate .15s, box-shadow .15s, border-color .15s; }
+.fairies-card { --glow: #6c9484; --base: #18302a; }
+.dwarves-card { --glow: #a77b46; --base: #2a2a21; }
+.undead-card { --glow: #866da3; --base: #25212f; }
+.tideborn-card { --glow: #3c9f9b; --base: #142c2d; }
+.automata-card { --glow: #a897b8; --base: #292a30; }
+.faction-card:hover { translate: 0 -2px; border-color: var(--accent); }
+.faction-card.selected { border-color: #f0cd86; box-shadow: 0 0 0 1px #f0cd86, 0 0 26px #e2bd6b55, inset 0 0 34px #c9a55a30; }
+.faction-card.selected::after { content: '✓'; position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #f0cd86; color: #1a2119; font: 700 12px var(--font-body); }
+.faction-portrait { width: 100%; height: clamp(108px, 18vh, 260px); object-fit: contain; filter: drop-shadow(0 9px 8px #0008); }
+.faction-type { margin: 8px 0 2px; font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: #dcc48f; }
+.faction-card strong { font: 400 22px/1.2 var(--font-display); white-space: nowrap; color: #f8ecce; }
+.faction-trait { max-width: 170px; margin-top: 6px; font-size: 12px; line-height: 1.4; color: #c9d2c0; }
+.banner-brief { display: flex; align-items: baseline; justify-content: center; gap: 12px; min-height: 40px; margin: 12px 0 0; color: #d0d8c7; }
+.banner-brief strong { font: 20px var(--font-display); color: var(--accent); white-space: nowrap; }
+.banner-brief span { max-width: 1000px; font-size: 13.5px; line-height: 1.5; text-align: left; }
+
+/* Fields share one look across the quick setup and the advanced section. */
+.match-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; text-align: left; }
+.match-settings > :is(.menu-field, label) { display: grid; align-content: start; gap: 5px; min-width: 0; font-size: 12px; color: #d0d8c7; }
+.match-settings :is(select, input) { width: 100%; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: #0d1814; color: var(--ink); font-size: 14px; }
+.match-settings :is(select, input):hover { border-color: var(--accent); }
+
+.menu-advanced { margin-top: 12px; border: 1px solid #857a5880; border-radius: var(--radius-panel); background: #0f1b17d9; text-align: left; }
+.menu-advanced > summary { display: flex; align-items: center; gap: 12px; padding: 10px 14px; font-size: 13px; color: var(--accent); cursor: pointer; list-style: none; }
+.menu-advanced > summary::-webkit-details-marker { display: none; }
+.menu-advanced > summary::before { content: ''; width: 7px; height: 7px; margin: 0 3px; border: solid var(--accent); border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate .15s; }
+.menu-advanced[open] > summary::before { rotate: 45deg; }
+.menu-advanced > summary:hover { color: #fff0cc; }
+.menu-advanced-summary { margin-left: auto; color: var(--ink-soft); text-align: right; }
+.menu-advanced-body { display: grid; gap: 12px; padding: 4px 14px 14px; border-top: 1px solid var(--edge-soft); }
+.menu-advanced-body > section { display: grid; gap: 12px; padding-top: 10px; }
+.menu-advanced-body > section > .skirmish-options { display: grid; gap: 4px; }
+.menu-advanced-body .skirmish-options > p, .menu-advanced-body .skirmish-ai-plan p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-soft); }
+.menu-advanced-body > section > .skirmish-options > .match-settings { margin-bottom: 6px; }
+.menu-advanced-body :is(.skirmish-roster, .mod-library) { width: 100%; margin: 0; }
+
+.menu-launch { position: relative; display: flex; align-items: center; gap: 14px; padding: 12px 32px; border-top: 1px solid #a88e5359; background: linear-gradient(180deg, #111d18f5, #0a1310f5); box-shadow: 0 -8px 26px #0006; }
+.menu-launch-notes { flex: 1; min-width: 0; }
+.menu-objective { margin: 0 0 6px; font-size: 13px; color: #d0d8c7; }
+.menu-guide { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--ink-soft); }
+.menu-guide kbd { margin-right: 5px; }
+.begin-match.primary { flex-shrink: 0; min-width: 250px; padding: 16px 28px; border-color: #ffe3a6; border-radius: var(--radius-control); background: linear-gradient(180deg, #f3d798, #c39c55); color: #16201a; font-size: 16px; box-shadow: inset 0 0 0 3px #fff0c840, 0 4px 20px #d5a94e40; }
+.begin-match.primary:hover { background: linear-gradient(180deg, #ffe7b2, #d3ab60); }
+.begin-match.primary span { margin-left: 14px; }
+.menu-launch .campaign-menu-button { flex-shrink: 0; width: auto; margin: 0; padding: 15px 18px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--control); color: var(--ink); font-size: 14px; }
+.menu-launch .campaign-menu-button:hover { background: var(--control-hover); }
+
+@media (min-width: 1900px) and (min-height: 1000px) {
+  :root { --menu-rail: 264px; }
+  .menu-content { width: min(1500px, 100%); }
+  .faction-card { padding: 20px 12px; }
+  .faction-card strong { font-size: 27px; }
+  .faction-trait { max-width: 200px; font-size: 13.5px; }
+  .menu-heading { margin: 24px 0 14px; font-size: 13px; }
+  .banner-brief { margin-top: 18px; }
+  .banner-brief span { font-size: 15px; }
+}
+@media (max-width: 1100px) {
+  .menu-content, .menu-launch { padding-left: 20px; padding-right: 20px; }
+  .faction-card strong { font-size: 19px; }
+  .begin-match.primary { min-width: 200px; }
+}
+@media (max-width: 1000px) {
+  :root { --menu-rail: 0px; --menu-strip: 52px; }
+  .war-menu { padding-top: var(--menu-strip); }
+}
+@media (max-width: 850px) {
+  .faction-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .faction-portrait { height: 100px; }
+  .menu-guide { display: none; }
+}
+@media (max-width: 640px) {
+  .menu-objective { display: none; }
+  .menu-launch-notes { display: none; }
+  .menu-launch > button { flex: 1; min-width: 0 !important; }
+  .banner-brief { flex-direction: column; align-items: center; gap: 4px; }
+  .banner-brief span { text-align: center; }
+}
+@media (max-height: 760px) {
+  .menu-content { padding-top: 12px; padding-bottom: 12px; }
+  .menu-heading { margin: 9px 0 8px; }
+  .faction-card { padding: 8px 8px 10px; }
+  .faction-portrait { height: 112px; }
+  .banner-brief { min-height: 30px; margin-top: 9px; }
+}

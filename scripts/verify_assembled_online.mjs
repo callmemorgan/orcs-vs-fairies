@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
+import { revealTools } from './ui-tools.mjs';
 
 const {chromium}=await import(process.env.OVF_PLAYWRIGHT_MODULE??'playwright');
 const base=process.argv[2]??'http://127.0.0.1:8788';
@@ -230,7 +231,7 @@ try {
   record('Photo mode blocks orders, keeps the server clock running and downloads canvas',photoTicks);
   await first.page.getByRole('button',{name:'Exit photo mode',exact:true}).click();await first.page.waitForSelector('.photo-controls[hidden]',{state:'attached'});assert.equal(await first.page.locator('.war-hud').isVisible(),true);
   phase='rejoining through normal lobby';
-  const previousGeneration=second.hellos.at(-1).generation;await second.page.getByRole('button',{name:'Online',exact:true}).click();await second.page.locator('.online-current [data-online="rejoin"]').click();await waitBattlefield(second,1);
+  const previousGeneration=second.hellos.at(-1).generation;await revealTools(second.page);await second.page.getByRole('button',{name:'Online',exact:true}).click();await second.page.locator('.online-current [data-online="rejoin"]').click();await waitBattlefield(second,1);
   assert.ok(second.hellos.at(-1).generation>previousGeneration);record('Lobby rejoin receives a fresh generation and filtered resource memory',await assertFilteredRenderer(second,1));
   phase='joining delayed team spectator';
   const spectator=await profile('team-spectator');await spectator.page.getByLabel('Spectator match ID',{exact:true}).fill(matchId);await spectator.page.getByLabel('Spectator perspective',{exact:true}).selectOption('1');await spectator.page.getByLabel('Spectator view',{exact:true}).selectOption('team');

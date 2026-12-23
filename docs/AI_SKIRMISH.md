@@ -38,7 +38,7 @@ A commander can report a visible threat near its headquarters and ask allied tro
 
 ## Ally requests
 
-The shared toolbar opens the "Ally requests" dialog, which sends defend, scout, attack and resource-support requests to a living allied computer player. It shows accepted, active, completed, failed and cancelled statuses. Each recipient accepts one active request. Its requester can replace or cancel it; another ally cannot overwrite it. Headquarters defense takes priority, and a request can wait for troops or spare resources.
+The match tool rail opens the "Ally requests" dialog (Shift+R), which sends defend, scout, attack and resource-support requests to a living allied computer player. It shows accepted, active, completed, failed and cancelled statuses. Each recipient accepts one active request. Its requester can replace or cancel it; another ally cannot overwrite it. Headquarters defense takes priority, and a request can wait for troops or spare resources.
 
 Defend requests expire after 90 seconds and complete after assigned troops guard the observed destination for 20 seconds. Scout requests expire after 150 seconds and complete when the scout reaches and observes the destination. Attack requests expire after 180 seconds and complete after the troops observe a cleared area for three seconds. Arrival allows for the army's ordinary formation. A visible target request copies its position and map level once; it never follows hidden movement. Losing every assigned troop or moving every assignee to another map level resets the arrival clock before replacement troops take over. Taking control of the recipient in a loaded terminal session fails its pending AI request on the next simulation step.
 

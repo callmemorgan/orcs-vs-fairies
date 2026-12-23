@@ -346,3 +346,18 @@
 [data-ui-faction] .technology-tree button:disabled em {
   color: var(--chrome-muted);
 }
+
+/* Shared panel tokens follow the active faction, so dialogs match the HUD. */
+[data-ui-faction] {
+  --surface: var(--chrome-panel);
+  --surface-raised: color-mix(in srgb, var(--chrome-raised) 55%, var(--chrome-panel));
+  --surface-sunken: var(--chrome-deep);
+  --control: var(--chrome-raised);
+  --control-hover: color-mix(in srgb, var(--chrome-glow) 60%, var(--chrome-deep));
+  --control-active: color-mix(in srgb, var(--chrome-glow) 58%, var(--chrome-deep));
+  --edge: var(--chrome-line);
+  --edge-soft: color-mix(in srgb, var(--chrome-line) 45%, var(--chrome-panel));
+  --accent: var(--chrome-accent);
+  --ink: var(--chrome-text);
+  --ink-soft: var(--chrome-muted);
+}

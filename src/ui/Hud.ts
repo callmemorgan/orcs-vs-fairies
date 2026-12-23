@@ -7,7 +7,9 @@ import { scenarioSessionForState } from '../core/scenarios';
 import { ABILITIES, FACTIONS } from '../core/content';
 import { availableBuildings, availableUnits, buildingFor, contentAssetUrl, entityDefinition, factionFor, isNormalBuildingDefinition, productionQueueKey, queuedUnitFor, unitFor, upgradeFor } from '../core/content-registry';
 import type { BuildingRole, Cost, Entity, FactionId, GameState, MapSize, UnitRole, UpgradeId, Side, Vec } from '../core/types';
+import './theme.css';
 import './style.css';
+import './start-menu.css';
 import './factionChrome.css';
 import { createTooltip } from './Tooltip';
 import { abilityTargetReason } from './availability';
@@ -95,7 +97,7 @@ function attribute(target:Element,key:string,value:string){
 }
 
 export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:FactionId,mapSize:MapSize,seed:number)=>void,appearance:AppearancePreferences=appearancePreferences) {
-  delete root.dataset.uiFaction;
+  delete root.dataset.uiFaction;root.dataset.screen='menu';
   let faction:FactionId='orcs';
   let callbacks:HudCallbacks|undefined;
   let paused=false;
@@ -110,21 +112,27 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   <main class="war-shell">
     <div id="game-canvas" aria-label="Skirmish battlefield"></div>
     <section class="war-menu" aria-label="Start a skirmish">
-      <div class="menu-mist"></div><div class="menu-content">
-        <div class="eyebrow">THE BATTLE FOR THE ELDERWOOD</div>
-        <h1>Orcs <span>vs</span> Fairies</h1>
-        <p class="menu-intro">Choose your banner</p>
+      <div class="menu-mist"></div>
+      <div class="menu-scroll"><div class="menu-content">
+        <header class="menu-title"><div class="eyebrow">THE BATTLE FOR THE ELDERWOOD</div><h1>Orcs <span>vs</span> Fairies</h1></header>
+        <h2 class="menu-heading">Choose your banner</h2>
         <div class="faction-grid">
           ${Object.values(FACTIONS).map(f=>`<button class="faction-card ${f.id}-card ${f.id==='orcs'?'selected':''}" data-faction="${f.id}" aria-pressed="${f.id==='orcs'}"><img class="faction-portrait" src="/assets/portrait-${f.id}.png" alt="" /><span class="faction-type">${f.id}</span><strong>${escape(f.name)}</strong><span class="faction-trait">${escape(traits[f.id])}</span></button>`).join('')}
         </div>
-        <div class="banner-brief"><strong id="banner-brief-name">Ironclad</strong><span id="banner-brief-description">${escape(FACTIONS.orcs.description)}</span></div><div class="match-settings"><label class="opponent-label" for="opponent">AI opponent</label>
-        <select id="opponent">${Object.values(FACTIONS).map(f=>`<option value="${f.id}" ${f.id==='fairies'?'selected':''}>${escape(f.id[0].toUpperCase()+f.id.slice(1))} · ${escape(f.name)}</option>`).join('')}</select>
-        <label for="map-size">Map size</label><select id="map-size"><option value="small">Small · 36 × 36</option><option value="medium" selected>Medium · 48 × 48</option><option value="large">Large · 64 × 64</option><option value="huge">Huge · 88 × 88</option></select><label for="map-seed">Seed</label><input id="map-seed" type="number" min="0" max="4294967295" step="1" value="4127" /></div>
+        <div class="banner-brief"><strong id="banner-brief-name">Ironclad</strong><span id="banner-brief-description">${escape(FACTIONS.orcs.description)}</span></div>
+        <h2 class="menu-heading">Set the field</h2>
+        <div class="match-settings map-settings">
+          <div class="menu-field"><label class="opponent-label" for="opponent">AI opponent</label><select id="opponent">${Object.values(FACTIONS).map(f=>`<option value="${f.id}" ${f.id==='fairies'?'selected':''}>${escape(f.id[0].toUpperCase()+f.id.slice(1))} · ${escape(f.name)}</option>`).join('')}</select></div>
+          <div class="menu-field"><label for="map-size">Map size</label><select id="map-size"><option value="small">Small · 36 × 36</option><option value="medium" selected>Medium · 48 × 48</option><option value="large">Large · 64 × 64</option><option value="huge">Huge · 88 × 88</option></select></div>
+          <div class="menu-field"><label for="map-seed">Seed</label><input id="map-seed" type="number" min="0" max="4294967295" step="1" value="4127" /></div>
+        </div>
+        <details class="menu-advanced"><summary><span>Advanced options</span><span class="menu-advanced-summary">Difficulty, teams and mods</span></summary><div class="menu-advanced-body"></div></details>
+      </div></div>
+      <footer class="menu-launch">
+        <div class="menu-launch-notes"><p class="menu-objective">Gather wood, ore and crystal, build your settlement, then destroy all enemy strongholds.</p>
+        <div class="menu-guide"><span><kbd>Drag</kbd> Select army</span><span><kbd>Right click</kbd> Give orders</span><span><kbd>A</kbd> Attack-move</span><span><kbd>Arrows</kbd> Pan camera</span></div></div>
         <button class="primary begin-match">Begin skirmish <span>→</span></button>
-
-        <div class="menu-guide"><span><kbd>Drag</kbd> Select army</span><span><kbd>Right click</kbd> Give orders</span><span><kbd>A</kbd> Attack-move</span><span><kbd>Arrows</kbd> Pan camera</span></div>
-        <p class="menu-objective">Gather wood, ore and crystal, build your settlement, then destroy all enemy strongholds.</p>
-      </div>
+      </footer>
     </section>
     <section class="war-hud" hidden aria-label="Game controls">
       <header class="resource-bar panel"><div class="banner"><img class="banner-icon" id="banner-portrait" src="/assets/portrait-orcs.png" alt="" /><span class="cosmetic-banner" aria-label="Equipped faction banner"></span><div><small>YOUR FACTION</small><strong id="faction-name"></strong></div></div>
@@ -199,6 +207,14 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     factionCards.forEach(card=>{const active=card.dataset.faction===faction;card.classList.toggle('selected',active);card.setAttribute('aria-pressed',String(active));});
   }));
   modeButtons.forEach(button=>button.addEventListener('click',()=>{actionMode=button.dataset.mode as 'build'|'recruit'|'orders';actionsKey='';}));
+  // The collapsed section still says what it holds.
+  const advanced=el('.menu-advanced');
+  const summarizeAdvanced=()=>{
+    const chosen=['difficulty','personality','opening'].map(key=>advanced.querySelector<HTMLSelectElement>(`[data-ai-option="${key}"]`)?.selectedOptions?.[0]?.textContent).filter(Boolean);
+    const teams=advanced.querySelector<HTMLInputElement>('.skirmish-roster-enable input,input.skirmish-roster-enable')?.checked;
+    if(chosen.length)setNodeText(el('.menu-advanced-summary'),[...chosen,teams?'Team match':'Teams, mods and handicaps'].join(' · '));
+  };
+  advanced.addEventListener('change',summarizeAdvanced);queueMicrotask(summarizeAdvanced);
   mapSeedInput.addEventListener('input',()=>mapSeedInput.setCustomValidity(''));
   el('.begin-match').addEventListener('click',()=>{
     const input=mapSeedInput,seed=Number(input.value);input.setCustomValidity('');
@@ -334,10 +350,10 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     destroy:()=>{layoutObserver?.disconnect();window.removeEventListener('resize',invalidateLayout);reset();tree.close();tooltip.destroy();root.replaceChildren();},
     minimapAlerts,
     openDisplaySettings:()=>display.open(),
-    showMenu:()=>{tree.close();reset();delete root.dataset.uiFaction;menu.hidden=false;hud.hidden=true;invalidateLayout();},
-    showGame:(id:FactionId=faction)=>{reset();applyFaction(id);menu.hidden=true;hud.hidden=false;hud.inert=true;loadingBattle.hidden=false;invalidateLayout();},
+    showMenu:()=>{tree.close();reset();delete root.dataset.uiFaction;root.dataset.screen='menu';menu.hidden=false;hud.hidden=true;invalidateLayout();},
+    showGame:(id:FactionId=faction)=>{reset();applyFaction(id);root.dataset.screen='loading';menu.hidden=true;hud.hidden=false;hud.inert=true;loadingBattle.hidden=false;invalidateLayout();},
     setLoadingProgress,
-    ready:()=>{hud.inert=false;loadingBattle.hidden=true;setLoadingProgress();invalidateLayout();},
+    ready:()=>{root.dataset.screen='match';hud.inert=false;loadingBattle.hidden=true;setLoadingProgress();invalidateLayout();},
     battlefieldBounds:()=>{
       if(!cachedBounds){
         const top=resourceBar.getBoundingClientRect().bottom,bottom=tacticalBar.getBoundingClientRect().top;

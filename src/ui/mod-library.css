@@ -2,10 +2,11 @@
   box-sizing: border-box;
   width: min(1040px, 100%);
   margin: 18px auto 24px;
-  border: 1px solid var(--line, #73634a);
-  background: #101d1bdd;
-  color: #eee6cf;
+  border: 1px solid var(--edge);
+  background: var(--surface-sunken);
+  color: var(--ink);
   text-align: left;
+  border-radius: var(--radius-control);
 }
 
 .mod-library *,
@@ -15,9 +16,9 @@
 }
 
 .mod-library > summary {
-  padding: 16px;
-  color: #e6d3a9;
-  font-size: 20px;
+  padding: 11px 16px;
+  color: var(--accent);
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -36,11 +37,11 @@
 .mod-library p {
   font-size: 13px;
   line-height: 1.5;
-  color: #bdc9bb;
+  color: var(--ink-soft);
 }
 
 .mod-library h3 {
-  color: #e6d3a9;
+  color: var(--accent);
   font-size: 16px;
 }
 
@@ -52,16 +53,17 @@
 
 .mod-library button {
   padding: 9px 12px;
-  border: 1px solid #797052;
-  background: #24362b;
+  border: 1px solid var(--edge);
+  background: var(--control);
   color: #eee2c5;
   font-size: 13px;
   cursor: pointer;
+  border-radius: var(--radius-control);
 }
 
 .mod-library button:hover:not(:disabled) {
-  background: #354a38;
-  border-color: #d6bc7b;
+  background: var(--control-hover);
+  border-color: var(--accent);
 }
 
 .mod-library button:disabled,
@@ -71,7 +73,7 @@
 }
 
 .mod-library :is(input, button, summary, a):focus-visible {
-  outline: 2px solid #ffe0a0;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -99,7 +101,7 @@
   gap: 6px;
   flex: 1;
   min-width: min(240px, 100%);
-  color: #c7cbbd;
+  color: var(--ink-soft);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -108,8 +110,8 @@
   width: 100%;
   min-width: 0;
   padding: 8px;
-  border: 1px solid #797052;
-  background: #111e1b;
+  border: 1px solid var(--edge);
+  background: var(--surface-sunken);
   color: #eee2c5;
   font-size: 13px;
 }
@@ -117,8 +119,8 @@
 .mod-library input[type='file']::file-selector-button {
   margin-right: 10px;
   padding: 5px 8px;
-  border: 1px solid #797052;
-  background: #24362b;
+  border: 1px solid var(--edge);
+  background: var(--control);
   color: #eee2c5;
   font: inherit;
   cursor: pointer;
@@ -126,8 +128,8 @@
 
 .mod-library-example {
   padding: 12px;
-  border: 1px solid #59614d;
-  background: #1a2924;
+  border: 1px solid var(--edge-soft);
+  background: var(--surface);
 }
 
 .mod-library-example > div {
@@ -140,7 +142,7 @@
 }
 
 .mod-library a {
-  color: #e6d3a9;
+  color: var(--accent);
   font-size: 13px;
   text-underline-offset: 3px;
 }
@@ -163,8 +165,8 @@
   gap: 12px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid #59614d;
-  background: #1a2924;
+  border: 1px solid var(--edge-soft);
+  background: var(--surface);
 }
 
 .mod-library-card dl {
@@ -177,13 +179,13 @@
 }
 
 .mod-library-card dt {
-  color: #d6bc86;
+  color: var(--accent);
 }
 
 .mod-library-card dd {
   min-width: 0;
   margin: 0;
-  color: #bdc9bb;
+  color: var(--ink-soft);
   overflow-wrap: anywhere;
 }
 
@@ -193,14 +195,14 @@
 
 .mod-library-notice {
   padding: 10px;
-  border: 1px solid #7eab77;
-  background: #263e2a;
+  border: 1px solid var(--good-edge);
+  background: var(--good-surface);
 }
 
 p.mod-library-error {
-  border-color: #b77768;
-  background: #502b2366;
-  color: #ffcfbc;
+  border-color: var(--bad-edge);
+  background: var(--bad-surface);
+  color: var(--bad-ink);
 }
 
 @media (max-width: 600px) {

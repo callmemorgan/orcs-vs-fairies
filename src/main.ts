@@ -84,7 +84,7 @@ let benchmarkCentered=false;
 let renderDensity=1;
 const root=document.querySelector<HTMLElement>('#app')!;
 const shell=mountShell(root,start);
-const setupHost=document.createElement('section');root.querySelector('.begin-match')!.before(setupHost);
+const setupHost=document.createElement('section'),advancedSetup=root.querySelector<HTMLElement>('.menu-advanced-body')!;advancedSetup.append(setupHost);
 let roster:SkirmishRoster;
 const menuFaction=()=>root.querySelector<HTMLElement>('[data-faction].selected')!.dataset.faction as FactionId;
 const menuOpponent=()=>root.querySelector<HTMLSelectElement>('#opponent')!.value as FactionId;
@@ -95,7 +95,7 @@ root.querySelector('#opponent')!.addEventListener('change',()=>roster.updateDefa
 const modLibrary=new ContentLibrary();
 try{const installed=localStorage.getItem('ovf-mod-library-v1');if(installed)modLibrary.restore(JSON.parse(installed));}catch(error){console.error('Installed mods could not be restored',error);}
 roster.setContent(modLibrary.bundle());
-mountModLibrary(root.querySelector<HTMLElement>('.menu-content')!,{installed:()=>modLibrary.list(),install:input=>{const admitted=modLibrary.install(input);localStorage.setItem('ovf-mod-library-v1',JSON.stringify(modLibrary.list()));roster.setContent(modLibrary.bundle());return admitted;},launch:id=>{const size=root.querySelector<HTMLSelectElement>('#map-size')!.value as MapSize,seed=Number(root.querySelector<HTMLInputElement>('#map-seed')!.value);start(id as FactionId,root.querySelector<HTMLSelectElement>('#opponent')!.value as FactionId,size,seed);}});
+mountModLibrary(advancedSetup,{installed:()=>modLibrary.list(),install:input=>{const admitted=modLibrary.install(input);localStorage.setItem('ovf-mod-library-v1',JSON.stringify(modLibrary.list()));roster.setContent(modLibrary.bundle());return admitted;},launch:id=>{const size=root.querySelector<HTMLSelectElement>('#map-size')!.value as MapSize,seed=Number(root.querySelector<HTMLInputElement>('#map-seed')!.value);start(id as FactionId,root.querySelector<HTMLSelectElement>('#opponent')!.value as FactionId,size,seed);}});
 const selectedBiome=mountWorldBiome(root.querySelector<HTMLElement>('.map-settings')??root.querySelector<HTMLElement>('#map-size')!.parentElement!);
 const controls=new ControlProfiles();
 const saves=new SaveRepository(localStorage);
@@ -413,11 +413,6 @@ mountCommunityBrowser(root,{
  }
 });
 
-let lastToolPanelTop='';
-function alignToolPanels(){const next=`${Math.max(126,Math.ceil(sessionToolbar.getBoundingClientRect().bottom)+8)}px`;if(next!==lastToolPanelTop){lastToolPanelTop=next;root.style.setProperty('--tool-panel-top',next);}}
-new ResizeObserver(alignToolPanels).observe(sessionToolbar);
-new MutationObserver(alignToolPanels).observe(sessionToolbar.parentElement!,{attributes:true,attributeFilter:['class']});
-window.addEventListener('resize',alignToolPanels);alignToolPanels();
 const tacticTools=mountTacticsTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false});
 const factionTools=mountFactionTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false,coreCommand:c=>scene?.command(c)??false});
 root.querySelector('[data-tactics-launch]')!.addEventListener('click',()=>factionTools.close());

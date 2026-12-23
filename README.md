@@ -20,6 +20,8 @@ Open [the production preview](http://127.0.0.1:4173). Rebuild and reload after c
 
 On this workstation, the preview is managed by the user service `orcs-vs-fairies.service`, which starts at login and restarts after failures. Use `systemctl --user status orcs-vs-fairies` to check it, `systemctl --user restart orcs-vs-fairies` to restart it, or `systemctl --user disable --now orcs-vs-fairies` to turn it off. Do not start a second preview on port 4173 while the service is running.
 
+The start screen keeps **Begin skirmish** in view at the bottom. Difficulty, AI personality and opening, team setup, handicaps and mods are under **Advanced options**; online play, missions, saves and the editor are in the sidebar. In a match the same tools become an icon rail on the right edge. Hover or focus an icon for its name and shortcut, and use **More tools** for destinations outside the battle. See [the interface guide](docs/INTERFACE.md).
+
 Choose your faction, AI opponent, map size and seed in the menu. Small maps are 36 × 36 tiles, medium 48 × 48 and large 64 × 64, and huge 88 × 88. A seed reproduces the terrain and resource layout. Starting locations and resource placement are rotationally symmetric.
 
 ## Fast development loop

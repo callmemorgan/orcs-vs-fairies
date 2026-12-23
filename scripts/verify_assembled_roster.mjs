@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
+import { openAdvancedOptions } from './ui-tools.mjs';
 
 const {chromium}=await import(process.env.OVF_PLAYWRIGHT_MODULE??'playwright');
 const base=process.argv[2]??'http://127.0.0.1:8788';
@@ -32,7 +33,7 @@ async function importReplay(page,path){
 async function provePreset(preset,count){
   phase=`starting real ${preset}`;const page=await pageFor(preset);
   await page.locator('[data-faction="tideborn"]').click();await page.locator('#opponent').selectOption('automata');await page.locator('#map-size').selectOption('large');
-  await page.getByLabel('Enable team match setup',{exact:true}).check();await page.getByLabel('Match preset',{exact:true}).selectOption(preset);
+  await openAdvancedOptions(page);await page.getByLabel('Enable team match setup',{exact:true}).check();await page.getByLabel('Match preset',{exact:true}).selectOption(preset);
   assert.equal(await page.getByLabel('Player count',{exact:true}).inputValue(),String(count));
   const factions=['tideborn','automata','dwarves','undead','orcs','fairies','tideborn','automata'].slice(0,count);
   for(let side=1;side<count;side++)await page.getByLabel(`Player ${side+1} faction`,{exact:true}).selectOption(factions[side]);
