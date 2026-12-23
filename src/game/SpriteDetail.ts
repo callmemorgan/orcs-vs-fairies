@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import type { TextureStream } from './TextureStream';
 
 /** A 2× grid for one facing, with the same trim for every pose. */
 export interface DetailGrid {
@@ -23,11 +24,15 @@ export default class SpriteDetail {
   private readonly sheets = new Map<string, Sheet>();
   private readonly wanted = new Map<string, Sheet>();
   private readonly resident = new Map<string, number>();
-  private readonly pending = new Map<string, HTMLImageElement>();
+  private readonly pending = new Map<string, HTMLImageElement | null>();
   private readonly failed = new Set<string>();
   private reserved = 0;
+  /** Changes with every clear(), so that a late sheet is recognized and dropped. */
+  private round = 0;
   private view?: Phaser.Geom.Rectangle;
   active = false;
+  /** Decodes and uploads sheets in the background where the browser allows it. */
+  stream: TextureStream | null = null;
 
   constructor(private readonly textures: Phaser.Textures.TextureManager, private readonly budget = 96 * 1024 * 1024) {}
 
@@ -90,10 +95,43 @@ export default class SpriteDetail {
   }
 
   private request(sheet: Sheet) {
+    this.reserved += sheet.bytes;
+    if (this.stream) this.requestStreamed(this.stream, sheet);
+    else this.requestImage(sheet);
+  }
+
+  private requestStreamed(stream: TextureStream, sheet: Sheet) {
+    const { key, bytes, w, h, cols, frames } = sheet, round = this.round;
+    this.pending.set(key, null);
+    stream.load(sheet.image, false, result => {
+      if (round !== this.round) { if (result) stream.release(result.texture); return; }
+      this.pending.delete(key);
+      const texture = result?.texture.width === cols * w && result.texture.height === Math.ceil(frames.length / cols) * h
+        ? this.textures.addGLTexture(key, result.texture) : null;
+      if (texture) {
+        this.addFrames(texture, sheet);
+        this.resident.set(key, bytes);
+        return;
+      }
+      if (!result) { this.requestImage(sheet); return; }
+      stream.release(result.texture);
+      this.reserved -= bytes;
+      this.failed.add(key);
+    });
+  }
+
+  private addFrames(texture: Phaser.Textures.Texture, { frames, cols, w, h, width, height, x, y }: Sheet) {
+    frames.forEach((name, i) => {
+      const frame = texture.add(name, 0, i % cols * w, Math.floor(i / cols) * h, w, h);
+      if (!frame) throw new Error('Duplicate sprite frame');
+      frame.setTrim(width * 2, height * 2, x, y, w, h);
+    });
+  }
+
+  private requestImage(sheet: Sheet) {
     const image = new Image();
     const { key, bytes, w, h, cols, frames } = sheet;
     this.pending.set(key, image);
-    this.reserved += bytes;
     const fail = () => {
       image.onload = image.onerror = null;
       this.pending.delete(key);
@@ -110,11 +148,7 @@ export default class SpriteDetail {
       try {
         const texture = this.textures.addImage(key, image);
         if (!texture) return fail();
-        frames.forEach((name, i) => {
-          const frame = texture.add(name, 0, i % cols * w, Math.floor(i / cols) * h, w, h);
-          if (!frame) throw new Error('Duplicate sprite frame');
-          frame.setTrim(sheet.width * 2, sheet.height * 2, sheet.x, sheet.y, w, h);
-        });
+        this.addFrames(texture, sheet);
         image.onload = image.onerror = null;
         this.pending.delete(key);
         this.resident.set(key, bytes);
@@ -127,7 +161,9 @@ export default class SpriteDetail {
   }
 
   clear() {
+    this.round++;
     for (const image of this.pending.values()) {
+      if (!image) continue;
       image.onload = image.onerror = null;
       image.removeAttribute('src');
     }
