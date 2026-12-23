@@ -17,6 +17,7 @@
 .session-page > button { margin: 4px 6px 4px 0; }
 .session-field { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; font-size: 14px; }
 .session-field:has(input[type=checkbox]) { flex-direction: row; align-items: center; }
+.session-field > input[type=checkbox] { order: -1; }
 .session-tools input:not([type=checkbox]):not([type=range]), .session-tools select, .session-tools textarea { background: var(--surface-sunken); color: var(--ink); border: 1px solid var(--edge); padding: 9px; border-radius: var(--radius-control); box-sizing: border-box; max-width: 100%; }
 .session-tools input[type=text] { width: min(100%, 420px); }
 .session-tools input[type=range] { width: 100%; }
@@ -56,3 +57,9 @@
 .session-gamepad-help dt { color: var(--accent); }
 .session-gamepad-help dd { margin: 0; color: var(--ink-soft); }
 @media (max-width: 600px) { .session-gamepad-help { grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px; } }
+
+/* Controls editor: two columns under group headings. */
+.session-binding-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+.session-binding-list h3 { grid-column: 1 / -1; padding-bottom: 6px; border-bottom: 1px solid var(--edge-soft); color: var(--accent); }
+.session-binding-list .session-field { margin: 6px 0; font-size: 13px; }
+@media (max-width: 760px) { .session-binding-list { grid-template-columns: minmax(0, 1fr); } }

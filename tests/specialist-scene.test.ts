@@ -116,7 +116,7 @@ it('executes a targeted commander ability and engineer build and repair from reg
   expect(hq.hp).toBe(hq.maxHp); expect(state.players[0].ore).toBe(ore - 6); scene.events.emit('shutdown');
 });
 
-it('recovers a visible ground marker, draws veteran rank and experience, and redraws changed bridge terrain', () => {
+it('recovers a visible ground marker, draws veteran rank, and redraws changed bridge terrain', () => {
   const { state, scene, command, actor, show } = setup(), hero = actor('core:fairies-commander', 20.5, 20.5);
   hero.veteran = { experience: 54, rank: 1, pendingPromotion: 1, nextSurvivalAt: 120, lastCombatAt: 0, promotions: [] };
   const item = createArtifact(state, 'core:ember-blade', { x: 21.5, y: 20.5 }); show(21.5, 20.5); scene.selectEntities([hero.id]);
@@ -125,7 +125,6 @@ it('recovers a visible ground marker, draws veteran rank and experience, and red
   expect(command).toHaveBeenLastCalledWith(0, { type: 'recoverArtifact', id: hero.id, artifact: item.id });
   scene.update(0, 16); const overlay = (scene as any).overlay, point = project(hero.x, hero.y);
   expect(overlay.lineBetween).toHaveBeenCalledWith(point.x - 5, point.y - 55, point.x, point.y - 58);
-  expect(overlay.fillRect).toHaveBeenCalledWith(point.x - 15, point.y + 19, 7, 3);
   expect(overlay.strokeCircle).toHaveBeenCalledWith(marker.x, marker.y - 12, 14);
   const art = (scene as any).art; expect(art.ground).toHaveBeenCalledTimes(1);
   state.terrain[0] = 'bridge'; scene.update(16, 16); expect(art.ground).toHaveBeenCalledTimes(2);

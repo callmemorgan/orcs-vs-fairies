@@ -1,11 +1,12 @@
 import { coachAdvice, createCoachMemory, dismissCoachAdvice } from '../core/coach';
 import type { CoachAdvice, CoachMemory, CoachObservation, CoachTopic } from '../core/coach';
 import type { Vec } from '../core/types';
+import { GuideProgress, GUIDE_STORAGE_KEY } from './FirstMatchGuide';
 import './practice-coach.css';
 
 export const PRACTICE_COACH_STORAGE_KEY = 'orcs-vs-fairies/practice-coach/v1';
 export interface CoachPreferences { version: 1; enabled: boolean; cooldownSeconds: 30 | 60 | 120 }
-export interface PracticeCoachCallbacks { focus?: (entityIds: readonly number[], point?: Vec) => void }
+export interface PracticeCoachCallbacks { /** Whether this match suits the opening guide. Without it the guide never appears. */ firstMatchGuide?: () => boolean; focus?: (entityIds: readonly number[], point?: Vec) => void }
 const defaults = (): CoachPreferences => ({ version: 1, enabled: true, cooldownSeconds: 60 });
 function preferences(value: unknown): CoachPreferences | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -36,7 +37,41 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
   const list = element('ol', undefined, 'practice-coach-list'); list.setAttribute('aria-label', 'Current practice advice');
   const cards = new Map<CoachTopic, { item: HTMLElement; title: HTMLElement; text: HTMLElement; show: HTMLButtonElement; dismiss: HTMLButtonElement; advice: CoachAdvice; remove(): void }>();
   const listeners: Array<() => void> = [];
-  host.append(header, controls, notice, empty, list); root.append(host);
+  const guide = element('section', undefined, 'practice-guide'); guide.hidden = true; guide.setAttribute('aria-label', 'First battle guide');
+  const guideTitle = element('h4'), guideText = element('p'), guideSteps = element('ol'), guideActions = element('div', undefined, 'practice-coach-actions');
+  const guideShow = element('button', 'Show me'), guideSkip = element('button', 'Skip guide'), guideAgain = element('button', 'Show the first battle guide again');
+  for (const button of [guideShow, guideSkip, guideAgain]) button.type = 'button';
+  guideText.setAttribute('aria-live', 'polite'); guideActions.append(guideShow, guideSkip); guide.append(guideSteps, guideTitle, guideText, guideActions);
+  let progress = new GuideProgress(), guideDone = !callbacks.firstMatchGuide || guideFinished(), guideFocus: { ids: number[]; point?: Vec } = { ids: [] };
+  if (callbacks.firstMatchGuide) controls.append(guideAgain);
+  host.append(header, controls, notice, guide, empty, list); root.append(host);
+  function guideFinished() { try { return !!storage?.getItem(GUIDE_STORAGE_KEY); } catch { return false; } }
+  function endGuide(result: 'finished' | 'skipped') {
+    guideDone = true;
+    try { storage?.setItem(GUIDE_STORAGE_KEY, result); } catch { /* The guide may return next visit. */ }
+  }
+  /** One step at a time, checked against the match itself. */
+  function renderGuide(): boolean {
+    guideAgain.hidden = !guideDone;
+    if (guideDone || !view || !callbacks.firstMatchGuide?.()) { guide.hidden = true; return false; }
+    const steps = progress.steps(view), current = steps.find(step => !step.done);
+    if (!current) { endGuide('finished'); guide.hidden = true; guideAgain.hidden = false; return false; }
+    const key = steps.map(step => step.done).join();
+    if (guideSteps.dataset.key !== key) {
+      guideSteps.dataset.key = key;
+      guideSteps.replaceChildren(...steps.map(step => {
+        const item = element('li', step.title); item.classList.toggle('done', step.done);
+        if (step === current) item.setAttribute('aria-current', 'step');
+        if (step.done) item.setAttribute('aria-label', `${step.title}, done`);
+        return item;
+      }));
+    }
+    const title = `Step ${steps.indexOf(current) + 1} of ${steps.length}: ${current.title}`;
+    if (guideTitle.textContent !== title) guideTitle.textContent = title;
+    if (guideText.textContent !== current.message) guideText.textContent = current.message;
+    guideFocus = { ids: current.entityIds, point: current.point }; guideShow.disabled = !callbacks.focus || !current.entityIds.length;
+    guide.hidden = false; return true;
+  }
   function listen(target: HTMLElement, type: string, listener: EventListener) { target.addEventListener(type, listener); listeners.push(() => target.removeEventListener(type, listener)); }
   function message(text: string) { notice.textContent = text; notice.hidden = !text; }
   function save() {
@@ -45,6 +80,14 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
     catch { saveMessage = 'This coach setting is active for this session. Browser storage could not save it.'; message(saveMessage); }
   }
   listen(enable, 'change', () => { if (disposed) return; settings = { ...settings, enabled: enable.checked }; save(); render(); });
+  listen(guideShow, 'click', () => { if (!disposed && view) callbacks.focus?.([...guideFocus.ids], guideFocus.point && { ...guideFocus.point }); });
+  listen(guideSkip, 'click', () => { if (disposed) return; endGuide('skipped'); render(); enable.focus(); });
+  listen(guideAgain, 'click', () => {
+    if (disposed) return;
+    guideDone = false; progress = new GuideProgress(); controls.open = false;
+    try { storage?.removeItem(GUIDE_STORAGE_KEY); } catch { /* It still shows for this match. */ }
+    render();
+  });
   listen(cooldown, 'change', () => {
     if (disposed) return; const seconds = Number(cooldown.value);
     if (![30, 60, 120].includes(seconds)) { cooldown.value = String(settings.cooldownSeconds); return; }
@@ -78,7 +121,8 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
     host.hidden = !active;
     if (!active) { clearCards(); return; }
     enable.checked = settings.enabled;
-    if (!settings.enabled) { clearCards(); empty.hidden = false; empty.textContent = 'The practice coach is disabled. Enable it to see contextual advice.'; list.hidden = true; return; }
+    if (!settings.enabled) { guide.hidden = true; clearCards(); empty.hidden = false; empty.textContent = 'The practice coach is disabled. Enable it to see contextual advice.'; list.hidden = true; return; }
+    host.classList.toggle('guiding', renderGuide());
     if (!memory) memory = createCoachMemory(view!.side);
     const advice = coachAdvice(view!, memory), current = new Set(advice.map(item => item.id));
     for (const [id, card] of cards) if (!current.has(id)) { if (card.item.contains(document.activeElement)) enable.focus(); card.remove(); cards.delete(id); }
@@ -95,7 +139,7 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
     update(observation: CoachObservation | null) {
       if (disposed) return;
       if (!observation) { view = null; memory = null; render(); return; }
-      if (!view || view.side !== observation.side || view.map.seed !== observation.map.seed || view.map.width !== observation.map.width || observation.time < view.time) memory = createCoachMemory(observation.side);
+      if (!view || view.side !== observation.side || view.map.seed !== observation.map.seed || view.map.width !== observation.map.width || observation.time < view.time) { memory = createCoachMemory(observation.side); progress = new GuideProgress(); }
       view = observation; render();
     },
     getPreferences(): CoachPreferences { return { ...settings }; },

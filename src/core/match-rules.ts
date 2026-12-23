@@ -87,8 +87,9 @@ export function draftDefinitions(state:Pick<GameState,'players'|'content'>){retu
 export function draftPlayers(state:GameState):Pick<MatchPlayerConfig,'id'|'factionId'>[]{return state.players.map((p,id)=>({id:id as Side,factionId:p.faction}));}
 export function definitionAllowed(state:GameState,side:Side,id:string):boolean {
  if(state.rules.disabledDefinitionIds.includes(id)||state.draft.banned.includes(id))return false;
+ if(!state.rules.draft.enabled)return true;
  const necessary=id==='economy:caravan'||id==='town-age'||id==='citadel-age'||availableUnits(state,side).some(unit=>unit.role==='worker'&&unit.id===id);
- return !state.rules.draft.enabled||necessary||state.draft.status==='complete'&&state.draft.picks[side].includes(id);
+ return necessary||state.draft.status==='complete'&&state.draft.picks[side].includes(id);
 }
 export function validateModeRoster(state:GameState):void {
  if(state.rules.mode!=='survival')return;

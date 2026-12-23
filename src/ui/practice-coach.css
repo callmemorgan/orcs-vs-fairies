@@ -27,3 +27,21 @@
 .practice-coach-empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .practice-coach-notice { color: var(--accent); }
 @media (max-width: 700px) { .practice-coach { width: min(300px, calc(100vw - 90px)); } .practice-coach-list li:not(:first-child) { display: none; } }
+
+/* First battle guide */
+.practice-coach.guiding { width: min(330px, calc(100vw - 32px)); }
+.practice-guide { padding: 6px 0 8px; border-top: 1px solid var(--edge-soft); }
+.practice-guide ol { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 2px 0 8px; padding: 0; list-style: none; }
+.practice-guide li { padding-top: 5px; border-top: 3px solid var(--edge-soft); font-size: 11px; color: var(--ink-soft); }
+.practice-guide li.done { border-color: #8fbf6a; }
+.practice-guide li.done::after { content: ' ✓' / ''; color: #a9d684; }
+.practice-guide li[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.practice-guide h4 { margin: 0; font: 600 14px var(--font-body); color: var(--ink); }
+.practice-guide p { font-size: 13px; line-height: 1.45; color: var(--ink); }
+.practice-guide .practice-coach-actions { margin-top: 8px; gap: 6px; }
+.practice-guide .practice-coach-actions button { width: auto; padding: 5px 11px; font-size: 12px; }
+.practice-guide .practice-coach-actions button::before { content: none; }
+.practice-guide .practice-coach-actions button:first-child { border-color: var(--accent); }
+/* The guide has the floor: other advice waits as titles only. */
+.guiding .practice-coach-list li:not(:hover, :focus-within) p { display: none; }
+.practice-coach-settings > button { margin-top: 6px; }

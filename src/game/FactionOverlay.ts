@@ -3,7 +3,7 @@ import { factionConcealment, isCorpseWagon } from '../core/faction-systems';
 import { FACTION_STRUCTURE_INFO, factionStructureKind } from '../core/faction-systems-content';
 import type { Entity, GameState, Side, Vec } from '../core/types';
 
-/** Only draw state belonging to the viewer or an actor the viewer can observe. */
+/** Ground marks for faction mechanics. Only draws state belonging to the viewer or an actor the viewer can observe. */
 export function drawFactionOverlay(
   g: Phaser.GameObjects.Graphics,
   state: GameState,
@@ -26,7 +26,7 @@ export function drawFactionOverlay(
     const kind = own && chosen ? factionStructureKind(e.definitionId) : undefined;
     const concealed = own && e.kind === 'unit' && factionConcealment(state, e);
     const chanting = !!f?.chant && f.chant.until > state.time;
-    const hasSelectedDetail = own && chosen && !!(f?.tunnel || f?.corpseOrder || f?.power || isCorpseWagon(e));
+    const hasSelectedDetail = own && chosen && !!(f?.tunnel || f?.power || isCorpseWagon(e));
     if (!kind && !concealed && !chanting && !hasSelectedDetail) continue;
     const pos = entityPos ? entityPos(e) : e;
     const p = project(pos.x, pos.y);
@@ -39,24 +39,18 @@ export function drawFactionOverlay(
     if (chanting) g.lineStyle(2, f!.chant!.kind === 'assault' ? 0xe7a465 : 0xa4b9e0, 0.75).strokeEllipse(p.x, p.y, 30, 15);
     if (!hasSelectedDetail) continue;
     if (f?.tunnel) {
-      g.fillStyle(0x182426, 0.9).fillRect(p.x - 16, p.y + 28, 32, 4);
-      g.fillStyle(0xe2bc86, 0.95).fillRect(p.x - 15, p.y + 29, 30 * f.tunnel.progress, 2);
       const target = shown.find(t => t.id === f.tunnel!.target);
       if (target && (target.level ?? 0) === (e.level ?? 0)) {
         const exit = project(target.x, target.y);
         g.lineStyle(1, 0xe2bc86, 0.35).lineBetween(p.x, p.y, exit.x, exit.y);
       }
     }
-    if (f?.corpseOrder) {
-      g.fillStyle(0x182426, 0.9).fillRect(p.x - 16, p.y + 28, 32, 4);
-      g.fillStyle(0xc9b2e6, 0.95).fillRect(p.x - 15, p.y + 29, 30 * f.corpseOrder.progress, 2);
-    }
     if (isCorpseWagon(e)) {
       const cargoLen = f?.corpseCargo?.length ?? 0;
       for (let k = 0; k < 6; k++) g.fillStyle(k < cargoLen ? 0xc9b2e6 : 0x384047, 0.9).fillRect(p.x - 15 + k * 5, p.y + 21, 4, 4);
     }
     if (f?.power) {
-      g.fillStyle(f.power.connected ? 0xb9a3e8 : 0x7e7b84, 0.95).fillRect(p.x + 15, p.y - 40, 6, 6);
+      g.fillStyle(f.power.connected ? 0xb9a3e8 : 0x7e7b84, 0.95).fillRect(p.x + 20, p.y + 12, 6, 6);
       if (f.power.connected) {
         for (let j = 0; j < shown.length; j++) {
           const target = shown[j];

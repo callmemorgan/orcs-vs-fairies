@@ -64,7 +64,7 @@ describe('campaign controls in the canonical app host', () => {
     expect(ui.notice).toHaveBeenLastCalledWith('Current failure'); expect(ui.launch).not.toHaveBeenCalled();
   });
   it('starts a campaign from the menu and retains normal commands in generic save ownership', () => {
-    const ui = setup(); ui.button('Campaigns and realms').click(); expect(ui.visibility).toHaveBeenCalledWith(true);
+    const ui = setup(); ui.button('Missions and realms').click(); expect(ui.visibility).toHaveBeenCalledWith(true);
     ui.root.querySelector<HTMLButtonElement>('[data-campaign="campaign-dwarves"]')!.click();
     const state = ui.getState(); expect(state.scenario?.definition.id).toBe('dwarves-1'); expect(ui.launch.mock.calls[0][1]).toBeUndefined();
     expect(issueCommand(state, 0, { type: 'hold', ids: [state.scenario!.runtime.labels.commander] })).toBe(true); stepGame(state, .05); ui.host.step();

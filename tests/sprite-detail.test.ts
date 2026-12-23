@@ -26,6 +26,7 @@ function setup(limit = 2 * pageBytes) {
   const add = vi.fn(() => ({ setTrim }));
   const textures = {
     addImage: vi.fn(() => ({ add })),
+    get: vi.fn(() => ({})),
     remove: vi.fn(),
     exists: vi.fn(() => true),
     getPixelAlpha: vi.fn(() => 200),

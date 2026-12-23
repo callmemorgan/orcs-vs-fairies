@@ -1,11 +1,8 @@
-import { buildingFor } from './content-registry';
-import { length2D } from './geometry';
-import { TERRAIN, terrainAt } from './maps';
-import { walkable } from './navigation';
+import { groundTester, openCells } from './navigation';
 import { levelOf } from './world-map';
 import type { GameState, Side, Vec } from './types';
 
-/** Fine enough to see the narrowest lane a unit can enter between two buildings. */
+/** Fine enough to see the narrowest lane a unit can enter between two buildings. openCells() has the same cells. */
 const CELL = .25;
 /** Tiles checked on each side of the base. A lane that leaves this window counts as an exit. */
 const REACH = 13;
@@ -15,12 +12,12 @@ const POCKET_CELLS = 300;
 
 /** Recruits must not appear in a sealed gap between buildings, where they would stay for good. */
 export function isPocket(state: GameState, at: Vec): boolean {
-  const level = levelOf(at), seen = new Set<number>(), queue: [number, number][] = [];
+  const open = groundTester(state, levelOf(at)), seen = new Set<number>(), queue: [number, number][] = [];
   const visit = (column: number, row: number) => {
     const key = row * 4096 + column;
     if (seen.has(key)) return;
     seen.add(key);
-    if (walkable(state, at.x + column * CELL, at.y + row * CELL, level)) queue.push([column, row]);
+    if (open(at.x + column * CELL, at.y + row * CELL)) queue.push([column, row]);
   };
   visit(0, 0);
   for (let head = 0; head < queue.length && queue.length < POCKET_CELLS; head++) {
@@ -51,8 +48,7 @@ export class BaseLayout {
     this.top = Math.max(0, Math.floor(center.y) - REACH);
     this.columns = Math.round((right - this.left) / CELL);
     this.rows = Math.round((bottom - this.top) / CELL);
-    this.open = new Uint8Array(this.columns * this.rows);
-    this.markOpenGround(state, level);
+    this.open = openCells(state, level, this.left, this.top, right, bottom);
     for (let row = 0; row < this.rows; row++) for (let column = 0; column < this.columns; column++) {
       const cell = row * this.columns + column;
       if (!this.open[cell]) continue;
@@ -82,24 +78,6 @@ export class BaseLayout {
     // Builders and later repairs also have to reach the new building itself.
     if (!this.cellsAround({ x, y }, reach + CELL).some(cell => connected[cell])) return false;
     return this.occupants.every(cells => cells.some(cell => connected[cell]) || cells.every(cell => !open[cell]));
-  }
-
-  /** The same rules as walkable(), drawn once per obstacle instead of asked once per cell. */
-  private markOpenGround(state: GameState, level: number): void {
-    const blocks = (x: number, y: number) => !TERRAIN[terrainAt(state, x, y, level)].walkable;
-    for (let row = 0; row < this.rows; row++) for (let column = 0; column < this.columns; column++) {
-      const x = this.left + (column + .5) * CELL, y = this.top + (row + .5) * CELL, c = UNIT_CLEARANCE;
-      const inside = x >= .35 && y >= .35 && x <= state.width - .35 && y <= state.height - .35;
-      if (inside && !blocks(x - c, y - c) && !blocks(x + c, y - c) && !blocks(x - c, y + c) && !blocks(x + c, y + c)) this.open[row * this.columns + column] = 1;
-    }
-    for (const building of state.entities) {
-      if (building.kind !== 'building' || building.hp <= 0 || building.gateOpen || levelOf(building) !== level) continue;
-      for (const cell of this.cellsAround(building, buildingFor(state, building).size / 2 + UNIT_CLEARANCE)) this.open[cell] = 0;
-    }
-    for (const node of state.resources) if (node.amount > 0 && levelOf(node) === level) for (const cell of this.cellsAround(node, .7)) {
-      const x = this.left + (cell % this.columns + .5) * CELL, y = this.top + (Math.floor(cell / this.columns) + .5) * CELL;
-      if (length2D(x - node.x, y - node.y) < .7) this.open[cell] = 0;
-    }
   }
 
   /** Cells whose centers lie within a square of this radius. */

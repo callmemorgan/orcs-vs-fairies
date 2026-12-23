@@ -14,13 +14,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('lists scenery, then the main atlas of each faction', () => {
-  const [scenery, own, rival, ...rest] = battleArtUrls(manifest, ['dwarves', 'undead']);
+it('lists scenery, then the sheets of the first age, the own faction first', () => {
+  const [scenery, ...sheets] = battleArtUrls(manifest, ['dwarves', 'undead']);
   expect(scenery).toContain('/assets/tile-grass-0.webp');
-  expect(own).toEqual(['/assets/dwarf-0.json', '/assets/dwarf-0.avif']);
-  expect(rival).toEqual(['/assets/undead-0.json', '/assets/undead-0.avif']);
-  expect(rest).toEqual([]);
-  expect(battleArtUrls(manifest, ['orcs', 'orcs'])).toHaveLength(2);
+  expect(sheets[0]).toEqual(['/assets/dwarf-0.json', '/assets/dwarf-0.avif']);
+  const names = sheets.map(([data]) => data.slice('/assets/'.length, -'.json'.length));
+  const opening = (own: string, faction: string) => [`${own}-0`, `${own}-1`, `retinue-${faction}-0`, 'retinue-shared-0'];
+  expect([...names.slice(0, 4)].sort()).toEqual(opening('dwarf', 'dwarves'));
+  expect([...names].sort()).toEqual([...new Set([...opening('dwarf', 'dwarves'), ...opening('undead', 'undead')])].sort());
+  expect(battleArtUrls(manifest, ['orcs', 'orcs'])).toHaveLength(5);
   expect(battleArtUrls({}, ['orcs'])).toEqual([]);
 });
 

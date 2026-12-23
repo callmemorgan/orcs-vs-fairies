@@ -15,7 +15,8 @@ afterEach(() => {
 function mount() {
   const surface = () => ({
     fillRect: vi.fn(),
-    clearRect: vi.fn(),
+    clearRect: vi.fn(), putImageData: vi.fn(),
+    createImageData: (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
     drawImage: vi.fn(),
     beginPath: vi.fn(),
     moveTo: vi.fn(),
@@ -99,23 +100,31 @@ it('keeps focus, text nodes and scroll positions across steady ticks and updates
   expect(el('#selection-status').firstChild).toBe(status);
 });
 
-it('paints terrain only for fog changes, and refreshes a frozen map when the camera moves', () => {
+it('repaints terrain and fog only where they change, and refreshes a frozen map when the camera moves', () => {
   const { s, update, ctx, tiles, cb, el, shell } = mount();
   update();
-  expect(tiles.fillRect.mock.calls.length).toBe(s.explored[0].size + 1);
+  // The whole map starts dark. Tiles in sight are cleared and remembered ones are shaded.
+  expect(tiles.fillRect.mock.calls[0]).toEqual([0, 0, s.width, s.height]);
+  expect(tiles.clearRect).toHaveBeenCalledTimes(s.explored[0].size);
   expect(ctx.drawImage).toHaveBeenCalledTimes(1);
-  tiles.fillRect.mockClear();
+  const painted = tiles.putImageData.mock.calls.length;
+  tiles.fillRect.mockClear(); tiles.clearRect.mockClear();
   update();
   expect(tiles.fillRect).not.toHaveBeenCalled();
   const tile = [...s.visible[0]][0];
   s.visible[0].delete(tile);
   update();
+  expect(tiles.clearRect.mock.calls).toEqual([[tile % s.width, Math.floor(tile / s.width), 1, 1]]);
   expect(tiles.fillRect.mock.calls).toEqual([[tile % s.width, Math.floor(tile / s.width), 1, 1]]);
-  expect((tiles as typeof tiles & { fillStyle: string }).fillStyle).toBe('#22342d');
-  el('#pause-button').click();
-  ctx.drawImage.mockClear();
+  expect(tiles.putImageData).toHaveBeenCalledTimes(painted);
+  // A change hidden in the fog waits until the tile is seen again.
+  s.terrain[tile] = s.terrain[tile] === 'water' ? 'grass' : 'water'; s.tick++;
   update();
-  expect(tiles.fillRect).toHaveBeenCalledTimes(1);
+  expect(tiles.putImageData).toHaveBeenCalledTimes(painted);
+  s.visible[0].add(tile);
+  update();
+  expect(tiles.putImageData).toHaveBeenCalledTimes(painted + 1);
+  el('#pause-button').click();
   ctx.drawImage.mockClear();
   cb.cameraCorners = () => [{ x: 3, y: 2 }];
   update();
@@ -130,6 +139,28 @@ it('paints terrain only for fog changes, and refreshes a frozen map when the cam
   const next = createGame('undead', 9, 'fairies', { mapSize: 'small' });
   shell.update(next, [], cb as unknown as HudCallbacks);
   expect(tiles.fillRect.mock.calls[0]).toEqual([0, 0, next.width, next.height]);
+});
+
+it('reports the result with statistics and offers a rematch, the replay and the analysis', () => {
+  const { s, root, el, cb, update } = mount();
+  const rematch = vi.fn(), watchReplay = vi.fn(), openAnalysis = vi.fn();
+  Object.assign(cb, {
+    rematch: () => rematch, watchReplay: () => watchReplay, openAnalysis,
+    matchResult: () => [{ side: 0, name: 'Ironclad', own: true, gathered: 1200, mostUnits: 14, losses: 3, buildingsLost: 1, technologies: 2 }],
+  });
+  s.time = 754; s.winner = 0; s.winningTeam = s.teams[0];
+  update();
+  expect(el('.game-overlay').hidden).toBe(false);
+  expect(el('.overlay-card').dataset.result).toBe('victory');
+  expect(el('#overlay-duration').textContent).toBe('Battle time 12:34');
+  expect(el('#overlay-stats tbody tr').textContent).toBe('Ironclad (you)1,20014312');
+  expect(document.activeElement).toBe(el('#overlay-rematch'));
+  for (const id of ['rematch', 'replay', 'analysis']) el(`#overlay-${id}`).click();
+  for (const run of [rematch, watchReplay, openAnalysis]) expect(run).toHaveBeenCalledOnce();
+  el('#overlay-restart').click();
+  expect(cb.restart).toHaveBeenCalledOnce();
+  expect(root.querySelector<HTMLElement>('.overlay-card')!.dataset.result).toBeUndefined();
+  expect(el('#overlay-rematch').hidden).toBe(true);
 });
 
 it('pans from pointer down through a captured drag, clamps edges, and stops on cancel', () => {

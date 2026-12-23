@@ -25,7 +25,7 @@ import type { TeamAiReport, TeamAiState } from './team-ai';
 import { alliedAiObservation, applyAlliedPlayerCommand, processAllyDirectives } from './ally-directives';
 import { ECONOMY, FACTIONS, UPGRADES } from './content';
 import { availableBuildings, availableUnits, buildingFor, contentFactions, decodeContentBundle, factionFor, isNormalBuildingDefinition, queuedUnitFor, unitFor, upgradeFor } from './content-registry';
-import { approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
+import { hasRoute, routeEnds, approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
 import { generateMatchMap, terrainAt, TERRAIN } from './maps';
 import { notifyCommand, notifyStep } from './history-hooks';
 import { validateCommand } from './commands';
@@ -186,7 +186,7 @@ export function createGame(faction:FactionId,seed=1977,opponent:FactionId=factio
  const controllers=options.controllers??['human','ai'];return createMatch({map:{seed,size:options.mapSize??'medium',...(options.biome?{biome:options.biome}:{}),...(options.world?{world:options.world}:{})},players:[{id:0,teamId:0,factionId:faction,controller:controllers[0],ai:options.ai?.[0]},{id:1,teamId:1,factionId:opponent,controller:controllers[1],ai:options.ai?.[1]}]});
 }
 export function isGameOver(s:GameState):boolean{return s.winner!==null||s.draw;}
-export function isVisible(s:GameState,side:Side,x:number,y:number,level=0):boolean{return x>=0&&y>=0&&x<s.width&&y<s.height&&!!s.visible[side]?.has(fogKey(s,{x,y,level}));}
+export function isVisible(s:GameState,side:Side,x:number,y:number,level=0):boolean{return x>=0&&y>=0&&x<s.width&&y<s.height&&!!s.visible[side]?.has((level*s.height+Math.floor(y))*s.width+Math.floor(x));}
 interface VisibilityEntry {x:number;y:number;level:number;sight:number;losHash:number;width:number;height:number;tiles:Int32Array}
 const visibilityTileCaches=new WeakMap<GameState,Map<number,VisibilityEntry>>();
 function worldLevelLosHash(s:GameState,level:number):number{
@@ -200,6 +200,12 @@ function worldLevelLosHash(s:GameState,level:number):number{
  }
  return h>>>0;
 }
+/** Every tile in any of the sets once, in first-seen order. The buffer holds one entry per tile. */
+function unionTiles(sets:readonly Set<number>[],buffer:Uint8Array):number[]{
+ const tiles:number[]=[];buffer.fill(0);
+ for(const set of sets)for(const tile of set)if(!buffer[tile]){buffer[tile]=1;tiles.push(tile);}
+ return tiles;
+}
 export function refreshVisibility(s:GameState):void{
  updateBeacons(s,false);
  const visSets=s.visible,expSets=s.explored,playerCount=s.players.length;
@@ -207,6 +213,7 @@ export function refreshVisibility(s:GameState):void{
  let tileCache=visibilityTileCaches.get(s);
  if(!tileCache){tileCache=new Map();visibilityTileCaches.set(s,tileCache);}
  const sw=s.width,sh=s.height,area=sw*sh,hasWorld=!!s.world;
+ const seenBy=new Uint8Array(area*(s.world?.levels.length??1)); // One bit per side.
  let levelHashes:number[]|undefined;
  if(hasWorld){
   const lvls=s.world!.levels;
@@ -261,9 +268,11 @@ export function refreshVisibility(s:GameState):void{
    }
   }else{
    const vis=visSets[side],exp=expSets[side];
+   // Neighbouring units see mostly the same tiles. Add each tile to the sets once per side.
    for(let k=0;k<tiles.length;k++){
     const key=tiles[k];
-    vis.add(key);exp.add(key);
+    if(seenBy[key]&(1<<side))continue;
+    seenBy[key]|=1<<side;vis.add(key);exp.add(key);
    }
   }
  }
@@ -281,9 +290,11 @@ export function refreshVisibility(s:GameState):void{
    const members:Side[]=[];
    for(let side=0;side<playerCount;side++)if(teams[side]===team)members.push(side as Side);
    if(members.length<=1)continue;
-   const visible=new Set<number>(),explored=new Set<number>();
-   for(const side of members){for(const tile of visSets[side])visible.add(tile);for(const tile of expSets[side])explored.add(tile);}
-   for(const side of members){visSets[side].clear();for(const tile of visible)visSets[side].add(tile);for(const tile of explored)expSets[side].add(tile);}
+   const visible=unionTiles(members.map(side=>visSets[side]),seenBy),explored=unionTiles(members.map(side=>expSets[side]),seenBy);
+   for(const side of members){
+    visSets[side].clear();for(const tile of visible)visSets[side].add(tile);
+    if(expSets[side].size<explored.length)for(const tile of explored)expSets[side].add(tile);
+   }
   }
  }
  bumpVisibilityRevision(s);
@@ -637,12 +648,20 @@ function fight(s:GameState,e:Entity,b:Entity,dt:number):void{if(!factionCanFire(
   const reach=range+(b.kind==='building'?radius(s,b):0)-.1,blocked=near(s,e,b,range);
   move(s,e,b,dt,blocked?Math.max(radius(s,b)+1,Math.min(reach,distance(e,b)-.5)):reach);
  }}
+function nearestDropOff(s:GameState,worker:Entity):Entity|undefined{
+ let nearest:Entity|undefined,nearestDistance=Infinity;
+ for(const b of s.entities){
+  if(b.role!=='hq'&&b.role!=='depot'||b.side!==worker.side||!alive(b)||b.progress!==1||!sameLevel(b,worker)||b.role==='depot'&&b.definitionId===TROPHY_STANDARD.id)continue;
+  const d=distance(worker,b);if(d<nearestDistance){nearest=b;nearestDistance=d;}
+ }
+ return nearest;
+}
 function gather(s:GameState,e:Entity,target:number,dt:number):void{
  const rawNode=getResourceById(s,target);
  const node=rawNode&&sameLevel(rawNode,e)?rawNode:undefined;
  const rt=runtime(s),finite=rt.queuedGather.has(e.id)||!!e.orderQueue?.length;if(e.carried>=18||node?.amount===0&&e.carried>0||finite&&(!node||node.amount<=0)&&e.carried>0)rt.returning.add(e.id);
  if(rt.returning.has(e.id)){
- const depot=economyGatherDepot(s,e)??s.entities.filter(b=>b.side===e.side&&sameLevel(b,e)&&alive(b)&&b.kind==='building'&&b.progress===1&&(b.role==='hq'||b.role==='depot'&&b.definitionId!==TROPHY_STANDARD.id)).sort((a,b)=>distance(e,a)-distance(e,b))[0];
+ const depot=economyGatherDepot(s,e)??nearestDropOff(s,e);
  if(!depot){finishOrder(s,e);return;}if(near(s,e,depot,1.1)){const accepted=depositEconomyGather(s,e,depot,e.carried),income=accepted*s.incomeFactors[e.side];if(accepted>0){const deposit=emit(s,'gather',e,depot.id);deposit.amount=income;deposit.resource=e.carriedKind;}e.carried=Math.max(0,e.carried-accepted);if(e.carried===0)rt.returning.delete(e.id);if(e.carried===0&&finite&&(!node||node.amount<=0))finishOrder(s,e);}else move(s,e,depot,dt,radius(s,depot)+1);return;
  }
  if(!node||node.amount<=0){if(finite){finishOrder(s,e);return;}const next=s.resources.filter(n=>n.amount>0&&sameLevel(n,e)&&n.kind===(node?.kind??e.carriedKind)&&isVisible(s,e.side,n.x,n.y,levelOf(n))).sort((a,b)=>distance(e,a)-distance(e,b))[0];assign(s,e,next?{type:'gather',target:next.id}:{type:'idle'});return;}
@@ -1045,6 +1064,10 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   cachedView.view.entities=viewEntities;cachedView.view.resources=nodes;cachedView.view.players=s.players;cachedView.view.teams=s.teams;cachedView.view.content=s.content;cachedView.view.width=s.width;cachedView.view.height=s.height;
  }
  const view=cachedView.view;
+ // Nothing in the view changes while it is searched, so index it once like the state of a step.
+ beginActiveIndex(view);
+ try{return canRecoverIncome();}finally{endActiveIndex(view);}
+ function canRecoverIncome():boolean{
  // Mirror production's first permitted spawn point, rather than the blocked
  // center. Each payable-worker budget charges its full cost once.
  const spawnPoint=(producer:Entity):Vec|undefined=>{
@@ -1067,7 +1090,7 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   const reach=radius(s,depot)+1,d=distance(from,depot);
   if(d<=reach)return true;
   const approach={x:depot.x+(from.x-depot.x)/d*reach,y:depot.y+(from.y-depot.y)/d*reach,...(from.level===undefined?{}:{level:from.level})};
-  return segmentWalkable(view,from,approach)||route(view,from,depot,reach,side).length>0;
+  return segmentWalkable(view,from,approach)||hasRoute(view,from,depot,reach,side);
  };
  const cargo:Cost={wood:0,ore:0,crystal:0};
  const harvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
@@ -1079,6 +1102,15 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   if(distance(endpoint,node)<=1.2)return endpoint;
   return route(view,from,node,1,side).at(-1);
  };
+ // Most often every place to stand at a deposit can deliver, so no search is needed to pick one.
+ const canHarvest=(from:Vec,node:ResourceNode):boolean=>{
+  const ends=distance(from,node)>1.2?routeEnds(view,from,node,1.1):undefined;
+  if(ends?.some(end=>distance(end,node)<=1.2)&&ends.every(delivery)){
+   const d=distance(from,node),approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
+   return !segmentWalkable(view,from,approach)||delivery(approach);
+  }
+  const point=harvestPoint(from,node);return !!point&&delivery(point);
+ };
  for(const worker of workers){
   if(worker.carried<=0||!delivery(worker))continue;
   const gathering=worker.order.type==='gather',available=worker.order.type==='idle'||gathering;
@@ -1086,7 +1118,7 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   const returning=gathering&&(runtime(s).returning.has(worker.id)||worker.carried>=18||!!current&&(current.amount<=0||current.kind!==worker.carriedKind));
   // A different-kind gather command sends cargo home before collection. A
   // partial same-kind load needs a collection route that fills or exhausts it.
-  const trigger=available&&nodes.some(node=>sameLevel(node,worker)&&(node.kind!==worker.carriedKind||(()=>{const point=harvestPoint(worker,node);return !!point&&delivery(point);})()));
+  const trigger=available&&nodes.some(node=>sameLevel(node,worker)&&(node.kind!==worker.carriedKind||canHarvest(worker,node)));
   if(returning||trigger)cargo[worker.carriedKind]+=worker.carried*s.incomeFactors[side];
  }
  // Each deposit and each cargo load is finite and can be counted only once.
@@ -1095,12 +1127,13 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   for(const kind of kinds){
    const required=Math.max(...recruits.map(d=>d.cost[kind]));if(obtainable[kind]>=required)continue;
    for(const node of nodes.filter(n=>n.kind===kind)){
-    if(budget.collectors.some(worker=>{const point=harvestPoint(worker,node);return !!point&&delivery(point);}))obtainable[kind]+=node.amount*s.incomeFactors[side];
+    if(budget.collectors.some(worker=>canHarvest(worker,node)))obtainable[kind]+=node.amount*s.incomeFactors[side];
     if(obtainable[kind]>=required)break;
    }
   }
   return recruits.some(d=>kinds.every(kind=>obtainable[kind]>=d.cost[kind]));
  });
+ }
 }
 function coordinatedAiTeam(s:GameState,side:Side):boolean {
  return s.rules.mode==='annihilation'&&hasRecoverableAiIncome(s,side)&&playerSides(s).filter(other=>s.controllers[other]==='ai'&&!s.eliminated[other]&&isAllied(s,side,other)&&hasRecoverableAiIncome(s,other)).length>1;
@@ -1127,7 +1160,7 @@ function runTeamCoordination(s:GameState):void {
   const reservedScout=reservation?.ids.length?owned.find(e=>e.id===reservation.ids[0]):undefined;
   const scoutingNeeded=s.time>profile.scoutAt&&(!rt.initialScoutDispatched[side]||!!reservedScout&&distance(reservedScout,reservation!.destination)>2);
   const p=s.players[side],config=s.aiConfigs[side];
-  const expansion=playerAge(p)>=2&&workers.length>=profile.expansionWorkers&&owned.filter(e=>e.role==='hq').length<2&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)?available.filter(n=>sameLevel(n,hq)&&distance(n,hq)>14&&!s.entities.some(b=>alive(b)&&isAllied(s,side,b.side)&&(b.side===side||isVisible(s,side,b.x,b.y,levelOf(b)))&&(b.role==='hq'||b.role==='depot')&&distance(b,n)<8)).sort((a,b)=>distance(a,hq)-distance(b,hq))[0]:undefined;
+  const expansion=playerAge(p)>=2&&workers.length>=profile.expansionWorkers&&owned.filter(e=>e.role==='hq').length<2&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)?available.filter(n=>sameLevel(n,hq)&&distance(n,hq)>14&&!s.entities.some(b=>(b.role==='hq'||b.role==='depot')&&alive(b)&&distance(b,n)<8&&isAllied(s,side,b.side)&&(b.side===side||isVisible(s,side,b.x,b.y,levelOf(b))))).sort((a,b)=>distance(a,hq)-distance(b,hq))[0]:undefined;
   const waveReadyAt=rt.aiWave[side]+Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor);
   reports.push({side,teamId:s.teams[side],time:s.time,hq:{x:hq.x,y:hq.y,...(hq.level===undefined?{}:{level:hq.level})},fighters:army.map(e=>({id:e.id,role:e.role as Exclude<UnitRole,'worker'>,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})})),
    threats:seen.filter(e=>distance(e,hq)<12).map(e=>({id:e.id,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})})),targets,readyToAttack:army.length>=2,soloReadyToAttack:army.length>=Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)),soloAttackSize:Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)),waveReadyAt,scoutingNeeded,...(expansion?{expansion:{x:expansion.x,y:expansion.y,...(expansion.level===undefined?{}:{level:expansion.level})}}:{})});

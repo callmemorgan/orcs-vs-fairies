@@ -1,11 +1,12 @@
 import Phaser from 'phaser';
 import { MARKER_SHAPES, type OwnershipRelation } from './Appearance';
+import { BAR, type Activity } from './StatusBars';
 import { FOG_DETAIL, FOG_MARGIN, FogField } from './FogField';
 import type { GameState, Side } from '../core/types';
 
 const UI_ATLAS_KEY = '__ovf_ui_sprites';
 const FOG_TEX_KEY = '__ovf_fog_grid';
-const ATLAS_WIDTH = 1024, ATLAS_HEIGHT = 512;
+const ATLAS_WIDTH = 1024, ATLAS_HEIGHT = 768;
 const SUPERSAMPLE = 2;
 const INV_SS = 1 / SUPERSAMPLE;
 /** World width of an ownership mark at scale 1. */
@@ -52,7 +53,7 @@ interface SpritePool {
 export class SceneSprites {
   private readonly supported: boolean;
   private atlasReady = false;
-  private readonly pools: Record<'shadow' | 'markFill' | 'markRing' | 'ownBadgeFill' | 'ownBadgeStroke' | 'badgeFill' | 'badgeStroke' | 'barBg' | 'barFg', SpritePool>;
+  private readonly pools: Record<'shadow' | 'markFill' | 'markRing' | 'ownBadgeFill' | 'ownBadgeStroke' | 'badgeFill' | 'badgeStroke' | 'barBg' | 'barFg' | 'glint' | 'puff' | 'cloud', SpritePool>;
   private fogTexture: Phaser.Textures.CanvasTexture | null = null;
   private fogImageData: ImageData | null = null;
   private fogContainer: Phaser.GameObjects.Container | null = null;
@@ -65,11 +66,14 @@ export class SceneSprites {
       typeof scene.add?.image === 'function' &&
       typeof scene.add?.container === 'function';
     this.pools = {
+      glint: { depth: -50, items: [], used: 0 },
       shadow: { depth: 0, items: [], used: 0 },
       markFill: { depth: 0.1, items: [], used: 0 },
       markRing: { depth: 0.2, items: [], used: 0 },
       ownBadgeFill: { depth: 0.3, items: [], used: 0 },
       ownBadgeStroke: { depth: 0.4, items: [], used: 0 },
+      puff: { depth: 99997, items: [], used: 0 },
+      cloud: { depth: 99998, items: [], used: 0 },
       badgeFill: { depth: 100000.4, items: [], used: 0 },
       badgeStroke: { depth: 100000.5, items: [], used: 0 },
       barBg: { depth: 100000.6, items: [], used: 0 },
@@ -98,6 +102,7 @@ export class SceneSprites {
     const frame = (name: string, width: number, height: number, draw: () => void) => {
       const w = Math.ceil(width * SUPERSAMPLE), h = Math.ceil(height * SUPERSAMPLE);
       if (shelfX + w > ATLAS_WIDTH) { shelfX = 0; shelfY += shelfHeight + 2; shelfHeight = 0; }
+      if (shelfY + h > ATLAS_HEIGHT) throw new Error(`The marker sheet has no room for ${name}.`);
       ctx.save();
       ctx.translate(shelfX + w / 2, shelfY + h / 2);
       ctx.scale(SUPERSAMPLE, SUPERSAMPLE);
@@ -196,7 +201,46 @@ export class SceneSprites {
 
     // Solid white texels for batched health/progress bars and projectile squares.
     frame('px', 2, 2, () => { ctx.fillStyle = '#ffffff'; ctx.fillRect(-1, -1, 2, 2); });
-    // Impact ring for combat effects.
+
+    // Veteran ranks: one to three stacked chevrons, small enough to sit beside a health bar.
+    for (const rank of [1, 2, 3]) frame(`rank-${rank}`, 11, 12, () => {
+      ctx.lineCap = 'round';
+      strokeCased(() => {
+        for (let i = 0; i < rank; i++) {
+          const y = (rank - 1) * 1.5 - i * 3;
+          ctx.beginPath(); ctx.moveTo(-3, y + 1.4); ctx.lineTo(0, y - 1.2); ctx.lineTo(3, y + 1.4); ctx.stroke();
+        }
+      }, 1.4);
+    });
+    frame('promotion', 11, 11, () => strokeCased(() => { ctx.beginPath(); ctx.moveTo(-3, 0); ctx.lineTo(3, 0); ctx.moveTo(0, -3); ctx.lineTo(0, 3); ctx.stroke(); }, 1.8));
+    frame('crewless', 16, 16, () => strokeCased(() => { ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.moveTo(-3.5, 3.5); ctx.lineTo(3.5, -3.5); ctx.stroke(); }, 1.6));
+
+    // Ambience. Clouds are drawn enlarged many times, so a small soft blob is enough.
+    const blob = (radius: number, color: string, strength: string) => {
+      const soft = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+      soft.addColorStop(0, color + strength);
+      soft.addColorStop(.5, color + '66');
+      soft.addColorStop(1, color + '00');
+      ctx.fillStyle = soft;
+      ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.fill();
+    };
+    frame('cloud', 96, 48, () => {
+      ctx.scale(1, .5);
+      for (const [x, y, radius] of [[-20, 4, 26], [2, -10, 32], [22, 8, 25], [0, 16, 24]] as const) { ctx.save(); ctx.translate(x, y); blob(radius, '#0b1a22', '99'); ctx.restore(); }
+    });
+    frame('puff', 26, 26, () => blob(12, '#ffffff', 'cc'));
+    frame('glint', 22, 8, () => {
+      // Two thin lenses of light, like sun on a small swell.
+      for (const [x, y, half] of [[-2, -1, 8], [4, 1.6, 5]] as const) {
+        ctx.save(); ctx.translate(x, y); ctx.scale(half, 1);
+        const light = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        light.addColorStop(0, '#ffffff');
+        light.addColorStop(.55, '#ffffffa0');
+        light.addColorStop(1, '#ffffff00');
+        ctx.fillStyle = light;
+        ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      }
+    });
 
     canvasTex.refresh();
     this.atlasReady = true;
@@ -253,6 +297,9 @@ export class SceneSprites {
   }
 
   beginActors(): void {
+    this.pools.glint.used = 0;
+    this.pools.puff.used = 0;
+    this.pools.cloud.used = 0;
     this.pools.shadow.used = 0;
     this.pools.markFill.used = 0;
     this.pools.markRing.used = 0;
@@ -261,6 +308,9 @@ export class SceneSprites {
   }
 
   endActors(): void {
+    this.hideUnused(this.pools.glint);
+    this.hideUnused(this.pools.puff);
+    this.hideUnused(this.pools.cloud);
     this.hideUnused(this.pools.shadow);
     this.hideUnused(this.pools.markFill);
     this.hideUnused(this.pools.markRing);
@@ -315,20 +365,31 @@ export class SceneSprites {
     this.acquire(onGround ? this.pools.ownBadgeStroke : this.pools.badgeStroke, `badge-stroke-${s}`, x, y, scale, strokeColor, 1);
   }
 
-  addHealthBar(cx: number, y: number, w: number, ratio: number, fillColor: number): void {
-    this.acquireRect(this.pools.barBg, cx - w * 0.5 - 1, y - 1, w + 2, 5, 0x182426, 0.9);
-    const fw = w * Math.max(0, ratio);
-    if (fw > 0) this.acquireRect(this.pools.barFg, cx - w * 0.5, y, fw, 3, fillColor, 1);
-  }
+  addGlint(x: number, y: number, size: number, alpha: number): void { this.acquire(this.pools.glint, 'glint', x, y, size * INV_SS, 0xe9fbff, alpha); }
+  addPuff(x: number, y: number, size: number, alpha: number): void { this.acquire(this.pools.puff, 'puff', x, y, size * INV_SS, 0xc9c6bf, alpha); }
+  /** A broad, faint shadow over the land and everything on it. */
+  addCloud(x: number, y: number, size: number): void { this.acquire(this.pools.cloud, 'cloud', x, y, size * 8 * INV_SS, 0xffffff, .3); }
+  addCrewless(x: number, y: number): void { this.acquire(this.pools.badgeStroke, 'crewless', x, y, INV_SS, 0xc8d0d6, 1); }
 
-  addProgressBar(x: number, y: number, w: number, h: number, ratio: number, bgColor: number, bgAlpha: number, fillColor: number): void {
-    this.acquireRect(this.pools.barBg, x, y, w, h, bgColor, bgAlpha);
-    const fw = w * Math.max(0, Math.min(1, ratio));
-    if (fw > 0) this.acquireRect(this.pools.barFg, x, y, fw, h, fillColor, 1);
+  /**
+   * The one status bar used for everything: owner-colored health, an optional activity line
+   * attached below it, and the veteran rank on its left.
+   */
+  addStatus(cx: number, y: number, kind: 'building' | 'unit' | 'compact', health: number, color: number, activity?: Activity, rank = 0, rankColor = 0xffffff, promotion = false): void {
+    const w = BAR[kind], h = kind === 'compact' ? BAR.compactHeight : BAR.height, left = cx - w / 2, line = activity && kind !== 'compact' ? 2.5 : 0;
+    this.acquireRect(this.pools.barBg, left - 1, y - 1, w + 2, h + 2 + line, 0x101a1c, .88);
+    const filled = w * Math.max(0, Math.min(1, health));
+    if (filled > 0) {
+      this.acquireRect(this.pools.barFg, left, y, filled, h, color, 1);
+      if (kind !== 'compact') this.acquireRect(this.pools.barFg, left, y, filled, 1, 0xffffff, .35);
+    }
+    if (activity && line) this.acquireRect(this.pools.barFg, left, y + h + 1, w * Math.max(0, Math.min(1, activity.value)), 1.5, activity.color, 1);
+    if (rank > 0) this.acquire(this.pools.badgeStroke, `rank-${Math.min(3, rank)}`, left - 7, y + 1.5, INV_SS, rankColor, 1);
+    if (promotion) this.acquire(this.pools.badgeStroke, 'promotion', left + w + 7, y + 1.5, INV_SS, 0xf4d77f, 1);
   }
 
   /** Draws fog as one image, rotated 45 degrees and squashed to half height to match the map. */
-  updateFog(state: GameState, viewSide: Side, viewLevel: number): boolean {
+  updateFog(state: GameState, viewSide: Side, viewLevel: number, ease = false): boolean {
     if (!this.supported) return false;
     const w = state.width, h = state.height;
     if (!this.fogTexture || !this.fogField || this.fogField.mapWidth !== w || this.fogField.mapHeight !== h || !this.scene.textures.exists(FOG_TEX_KEY)) {
@@ -344,11 +405,18 @@ export class SceneSprites {
       this.fogImage = img;
       this.fogContainer = this.scene.add.container(this.ox, this.oy, [img]).setScale(1, 0.5).setDepth(100000);
     }
-    if (this.fogField.update(state.visible[viewSide], state.explored[viewSide], viewLevel * w * h)) {
-      this.fogTexture.getContext().putImageData(this.fogImageData!, 0, 0);
-      this.fogTexture.refresh();
-    }
+    if (this.fogField.update(state.visible[viewSide], state.explored[viewSide], viewLevel * w * h, ease)) this.uploadFog();
     return true;
+  }
+
+  /** Moves a fog change along. Costs nothing once the fog has settled. */
+  easeFog(milliseconds: number): void {
+    if (this.fogField?.ease(milliseconds)) this.uploadFog();
+  }
+
+  private uploadFog(): void {
+    this.fogTexture!.getContext().putImageData(this.fogImageData!, 0, 0);
+    this.fogTexture!.refresh();
   }
 
   onRestoreWebGL(state: GameState, viewSide: Side, viewLevel: number): void {

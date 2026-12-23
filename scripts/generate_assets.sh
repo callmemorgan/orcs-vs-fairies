@@ -85,12 +85,12 @@ if [[ "$pack_only" == false ]]; then
 fi
 printf 'Packing all asset kinds...\n'
 "$python_bin" scripts/pack_assets.py --kinds units buildings environment 2>&1 | tee "$log_dir/pack.log"
+"$python_bin" scripts/pack_companions.py 2>&1 | tee "$log_dir/companions-pack.log"
 if command -v node >/dev/null 2>&1; then
   node scripts/repack-atlases.mjs 2>&1 | tee "$log_dir/compact.log"
 else
   printf 'Node is unavailable. Keeping the larger, per-actor pages.\n'
 fi
-"$python_bin" scripts/pack_companions.py 2>&1 | tee "$log_dir/companions-pack.log"
 printf 'Validating packed assets...\n'
 "$python_bin" scripts/validate_assets.py 2>&1 | tee "$log_dir/validate.log"
 printf 'Generation and structural validation finished. Browser and visual review remain separate.\n'

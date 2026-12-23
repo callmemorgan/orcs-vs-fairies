@@ -1,4 +1,8 @@
-"""Add trimmed Phaser pages to an existing game export without repacking base art."""
+"""Add trimmed Phaser pages to an existing game export without repacking base art.
+
+The pages are lossless PNG. Run repack-atlases.mjs next to turn them into the
+AVIF sheets that the game loads.
+"""
 
 from collections import defaultdict
 import json
@@ -6,7 +10,7 @@ from pathlib import Path
 import sys
 from PIL import Image
 from pack_assets import building_mounts
-from sprite_encoding import save_lossless, save_sheet
+from sprite_encoding import save_lossless
 from sprite_sampling import SpriteSheets, tile_sample
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,15 +61,15 @@ def save_pages(manifest, group, items):
     for key, sheet, frames in pages:
         w, h = sheet.getbbox()[2:]
         sheet = sheet.crop((0, 0, w + 2, h + 2))
-        save_sheet(sheet, OUT / f"{key}.avif")
+        sheet.save(OUT / f"{key}.png", compress_level=1)
         atlas = dict(
             frames=frames,
             meta=dict(
-                image=f"{key}.avif", format="RGBA8888", size=dict(w=sheet.width, h=sheet.height), scale="1"
+                image=f"{key}.png", format="RGBA8888", size=dict(w=sheet.width, h=sheet.height), scale="1"
             ),
         )
         (OUT / f"{key}.json").write_text(json.dumps(atlas, separators=(",", ":")))
-        manifest["atlases"].append(dict(key=key, image=f"/assets/{key}.avif", data=f"/assets/{key}.json"))
+        manifest["atlases"].append(dict(key=key, image=f"/assets/{key}.png", data=f"/assets/{key}.json"))
 
 
 def pack():

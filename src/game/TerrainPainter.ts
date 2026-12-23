@@ -11,7 +11,7 @@ const MAX_CHUNK = 4096;
 const SHEET_IMAGES: Record<keyof typeof SHEET_SLOTS, string> = {
   water: 'tile-water', shallows: 'tile-shallows', ice: 'tile-ice', mud: 'tile-mud', road: 'tile-dirt-0', sand: 'tile-sand',
   rock: 'tile-rock', snow: 'tile-snow', grass: 'tile-grass-0', forest: 'tile-forest', grass1: 'tile-grass-1', grass2: 'tile-grass-2',
-  grass3: 'tile-grass-3', road1: 'tile-dirt-1', road2: 'tile-dirt-2', stones: 'tile-rock', bridge: 'tile-bridge', thicket: 'tree-pine',
+  grass3: 'tile-grass-3', road1: 'tile-dirt-1', road2: 'tile-dirt-2', stones: 'tile-rock', thicket: 'tree-pine',
 };
 /** The visible part of tree-pine.png, down to the foot of its trunk. */
 const PINE = { x: 38, y: 53, width: 109, height: 155 };
@@ -142,7 +142,7 @@ export class TerrainPainter {
         }
         continue;
       }
-      const objects = name === 'stones' || name === 'bridge';
+      const objects = name === 'stones';
       // Flat tiles are 64×32 around their center; the older 64×64 images leave room above.
       const left = SHEET.centerX - 32, top = SHEET.centerY - (source.height > source.width / 2 ? 44 : 16), height = source.height * 64 / source.width;
       pen.clearRect(0, 0, SHEET.cell, SHEET.cell);
