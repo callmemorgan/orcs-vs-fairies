@@ -270,6 +270,8 @@ interface Grid {
   regions: Int32Array | undefined;
   regionBuffer: Int32Array | undefined;
   search: SearchBuffers | undefined;
+  /** Finished searches, kept until the ground changes. */
+  paths: Map<string, readonly Vec[]>;
 }
 
 const grids = new WeakMap<GameState, Map<number, Grid>>();
@@ -381,6 +383,7 @@ function refreshCells(s: GameState, grid: Grid, minX: number, minY: number, maxX
     }
   }
   grid.regions = undefined;
+  grid.paths.clear();
 }
 
 function refreshAround(s: GameState, grid: Grid, o: Obstacle): void {
@@ -395,7 +398,7 @@ function createGrid(s: GameState, cell: number, level: number): Grid {
     terrain: [], terrainCopy: [], elevationCopy: undefined, obstacles: [],
     checkedStepId: -1, checkedTerrainRev: -1,
     blocked: new Uint8Array(cells), ground: new Uint8Array(cells), exits: new Uint8Array(cells),
-    regions: undefined, regionBuffer: undefined, search: undefined,
+    regions: undefined, regionBuffer: undefined, search: undefined, paths: new Map(),
   };
 }
 
@@ -449,42 +452,61 @@ function gridFor(s: GameState, cell: number, level: number): Grid {
   return grid;
 }
 
+function searchBuffers(grid: Grid): SearchBuffers {
+  const cells = grid.blocked.length;
+  return grid.search ??= {
+    score: new Float64Array(cells),
+    parent: new Int32Array(cells),
+    seenStamp: new Uint32Array(cells),
+    closedStamp: new Uint32Array(cells),
+    goalStamp: new Uint32Array(cells),
+    stamp: 0,
+    heapKey: new Int32Array(256),
+    heapScore: new Float64Array(256),
+  };
+}
+
 /** Number the connected regions, so a search knows at once whether its goal can be reached. */
 function regionsOf(grid: Grid): Int32Array {
   if (grid.regions) return grid.regions;
   const { width, exits, blocked } = grid, cells = blocked.length;
   const regions = grid.regionBuffer ??= new Int32Array(cells);
   regions.fill(0);
-  const stack: number[] = [];
-  let region = 0;
+  // Each cell is stacked once, so the search's parent list is big enough to hold the stack.
+  const stack = searchBuffers(grid).parent;
+  let region = 0, depth = 0;
   for (let seed = 0; seed < cells; seed++) {
     if (blocked[seed] || regions[seed]) continue;
     regions[seed] = ++region;
-    stack.push(seed);
-    while (stack.length) {
-      const k = stack.pop()!, mask = exits[k];
+    stack[depth++] = seed;
+    while (depth > 0) {
+      const k = stack[--depth], mask = exits[k];
       for (let dir = 0; dir < 8; dir++) {
         if (!(mask & (1 << dir))) continue;
         const n = k + NEIGHBOR_DY[dir] * width + NEIGHBOR_DX[dir];
-        if (!regions[n]) { regions[n] = region; stack.push(n); }
+        if (!regions[n]) { regions[n] = region; stack[depth++] = n; }
       }
     }
   }
   return grid.regions = regions;
 }
 
+const searchable = (from: Vec, to: Vec, reach: number) => sameLevel(from, to)
+  && [from.x, from.y, to.x, to.y, reach].every(Number.isFinite);
+
 // Half-tile A* retains passages wide enough for a unit but missed by tile centers.
 // Continuous connectors and edges prevent cutting through corners and deposits.
 export function route(s: GameState, from: Vec, to: Vec, reach: number, side?: Side): Vec[] {
-  if (!Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(to.x) || !Number.isFinite(to.y) || !Number.isFinite(reach) || !sameLevel(from, to)) return [];
+  if (!searchable(from, to, reach)) return [];
   const coarse = routeOnGrid(s, from, to, reach, 0.5, side);
   return coarse.length ? coarse : routeOnGrid(s, from, to, reach, 0.25, side);
 }
 
 const SETTLE_BUDGET = 3000;
+const MAX_KEPT_PATHS = 512;
 /** Like route, but an unreachable destination leads as close to it as the ground allows. */
 export function approachRoute(s: GameState, from: Vec, to: Vec, reach: number, side?: Side): Vec[] {
-  if (!Number.isFinite(from.x) || !Number.isFinite(from.y) || !Number.isFinite(to.x) || !Number.isFinite(to.y) || !Number.isFinite(reach) || !sameLevel(from, to)) return [];
+  if (!searchable(from, to, reach)) return [];
   const coarse = routeOnGrid(s, from, to, reach, 0.5, side);
   return coarse.length ? coarse : routeOnGrid(s, from, to, reach, 0.25, side, true);
 }
@@ -517,44 +539,78 @@ function stepCosts(cell: number, speeds?: Partial<Record<TerrainKind, number>>):
   return costs;
 }
 
-// Refine only failed searches: legal one-tile building gaps can fall between coarse centers.
-function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: number, side?: Side, settle = false): Vec[] {
-  const level = levelOf(from), grid = gridFor(s, CELL, level), { width, height, blocked } = grid;
-  const totalCells = width * height;
-  const fromX = from.x, fromY = from.y, toX = to.x, toY = to.y;
-  const sx = Math.floor(fromX / CELL), sy = Math.floor(fromY / CELL), start = sy * width + sx;
+/** Open cells that a unit standing at a point can step onto directly. */
+function startCells(s: GameState, grid: Grid, from: Vec): number[] {
+  const { cell, level, width, height, blocked } = grid;
+  const sx = Math.floor(from.x / cell), sy = Math.floor(from.y / cell), start = sy * width + sx;
   const starts: number[] = [];
-  if (!blocked[start] && segmentWalkableCoords(s, fromX, fromY, (sx + 0.5) * CELL, (sy + 0.5) * CELL, level)) {
+  if (!blocked[start] && segmentWalkableCoords(s, from.x, from.y, (sx + 0.5) * cell, (sy + 0.5) * cell, level)) {
     starts.push(start);
   } else {
     for (let ring = 1; ring <= 4 && !starts.length; ring++) {
       const y0 = Math.max(0, sy - ring), y1 = Math.min(height - 1, sy + ring);
       const x0 = Math.max(0, sx - ring), x1 = Math.min(width - 1, sx + ring);
       for (let y = y0; y <= y1; y++) {
-        const py = (y + 0.5) * CELL, rowOff = y * width;
+        const py = (y + 0.5) * cell, rowOff = y * width;
         for (let x = x0; x <= x1; x++) {
           const k = rowOff + x;
-          if (!blocked[k] && segmentWalkableCoords(s, fromX, fromY, (x + 0.5) * CELL, py, level)) starts.push(k);
+          if (!blocked[k] && segmentWalkableCoords(s, from.x, from.y, (x + 0.5) * cell, py, level)) starts.push(k);
         }
       }
     }
   }
+  return starts;
+}
+
+/** Open cells within reach of a destination. */
+function goalCells(grid: Grid, to: Vec, reach: number): number[] {
+  const { cell, width, height, blocked } = grid, goals: number[] = [];
+  const y0 = Math.max(0, Math.floor((to.y - reach) / cell)), y1 = Math.min(height, Math.ceil((to.y + reach) / cell));
+  const x0 = Math.max(0, Math.floor((to.x - reach) / cell)), x1 = Math.min(width, Math.ceil((to.x + reach) / cell));
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const k = y * width + x;
+      if (!blocked[k] && length2D((x + 0.5) * cell - to.x, (y + 0.5) * cell - to.y) <= reach) goals.push(k);
+    }
+  }
+  return goals;
+}
+
+const goalReach = (reach: number) => Math.max(reach + 0.2, 0.4);
+
+/** Whether route() finds a way. It is answered from the connected regions, without a search. */
+export function hasRoute(s: GameState, from: Vec, to: Vec, reach: number, side?: Side): boolean {
+  if (!searchable(from, to, reach)) return false;
+  for (const cell of [0.5, 0.25]) {
+    const grid = gridFor(s, cell, levelOf(from)), regions = regionsOf(grid);
+    const starts = startCells(s, grid, from), goals = goalCells(grid, to, goalReach(reach));
+    // A unit that already stands on a goal cell may get an empty route.
+    if (goals.some(k => starts.includes(k))) return route(s, from, to, reach, side).length > 0;
+    if (goals.some(goal => starts.some(start => regions[start] === regions[goal]))) return true;
+  }
+  return false;
+}
+
+// Refine only failed searches: legal one-tile building gaps can fall between coarse centers.
+function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, cell: number, side?: Side, settle = false): Vec[] {
+  const level = levelOf(from), grid = gridFor(s, cell, level);
+  const key = `${from.x},${from.y},${to.x},${to.y},${reach},${side},${settle}`;
+  let path = grid.paths.get(key);
+  if (!path) {
+    path = searchGrid(s, grid, from, to, reach, side, settle);
+    if (grid.paths.size >= MAX_KEPT_PATHS) grid.paths.clear();
+    grid.paths.set(key, path);
+  }
+  // Callers use up the points of a path as a unit passes them.
+  return path.map(point => ({ ...point }));
+}
+
+function searchGrid(s: GameState, grid: Grid, from: Vec, to: Vec, reach: number, side: Side | undefined, settle: boolean): Vec[] {
+  const { cell, level, width } = grid, fromX = from.x, fromY = from.y, toX = to.x, toY = to.y;
+  const starts = startCells(s, grid, from);
   if (!starts.length) return [];
 
-  let search = grid.search;
-  if (!search) {
-    search = {
-      score: new Float64Array(totalCells),
-      parent: new Int32Array(totalCells),
-      seenStamp: new Uint32Array(totalCells),
-      closedStamp: new Uint32Array(totalCells),
-      goalStamp: new Uint32Array(totalCells),
-      stamp: 0,
-      heapKey: new Int32Array(256),
-      heapScore: new Float64Array(256),
-    };
-    grid.search = search;
-  }
+  const regions = regionsOf(grid), search = searchBuffers(grid);
   if (search.stamp >= 0xfffffffe) {
     search.seenStamp.fill(0);
     search.closedStamp.fill(0);
@@ -564,22 +620,9 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
   const stamp = ++search.stamp;
   const { score, parent, seenStamp, closedStamp, goalStamp } = search;
 
-  const rr = Math.max(reach + 0.2, 0.4);
-  const regions = regionsOf(grid), startRegions = new Set(starts.map(k => regions[k]));
-  let goalCount = 0, reachable = false;
-  const gy0 = Math.max(0, Math.floor((toY - rr) / CELL)), gy1 = Math.min(height, Math.ceil((toY + rr) / CELL));
-  const gx0 = Math.max(0, Math.floor((toX - rr) / CELL)), gx1 = Math.min(width, Math.ceil((toX + rr) / CELL));
-  for (let y = gy0; y < gy1; y++) {
-    const py = (y + 0.5) * CELL, rowOff = y * width;
-    for (let x = gx0; x < gx1; x++) {
-      const k = rowOff + x;
-      if (!blocked[k] && length2D((x + 0.5) * CELL - toX, py - toY) <= rr) {
-        goalStamp[k] = stamp;
-        goalCount++;
-        reachable ||= startRegions.has(regions[k]);
-      }
-    }
-  }
+  const rr = goalReach(reach), goals = goalCells(grid, to, rr), goalCount = goals.length;
+  const startRegions = new Set(starts.map(k => regions[k])), reachable = goals.some(k => startRegions.has(regions[k]));
+  for (const k of goals) goalStamp[k] = stamp;
   if (!reachable && !settle) return [];
   // Moving less than a tile closer is not worth leaving the current position for.
   const nearest = reachable ? 0 : nearestApproach(grid, regions, startRegions, toX, toY);
@@ -588,7 +631,6 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
   let heapKey = search.heapKey;
   let heapScore = search.heapScore;
   let openLen = 0;
-
   const push = (key: number, value: number) => {
     if (openLen >= heapKey.length) {
       const nextCap = heapKey.length * 2;
@@ -613,7 +655,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
 
   for (let idx = 0; idx < starts.length; idx++) {
     const k = starts[idx];
-    const kx = (k % width + 0.5) * CELL, ky = (Math.floor(k / width) + 0.5) * CELL;
+    const kx = (k % width + 0.5) * cell, ky = (Math.floor(k / width) + 0.5) * cell;
     const g = length2D(fromX - kx, fromY - ky);
     score[k] = g;
     parent[k] = -1;
@@ -623,7 +665,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
   }
 
   const speeds = side !== undefined ? factionFor(s, side).terrainSpeeds : undefined;
-  const costs = stepCosts(CELL, speeds), { exits, ground } = grid;
+  const costs = stepCosts(cell, speeds), { exits, ground } = grid;
   let end = -1;
   // With no open goal cell a bounded search is enough: it heads for the goal first.
   let budget = goalCount === 0 ? SETTLE_BUDGET : Infinity, settled = -1, settledDistance = length2D(fromX - toX, fromY - toY) - 1;
@@ -654,7 +696,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
     }
     closedStamp[k] = stamp;
     const x = k % width, y = Math.floor(k / width);
-    const kxPos = (x + 0.5) * CELL, kyPos = (y + 0.5) * CELL;
+    const kxPos = (x + 0.5) * cell, kyPos = (y + 0.5) * cell;
     const kScore = score[k], mask = exits[k];
     if (!reachable) {
       const remaining = length2D(kxPos - toX, kyPos - toY);
@@ -671,7 +713,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
         seenStamp[n] = stamp;
         score[n] = value;
         parent[n] = k;
-        const h = Math.max(0, length2D((nx + 0.5) * CELL - toX, (ny + 0.5) * CELL - toY) - rr) / 1.15;
+        const h = Math.max(0, length2D((nx + 0.5) * cell - toX, (ny + 0.5) * cell - toY) - rr) / 1.15;
         push(n, value + h);
       }
     }
@@ -681,7 +723,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, CELL: numb
   if (end === -1) return [];
   const result: Vec[] = [];
   for (let k = end; k !== -1; k = parent[k]) {
-    const px = (k % width + 0.5) * CELL, py = (Math.floor(k / width) + 0.5) * CELL;
+    const px = (k % width + 0.5) * cell, py = (Math.floor(k / width) + 0.5) * cell;
     if (parent[k] !== -1 || length2D(fromX - px, fromY - py) > 0.08) {
       result.push(level ? { x: px, y: py, level } : { x: px, y: py });
     }

@@ -3,7 +3,7 @@ import { levelOf,sameLevel } from './world-map';
 import { length2D } from './geometry';
 import { FACTIONS } from './content';
 import { terrainAt, TERRAIN } from './maps';
-import { route, segmentWalkable, walkable } from './navigation';
+import { hasRoute, route, segmentWalkable, walkable } from './navigation';
 import { AGE_NAMES, buildingAgeRequired, playerAge } from './progression';
 import { canPlace, captureRuntime, isGameOver, issueCommand, isVisible } from './simulation';
 import type { BuildingRole, Command, Entity, GameState, ResourceKind, ResourceNode, Side, Vec } from './types';
@@ -106,7 +106,7 @@ function reachable(view: GameState, worker: Vec, target: Vec, reach: number, sid
   if (d <= reach) return true;
   // Connect to the interaction radius, since a resource center itself is an obstacle.
   const approach = { x: target.x + (worker.x - target.x) / d * reach, y: target.y + (worker.y - target.y) / d * reach,...(target.level===undefined?{}:{level:target.level}) };
-  return segmentWalkable(view, worker, approach) || route(view, worker, target, reach, side).length > 0;
+  return segmentWalkable(view, worker, approach) || hasRoute(view, worker, target, reach, side);
 }
 function harvestPoint(view: GameState, worker: Entity, node: ResourceNode, side: Side): Vec | undefined {
   if(!sameLevel(worker,node))return undefined;

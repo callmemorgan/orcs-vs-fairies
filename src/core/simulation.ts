@@ -25,7 +25,7 @@ import type { TeamAiReport, TeamAiState } from './team-ai';
 import { alliedAiObservation, applyAlliedPlayerCommand, processAllyDirectives } from './ally-directives';
 import { ECONOMY, FACTIONS, UPGRADES } from './content';
 import { availableBuildings, availableUnits, buildingFor, contentFactions, decodeContentBundle, factionFor, isNormalBuildingDefinition, queuedUnitFor, unitFor, upgradeFor } from './content-registry';
-import { approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
+import { hasRoute, approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
 import { generateMatchMap, terrainAt, TERRAIN } from './maps';
 import { notifyCommand, notifyStep } from './history-hooks';
 import { validateCommand } from './commands';
@@ -1078,7 +1078,7 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   const reach=radius(s,depot)+1,d=distance(from,depot);
   if(d<=reach)return true;
   const approach={x:depot.x+(from.x-depot.x)/d*reach,y:depot.y+(from.y-depot.y)/d*reach,...(from.level===undefined?{}:{level:from.level})};
-  return segmentWalkable(view,from,approach)||route(view,from,depot,reach,side).length>0;
+  return segmentWalkable(view,from,approach)||hasRoute(view,from,depot,reach,side);
  };
  const cargo:Cost={wood:0,ore:0,crystal:0};
  const harvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
