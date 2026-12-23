@@ -7,7 +7,7 @@ import { parseAst, type Plugin } from 'vite';
 
 /**
  * Gives every file in public/assets a content-hashed name in production builds:
- * `/assets/orc-0.webp` is emitted as `/assets/orc-0.1a2b3c4d.webp`.
+ * `/assets/orc-0.avif` is emitted as `/assets/orc-0.1a2b3c4d.webp`.
  *
  * Source code keeps writing plain `/assets/...` URLs, which is what the dev
  * server serves. The build rewrites them in TypeScript, CSS and the manifest.

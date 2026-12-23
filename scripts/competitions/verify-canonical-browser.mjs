@@ -573,7 +573,7 @@ export async function verifyBrowser({ browser, base, output, protocolVersion, ch
     const signedOut = await uiResponse(host.page, 'POST', '/api/auth/logout', () => logout.click()); assert.equal(signedOut.status, 200);
     await host.page.waitForFunction(() => window.rts.cosmetics.players.every(row => ['banner', 'decoration', 'portrait'].every(slot => row[slot] === undefined)) && window.rts.cosmetics.buildings.length === 0);
     await online.getByRole('button', { name: 'Close online play', exact: true }).click(); await sleep(250);
-    assert.equal(await host.page.locator('#banner-portrait').getAttribute('alt'), ''); assert.match(await host.page.locator('#banner-portrait').getAttribute('src'), /\/assets\/portrait-orcs\.png$/);
+    assert.equal(await host.page.locator('#banner-portrait').getAttribute('alt'), ''); assert.match(await host.page.locator('#banner-portrait').getAttribute('src'), /\/assets\/portrait-orcs\.webp$/);
     assert.equal(await host.page.locator('.cosmetic-banner').getAttribute('data-cosmetic'), ''); summary.browser.signedOut = await diagnostics(host.page);
     await host.page.screenshot({ path: path.join(directory, 'native-account-logout-clears-cosmetics.png') });
     record('native account logout clears local cosmetic players, building decorations, banner, and HUD portrait');

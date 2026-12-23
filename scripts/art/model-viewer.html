@@ -151,7 +151,7 @@ function showList(){
     img.alt='';
     const thumb=document.createElement('div');thumb.className='thumb';
     const actor=['unit','building'].includes(m.kind);
-    img.src=imagePath(actor?'selection-'+m.id.replace(':','-')+'.png':cell[0]);
+    img.src=imagePath(actor?'selection-'+m.id.replace(':','-')+'.webp':cell[0]);
     if(!actor&&m.clips.idle.rows[0].length>1){
       const crop=document.createElement('span'),z=38/Math.max(cell[3],cell[4]);
       crop.style.width=cell[3]*z+'px';crop.style.height=cell[4]*z+'px';

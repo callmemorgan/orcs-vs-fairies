@@ -10,10 +10,10 @@ The editable sources are Blender scenes. Phaser draws transparent, pre-rendered 
 
 ## Delivery and caching
 
-Source code, stylesheets and the manifest use plain URLs such as `/assets/orc-0.webp`. The dev server serves those names. In a production build, the [asset version plugin](../scripts/build/asset-versions.ts) gives every file below `public/assets` a content hash in its name and rewrites the references:
+Source code, stylesheets and the manifest use plain URLs such as `/assets/orc-0.avif`. The dev server serves those names. In a production build, the [asset version plugin](../scripts/build/asset-versions.ts) gives every file below `public/assets` a content hash in its name and rewrites the references:
 
 - Complete URLs in TypeScript, CSS and the manifest become hashed names during the build.
-- A URL with one expression, such as `` `/assets/portrait-${id}.png` ``, is looked up at run time. Only files the manifest does not already name are in that table, which adds about 3 KB to the compressed script.
+- A URL with one expression, such as `` `/assets/portrait-${id}.webp` ``, is looked up at run time. Only files the manifest does not already name are in that table, which adds about 3 KB to the compressed script.
 - The build fails when a URL names a missing file or is assembled in a way it cannot version, for example by joining strings with `+`.
 
 The script names one hashed manifest, and that manifest names the image and JSON of each atlas. A page therefore cannot combine two repacks of one atlas. After a deployment, an old page either finds its exact file in the cache or gets a 404 for it.
@@ -24,9 +24,13 @@ A match starts as soon as the scenery and the atlases of actors the player can a
 
 While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the scenery, the chosen faction's atlas and then the opponent's into the browser cache. It waits 600 ms after a faction change and stops when a match starts. It does nothing when the browser signals data saver or a 2G connection. The editor, community, online, competition and tournament panels are separate scripts that load on first use through [LazyPanel](../src/ui/LazyPanel.ts).
 
+## Image formats
+
+Actor sheets are AVIF with full-resolution color (4:4:4). Every current Chromium, Firefox and Safari release decodes it, including alpha, so there is no second copy in an older format. Safari needs version 16.4 or later. Alpha is stored at high quality rather than exactly: a value can differ from the render by a few percent. At the alpha 32 hit-test threshold this changes about two edge pixels per frame. Terrain, scenery, portraits and icons are lossless WebP. [Sheet encoding](REGENERATING_ASSETS.md#sheet-encoding) has the settings and measurements.
+
 ## Close-up detail
 
-Each actor and non-terrain prop can also have a `detail` array. Each entry names a [WebP sheet](../public/assets/detail/) for one facing, indexed in the same direction order as the regular sprites. A cell has one crop shared by all its poses. Its `x` and `y` are offsets into the double-resolution canvas, `w` and `h` are the size in texture pixels, and `cols` is the number of cells per row. Read cells left to right in the clip order below. Field props follow their strip order.
+Each actor and non-terrain prop can also have a `detail` array. Each entry names a [sheet](../public/assets/detail/) for one facing, AVIF for actors and lossless WebP for props, indexed in the same direction order as the regular sprites. A cell has one crop shared by all its poses. Its `x` and `y` are offsets into the double-resolution canvas, `w` and `h` are the size in texture pixels, and `cols` is the number of cells per row. Read cells left to right in the clip order below. Field props follow their strip order.
 
 [SpriteDetail](../src/game/SpriteDetail.ts) starts requesting visible sheets at 1.25 screen pixels per world pixel. This takes display density into account. Below 1.1 it switches back to the regular sprites. For example, a 2× display at the default zoom uses the close-up art, while a standard display at that zoom makes no extra image requests.
 
@@ -41,7 +45,7 @@ Terrain uses the world-resolution ground cache. Its 17 tile images are filtered 
 | Units | Idle 1–4, walk 5–12, attack 13–18, fall 19–24 | Eight facings. Idle and walk loop. Attacks follow their clip rate. Entity falls fill the existing 1.2-second removal interval. |
 | Buildings | Complete 1, construction 2–4, rubble 5 | One facing. Construction progress picks the phase. Completed gates also have an open state at frame 6. |
 | Animated scenery | 8 or 12 frames plus a matching closing pose | A horizontal strip with `frames` and `fps`. The closing pose is checked and omitted from the strip. |
-| Static scenery | One still | A single transparent PNG in `image`. Terrain is cached in a render texture, split into chunks on larger maps. |
+| Static scenery | One still | A single transparent lossless WebP in `image`. Terrain is cached in a render texture, split into chunks on larger maps. |
 
 Neutral creatures animate from visible movement and cooldown changes. A creature that was visible and then reaches zero health can play its fall once. Losing visibility removes the sprite. A missing creature in a remote snapshot does not generate a death event.
 
@@ -51,4 +55,4 @@ Neutral creatures animate from visible movement and cooldown changes. A creature
 
 The six base houses, specialists, trade assets and the bundled Lantern Keepers edition have local Blender renders. The [content registry](../src/core/content-registry.ts) uses the pinned Lantern package hash to select this edition. A modified package with the same IDs retains its supplied art. The portable SVGs and content hashes still travel with packages and replays.
 
-The HUD uses `selection-<slug>.png` for actors and `portrait-<faction>.png` for the default faction pictures. A slug replaces the content ID's namespace separator with a hyphen. The collection uses `cosmetic-<id>.png` for commander close-ups, victory banners and honor seals. The two order icons are independent PNGs. The explicit `?art=placeholder` diagnostic mode remains available.
+The HUD uses `selection-<slug>.webp` for actors and `portrait-<faction>.webp` for the default faction pictures. A slug replaces the content ID's namespace separator with a hyphen. The collection uses `cosmetic-<id>.webp` for commander close-ups, victory banners and honor seals. The two order icons are separate files. All of these pictures are lossless WebP. The explicit `?art=placeholder` diagnostic mode remains available.

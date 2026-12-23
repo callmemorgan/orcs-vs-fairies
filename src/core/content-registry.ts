@@ -249,8 +249,8 @@ export function hasBundledArt(content:ContentBundle|undefined,id:string):boolean
 }
 export function contentAssetUrl(state:GameState,id:string):string{
   // Built-in SVGs remain in the content hash for save and replay compatibility.
-  if(hasBundledArt(state.content,id))return `/assets/selection-${id.replace(':','-')}.png`;
-  const def=Object.values(contentFactions(state.content)).flatMap(f=>[...(f.unitDefinitions??Object.values(f.units)),...(f.buildingDefinitions??Object.values(f.buildings))]).find(d=>d.id===id),artId=def?.artId??id,art=contentArt(state.content)[artId];return art?svgDataUrl(art.svg):`/assets/selection-${artId}.png`;
+  if(hasBundledArt(state.content,id))return `/assets/selection-${id.replace(':','-')}.webp`;
+  const def=Object.values(contentFactions(state.content)).flatMap(f=>[...(f.unitDefinitions??Object.values(f.units)),...(f.buildingDefinitions??Object.values(f.buildings))]).find(d=>d.id===id),artId=def?.artId??id,art=contentArt(state.content)[artId];return art?svgDataUrl(art.svg):`/assets/selection-${artId}.webp`;
 }
 export class ContentLibrary {
   private installed:ContentPackage[]=[];

@@ -58,7 +58,8 @@ describe('remote-friendly asset loading', () => {
       image: vi.fn((key: string) => textures.set(key, [])),
       spritesheet: vi.fn((key: string, url: string, config: { frameWidth: number }) => {
         const bytes = readFileSync('public' + url);
-        const count = bytes.readUInt32BE(16) / config.frameWidth;
+        // Lossless WebP stores the width, minus one, in 14 bits.
+        const count = ((bytes.readUInt32LE(21) & 0x3fff) + 1) / config.frameWidth;
         textures.set(key, Array.from({ length: count }, (_, i) => String(i)));
       }),
       start: vi.fn(),
@@ -97,7 +98,7 @@ describe('remote-friendly asset loading', () => {
     };
   }
 
-  it('uses WebP atlases, skips manifest fetch when prefetched, defers retinue sheets until create(), and pauses 2x detail until deferred sheets arrive', () => {
+  it('uses AVIF atlases, skips manifest fetch when prefetched, defers retinue sheets until create(), and pauses 2x detail until deferred sheets arrive', () => {
     const h = createHarness();
     const art = new ArtRuntime(h.scene);
     art.preload(['orcs', 'fairies'], undefined, {
@@ -107,7 +108,7 @@ describe('remote-friendly asset loading', () => {
     });
     expect(h.load.json).not.toHaveBeenCalled();
     expect(h.queuedAtlases.map(a => a.key).sort()).toEqual(['fairy-0', 'orc-0']);
-    expect(h.queuedAtlases.every(a => a.image.endsWith('.webp'))).toBe(true);
+    expect(h.queuedAtlases.every(a => a.image.endsWith('.avif'))).toBe(true);
 
     art.ready();
     expect(art.loaded).toBe(true);

@@ -8,8 +8,9 @@ import argparse
 import json
 from pathlib import Path
 
-from check_sprite_detail import check_detail
+from check_sprite_detail import alpha_error, check_detail
 from PIL import Image, ImageChops, ImageStat
+from sprite_encoding import ALPHA_TOLERANCE
 from sprite_sampling import sample, tile_sample
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,13 +25,15 @@ def silhouette(image):
     return image.getchannel("A").point(lambda value: 255 if value > 96 else 0)
 
 
-def compare(sprite, label, colors, exact, tile_anchor=None):
+def compare(sprite, label, colors, exact, tile_anchor=None, lossy=False):
     with Image.open(OUT / "renders" / (label + ".png")) as render:
         assert render.size in [tuple(factor * v for v in sprite.size) for factor in (2, 4, 6)], label
         reference = (
             tile_sample(render, sprite.size, tile_anchor) if tile_anchor else sample(render, sprite.size)
         )
-        if exact and reference.tobytes() != sprite.tobytes():
+        if exact and lossy:
+            assert alpha_error(reference, sprite) <= ALPHA_TOLERANCE, f"Outline changed for {label}"
+        elif exact and reference.tobytes() != sprite.tobytes():
             raise AssertionError(f"RGBA pixels differ from the source render for {label}")
         original = silhouette(reference)
     packed = silhouette(sprite)
@@ -98,10 +101,10 @@ def check(full=False, exact=False):
                 canvas = Image.new("RGBA", (size["w"], size["h"]))
                 canvas.paste(sheet.crop(box), (pos["x"], pos["y"]))
                 label = samples.pop(name)
-                scores[label] = compare(canvas, label, colors, exact)
+                scores[label] = compare(canvas, label, colors, exact, lossy=True)
     assert not samples, f"Missing samples: {samples}"
     for name in ("ui-halt", "ui-hold"):
-        with Image.open(ASSETS / (name + ".png")) as sprite:
+        with Image.open(ASSETS / (name + ".webp")) as sprite:
             scores[name] = compare(sprite.convert("RGBA"), name, colors, exact)
     (OUT / "silhouettes.json").write_text(json.dumps(scores, sort_keys=True, indent=2) + "\n")
     print(f"{len(scores)} silhouette comparisons, minimum overlap {min(scores.values()):.2%}")
@@ -110,7 +113,8 @@ def check(full=False, exact=False):
     # Cycles sampling varies, but large silhouette and registration changes are defects.
     failures = {key: value for key, value in scores.items() if value < 0.95}
     assert not failures, failures
-    color_failures = {key: value for key, value in colors.items() if value > 20}
+    limit = 10 if exact else 20
+    color_failures = {key: value for key, value in colors.items() if value > limit}
     assert not color_failures, color_failures
     if exact:
         print("Detail grids", check_detail(manifest["assets"], ASSETS, OUT / "renders"))
@@ -124,7 +128,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--exact",
         action="store_true",
-        help="Check 1x RGBA, 2x alpha, registration and 2x foreground RGB error against --from-scenes",
+        help="Check pictures exactly, and sheets for outline, registration and RGB error, against --from-scenes",
     )
     args = parser.parse_args()
     if args.exact and not args.full:

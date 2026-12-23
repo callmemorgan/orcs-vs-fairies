@@ -16,9 +16,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('lists scenery, then the main atlas of each faction', () => {
   const [scenery, own, rival, ...rest] = battleArtUrls(manifest, ['dwarves', 'undead']);
-  expect(scenery).toContain('/assets/tile-grass-0.png');
-  expect(own).toEqual(['/assets/dwarf-0.json', '/assets/dwarf-0.webp']);
-  expect(rival).toEqual(['/assets/undead-0.json', '/assets/undead-0.webp']);
+  expect(scenery).toContain('/assets/tile-grass-0.webp');
+  expect(own).toEqual(['/assets/dwarf-0.json', '/assets/dwarf-0.avif']);
+  expect(rival).toEqual(['/assets/undead-0.json', '/assets/undead-0.avif']);
   expect(rest).toEqual([]);
   expect(battleArtUrls(manifest, ['orcs', 'orcs'])).toHaveLength(2);
   expect(battleArtUrls({}, ['orcs'])).toEqual([]);

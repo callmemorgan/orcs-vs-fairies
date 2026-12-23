@@ -19,7 +19,7 @@ function rawRequest(url: string, options: { method?: string; headers?: Record<st
 }
 
 describe('static asset HTTP delivery', () => {
-  it('compresses text/JSON/JS with br or gzip, streams raw WebP, supports HEAD, ETag 304, and smart Cache-Control', async () => {
+  it('compresses text/JSON/JS with br or gzip, streams raw AVIF, supports HEAD, ETag 304, and smart Cache-Control', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ovf-static-'));
     const dataDir = join(root, 'data');
     const staticDir = join(root, 'dist');
@@ -28,11 +28,11 @@ describe('static asset HTTP delivery', () => {
       const html = '<!doctype html><html><body>' + 'a'.repeat(2048) + '</body></html>';
       const hashedJs = 'export const payload = ' + JSON.stringify('x'.repeat(8192)) + ';\n';
       const manifest = JSON.stringify({ schemaVersion: 1, assets: {}, atlases: [], pad: 'm'.repeat(4096) });
-      const webp = await readFile('public/assets/orc-0.webp');
+      const sheet = await readFile('public/assets/orc-0.avif');
       await writeFile(join(staticDir, 'index.html'), html);
       await writeFile(join(staticDir, 'assets/main-AbCd1234.js'), hashedJs);
       await writeFile(join(staticDir, 'assets/manifest.json'), manifest);
-      await writeFile(join(staticDir, 'assets/orc-0.webp'), webp);
+      await writeFile(join(staticDir, 'assets/orc-0.avif'), sheet);
 
       const server = await createRtsServer({ dataDir, staticDir, port: 0 });
       try {
@@ -65,21 +65,21 @@ describe('static asset HTTP delivery', () => {
         expect(notModified.status).toBe(304);
         expect(notModified.body.length).toBe(0);
 
-        // Binary WebP atlas is streamed uncompressed. A plain name must be revalidated
-        const webpRes = await rawRequest(`${server.url}/assets/orc-0.webp`, {
+        // Binary AVIF atlas is streamed uncompressed with Content-Length. A plain name must be revalidated
+        const sheetRes = await rawRequest(`${server.url}/assets/orc-0.avif`, {
           headers: { 'Accept-Encoding': 'br, gzip' },
         });
-        expect(webpRes.status).toBe(200);
-        expect(webpRes.headers['content-type']).toBe('image/webp');
-        expect(webpRes.headers['content-encoding']).toBeUndefined();
-        expect(webpRes.headers['cache-control']).toBe('no-cache');
-        expect(Number(webpRes.headers['content-length'])).toBe(webp.length);
-        expect(webpRes.body.equals(webp)).toBe(true);
+        expect(sheetRes.status).toBe(200);
+        expect(sheetRes.headers['content-type']).toBe('image/avif');
+        expect(sheetRes.headers['content-encoding']).toBeUndefined();
+        expect(sheetRes.headers['cache-control']).toBe('no-cache');
+        expect(Number(sheetRes.headers['content-length'])).toBe(sheet.length);
+        expect(sheetRes.body.equals(sheet)).toBe(true);
 
         // HEAD returns metadata + Content-Length with empty body
-        const headRes = await rawRequest(`${server.url}/assets/orc-0.webp`, { method: 'HEAD' });
+        const headRes = await rawRequest(`${server.url}/assets/orc-0.avif`, { method: 'HEAD' });
         expect(headRes.status).toBe(200);
-        expect(Number(headRes.headers['content-length'])).toBe(webp.length);
+        expect(Number(headRes.headers['content-length'])).toBe(sheet.length);
         expect(headRes.body.length).toBe(0);
 
         // HTML uses no-cache and supports compression

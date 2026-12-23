@@ -12,6 +12,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 from PIL import Image, ImageDraw
+from sprite_encoding import find_picture
 from sprite_sampling import sample
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +31,7 @@ def load(path):
 @lru_cache(maxsize=3)
 def atlas_page(folder, page):
     data = json.loads((folder / (page + ".json")).read_text())
-    return data["frames"], load(folder / (page + ".png"))
+    return data["frames"], load(find_picture(folder, page))
 
 
 def raw_frame(aid, asset, state, direction, frame):
@@ -67,9 +68,10 @@ def contact(ids, current, baseline, out, label):
     draw.text((16, 12), label + '    /    Before and after', fill='#eee5cc')
     for index, aid in enumerate(ids):
         x, y = index % cols * cell_w, index // cols * cell_h + 48
-        portrait = 'selection-' + aid.replace(':','-') + '.png'
-        filename = portrait if (current / portrait).exists() else f'{aid}.png'
-        images = [load(root / filename) for root in (baseline, current)]
+        name = 'selection-' + aid.replace(':','-')
+        if not (current / f'{name}.webp').exists():
+            name = aid
+        images = [load(find_picture(root, name)) for root in (baseline, current)]
         if aid in PROPS:
             # Display one frame of a field strip at the same scale as a prop.
             n = LOOPS.get(aid, (1,))[0]
@@ -166,7 +168,7 @@ def review(current, baseline, out):
     contact(env,current,baseline,out/'environment.png','Terrain and props')
     contact(['ui-halt','ui-hold'],current,baseline,out/'commands.png','Command models')
     for aid in ('ui-halt','ui-hold'):
-        if load(current/f'{aid}.png').tobytes()==load(baseline/f'{aid}.png').tobytes():failures.append(f'Unchanged command model: {aid}')
+        if load(find_picture(current,aid)).tobytes()==load(find_picture(baseline,aid)).tobytes():failures.append(f'Unchanged command model: {aid}')
     def decoded(m):
         total=0
         for page in m['atlases']:

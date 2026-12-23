@@ -46,7 +46,7 @@ def validate():
                     assert 0<=x<crop.width and 0<=y<crop.height and crop.getpixel((x,y))[3]>=160,(name,point)
             frames[name]=(record,hashlib.sha256(crop.tobytes()).hexdigest(),page['key'])
     for aid in required_units+required_buildings:
-        with Image.open(OUT/f"selection-{aid.replace(':','-')}.png") as portrait:assert portrait.convert('RGBA').getchannel('A').getbbox(),f'Empty selection artwork: {aid}'
+        with Image.open(OUT/f"selection-{aid.replace(':','-')}.webp") as portrait:assert portrait.convert('RGBA').getchannel('A').getbbox(),f'Empty selection artwork: {aid}'
         a=m['assets'][aid];w,h=a['width'],a['height'];x,y=a['anchor'];assert 0<=x<=w and 0<=y<=h
         expected=['idle','walk','attack','death'] if aid in required_units else ['idle','construction','death']
         if aid.endswith('-gate'):expected.append('open')
@@ -72,7 +72,7 @@ def validate():
             for i in range(count):
                 assert im.crop((w*i,0,w*(i+1),h)).convert('RGBA').getbbox(),(aid,i)
     for aid in BANNERS+SEALS+[f'{house}-commander' for house in HOUSES]:
-        with Image.open(OUT/f'cosmetic-{aid}.png') as im:
+        with Image.open(OUT/f'cosmetic-{aid}.webp') as im:
             assert im.size==(160,160) and im.convert('RGBA').getbbox(),aid
     result={'assets':len(m['assets']),'frames':len(frames),'atlases':len(m['atlases']),'decodedAtlasMiB':round(decoded/1048576,2),'status':'pass','limits':'Checks coverage, frame bounds, alpha, and image differences. Human visual review and browser performance remain separate.'}
     result['detail']=check_detail(m['assets'],OUT)
