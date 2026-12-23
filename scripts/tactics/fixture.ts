@@ -1,3 +1,4 @@
+import '../../src/ui/theme.css';
 import Phaser from 'phaser';
 import { issueCommand, refreshVisibility } from '../../src/core/simulation';
 import { canAmbush, isCrewless } from '../../src/core/tactics';

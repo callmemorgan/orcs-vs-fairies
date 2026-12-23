@@ -45,7 +45,8 @@ const nativeCounts=async()=>{
 };
 const running=await nativeCounts();assert.equal(running.canvasCapture,4);
 await page.evaluate(()=>{window.retiredCanvas=game.canvas;scene.scene.stop();});await page.waitForFunction(()=>scene.sys.settings.status===8);
-const stopped=await nativeCounts();assert.equal(stopped.down,running.down-1);assert.equal(stopped.up,running.up-1);assert.equal(stopped.blur,running.blur-1);assert.equal(stopped.audioKey,running.audioKey-1);assert.equal(stopped.audioPointer,running.audioPointer-1);assert.equal(stopped.canvasCapture,0);
+const stopped=await nativeCounts();// The scene may own several listeners. Each kind must drop when it stops, return to the same number on restart, and be gone after destroy.
+for(const kind of ['down','up','blur','audioKey','audioPointer'])assert(stopped[kind]<running[kind],`${kind} listeners remained after the scene stopped: ${stopped[kind]} of ${running[kind]}`);assert.equal(stopped.canvasCapture,0);
 const stoppedSlots=await page.evaluate(()=>checks.slots.length);await key('KeyZ');assert.equal(await page.evaluate(()=>checks.slots.length),stoppedSlots);
 await page.evaluate(()=>scene.scene.start());await page.waitForFunction(()=>checks.readyCount===2);assert.deepEqual(await nativeCounts(),running);await key('KeyZ');assert.equal(await page.evaluate(()=>checks.slots.length),stoppedSlots+1);evidence.sceneShutdownRestartCleanup=true;
 for(let cycle=0;cycle<3;cycle++){

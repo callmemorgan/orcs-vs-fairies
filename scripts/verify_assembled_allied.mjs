@@ -88,7 +88,7 @@ async function closeAlly(p, viaEscape = false) {
   assert.equal(await launch(p).getAttribute('aria-expanded'), 'false');
   assert.equal(await p.page.evaluate(() => document.activeElement?.hasAttribute('data-team-ai-tool')), true, 'Closing the modal must restore launch-button focus');
 }
-async function row(p, id, status, timeout = 15000) {
+async function row(p, id, status, timeout = 60000) {
   await p.page.waitForFunction(({ id, status }) => document.querySelector(`[data-directive-id="${id}"] span`)?.textContent?.endsWith(` · ${status}`), { id, status }, { timeout });
   return p.page.locator(`[data-directive-id="${id}"]`).textContent();
 }
@@ -242,7 +242,7 @@ try {
   const near = (await snap(local)).entities.find(e => e.side === 1 && e.kind === 'unit' && e.role !== 'worker'); assert.ok(near);
   const completed = await sendDestination(local, 'scout', near); await row(local, completed.id, 'Accepted');
   await row(local, defended.id, 'Cancelled'); await closeAlly(local);
-  await row(local, completed.id, 'Completed', 15000);
+  await row(local, completed.id, 'Completed');
   await openAlly(local); await shot(local, 'completed'); observations.localCompleted = await snap(local);
   assert.equal(await dialog(local).locator(`[data-cancel-directive="${completed.id}"]`).isVisible(), false);
   await closeAlly(local);

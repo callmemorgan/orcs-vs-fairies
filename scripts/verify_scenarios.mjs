@@ -89,7 +89,8 @@ try {
   assert.match(await page.locator('.scenario-mechanics').innerText(), /Fixed army; recruitment, construction and research are unavailable/);
   checks.fixedPuzzleStart = { id: initial.id, seed: 7301, tick: 0, resources: initial.checkpoint.definition.rules.resources, army: initial.checkpoint.runtime.labels };
   await screenshot('01-fixed-puzzle-briefing');
-  await action('Select the supplied army through Mission controls.', () => button('Select mission army').click());
+  // Launching a mission folds the panel away to show the battlefield.
+  await action('Select the supplied army through Mission controls.', async () => { await button('Show missions').click(); await button('Select mission army').click(); });
   assert.deepEqual((await snapshot()).selected, [1, 2, 3, 4, 5]);
   await action('Resume the shared simulation and activate emplacement through the ordinary HUD button.', async () => {
     await button('Return to battle').click(); await button('Emplace / Pack up').click();

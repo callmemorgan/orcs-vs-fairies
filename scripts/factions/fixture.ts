@@ -1,3 +1,4 @@
+import '../../src/ui/theme.css';
 import Phaser from 'phaser';
 import { issueCommand } from '../../src/core/simulation';
 import { factionConcealment } from '../../src/core/faction-systems';

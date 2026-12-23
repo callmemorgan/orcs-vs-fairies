@@ -284,7 +284,12 @@ function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,re
  panels!.planning.reset(state);if(planningData&&!panels!.planning.restore(planningData,state))throw new Error('Saved construction planning could not be restored.');panels?.planning.update({blocked:planningBlocked()});
  game=new Phaser.Game({type:Phaser.AUTO,parent:'game-canvas',backgroundColor:'#14201e',roundPixels:false,transparent:false,scale:{mode:Phaser.Scale.FIT,width:Math.round(innerWidth*renderDensity),height:Math.round(innerHeight*renderDensity)},scene:[scene],render:{antialias:true,antialiasGL:renderDensity===1,pixelArt:false,smoothPixelArt:false,powerPreference:'high-performance'},fps:{target:144,smoothStep:false}});
  const currentGame=game,density=renderDensity;
- const resize=()=>currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
+ const resize=()=>{
+  const camera=scene?.sys?.game===currentGame?scene.cameras?.main:undefined,width=camera?.width??0,height=camera?.height??0;
+  currentGame.scale.setGameSize(Math.round(innerWidth*density),Math.round(innerHeight*density));
+  // Keep the same ground in the middle of the window.
+  if(camera)camera.setScroll(camera.scrollX+(width-camera.width)/2,camera.scrollY+(height-camera.height)/2);
+ };
  window.addEventListener('resize',resize);
  currentGame.events.once(Phaser.Core.Events.DESTROY,()=>window.removeEventListener('resize',resize));
  if(benchmark){

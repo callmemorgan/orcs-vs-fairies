@@ -124,6 +124,7 @@ try {
     const d = await snapshot(); assert.notEqual(d.checkpoint.game.state.teams[0], d.checkpoint.game.state.teams[1]);
     assert.deepEqual(Object.fromEntries(['wood', 'ore', 'crystal'].map(key => [key, d.checkpoint.game.state.players[0][key]])), allied.treasury);
     assert.equal(actor(d, 'commander').id, commander.id); assert(d.conquest.active.deployedIds.includes(commander.id));
+    await openConquest();
     assert.equal(await button('Offer tribute').isEnabled(), false); assert.equal(await button('Wait one turn').isEnabled(), false); assert.equal(await button('Create realm').isEnabled(), false);
     await panel(false); await button('Return to battle').click(); const aid = actor(d, 'aid-undead'); assert(aid && aid.side === 0); await move(aid.id, 18, 13);
     await page.waitForFunction(() => { const d = window.scenarioDiagnostics; return d.battleEvents.some(e => e.type === 'attack' && e.source === d.checkpoint.runtime.labels['aid-undead'] && e.target === d.checkpoint.runtime.labels['garrison-0'] && e.amount > 0); }, null, { timeout: 20000 });
