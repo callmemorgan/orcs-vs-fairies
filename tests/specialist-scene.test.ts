@@ -181,3 +181,19 @@ it('never draws a carried relic at coordinates masked by the objective view', ()
   expect(seen()).toBe(false);
   scene.events.emit('shutdown');
 });
+
+it('highlights the unit under a mouse or pressed finger, but not where a finger was lifted', () => {
+  const { state, scene, show } = setup(), unit = state.entities.find(e => e.side === 0 && e.kind === 'unit')!;
+  show(unit.x, unit.y);
+  const input = scene.input as any;
+  input.isOver = true;
+  const hover = (pointer: object) => {
+    input.activePointer = { ...project(unit.x, unit.y), ...pointer };
+    (scene as any).time.now += 1000;
+    (scene as any).updateHover();
+    return (scene as any).hoveredId;
+  };
+  expect(hover({ wasTouch: false, isDown: false })).toBeGreaterThan(0);
+  expect(hover({ wasTouch: true, isDown: true })).toBeGreaterThan(0);
+  expect(hover({ wasTouch: true, isDown: false })).toBe(0);
+});

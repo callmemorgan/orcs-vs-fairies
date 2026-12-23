@@ -99,7 +99,14 @@ available in a read-only view.
 The HUD's Display button opens keyboard-accessible color settings. Choose Default,
 Deuteranopia or Tritanopia, toggle player shapes, or toggle ownership outlines.
 White outlines identify your units, cyan identifies teammates and amber identifies
-enemies. Shapes distinguish eight players even when faction artwork is identical.
+enemies. The outline form differs too: plain for yours, broken for teammates and
+spiked for enemies. Shapes distinguish eight players even when faction artwork is identical.
+Marks lie on the ground beneath units and buildings, tinted with the player's color.
+Your unselected units have a faint outline and selected ones a thick bright ring.
+Other players also keep a small badge above their sprites, so nothing can hide it.
+Pointing at a unit or building brightens its mark and shows its health bar. Otherwise,
+health bars appear for selected or damaged units, and shield outlines for selected units
+or depleted shields.
 The choices apply to the battlefield and tactical map and persist on this device.
 They do not change simulation state, saves, replays or replay checksums.
 
