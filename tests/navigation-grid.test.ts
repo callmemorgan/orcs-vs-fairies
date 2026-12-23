@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { seededRandom } from '../src/core/maps';
-import { approachRoute, groundTester, hasRoute, route, routeEnds, segmentWalkable, walkable } from '../src/core/navigation';
+import { approachRoute, groundTester, hasRoute, openCells, route, routeEnds, segmentWalkable, walkable } from '../src/core/navigation';
 import { createMatch } from '../src/core/simulation';
 import { beginActiveIndex, endActiveIndex } from '../src/core/step-cache';
 import type { Entity, GameState, Vec } from '../src/core/types';
@@ -46,6 +46,10 @@ it.each([[11, undefined], [23, 'temperate'], [37, 'marsh']] as const)('keeps an 
     else if (change === 3) state.resources[Math.floor(random() * state.resources.length)].amount = 0;
     else if (change === 4) state.terrain[Math.floor(random() * state.terrain.length)] = random() < .5 ? 'water' : 'road';
     else state.resources.push({ ...state.resources[0], id: state.nextId++, ...randomPoint(state, random), amount: 100 });
+
+    const cells = openCells(state, 0, 2, 3, state.width, state.height - 1), columns = (state.width - 2) * 4, open = groundTester(state, 0);
+    const wrong = [...cells].findIndex((cell, i) => !!cell !== open(2 + (i % columns + .5) / 4, 3 + (Math.floor(i / columns) + .5) / 4));
+    expect(wrong, `cell differs from the ground after change ${change}`).toBe(-1);
 
     // The navigation caches belong to a state object, so a clone starts without any.
     const fresh = structuredClone(state);

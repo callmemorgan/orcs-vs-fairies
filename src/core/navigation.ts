@@ -227,6 +227,7 @@ export function openDestination(s: GameState, to: Vec, from: Vec): Vec | undefin
 
 const TERRAIN_KINDS = Object.keys(TERRAIN) as TerrainKind[];
 const TERRAIN_CODES = Object.fromEntries(TERRAIN_KINDS.map((kind, code) => [kind, code])) as Record<TerrainKind, number>;
+const CODE_WALKABLE = TERRAIN_KINDS.map(kind => TERRAIN[kind].walkable);
 /** More changed tiles than this are cheaper to handle as one whole-map refresh. */
 const FULL_REFRESH_TILES = 48;
 
@@ -257,6 +258,8 @@ interface Grid {
   sHeight: number;
   terrain: TerrainKind[];
   terrainCopy: TerrainKind[];
+  /** Terrain code of each tile of terrainCopy, which is cheaper to test than its name. */
+  tileCodes: Uint8Array;
   elevationCopy: number[] | undefined;
   obstacles: Obstacle[];
   checkedStepId: number;
@@ -325,14 +328,20 @@ function changedIndices<T>(before: readonly T[], after: readonly T[], limit: num
  * buildings are boxes wider than a cell, so they always cover an end or a corner as well.
  */
 function refreshCells(s: GameState, grid: Grid, minX: number, minY: number, maxX: number, maxY: number): void {
-  const { cell, level, width, height, blocked, ground, exits, obstacles } = grid;
+  const { cell, level, width, height, blocked, ground, exits, obstacles, tileCodes, sWidth, sHeight } = grid;
   const x0 = Math.max(0, Math.floor(minX / cell)), x1 = Math.min(width - 1, Math.floor(maxX / cell));
   const y0 = Math.max(0, Math.floor(minY / cell)), y1 = Math.min(height - 1, Math.floor(maxY / cell));
+  // The same rule as terrainOpen(). Its margin keeps every tile that it looks at on the map.
   for (let y = y0; y <= y1; y++) {
+    const py = (y + 0.5) * cell, row = Math.floor(py) * sWidth, outside = py < 0.35 || py > sHeight - 0.35;
+    const above = Math.floor(py - UNIT_CLEARANCE) * sWidth, below = Math.floor(py + UNIT_CLEARANCE) * sWidth;
     for (let x = x0; x <= x1; x++) {
-      const k = y * width + x;
-      blocked[k] = terrainOpen(s, (x + 0.5) * cell, (y + 0.5) * cell, level) ? 0 : 1;
-      ground[k] = TERRAIN_CODES[terrainAt(s, (x + 0.5) * cell, (y + 0.5) * cell, level)];
+      const k = y * width + x, px = (x + 0.5) * cell, left = Math.floor(px - UNIT_CLEARANCE), right = Math.floor(px + UNIT_CLEARANCE);
+      const open = !outside && px >= 0.35 && px <= sWidth - 0.35
+        && CODE_WALKABLE[tileCodes[above + left]] && CODE_WALKABLE[tileCodes[above + right]]
+        && CODE_WALKABLE[tileCodes[below + left]] && CODE_WALKABLE[tileCodes[below + right]];
+      blocked[k] = open ? 0 : 1;
+      ground[k] = tileCodes[row + Math.floor(px)];
     }
   }
   for (const o of obstacles) {
@@ -395,7 +404,7 @@ function createGrid(s: GameState, cell: number, level: number): Grid {
   const width = Math.round(s.width / cell), height = Math.round(s.height / cell), cells = width * height;
   return {
     cell, level, width, height, sWidth: s.width, sHeight: s.height,
-    terrain: [], terrainCopy: [], elevationCopy: undefined, obstacles: [],
+    terrain: [], terrainCopy: [], tileCodes: new Uint8Array(0), elevationCopy: undefined, obstacles: [],
     checkedStepId: -1, checkedTerrainRev: -1,
     blocked: new Uint8Array(cells), ground: new Uint8Array(cells), exits: new Uint8Array(cells),
     regions: undefined, regionBuffer: undefined, search: undefined, paths: new Map(),
@@ -422,6 +431,7 @@ function gridFor(s: GameState, cell: number, level: number): Grid {
     else tiles = heights.length ? [...kinds, ...heights] : kinds;
     if (refreshAll || tiles.length) {
       grid.terrainCopy = terrain.slice();
+      grid.tileCodes = Uint8Array.from(terrain, kind => TERRAIN_CODES[kind]);
       grid.elevationCopy = elevation?.slice();
     }
     grid.terrain = terrain;
@@ -450,6 +460,17 @@ function gridFor(s: GameState, cell: number, level: number): Grid {
   }
   for (const o of gone.values()) refreshAround(s, grid, o);
   return grid;
+}
+
+/** Which quarter-tile cells of a rectangle of whole tiles are walkable, row by row. */
+export function openCells(s: GameState, level: number, left: number, top: number, right: number, bottom: number): Uint8Array {
+  const { cell, width, blocked } = gridFor(s, 0.25, level), perTile = 1 / cell;
+  const columns = (right - left) * perTile, rows = (bottom - top) * perTile, open = new Uint8Array(columns * rows);
+  for (let row = 0; row < rows; row++) {
+    const from = (top * perTile + row) * width + left * perTile;
+    for (let column = 0; column < columns; column++) open[row * columns + column] = blocked[from + column] ? 0 : 1;
+  }
+  return open;
 }
 
 function searchBuffers(grid: Grid): SearchBuffers {
