@@ -1,9 +1,14 @@
-"""Verify optional 2× Phaser grids, including offsets, gutters and WebP alpha."""
+"""Verify optional 2× Phaser grids, including offsets, gutters and alpha."""
 
 from math import ceil
 
 from PIL import Image, ImageChops, ImageStat
+from sprite_encoding import ALPHA_TOLERANCE
 from sprite_sampling import sample
+
+
+def alpha_error(reference, image):
+    return ImageChops.difference(reference.getchannel("A"), image.getchannel("A")).getextrema()[1]
 
 
 def check_detail(assets, directory, renders=None):
@@ -33,12 +38,13 @@ def check_detail(assets, directory, renders=None):
             assert list(asset["animations"]) == clips, f"Unexpected clip order for {name}"
             count = sum(asset["animations"][state]["frames"] for state in clips)
         for direction, grid in enumerate(asset["detail"]):
-            path = directory / "detail" / f"{slug}-{direction}.webp"
+            lossless = kind == "environment"
+            path = directory / "detail" / f"{slug}-{direction}.{'webp' if lossless else 'avif'}"
             assert grid["image"] == f"/assets/detail/{path.name}", name
             x, y, w, h, cols = [grid[key] for key in ("x", "y", "w", "h", "cols")]
             assert 0 <= x <= width - w and 0 <= y <= height - h and 1 <= cols <= count, name
             with Image.open(path) as sheet:
-                assert sheet.format == "WEBP" and sheet.mode == "RGBA", path
+                assert sheet.format == ("WEBP" if lossless else "AVIF") and sheet.mode == "RGBA", path
                 assert sheet.size == (w * cols, h * ceil(count / cols)) and max(sheet.size) <= 2048, path
                 disk += path.stat().st_size
                 peak = max(peak, sheet.width * sheet.height * 4)
@@ -46,7 +52,9 @@ def check_detail(assets, directory, renders=None):
                 for index in range(count):
                     sx, sy = index % cols * w, index // cols * h
                     cell = sheet.crop((sx, sy, sx + w, sy + h))
-                    bounds = cell.getbbox()
+                    # Lossy alpha may leave a trace just outside the outline.
+                    floor = 0 if lossless else ALPHA_TOLERANCE
+                    bounds = cell.getchannel("A").point(lambda a: 255 if a > floor else 0).getbbox()
                     assert bounds and min(*bounds[:2], w - bounds[2], h - bounds[3]) >= 2, (path, index)
                     frames += 1
                     if renders is None:
@@ -60,10 +68,10 @@ def check_detail(assets, directory, renders=None):
                     canvas = Image.new("RGBA", reference.size)
                     canvas.paste(cell, (x, y))
                     delta = ImageChops.difference(reference, canvas)
-                    assert not delta.getchannel("A").getbbox(), (
+                    assert delta.getchannel("A").getextrema()[1] <= floor, (
                         f"Detail alpha or registration changed: {source}"
                     )
-                    if kind == "environment":
+                    if lossless:
                         assert not delta.getbbox(alpha_only=False), f"Scenery colors changed: {source}"
                     opaque = reference.getchannel("A").point(lambda a: 255 if a > 128 else 0)
                     error = sum(ImageStat.Stat(delta, mask=opaque).mean[:3]) / 3

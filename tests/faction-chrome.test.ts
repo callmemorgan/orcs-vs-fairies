@@ -31,7 +31,7 @@ describe('faction game chrome',()=>{
     expect(onStart).toHaveBeenCalledWith(faction,'fairies','medium',4127);
     expect(root.dataset.uiFaction).toBe(faction);
     expect(root.querySelector('#faction-name')!.textContent).toBe(FACTIONS[faction].name);
-    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe(`/assets/portrait-${faction}.png`);
+    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe(`/assets/portrait-${faction}.webp`);
   });
 
   it('applies an explicit faction and matching banner as soon as gameplay opens',()=>{
@@ -41,7 +41,7 @@ describe('faction game chrome',()=>{
 
     expect(root.dataset.uiFaction).toBe('undead');
     expect(root.querySelector('#faction-name')!.textContent).toBe(FACTIONS.undead.name);
-    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe('/assets/portrait-undead.png');
+    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe('/assets/portrait-undead.webp');
   });
 
   it('uses the player faction when the selected unit belongs to the opponent',()=>{
@@ -55,7 +55,7 @@ describe('faction game chrome',()=>{
 
     expect(root.dataset.uiFaction).toBe('fairies');
     expect(root.querySelector('#faction-name')!.textContent).toBe(FACTIONS.fairies.name);
-    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe('/assets/portrait-fairies.png');
+    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe('/assets/portrait-fairies.webp');
     expect(root.querySelector('#selection-name')!.textContent).toBe(FACTIONS.tideborn.units[enemy.role as UnitRole].name);
   });
 
@@ -72,7 +72,7 @@ describe('faction game chrome',()=>{
 
     expect(root.dataset.uiFaction).toBe('automata');
     expect(root.querySelector('#faction-name')!.textContent).toBe(FACTIONS.automata.name);
-    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe('/assets/portrait-automata.png');
+    expect(root.querySelector<HTMLImageElement>('#banner-portrait')!.getAttribute('src')).toBe('/assets/portrait-automata.webp');
   });
 
   it('keeps the shared tooltip and technology dialog inside the faction host',()=>{

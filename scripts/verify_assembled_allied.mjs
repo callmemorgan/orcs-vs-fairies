@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
+import { openAdvancedOptions, revealTools } from './ui-tools.mjs';
 
 // Ordinary production controls only. Every page.evaluate and waitForFunction
 // callback reads the public diagnostics or DOM; no game commands/state writes.
@@ -142,7 +143,7 @@ function checkPublicMetadata(view, expectedTeam = 0) {
 }
 async function guest(name) {
   const p = await profile(name);
-  await p.page.getByRole('button', { name: 'Online', exact: true }).click();
+  await revealTools(p.page); await p.page.getByRole('button', { name: 'Online', exact: true }).click();
   await p.page.getByRole('button', { name: 'Play as guest', exact: true }).click();
   await p.page.waitForFunction(() => !document.querySelector('.online-account')?.hidden && document.querySelector('.online-username')?.textContent?.startsWith('Guest'));
   p.username = await p.page.locator('.online-username').textContent(); return p;
@@ -184,7 +185,7 @@ try {
   await local.page.locator('#opponent').selectOption('fairies');
   await local.page.locator('#map-size').selectOption('large');
   await local.page.locator('#map-seed').fill('4127');
-  await local.page.getByLabel('Enable team match setup', { exact: true }).check();
+  await openAdvancedOptions(local.page); await local.page.getByLabel('Enable team match setup', { exact: true }).check();
   await local.page.getByLabel('Match preset', { exact: true }).selectOption('2v2');
   await local.page.getByLabel('Player 2 faction', { exact: true }).selectOption('orcs');
   await local.page.getByLabel('Shared team vision', { exact: true }).check();

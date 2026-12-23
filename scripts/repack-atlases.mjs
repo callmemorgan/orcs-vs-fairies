@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 /**
- * Losslessly repacks per-unit Phaser sprite atlases into tight per-faction
- * bin-packed sheets (<= 4096x4096) with transparent gutters, preserving exact
- * frame names, RGBA pixels, anchors, visualTop, and spriteSourceSize offsets.
+ * Repacks per-unit Phaser sprite atlases into tight per-faction bin-packed AVIF
+ * sheets (<= 4096x4096) with transparent gutters, preserving exact frame names,
+ * anchors, visualTop, and spriteSourceSize offsets. Start from the PNG pages
+ * written by pack_assets.py: an AVIF input would be compressed a second time.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 const ASSETS_DIR = path.resolve(process.argv[2] ?? 'public/assets');
 const MAX_WIDTH = 4096;
 const MAX_HEIGHT = 4096;
 const GUTTER = 2; // 2px transparent gap between adjacent frames
+const ALPHA_TOLERANCE = 20; // out of 255, as in sprite_encoding.py
 
 const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -170,85 +174,39 @@ function blitRGBA(dst, dstW, src, dx, dy, w, h) {
   }
 }
 
-/** MaxRects Best-Short-Side-Fit (BSSF) 2D bin packer. */
-class MaxRectsBin {
+/**
+ * Rows of frames sorted by height. Thousands of poses share a few dozen heights,
+ * so plain shelves reach 96% fill, well ahead of a general rectangle packer.
+ */
+class Shelves {
   constructor(maxW, maxH) {
     this.maxW = maxW;
     this.maxH = maxH;
-    this.free = [{ x: 0, y: 0, w: maxW, h: maxH }];
-    this.usedW = 0;
-    this.usedH = 0;
+    this.x = this.y = 0;
+    this.usedW = this.usedH = 0;
   }
   insert(w, h) {
-    let bestIdx = -1, bestShort = Infinity, bestLong = Infinity, bestX = 0, bestY = 0;
-    for (let i = 0; i < this.free.length; i++) {
-      const r = this.free[i];
-      if (r.w >= w && r.h >= h) {
-        const remW = r.w - w, remH = r.h - h;
-        const shortSide = Math.min(remW, remH);
-        const longSide = Math.max(remW, remH);
-        if (shortSide < bestShort || (shortSide === bestShort && longSide < bestLong) || (shortSide === bestShort && longSide === bestLong && (r.y < bestY || (r.y === bestY && r.x < bestX)))) {
-          bestIdx = i; bestShort = shortSide; bestLong = longSide; bestX = r.x; bestY = r.y;
-        }
-      }
-    }
-    if (bestIdx === -1) return null;
-    const placed = { x: bestX, y: bestY, w, h };
-    // Split overlapping free rectangles.
-    const nextFree = [];
-    for (let i = 0; i < this.free.length; i++) {
-      const f = this.free[i];
-      if (placed.x >= f.x + f.w || placed.x + placed.w <= f.x || placed.y >= f.y + f.h || placed.y + placed.h <= f.y) {
-        nextFree.push(f);
-        continue;
-      }
-      if (placed.x > f.x) nextFree.push({ x: f.x, y: f.y, w: placed.x - f.x, h: f.h });
-      if (placed.x + placed.w < f.x + f.w) nextFree.push({ x: placed.x + placed.w, y: f.y, w: f.x + f.w - (placed.x + placed.w), h: f.h });
-      if (placed.y > f.y) nextFree.push({ x: f.x, y: f.y, w: f.w, h: placed.y - f.y });
-      if (placed.y + placed.h < f.y + f.h) nextFree.push({ x: f.x, y: placed.y + placed.h, w: f.w, h: f.y + f.h - (placed.y + placed.h) });
-    }
-    // Prune rectangles contained inside another free rectangle.
-    const pruned = [];
-    for (let i = 0; i < nextFree.length; i++) {
-      const a = nextFree[i];
-      let contained = false;
-      for (let j = 0; j < nextFree.length; j++) {
-        if (i === j) continue;
-        const b = nextFree[j];
-        if (a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) {
-          if (a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && j > i) continue;
-          contained = true;
-          break;
-        }
-      }
-      if (!contained) pruned.push(a);
-    }
-    this.free = pruned;
-    if (bestX + w > this.usedW) this.usedW = bestX + w;
-    if (bestY + h > this.usedH) this.usedH = bestY + h;
-    return placed;
+    const wrap = this.x + w > this.maxW;
+    const x = wrap ? 0 : this.x, y = wrap ? this.usedH : this.y;
+    if (x + w > this.maxW || y + h > this.maxH) return null;
+    this.x = x + w;
+    this.y = y;
+    this.usedW = Math.max(this.usedW, this.x);
+    this.usedH = Math.max(this.usedH, y + h);
+    return { x, y };
   }
 }
 
-function packIntoPages(items, maxW = MAX_WIDTH, maxH = MAX_HEIGHT, gutter = GUTTER) {
-  // Sort largest-side descending (tie-break by area) for tight MaxRects packing.
-  const sorted = [...items].sort((a, b) =>
-    Math.max(b.w, b.h) - Math.max(a.w, a.h) || (b.w * b.h) - (a.w * a.h) || a.name.localeCompare(b.name)
-  );
-  // First try packing into a single page of minimal height by picking width = maxW.
+function fillPages(sorted, width, maxH, gutter) {
   const pages = [];
   for (const item of sorted) {
     const pw = item.w + gutter, ph = item.h + gutter;
     let placement = null, page = null;
-    for (let i = 0; i < pages.length; i++) {
-      placement = pages[i].bin.insert(pw, ph);
-      if (placement) { page = pages[i]; break; }
-    }
+    for (page of pages) if ((placement = page.bin.insert(pw, ph))) break;
     if (!placement) {
-      const bin = new MaxRectsBin(maxW, maxH);
-      placement = bin.insert(pw, ph);
-      if (!placement) throw new Error(`Frame ${item.name} (${item.w}x${item.h}) exceeds ${maxW}x${maxH}`);
-      page = { bin, placements: [] };
+      page = { bin: new Shelves(width, maxH), placements: [] };
+      placement = page.bin.insert(pw, ph);
+      if (!placement) return null;
       pages.push(page);
     }
     page.placements.push({ item, x: placement.x + Math.floor(gutter / 2), y: placement.y + Math.floor(gutter / 2) });
@@ -256,20 +214,49 @@ function packIntoPages(items, maxW = MAX_WIDTH, maxH = MAX_HEIGHT, gutter = GUTT
   return pages;
 }
 
+/** Try several sheet widths and keep the fewest pages, then the least texture memory. */
+function packIntoPages(items, maxW = MAX_WIDTH, maxH = MAX_HEIGHT, gutter = GUTTER) {
+  const sorted = [...items].sort((a, b) => b.h - a.h || b.w - a.w || a.name.localeCompare(b.name));
+  let best = null, bestArea = Infinity;
+  for (let width = maxW; width >= maxW / 2; width -= 16) {
+    const pages = fillPages(sorted, width, maxH, gutter);
+    if (!pages) continue;
+    const area = pages.reduce((sum, { bin }) => sum + bin.usedW * bin.usedH, 0);
+    if (!best || pages.length < best.length || (pages.length === best.length && area < bestArea)) {
+      best = pages;
+      bestArea = area;
+    }
+  }
+  if (!best) throw new Error(`A frame exceeds ${maxW}x${maxH}`);
+  return best;
+}
+
 const manifestPath = path.join(ASSETS_DIR, 'manifest.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
-function decodeImageRGBA(filePath) {
-  if (filePath.endsWith('.png')) return decodePngRGBA(fs.readFileSync(filePath));
-  const pngBuf = execFileSync('magick', [filePath, 'PNG32:-'], { maxBuffer: 256 * 1024 * 1024 });
-  return decodePngRGBA(pngBuf);
+// The Python packers own the encoder settings. Use the project environment
+// when it exists, so both tools write identical sheets.
+const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
+const PYTHON = process.env.PYTHON
+  ?? [path.resolve(SCRIPTS, '../.venv/bin/python')].find(file => fs.existsSync(file)) ?? 'python3';
+const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ovf-atlas-'));
+process.on('exit', () => fs.rmSync(TEMP, { recursive: true, force: true }));
+
+function convert(from, to) {
+  execFileSync(PYTHON, [path.join(SCRIPTS, 'sprite_encoding.py'), from, to], { stdio: ['ignore', 'inherit', 'inherit'] });
 }
 
-function encodeWebpFromPng(pngBuf, outPath) {
-  execFileSync('magick', ['png:-', '-quality', '90', '-define', 'webp:alpha-quality=100', '-define', 'webp:method=5', outPath], {
-    input: pngBuf,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+function decodeImageRGBA(filePath) {
+  if (filePath.endsWith('.png')) return decodePngRGBA(fs.readFileSync(filePath));
+  const png = path.join(TEMP, 'decoded.png');
+  convert(filePath, png);
+  return decodePngRGBA(fs.readFileSync(png));
+}
+
+function encodeSheet(width, height, rgba, outPath) {
+  const png = path.join(TEMP, 'sheet.png');
+  fs.writeFileSync(png, encodePngRGBA(width, height, rgba));
+  convert(png, outPath);
 }
 
 // Index all existing atlas pages and decode each once.
@@ -352,14 +339,13 @@ for (const [faction, assetEntries] of [...byFaction.entries()].sort((a, b) => a[
       assetPageSets.get(item.assetId).add(pageKey);
       allVerification.push({ pageKey, name: item.name, x, y, w: item.w, h: item.h, expected: item.pixels });
     }
-    const pngBuf = encodePngRGBA(sheetW, sheetH, sheetRgba);
-    const webpPath = path.join(ASSETS_DIR, `${pageKey}.webp`);
-    encodeWebpFromPng(pngBuf, webpPath);
-    const webpBuf = fs.readFileSync(webpPath);
+    const imagePath = path.join(ASSETS_DIR, `${pageKey}.avif`);
+    encodeSheet(sheetW, sheetH, sheetRgba, imagePath);
+    const imageBytes = fs.statSync(imagePath).size;
     const atlasJson = {
       frames: framesJson,
       meta: {
-        image: `${pageKey}.webp`,
+        image: `${pageKey}.avif`,
         format: 'RGBA8888',
         size: { w: sheetW, h: sheetH },
         scale: '1',
@@ -367,13 +353,13 @@ for (const [faction, assetEntries] of [...byFaction.entries()].sort((a, b) => a[
     };
     const jsonBuf = Buffer.from(JSON.stringify(atlasJson), 'utf8');
     fs.writeFileSync(path.join(ASSETS_DIR, `${pageKey}.json`), jsonBuf);
-    newAtlases.push({ key: pageKey, image: `/assets/${pageKey}.webp`, data: `/assets/${pageKey}.json` });
+    newAtlases.push({ key: pageKey, image: `/assets/${pageKey}.avif`, data: `/assets/${pageKey}.json` });
     newDecodedBytes += sheetW * sheetH * 4;
-    newDiskBytes += webpBuf.length + jsonBuf.length;
+    newDiskBytes += imageBytes + jsonBuf.length;
     const framePx = page.placements.reduce((s, pl) => s + pl.item.w * pl.item.h, 0);
     console.log(
       `Packed ${pageKey}: ${page.placements.length} frames -> ${sheetW}x${sheetH} ` +
-      `(${(sheetW * sheetH * 4 / 1048576).toFixed(1)} MiB VRAM, ${(webpBuf.length / 1048576).toFixed(2)} MiB WebP, ` +
+      `(${(sheetW * sheetH * 4 / 1048576).toFixed(1)} MiB VRAM, ${(imageBytes / 1048576).toFixed(2)} MiB AVIF, ` +
       `fill=${(framePx / (sheetW * sheetH) * 100).toFixed(1)}%)`
     );
   }
@@ -382,7 +368,7 @@ for (const [faction, assetEntries] of [...byFaction.entries()].sort((a, b) => a[
   }
 }
 
-// Round-trip alpha-exact verification BEFORE removing old atlases or updating manifest.
+// Round-trip alpha verification BEFORE removing old atlases or updating manifest.
 const decodedNew = new Map();
 for (const atlas of newAtlases) {
   const imgPath = path.join(ASSETS_DIR, path.basename(atlas.image));
@@ -393,14 +379,14 @@ for (const check of allVerification) {
   const sheet = decodedNew.get(check.pageKey);
   const actual = cropRGBA(sheet.rgba, sheet.width, check.x, check.y, check.w, check.h);
   for (let i = 3; i < actual.length; i += 4) {
-    if (actual[i] !== check.expected[i]) {
+    if (Math.abs(actual[i] - check.expected[i]) > ALPHA_TOLERANCE) {
       throw new Error(`Alpha mismatch in ${check.pageKey} frame ${check.name} at pixel ${(i - 3) / 4}`);
     }
   }
-  // Verify 1px outer gutter ring is transparent (prevents linear filter bleed).
+  // Verify the 1px outer gutter ring stays clear (prevents linear filter bleed).
   const checkTransparent = (px, py) => {
     if (px < 0 || py < 0 || px >= sheet.width || py >= sheet.height) return;
-    if (sheet.rgba[(py * sheet.width + px) * 4 + 3] !== 0) {
+    if (sheet.rgba[(py * sheet.width + px) * 4 + 3] > ALPHA_TOLERANCE) {
       throw new Error(`Non-transparent gutter pixel at (${px},${py}) beside ${check.name} in ${check.pageKey}`);
     }
   };
@@ -415,7 +401,7 @@ for (const check of allVerification) {
   verified++;
 }
 
-// All frames verified alpha-exact! Commit manifest and remove obsolete atlas files.
+// All frames verified. Commit manifest and remove obsolete atlas files.
 manifest.atlases = newAtlases;
 fs.writeFileSync(manifestPath, JSON.stringify(manifest) + '\n');
 

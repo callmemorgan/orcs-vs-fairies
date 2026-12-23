@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
+import { openAdvancedOptions } from './ui-tools.mjs';
 
 const {chromium}=await import(process.env.OVF_PLAYWRIGHT_MODULE??'playwright');
 const base=process.argv[2]??'http://127.0.0.1:8788';
@@ -32,7 +33,7 @@ async function importReplay(page,path){
 async function provePreset(preset,count){
   phase=`starting real ${preset}`;const page=await pageFor(preset);
   await page.locator('[data-faction="tideborn"]').click();await page.locator('#opponent').selectOption('automata');await page.locator('#map-size').selectOption('large');
-  await page.getByLabel('Enable team match setup',{exact:true}).check();await page.getByLabel('Match preset',{exact:true}).selectOption(preset);
+  await openAdvancedOptions(page);await page.getByLabel('Enable team match setup',{exact:true}).check();await page.getByLabel('Match preset',{exact:true}).selectOption(preset);
   assert.equal(await page.getByLabel('Player count',{exact:true}).inputValue(),String(count));
   const factions=['tideborn','automata','dwarves','undead','orcs','fairies','tideborn','automata'].slice(0,count);
   for(let side=1;side<count;side++)await page.getByLabel(`Player ${side+1} faction`,{exact:true}).selectOption(factions[side]);
@@ -124,7 +125,7 @@ async function proveLegacy(page){
   for(const [key,value] of Object.entries(historical.game.runtime))assert.deepEqual(migrated.game.runtime[key],value,`Historical runtime.${key} must be preserved`);
   assert.deepEqual(migrated.game.state.teams,[0,1]);assert.deepEqual(migrated.game.state.incomeFactors,[1,1]);assert.deepEqual(migrated.game.state.populationLimits,[100,100]);assert.equal(migrated.game.state.sharedVision,true);
   assert.equal(migrated.replay.initial.state.tick,historical.game.state.tick);assert.equal(migrated.replay.finalTick,historical.game.state.tick);
-  assert.match(await page.locator('.war-hud .notice').textContent(),/older simulation rules/);
+  assert.match(await page.locator('.war-shell .notice').textContent(),/older simulation rules/);
   record('Unchanged historical version 1 session imports as version 4 with original state/runtime fields, team defaults and unit tactics defaults',{source:legacyPath,capturedSource,sourceSha256,sourceVersion:historical.game.version,migratedVersion:migrated.game.version,tick:migrated.game.state.tick,teams:migrated.game.state.teams,replayInitialTick:migrated.replay.initial.state.tick,tacticsDefaults:migrated.game.state.entities.filter(entity=>entity.kind==='unit').map(entity=>({id:entity.id,tactics:entity.tactics}))});
   await closeTool(page);await page.waitForFunction(()=>window.rts.paused===false);await page.waitForFunction(tick=>window.rts.state.tick>tick+4,historical.game.state.tick);
   assert.equal(await page.locator('.game-overlay').isVisible(),false);record('Historical save replacing a paused replay resumes its new local simulation');

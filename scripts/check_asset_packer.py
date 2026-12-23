@@ -2,8 +2,9 @@
 """Exercise atlas packing against distinguishable transparent frames."""
 import json,tempfile
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops
 from pack_assets import pack
+from sprite_encoding import ALPHA_TOLERANCE, bleed, save_sheet
 from sprite_sampling import tile_sample
 with tempfile.TemporaryDirectory(prefix='ovf-packer-') as temp:
     root=Path(temp);asset=root/'raw/units/test-unit';asset.mkdir(parents=True)
@@ -44,8 +45,8 @@ with tempfile.TemporaryDirectory(prefix='ovf-packer-') as temp:
     baseline=json.loads(manifest_path.read_text())
     baseline['assets']['untouched']={'kind':'unit','pages':['untouched-0']}
     baseline['atlases'].append({'key':'untouched-0','image':'/assets/untouched-0.png','data':'/assets/untouched-0.json'})
-    baseline['portraits']={'fairies':'/assets/portrait-fairies.png'}
-    baseline['assets']['grass']={'kind':'environment','image':'/assets/grass.png'}
+    baseline['portraits']={'fairies':'/assets/portrait-fairies.webp'}
+    baseline['assets']['grass']={'kind':'environment','image':'/assets/grass.webp'}
     manifest_path.write_text(json.dumps(baseline))
     untouched=root/'out/untouched-0.png';untouched.write_bytes(b'untouched page sentinel')
     before={p.name:p.read_bytes() for p in (root/'out').iterdir()}
@@ -122,15 +123,15 @@ with tempfile.TemporaryDirectory(prefix="ovf-detail-") as temp:
     for direction, grid in enumerate(asset["detail"]):
         x, y, w, h, cols = [grid[key] for key in ("x", "y", "w", "h", "cols")]
         with Image.open(dest / grid["image"].removeprefix("/assets/")) as sheet:
-            assert sheet.format == "WEBP" and sheet.mode == "RGBA"
+            assert sheet.format == "AVIF" and sheet.mode == "RGBA"
             for i in range(2):
                 sx, sy = i % cols * w, i // cols * h
                 crop = sheet.crop((sx, sy, sx + w, sy + h))
                 restored = Image.new("RGBA", (64, 80))
                 restored.paste(crop, (x, y))
                 left, top = (17 + direction * 4) // 2, (23 + i * 17) // 2
-                assert restored.getpixel((left + 4, top + 4))[3] == 255
-                assert restored.getpixel((left + 12, top + 10))[3] == 0
+                assert restored.getpixel((left + 4, top + 4))[3] >= 255 - ALPHA_TOLERANCE
+                assert restored.getpixel((left + 12, top + 10))[3] <= ALPHA_TOLERANCE
                 assert restored.getpixel((left, top))[3] in range(1, 255)
     image.resize((32, 40)).save(folder / "idle-7-01.png")
     mixed = pack(base / "raw", dest, asset_ids=["figure"])
@@ -151,3 +152,22 @@ for x in range(3):
 assert surface.crop((64, 32, 128, 64)).getchannel("A").getextrema() == (255, 255)
 assert tile.getpixel((0, 0))[3] == 0
 print("PASS: adjacent ground tiles leave no gaps along the isometric grid")
+
+# Saturated color next to a transparent hole is the hard case for a sheet:
+# subsampled chroma or a black matte would bleed across the outline.
+figure = Image.new("RGBA", (96, 96))
+for i in range(0, 80, 4):
+    figure.paste([(214, 30, 24, 255), (28, 52, 200, 255)][i // 4 % 2], (8 + i, 8, 11 + i, 88))
+hidden = bleed(figure)
+assert hidden.getchannel("A").tobytes() == figure.getchannel("A").tobytes()
+assert all(hidden.getpixel((x, y))[:3] == figure.getpixel((x, y))[:3] for x in range(8, 88) for y in (8, 40, 87) if figure.getpixel((x, y))[3])
+assert max(hidden.getpixel((0, 0))[:3]) > 40, "Transparent pixels should continue the sprite color"
+with tempfile.TemporaryDirectory(prefix="ovf-sheet-") as temp:
+    path = Path(temp) / "sheet.avif"
+    save_sheet(figure, path)
+    with Image.open(path) as sheet:
+        packed = sheet.convert("RGBA")
+for x, y in ((9, 40), (13, 40), (41, 60), (45, 60)):
+    assert max(abs(a - b) for a, b in zip(packed.getpixel((x, y)), figure.getpixel((x, y)))) <= 24, (x, y)
+assert ImageChops.difference(packed.getchannel("A"), figure.getchannel("A")).getextrema()[1] <= ALPHA_TOLERANCE
+print("PASS: sheet encoding keeps saturated stripes and outlines separate")

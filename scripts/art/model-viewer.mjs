@@ -73,15 +73,14 @@ for (const [id, asset] of Object.entries(manifest.assets)) {
     }
   }
   if (id.endsWith('-commander') || id.endsWith('-victory-banner') || id.endsWith('-honor-seal')) {
-    model.clips.collection = {fps: 1, loop: false, rows: [[['cosmetic-'+id.replace('core:','')+'.png',0,0,160,160,0,0]]]};
+    model.clips.collection = {fps: 1, loop: false, rows: [[['cosmetic-'+id.replace('core:','')+'.webp',0,0,160,160,0,0]]]};
   }
   models.push(model);
 }
 for (const key of ['ui-hold','ui-halt']) {
-  const image = readFileSync(resolve(root, 'public/assets', key+'.png'));
-  const w = image.readUInt32BE(16), h = image.readUInt32BE(20);
+  const w = 128, h = 128;
   models.push({ id:key, name:title(key.slice(3)), kind:'order', scene:'art/models/'+key+'.blend', anchor:[w/2,h/2],width:w,height:h,
-    clips:{idle:{fps:1,loop:false,rows:[[[key+'.png',0,0,w,h,0,0]]]}} });
+    clips:{idle:{fps:1,loop:false,rows:[[[key+'.webp',0,0,w,h,0,0]]]}} });
 }
 models.sort((a,b) => a.name.localeCompare(b.name));
 // Reference renders are optional. A clean checkout can browse the game pages

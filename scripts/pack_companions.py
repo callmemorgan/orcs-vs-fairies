@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 from PIL import Image
 from pack_assets import building_mounts
+from sprite_encoding import save_lossless, save_sheet
 from sprite_sampling import SpriteSheets, tile_sample
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,15 +57,15 @@ def save_pages(manifest, group, items):
     for key, sheet, frames in pages:
         w, h = sheet.getbbox()[2:]
         sheet = sheet.crop((0, 0, w + 2, h + 2))
-        sheet.save(OUT / f"{key}.webp", quality=90, alpha_quality=100, method=5)
+        save_sheet(sheet, OUT / f"{key}.avif")
         atlas = dict(
             frames=frames,
             meta=dict(
-                image=f"{key}.webp", format="RGBA8888", size=dict(w=sheet.width, h=sheet.height), scale="1"
+                image=f"{key}.avif", format="RGBA8888", size=dict(w=sheet.width, h=sheet.height), scale="1"
             ),
         )
         (OUT / f"{key}.json").write_text(json.dumps(atlas, separators=(",", ":")))
-        manifest["atlases"].append(dict(key=key, image=f"/assets/{key}.webp", data=f"/assets/{key}.json"))
+        manifest["atlases"].append(dict(key=key, image=f"/assets/{key}.avif", data=f"/assets/{key}.json"))
 
 
 def pack():
@@ -95,14 +96,14 @@ def pack():
             if frame == 1 and direction == 0 and asset not in PROPS:
                 portrait = im.crop(bounds)
                 portrait.thumbnail((128, 128), Image.Resampling.LANCZOS)
-                portrait.save(OUT / f"selection-{slug}.png")
+                save_lossless(portrait, OUT / f"selection-{slug}.webp")
             if frame == 1 and asset in BANNERS + SEALS:
                 # Keep the original proportions in square inventory slots.
                 portrait = im.crop(bounds)
                 portrait.thumbnail((146, 146), Image.Resampling.LANCZOS)
                 card = Image.new("RGBA", (160, 160))
                 card.paste(portrait, ((160 - portrait.width) // 2, (160 - portrait.height) // 2))
-                card.save(OUT / f"cosmetic-{slug}.png")
+                save_lossless(card, OUT / f"cosmetic-{slug}.webp")
             return (
                 tile_sample(im, (w, h), data["anchor"])
                 if asset.startswith("tile-")
@@ -111,7 +112,7 @@ def pack():
 
         if asset in PROPS:
             animations = data.pop("animations")
-            data.update(id=asset, file=f"{asset}.png", image=f"/assets/{asset}.png")
+            data.update(id=asset, file=f"{asset}.webp", image=f"/assets/{asset}.webp")
             if asset in LOOPS:
                 frames, fps = LOOPS[asset]
                 assert animations == {"idle": dict(frames=frames, fps=fps, loop=True)}, asset
@@ -119,9 +120,9 @@ def pack():
                 strip = Image.new("RGBA", (w * frames, h))
                 for i in range(frames):
                     strip.paste(read(0, i + 1), (i * w, 0))
-                strip.save(OUT / data["file"])
+                save_lossless(strip, OUT / data["file"])
             else:
-                read(0, 1).save(OUT / data["file"])
+                save_lossless(read(0, 1), OUT / data["file"])
             if not asset.startswith("tile-"):
                 detail.write(OUT, asset, data)
             continue
@@ -149,9 +150,8 @@ def pack():
         save_pages(manifest, group, items)
     for house in HOUSES:
         with Image.open(RAW / f"core-{house}-commander" / "portrait.png") as src:
-            src.convert("RGBA").resize((160, 160), Image.Resampling.LANCZOS).save(
-                OUT / f"cosmetic-{house}-commander.png"
-            )
+            portrait = src.convert("RGBA").resize((160, 160), Image.Resampling.LANCZOS)
+            save_lossless(portrait, OUT / f"cosmetic-{house}-commander.webp")
     (OUT / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
     print(f"Packed {sum(map(len, groups.values()))} actor frames and {len(PROPS)} environment images")
 

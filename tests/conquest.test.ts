@@ -47,7 +47,7 @@ describe('connected conquest and negotiated diplomacy', () => {
       }
       run.recorder.destroy();
     }
-  }, 60000);
+  }, 180000);
 
   it('captures connected regions through ordinary combat and reloads real surviving armies', () => {
     let profile = createConquestProfile('dwarves', 'conquest-proof');

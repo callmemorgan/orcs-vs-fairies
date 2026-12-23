@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import SpriteDetail, { type DetailGrid } from './SpriteDetail';
 import { facing8 } from '../core/geometry';
 import type { Entity, GameState, FactionId, Side, Vec } from '../core/types';
-import { contentArt, contentFactions, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
+import { factionArtIds } from './ArtPrefetch';
+import { contentArt, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
 import type { ContentArt, ContentBundle } from '../core/content-registry';
 
 interface Animation {
@@ -31,9 +32,9 @@ interface Asset {
 interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number }
 
 export interface ArtPreloadOptions {
-  /** Actor art IDs already present on the battlefield at launch. */
+  /** Art IDs the player can already see at launch. Without this set, only retinue atlases are deferred. */
   immediateIds?: ReadonlySet<string>;
-  /** Defer optional retinue atlases not present at launch until create(). */
+  /** Start without atlases for actors that are still out of sight, and stream them from create(). */
   deferSupplemental?: boolean;
   /** Already-fetched manifest JSON to avoid an extra preload round-trip. */
   manifest?: unknown;
@@ -64,11 +65,7 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 function assetIds(factions: FactionId[], content?: ContentBundle) {
-  const definitions = contentFactions(content);
-  return new Set(['world-guardian', 'world-monster', ...factions.flatMap(id => [
-    ...(definitions[id].unitDefinitions ?? Object.values(definitions[id].units)),
-    ...(definitions[id].buildingDefinitions ?? Object.values(definitions[id].buildings)),
-  ].map(asset => asset.artId ?? asset.id))]);
+  return new Set(['world-guardian', 'world-monster', ...factions.flatMap(id => factionArtIds(id, content))]);
 }
 
 /** Use the same variation for a full map, a chunk and a single repainted tile. */
@@ -173,6 +170,7 @@ export default class ArtRuntime {
   }
 
   private factionsReady?: () => void;
+  private deferredFailed?: () => void;
   private readonly onFactionsLoaded = () => {
     this.ready();
     const callback = this.factionsReady;
@@ -195,7 +193,13 @@ export default class ArtRuntime {
         this.indexAtlas(key);
       }
     }
+    // Those actors keep their placeholder shapes, and diagnostics report the gap.
+    const incomplete = this.deferredPages.size > 0;
+    if (incomplete) this.complete = false;
     this.deferredPages.clear();
+    const callback = this.deferredFailed;
+    this.deferredFailed = undefined;
+    if (incomplete) callback?.();
   };
 
   private preloadOptions?: ArtPreloadOptions;
@@ -235,10 +239,11 @@ export default class ArtRuntime {
     for (const id of this.requiredIds) {
       if (this.customArt[id]) continue;
       const assetPages = manifest.assets[id]?.pages ?? [];
-      const isImmediate = !options?.deferSupplemental || !!options.immediateIds?.has(id);
       for (const page of assetPages) {
         pages.add(page);
-        if (isImmediate || !page.startsWith('retinue-')) immediatePages.add(page);
+        const isImmediate = !options?.deferSupplemental ||
+          (options.immediateIds ? options.immediateIds.has(id) : !page.startsWith('retinue-'));
+        if (isImmediate) immediatePages.add(page);
       }
     }
     for (const atlas of manifest.atlases) {
@@ -310,8 +315,8 @@ export default class ArtRuntime {
         this.hasEnvironment(id) && (!asset.frames || this.scene.textures.get(`env:${id}`).getFrameNames().length === asset.frames));
   }
 
-  /** Stream deferred supplemental atlases after the battlefield is playable. */
-  loadDeferred() {
+  /** Stream deferred atlases after the battlefield is playable. */
+  loadDeferred(onFailed?: () => void) {
     if (!this.enabled || !this.manifest || !this.deferredPages.size || this.deferredLoading) return;
     if (typeof this.scene.load.start !== 'function') return;
     let queued = 0;
@@ -327,6 +332,7 @@ export default class ArtRuntime {
     }
     if (!queued) return;
     this.deferredLoading = true;
+    this.deferredFailed = onFailed;
     this.scene.load.on(LOADER_FILE_COMPLETE, this.onDeferredFileComplete);
     this.scene.load.once(LOADER_COMPLETE, this.onDeferredComplete);
     this.scene.load.start();
@@ -425,7 +431,7 @@ export default class ArtRuntime {
     this.scene.load.off(LOADER_COMPLETE, this.onDeferredComplete);
     this.deferredPages.clear();
     this.deferredLoading = false;
-    this.factionsReady = undefined;
+    this.factionsReady = this.deferredFailed = undefined;
     this.reset();
     this.destroyTerrain();
   }

@@ -7,7 +7,9 @@ import { scenarioSessionForState } from '../core/scenarios';
 import { ABILITIES, FACTIONS } from '../core/content';
 import { availableBuildings, availableUnits, buildingFor, contentAssetUrl, entityDefinition, factionFor, isNormalBuildingDefinition, productionQueueKey, queuedUnitFor, unitFor, upgradeFor } from '../core/content-registry';
 import type { BuildingRole, Cost, Entity, FactionId, GameState, MapSize, UnitRole, UpgradeId, Side, Vec } from '../core/types';
+import './theme.css';
 import './style.css';
+import './start-menu.css';
 import './factionChrome.css';
 import { createTooltip } from './Tooltip';
 import { abilityTargetReason } from './availability';
@@ -32,7 +34,7 @@ export interface HudCallbacks {
   command?:(command:Command)=>boolean|void; engineerBuild?:(kind:'bridge'|'barricade')=>void; fieldRepair?:()=>void;
   cosmetics?:()=>CosmeticLoadout;
   build:(role:BuildingRole,definitionId?:string)=>void; train:(role:UnitRole,definitionId?:string)=>void; cancelTrain:(id:number,index:number,expectedQueue:string)=>void; research:(upgrade:UpgradeId,building?:number)=>void; ability:()=>void; clearRally:()=>void; toggleGate?:()=>void;
-  stop:()=>void; hold:()=>void; attackMove:()=>void; select:(ids:number[])=>void; pause:()=>void; restart:()=>void; center:(x:number,y:number,level?:number)=>void;
+  stop:()=>void; hold:()=>void; attackMove:()=>void; select:(ids:number[])=>void; pause:()=>void; restart:()=>void; center:(x:number,y:number,level?:number)=>void; orderOnMap?:(x:number,y:number,secondary:boolean,queued:boolean)=>boolean;
   toggleMuted:()=>void; isMuted:()=>boolean; isPaused?:()=>boolean; side?:()=>Side;level?:()=>number; bindingLabel?:(action:string)=>string;
   cameraCorners:()=>Array<{x:number;y:number}>; groups:()=>Record<string,number[]>; recallGroup:(group:string)=>void;
 }
@@ -95,7 +97,7 @@ function attribute(target:Element,key:string,value:string){
 }
 
 export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:FactionId,mapSize:MapSize,seed:number)=>void,appearance:AppearancePreferences=appearancePreferences) {
-  delete root.dataset.uiFaction;
+  delete root.dataset.uiFaction;root.dataset.screen='menu';
   let faction:FactionId='orcs';
   let callbacks:HudCallbacks|undefined;
   let paused=false;
@@ -103,31 +105,37 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
   let localSide:Side=0;let playerView=new PlayerView(localSide);
   let actionsKey='';
   let actionMode:'build'|'recruit'|'orders'='build';
-  let noticeUntil=0;
+  let noticeTimer:ReturnType<typeof setTimeout>|undefined;
   const actions:Array<{button:HTMLButtonElement; stateEl:HTMLElement; kbdEl:HTMLElement|null; lastCooldown?:string; cost?:Cost; train?:boolean; unitRole?:UnitRole; buildRole?:BuildingRole; definitionId?:string; entity?:Entity; ability?:boolean; upgrade?:UpgradeId; description:string; name:string; hotkey?:string}> = [];
   let lastStatsMarkup='';
   root.innerHTML=`
   <main class="war-shell">
     <div id="game-canvas" aria-label="Skirmish battlefield"></div>
     <section class="war-menu" aria-label="Start a skirmish">
-      <div class="menu-mist"></div><div class="menu-content">
-        <div class="eyebrow">THE BATTLE FOR THE ELDERWOOD</div>
-        <h1>Orcs <span>vs</span> Fairies</h1>
-        <p class="menu-intro">Choose your banner</p>
+      <div class="menu-mist"></div>
+      <div class="menu-scroll"><div class="menu-content">
+        <header class="menu-title"><div class="eyebrow">THE BATTLE FOR THE ELDERWOOD</div><h1>Orcs <span>vs</span> Fairies</h1></header>
+        <h2 class="menu-heading">Choose your banner</h2>
         <div class="faction-grid">
-          ${Object.values(FACTIONS).map(f=>`<button class="faction-card ${f.id}-card ${f.id==='orcs'?'selected':''}" data-faction="${f.id}" aria-pressed="${f.id==='orcs'}"><img class="faction-portrait" src="/assets/portrait-${f.id}.png" alt="" /><span class="faction-type">${f.id}</span><strong>${escape(f.name)}</strong><span class="faction-trait">${escape(traits[f.id])}</span></button>`).join('')}
+          ${Object.values(FACTIONS).map(f=>`<button class="faction-card ${f.id}-card ${f.id==='orcs'?'selected':''}" data-faction="${f.id}" aria-pressed="${f.id==='orcs'}"><img class="faction-portrait" src="/assets/portrait-${f.id}.webp" alt="" /><span class="faction-type">${f.id}</span><strong>${escape(f.name)}</strong><span class="faction-trait">${escape(traits[f.id])}</span></button>`).join('')}
         </div>
-        <div class="banner-brief"><strong id="banner-brief-name">Ironclad</strong><span id="banner-brief-description">${escape(FACTIONS.orcs.description)}</span></div><div class="match-settings"><label class="opponent-label" for="opponent">AI opponent</label>
-        <select id="opponent">${Object.values(FACTIONS).map(f=>`<option value="${f.id}" ${f.id==='fairies'?'selected':''}>${escape(f.id[0].toUpperCase()+f.id.slice(1))} · ${escape(f.name)}</option>`).join('')}</select>
-        <label for="map-size">Map size</label><select id="map-size"><option value="small">Small · 36 × 36</option><option value="medium" selected>Medium · 48 × 48</option><option value="large">Large · 64 × 64</option><option value="huge">Huge · 88 × 88</option></select><label for="map-seed">Seed</label><input id="map-seed" type="number" min="0" max="4294967295" step="1" value="4127" /></div>
+        <div class="banner-brief"><strong id="banner-brief-name">Ironclad</strong><span id="banner-brief-description">${escape(FACTIONS.orcs.description)}</span></div>
+        <h2 class="menu-heading">Set the field</h2>
+        <div class="match-settings map-settings">
+          <div class="menu-field"><label class="opponent-label" for="opponent">AI opponent</label><select id="opponent">${Object.values(FACTIONS).map(f=>`<option value="${f.id}" ${f.id==='fairies'?'selected':''}>${escape(f.id[0].toUpperCase()+f.id.slice(1))} · ${escape(f.name)}</option>`).join('')}</select></div>
+          <div class="menu-field"><label for="map-size">Map size</label><select id="map-size"><option value="small">Small · 36 × 36</option><option value="medium" selected>Medium · 48 × 48</option><option value="large">Large · 64 × 64</option><option value="huge">Huge · 88 × 88</option></select></div>
+          <div class="menu-field"><label for="map-seed">Seed</label><input id="map-seed" type="number" min="0" max="4294967295" step="1" value="4127" /></div>
+        </div>
+        <details class="menu-advanced"><summary><span>Advanced options</span><span class="menu-advanced-summary">Difficulty, teams and mods</span></summary><div class="menu-advanced-body"></div></details>
+      </div></div>
+      <footer class="menu-launch">
+        <div class="menu-launch-notes"><p class="menu-objective">Gather wood, ore and crystal, build your settlement, then destroy all enemy strongholds.</p>
+        <div class="menu-guide"><span><kbd>Drag</kbd> Select army</span><span><kbd>Right click</kbd> Give orders</span><span><kbd>A</kbd> Attack-move</span><span><kbd>Arrows</kbd> Pan camera</span></div></div>
         <button class="primary begin-match">Begin skirmish <span>→</span></button>
-
-        <div class="menu-guide"><span><kbd>Drag</kbd> Select army</span><span><kbd>Right click</kbd> Give orders</span><span><kbd>A</kbd> Attack-move</span><span><kbd>Arrows</kbd> Pan camera</span></div>
-        <p class="menu-objective">Gather wood, ore and crystal, build your settlement, then destroy all enemy strongholds.</p>
-      </div>
+      </footer>
     </section>
     <section class="war-hud" hidden aria-label="Game controls">
-      <header class="resource-bar panel"><div class="banner"><img class="banner-icon" id="banner-portrait" src="/assets/portrait-orcs.png" alt="" /><span class="cosmetic-banner" aria-label="Equipped faction banner"></span><div><small>YOUR FACTION</small><strong id="faction-name"></strong></div></div>
+      <header class="resource-bar panel"><div class="banner"><img class="banner-icon" id="banner-portrait" src="/assets/portrait-orcs.webp" alt="" /><span class="cosmetic-banner" aria-label="Equipped faction banner"></span><div><small>YOUR FACTION</small><strong id="faction-name"></strong></div></div>
         <div class="resource" title="Workers gather wood from trees"><span class="wood-symbol">♠</span><div><small>WOOD</small><b id="wood">0</b></div></div>
         <div class="resource" title="Workers gather ore from deposits"><span class="ore-symbol">◆</span><div><small>ORE</small><b id="ore">0</b></div></div>
         <div class="resource" title="Crystal funds advanced troops and defensive towers"><span class="crystal-symbol">◆</span><div><small>CRYSTAL</small><b id="crystal">0</b></div></div>
@@ -135,13 +143,13 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         <div class="match-clock" id="clock">00:00</div><button id="display-button" class="small-button">Display</button><button id="technology-button" class="small-button">Technologies</button><button id="sound-button" class="small-button" aria-pressed="false">Mute sound</button><button id="pause-button" class="small-button">Pause</button><button id="restart-button" class="small-button">Restart</button>
       </header>
       <div class="objective-tag">Destroy all enemy strongholds</div>
-      <div class="notice" role="status" aria-live="polite" hidden></div>
       <footer class="tactical-bar">
-        <section class="minimap-panel panel"><div class="panel-label">ELDERWOOD <span>TACTICAL MAP</span></div><canvas id="minimap" width="216" height="216" title="Click to move your camera" aria-label="Tactical map; click to center the camera"></canvas><div class="minimap-alert-list" aria-label="Tactical alerts" hidden></div><span class="minimap-alert-status" role="status" aria-live="polite"></span></section>
+        <section class="minimap-panel panel"><div class="panel-label">ELDERWOOD <span>TACTICAL MAP</span></div><canvas id="minimap" width="216" height="216" title="Click to move your camera. Right-click to send the selection." aria-label="Tactical map; click to center the camera, right-click to order the selection"></canvas><div class="minimap-alert-list" aria-label="Tactical alerts" hidden></div><span class="minimap-alert-status" role="status" aria-live="polite"></span></section>
         <section class="selection-panel panel"><div class="panel-label">SELECTION <span id="selection-count">NO UNITS</span></div><div class="selection-content"><div class="portrait" id="portrait">⚑</div><div class="selection-details"><h2 id="selection-name">Your command awaits</h2><div class="health-track" hidden><div id="health-fill"></div></div><div class="construction-track" hidden><i></i></div><p id="selection-status">Select a worker to gather resources or raise your first buildings.</p><p id="selection-description" hidden></p><div id="selection-stats"></div><p id="selection-veteran" hidden></p><p id="selection-beacon" role="status" hidden></p></div></div><div class="selection-roster" id="selection-roster"></div><div id="specialist-controls" role="group" aria-label="Promotions and equipment" hidden></div><div id="production-queue"></div><div class="saved-groups" id="saved-groups" aria-label="Control groups"></div><div class="key-guide"><span><kbd>F2</kbd> Army</span><span><kbd>Shift</kbd> Add selection</span><span><kbd>Ctrl + 1–9</kbd> Set group</span><span><kbd>1–9</kbd> Recall group</span><span><kbd>Space</kbd> Home</span></div></section>
         <section class="command-panel panel"><div class="panel-label">ORDERS <span id="command-hint">SELECT A UNIT</span><nav id="command-tabs" aria-label="Command category" hidden><button data-mode="build">Build</button><button data-mode="recruit">Recruit</button><button data-mode="orders">Orders</button></nav></div><div id="action-buttons"></div><div class="command-note"><span id="order-hint">Right-click to give orders</span> <span><kbd>Esc</kbd> Cancel</span></div></section>
       </footer>
     </section>
+    <div class="notice" role="status" aria-live="polite" hidden></div>
     <div class="loading-battle" role="status" hidden><div class="loading-card"><span id="loading-label">Preparing the battlefield…</span><div class="loading-track" hidden><i id="loading-fill"></i></div></div></div>
     <section class="game-overlay" hidden><div class="overlay-card panel"><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><button id="resume-button" class="primary">Return to battle</button><button id="overlay-restart" class="small-button">New skirmish</button></div></section>
   </main>`;
@@ -182,7 +190,7 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     if(root.dataset.uiFaction===id)return;
     root.dataset.uiFaction=id;
     setNodeText(factionNameEl,known.name);
-    bannerPortrait.src=`/assets/portrait-${id}.png`;
+    bannerPortrait.src=`/assets/portrait-${id}.webp`;
   };
   const setLoadingProgress=(progress?:number,label?:string)=>{
     const pct=progress===undefined?undefined:Math.max(0,Math.min(100,Math.round(progress*100)));
@@ -191,14 +199,22 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     if(pct===undefined){loadingTrack.hidden=true;loadingFill.style.width='0%';}
     else{loadingTrack.hidden=false;loadingFill.style.width=`${pct}%`;}
   };
-  const notice=(text:string)=>{setNodeText(noticeEl,text);noticeEl.hidden=false;noticeUntil=performance.now()+4500;};
-  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;noticeUntil=0;noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;setLoadingProgress();paused=false;overlay.hidden=true;actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
+  const notice=(text:string)=>{setNodeText(noticeEl,text);noticeEl.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{noticeEl.hidden=true;},4500);};
+  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;clearTimeout(noticeTimer);noticeEl.hidden=true;savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();loadingBattle.hidden=true;setLoadingProgress();paused=false;overlay.hidden=true;actionsKey='';actionMode='build';lastStatsMarkup='';specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
   factionCards.forEach(button=>button.addEventListener('click',()=>{
     faction=button.dataset.faction as FactionId;
     setNodeText(bannerBriefName,FACTIONS[faction].name);setNodeText(bannerBriefDesc,FACTIONS[faction].description);
     factionCards.forEach(card=>{const active=card.dataset.faction===faction;card.classList.toggle('selected',active);card.setAttribute('aria-pressed',String(active));});
   }));
   modeButtons.forEach(button=>button.addEventListener('click',()=>{actionMode=button.dataset.mode as 'build'|'recruit'|'orders';actionsKey='';}));
+  // The collapsed section still says what it holds.
+  const advanced=el('.menu-advanced');
+  const summarizeAdvanced=()=>{
+    const chosen=['difficulty','personality','opening'].map(key=>advanced.querySelector<HTMLSelectElement>(`[data-ai-option="${key}"]`)?.selectedOptions?.[0]?.textContent).filter(Boolean);
+    const teams=advanced.querySelector<HTMLInputElement>('.skirmish-roster-enable input,input.skirmish-roster-enable')?.checked;
+    if(chosen.length)setNodeText(el('.menu-advanced-summary'),[...chosen,teams?'Team match':'Teams, mods and handicaps'].join(' · '));
+  };
+  advanced.addEventListener('change',summarizeAdvanced);queueMicrotask(summarizeAdvanced);
   mapSeedInput.addEventListener('input',()=>mapSeedInput.setCustomValidity(''));
   el('.begin-match').addEventListener('click',()=>{
     const input=mapSeedInput,seed=Number(input.value);input.setCustomValidity('');
@@ -221,7 +237,15 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     callbacks?.center(clamp((event.clientX-rect.left)/rect.width)*state.width,clamp((event.clientY-rect.top)/rect.height)*state.height);
   }
   map.style.touchAction='none';
+  /** Orders on the map use the same buttons as the battlefield. An unused click moves the camera. */
+  function order(event:MouseEvent){
+    const rect=map.getBoundingClientRect();
+    if(!state||!rect.width||!rect.height)return false;
+    return callbacks?.orderOnMap?.((event.clientX-rect.left)/rect.width*state.width,(event.clientY-rect.top)/rect.height*state.height,event.button===2,event.shiftKey)??false;
+  }
+  map.addEventListener('contextmenu',event=>event.preventDefault());
   map.addEventListener('pointerdown',event=>{
+    if((event.button===0||event.button===2)&&pointer===undefined&&order(event))return;
     if(event.button!==0||pointer!==undefined)return;
     pointer=event.pointerId;map.setPointerCapture?.(pointer);pan(event);
   });
@@ -334,10 +358,10 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     destroy:()=>{layoutObserver?.disconnect();window.removeEventListener('resize',invalidateLayout);reset();tree.close();tooltip.destroy();root.replaceChildren();},
     minimapAlerts,
     openDisplaySettings:()=>display.open(),
-    showMenu:()=>{tree.close();reset();delete root.dataset.uiFaction;menu.hidden=false;hud.hidden=true;invalidateLayout();},
-    showGame:(id:FactionId=faction)=>{reset();applyFaction(id);menu.hidden=true;hud.hidden=false;hud.inert=true;loadingBattle.hidden=false;invalidateLayout();},
+    showMenu:()=>{tree.close();reset();delete root.dataset.uiFaction;root.dataset.screen='menu';menu.hidden=false;hud.hidden=true;invalidateLayout();},
+    showGame:(id:FactionId=faction)=>{reset();applyFaction(id);root.dataset.screen='loading';menu.hidden=true;hud.hidden=false;hud.inert=true;loadingBattle.hidden=false;invalidateLayout();},
     setLoadingProgress,
-    ready:()=>{hud.inert=false;loadingBattle.hidden=true;setLoadingProgress();invalidateLayout();},
+    ready:()=>{root.dataset.screen='match';hud.inert=false;loadingBattle.hidden=true;setLoadingProgress();invalidateLayout();},
     battlefieldBounds:()=>{
       if(!cachedBounds){
         const top=resourceBar.getBoundingClientRect().bottom,bottom=tacticalBar.getBoundingClientRect().top;
@@ -349,12 +373,11 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
     notice,
     activateActionSlot:(slot:number)=>{const action=actions.find(a=>a.hotkey===['Z','C','B','V','N','M'][slot-1]);if(hud.inert||!action||display.isOpen()||paused||!menu.hidden||document.querySelector('.session-overlay:not([hidden])'))return false;action.button.click();return true;},
     update:(s:GameState,selected:number[],cb:HudCallbacks)=>{
-      if(cb.isReplay?.()&&state!==s)minimapAlerts.reset();state=s;callbacks=cb;paused=cb.isPaused?.()??paused;const nextSide=cb.side?.()??0;if(nextSide!==localSide){localSide=nextSide;playerView=new PlayerView(localSide);actionsKey='';}tree.update(s,paused,localSide,cb.canCommand?.()===false);if(!menu.hidden)return;const player=s.players[localSide],definition=factionFor(s,localSide);applyFaction(player.faction);const art=(id:string)=>id.includes(':')?contentAssetUrl(s,id):`/assets/selection-${id}.png`;
+      if(cb.isReplay?.()&&state!==s)minimapAlerts.reset();state=s;callbacks=cb;paused=cb.isPaused?.()??paused;const nextSide=cb.side?.()??0;if(nextSide!==localSide){localSide=nextSide;playerView=new PlayerView(localSide);actionsKey='';}tree.update(s,paused,localSide,cb.canCommand?.()===false);if(!menu.hidden)return;const player=s.players[localSide],definition=factionFor(s,localSide);applyFaction(player.faction);const art=(id:string)=>id.includes(':')?contentAssetUrl(s,id):`/assets/selection-${id}.webp`;
       setNodeText(soundButton,cb.isMuted()?'Enable sound':'Mute sound');attribute(soundButton,'aria-pressed',String(cb.isMuted()));
-      setNodeText(factionNameEl,definition.name);const loadout=callbacks?.cosmetics?.()??{};attribute(bannerPortrait,'src',loadout.portrait?cosmeticImage(loadout.portrait):player.faction.includes(':')?art(definition.units.melee.id):`/assets/portrait-${player.faction}.png`);assign(bannerPortrait,'alt',loadout.portrait?.name??'');const bannerId=loadout.banner?.id??'';if(cosmeticBanner.dataset.cosmetic!==bannerId){cosmeticBanner.dataset.cosmetic=bannerId;cosmeticBanner.innerHTML=loadout.banner?`<img src="${cosmeticImage(loadout.banner)}" alt="${escape(loadout.banner.name)}" width="32" height="32" />`:'';}setNodeText(woodEl,Math.floor(player.wood).toString());setNodeText(oreEl,Math.floor(player.ore).toString());setNodeText(crystalEl,Math.floor(player.crystal).toString());setNodeText(populationEl,`${player.population} / ${player.cap}`);
+      setNodeText(factionNameEl,definition.name);const loadout=callbacks?.cosmetics?.()??{};attribute(bannerPortrait,'src',loadout.portrait?cosmeticImage(loadout.portrait):player.faction.includes(':')?art(definition.units.melee.id):`/assets/portrait-${player.faction}.webp`);assign(bannerPortrait,'alt',loadout.portrait?.name??'');const bannerId=loadout.banner?.id??'';if(cosmeticBanner.dataset.cosmetic!==bannerId){cosmeticBanner.dataset.cosmetic=bannerId;cosmeticBanner.innerHTML=loadout.banner?`<img src="${cosmeticImage(loadout.banner)}" alt="${escape(loadout.banner.name)}" width="32" height="32" />`:'';}setNodeText(woodEl,Math.floor(player.wood).toString());setNodeText(oreEl,Math.floor(player.ore).toString());setNodeText(crystalEl,Math.floor(player.crystal).toString());setNodeText(populationEl,`${player.population} / ${player.cap}`);
       assign(objectiveTag,'textContent',`${AGE_NAMES[playerAge(s.players[localSide])]} · ${s.scenario?.definition.title ?? (s.rules?.mode==='hill'?'Capture and defend the hill':s.rules?.mode==='relic'?'Collect and defend the relics':s.rules?.mode==='survival'?'Defeat every survival wave':s.rules?.mode==='scenario'?'Complete the scenario objectives':'Destroy all enemy strongholds')} · ${s.mapSize} · seed ${s.seed}`);
       setNodeText(clockEl,`${Math.floor(s.time/60).toString().padStart(2,'0')}:${Math.floor(s.time%60).toString().padStart(2,'0')}`);
-      if(!noticeEl.hidden&&performance.now()>noticeUntil)assign(noticeEl,'hidden',true);
       const selectedSet=selected.length>1?new Set(selected):null;
       const entities:Entity[]=[];
       if(selected.length){
@@ -466,9 +489,9 @@ export function mountShell(root:HTMLElement,onStart:(faction:FactionId,opponent:
         const producer=selectedProducer;
         if(producer&&actionMode==='recruit')for(const [index,d] of availableUnits(s,localSide).filter(d=>producer.role==='hq'?d.role==='worker':d.role!=='worker').entries()){const role=d.role;add(d.name,art(d.id),`${d.description} • ${d.trainTime}s recruitment`,()=>s.content||d.id!==definition.units[role].id?callbacks?.train(role,d.id):callbacks?.train(role),d.cost,true,producer,['Z','C','B','V','N','M'][index]);actions[actions.length-1].unitRole=role;actions[actions.length-1].definitionId=d.id;actions[actions.length-1].description+=` • ${AGE_NAMES[d.age??1]}`;}
         if(own.some(e=>e.role==='gate'&&e.progress===1))add(own.some(e=>e.role==='gate'&&e.progress===1&&e.gateOpen)?'Close gate':'Open gate',art(definition.buildings.gate.id),'Open gates admit both friendly and enemy troops. Closing requires an empty doorway.',()=>callbacks?.toggleGate?.());
-        if(selectedProducer&&actionMode==='recruit'&&own.some(e=>e.rally))add('Clear rally','/assets/ui-halt.png','Remove the rally point. New recruits will wait outside this building.',()=>callbacks?.clearRally());
-        if(hasUnits&&actionMode==='orders'){if(own.some(ordinaryUnit))add('Attack move',art(definition.units.melee.id),'Move to a destination and fight enemies along the way. Click a destination after choosing this order.',()=>callbacks?.attackMove(),undefined,false,undefined,'A');add('Halt','/assets/ui-halt.png','Stop current orders. Units may pursue nearby enemies.',()=>callbacks?.stop(),undefined,false,undefined,'X');add('Hold position','/assets/ui-hold.png','Attack enemies in weapon range without pursuing.',()=>callbacks?.hold(),undefined,false,undefined,'H');if(casters.length){add(abilityName,art(unitFor(s,casters[0]).id),abilityIds.map(id=>`${ABILITIES[id].name}: ${ABILITIES[id].description} (${ABILITIES[id].cooldown}s cooldown)`).join(' • '),()=>callbacks?.ability(),undefined,false,undefined,'Q');actions[actions.length-1].ability=true;}}
-        if(engineers.length&&actionMode==='orders'){add('Temporary bridge',art(unitFor(s,engineers[0]).id),'Bridge three tiles for 60 seconds. Click visible ground within 4 tiles; the span must cross water.',()=>callbacks?.engineerBuild?.('bridge'),{wood:60,ore:0,crystal:0});add('Field barricade',art('core:field-barricade'),'Place a temporary obstacle for 60 seconds. Click open visible ground within 4 tiles.',()=>callbacks?.engineerBuild?.('barricade'),{wood:35,ore:15,crystal:0});add('Field repair','/assets/ui-hold.png','Click a damaged allied building or siege engine within 4 tiles. Restore up to 60 health for up to 6 ore.',()=>callbacks?.fieldRepair?.());}
+        if(selectedProducer&&actionMode==='recruit'&&own.some(e=>e.rally))add('Clear rally','/assets/ui-halt.webp','Remove the rally point. New recruits will wait outside this building.',()=>callbacks?.clearRally());
+        if(hasUnits&&actionMode==='orders'){if(own.some(ordinaryUnit))add('Attack move',art(definition.units.melee.id),'Move to a destination and fight enemies along the way. Click a destination after choosing this order.',()=>callbacks?.attackMove(),undefined,false,undefined,'A');add('Halt','/assets/ui-halt.webp','Stop current orders. Units may pursue nearby enemies.',()=>callbacks?.stop(),undefined,false,undefined,'X');add('Hold position','/assets/ui-hold.webp','Attack enemies in weapon range without pursuing.',()=>callbacks?.hold(),undefined,false,undefined,'H');if(casters.length){add(abilityName,art(unitFor(s,casters[0]).id),abilityIds.map(id=>`${ABILITIES[id].name}: ${ABILITIES[id].description} (${ABILITIES[id].cooldown}s cooldown)`).join(' • '),()=>callbacks?.ability(),undefined,false,undefined,'Q');actions[actions.length-1].ability=true;}}
+        if(engineers.length&&actionMode==='orders'){add('Temporary bridge',art(unitFor(s,engineers[0]).id),'Bridge three tiles for 60 seconds. Click visible ground within 4 tiles; the span must cross water.',()=>callbacks?.engineerBuild?.('bridge'),{wood:60,ore:0,crystal:0});add('Field barricade',art('core:field-barricade'),'Place a temporary obstacle for 60 seconds. Click open visible ground within 4 tiles.',()=>callbacks?.engineerBuild?.('barricade'),{wood:35,ore:15,crystal:0});add('Field repair','/assets/ui-hold.webp','Click a damaged allied building or siege engine within 4 tiles. Restore up to 60 health for up to 6 ore.',()=>callbacks?.fieldRepair?.());}
         setNodeText(commandHintEl,hasWorkers&&selectedProducer?'':own.length?'YOUR ORDERS':'SELECT A UNIT');
       }
       assign(orderHintEl,'textContent',selectedProducer?'Right-click ground to set rally':'Right-click to give orders');

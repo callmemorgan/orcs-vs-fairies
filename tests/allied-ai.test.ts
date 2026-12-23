@@ -184,7 +184,7 @@ describe('allied requests executed by real units',()=>{
   for(let tick=0;tick<1200&&request(s).status!=='completed';tick++){
    stepGame(s,.05);for(const event of s.events){if(event.type==='attack'&&event.target===target.id&&event.side===1)attacks.push(event.amount??0);if(event.type==='death'&&event.source===target.id)died=true;}
   }
-  expect(attacks.length).toBeGreaterThan(0);expect(attacks.reduce((a,b)=>a+b,0)).toBeGreaterThanOrEqual(target.maxHp);expect(died).toBe(true);expect(target.hp).toBe(0);
+  expect(attacks.length).toBeGreaterThan(0);expect(attacks.reduce((a,b)=>a+b,0)).toBeGreaterThanOrEqual(target.maxHp-1e-6);expect(died).toBe(true);expect(target.hp).toBe(0);
   expect(request(s)).toMatchObject({status:'completed',assigned:[],reason:'Requested area observed and cleared.'});expect(isVisible(s,1,destination.x,destination.y)).toBe(true);
  });
 

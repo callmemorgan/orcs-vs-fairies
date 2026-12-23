@@ -26,9 +26,20 @@ const hashes = await Promise.all([...new Set(assets)].map(async file => {
   assert.deepEqual(bytes, local, `Served ${file} differs from the current production build.`);
   return { path: file, bytes: bytes.length, sha256: sha(bytes) };
 }));
+// The served manifest names the image and JSON of every atlas by content hash.
+// Checking both against their names proves that no atlas pair mixes two builds.
+const manifest = await (await fetch(new URL('/assets/manifest.json', url), { cache: 'no-store' })).json();
+const artwork = await Promise.all(manifest.atlases.flatMap(atlas => [atlas.image, atlas.data]).map(async file => {
+  const served = await fetch(new URL(file, url), { cache: 'no-store' });
+  assert.equal(served.status, 200, `${file} is missing.`);
+  assert.match(served.headers.get('cache-control') ?? '', /immutable/, `${file} is not served as immutable.`);
+  const bytes = Buffer.from(await served.arrayBuffer());
+  assert.equal(sha(bytes).slice(0, 8), file.split('.').at(-2), `${file} does not match its content hash.`);
+  return { path: file, bytes: bytes.length };
+}));
 const report = { url, capturedAt: new Date().toISOString(), commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   sourceSha256: sourceHash.digest('hex'), sourceDiffSha256: sha(execFileSync('git', ['diff', 'HEAD', '--', 'src'])),
-  htmlSha256: sha(html), assets: hashes };
+  htmlSha256: sha(html), assets: hashes, atlases: artwork };
 await mkdir(dirname(resolve(output)), { recursive: true });
 await writeFile(output, JSON.stringify(report, null, 2), { flag: 'wx' });
 console.log(JSON.stringify(report, null, 2));

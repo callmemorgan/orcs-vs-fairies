@@ -20,11 +20,13 @@ Open [the production preview](http://127.0.0.1:4173). Rebuild and reload after c
 
 On this workstation, the preview is managed by the user service `orcs-vs-fairies.service`, which starts at login and restarts after failures. Use `systemctl --user status orcs-vs-fairies` to check it, `systemctl --user restart orcs-vs-fairies` to restart it, or `systemctl --user disable --now orcs-vs-fairies` to turn it off. Do not start a second preview on port 4173 while the service is running.
 
+The start screen keeps **Begin skirmish** in view at the bottom. Difficulty, AI personality and opening, team setup, handicaps and mods are under **Advanced options**; online play, missions, saves and the editor are in the sidebar. In a match the same tools become an icon rail on the right edge. Hover or focus an icon for its name and shortcut, and use **More tools** for destinations outside the battle. See [the interface guide](docs/INTERFACE.md).
+
 Choose your faction, AI opponent, map size and seed in the menu. Small maps are 36 × 36 tiles, medium 48 × 48 and large 64 × 64, and huge 88 × 88. A seed reproduces the terrain and resource layout. Starting locations and resource placement are rotationally symmetric.
 
 ## Fast development loop
 
-Run `npm run check` after edits. It type-checks the project and runs a focused set of HUD, rendering, navigation, CLI and development-tool tests. Run `npm test` for the full suite before landing gameplay changes.
+Run `npm run check` after edits. It type-checks the project and runs a focused set of HUD, rendering, navigation, CLI and development-tool tests. Run `npm test` for the full suite before landing gameplay changes. Split it across terminals with `npm test -- --shard=1/3`.
 
 ### Reproduce a game state
 
@@ -35,6 +37,10 @@ npm run lab -- match --faction dwarves --opponent undead --mapSize small --seed 
 This simulates two minutes of AI play at 20 ticks per second and prints a JSON summary with a development URL. Start `npm run dev` and open that URL to load the same match paused. Resume to take over the first faction. Reload to repeat. The link runs only on the Vite dev server at `127.0.0.1`. It recomputes the match from current code, so simulation edits can change the result. The hash covers the AI state before control transfers.
 
 The defaults are orcs versus fairies on medium, seed 4127, for 1,200 ticks. Use any faction ID, a map size of `small`, `medium`, `large` or `huge`, a seed from 0 to 4294967295 and 0 to 54,000 ticks. Simulation stops early on victory or draw.
+
+### Take screenshots
+
+With the dev server running, `node scripts/dev/shots.mjs work/shots 'menu|/' 'battle|/?lab=1&faction=orcs&ticks=7000'` saves a PNG of each page. The file's header explains pixel density, zoom and the Playwright setting.
 
 ### Measure simulation changes
 
@@ -63,9 +69,13 @@ Roads speed movement; mud and shallows slow most factions. Bridges cross water, 
 
 ## Controls
 
-Drag to select units, Shift to add to selection, and right-click to move, gather, repair or attack. A then click orders attack-move. F2 selects your combat units. X cancels orders; H holds position without pursuing enemies. Q activates selected abilities. Escape cancels placement or attack-move.
+Drag a box to select units. A box over a mixed crowd takes the soldiers; hold Ctrl to include workers. Double-click a unit or building to select every one of its type on screen. Shift adds to the selection, and Shift-click removes a selected unit. F2 selects your combat units and the period key steps through idle workers.
 
-Use arrows or W/S/D to pan; A pans left when no units are selected. Middle-drag pans, the mouse wheel zooms, and Space centers the headquarters. Ctrl+number saves a control group; number recalls it. Click the minimap to center the camera. Select a headquarters or barracks and right-click open ground to set its rally point. A flag marks the destination while the building is selected; new recruits move there automatically. Use Clear rally to return to leaving recruits outside the building.
+Right-click to move, gather, repair or attack. A then click orders attack-move. Both also work on the minimap: right-click sends the selection there, and A then click attack-moves. A ring blinks around the target of an attack, repair or gather order. X cancels orders; H holds position without pursuing enemies. Q activates selected abilities. Escape cancels placement or attack-move. Hold Shift to queue orders.
+
+Use arrows or W/S/D to pan; A pans left when no units are selected. Middle-drag pans, and the mouse wheel zooms toward the cursor. F8 turns edge scrolling on or off; it starts off and the choice is remembered. Space centers the headquarters and E jumps to the last attack alert. Click the minimap to center the camera. Ctrl+number saves a control group; number recalls it, and pressing it twice centers the group. F2 twice centers the army. Every key can be changed under Controls.
+
+Select a headquarters or barracks and right-click to set its rally point. A flag marks the destination while the building is selected; new recruits move there automatically. Rally a headquarters onto a tree, ore or crystal deposit and new workers start gathering from it. Workers that finish a headquarters or resource drop-off start on the nearest visible deposit within 8 tiles. Use Clear rally to return to leaving recruits outside the building.
 
 Construction and recruitment appear as illustrated commands when a worker or production building is selected. Z/C/B/V/N/M trigger the displayed construction or recruitment slots. Build, Recruit and Orders tabs keep mixed-selection commands within the panel. Hover or focus a command for its description, cost, shortcut and unavailable reason. The selection bar shows portraits, health, construction and recruitment progress. Click a recruitment queue portrait to cancel that entry for a full resource refund. Canceling the active entry resets progress for the next unit; canceling a waiting entry leaves active progress intact. Click a roster portrait to select that unit, or Shift-click to remove it. Saved groups also have clickable buttons.
 
@@ -124,4 +134,4 @@ Use `--pack-only` to reuse complete rendered frames. The serial generator covers
 
 Faction data defines rosters, costs, stats, abilities, shields, terrain speed and AI composition. Core simulation positions use world coordinates; the isometric projection belongs to the renderer. Browser players, built-in AI and terminal agents share command validation. Only the two factions in a match load their animation atlases, reducing texture use compared with loading all six.
 
-Multiplayer, campaigns, heroes, mobile controls and public deployment remain unfinished. The [100-feature ledger](docs/features/requirements.json) tracks the expansion. Local saves preserve behavioral runtime, and replay verification requires a compatible simulation build.
+The game is live at [orcs-v-fairies.morganafaye.dev](https://orcs-v-fairies.morganafaye.dev), with accounts, lobbies and online matches. Merges to `master` release automatically; see [server deployment](docs/SERVER_DEPLOYMENT.md). Mobile controls remain unfinished. The [100-feature ledger](docs/features/requirements.json) tracks the expansion. Local saves preserve behavioral runtime, and replay verification requires a compatible simulation build.

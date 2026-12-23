@@ -58,7 +58,8 @@ describe('remote-friendly asset loading', () => {
       image: vi.fn((key: string) => textures.set(key, [])),
       spritesheet: vi.fn((key: string, url: string, config: { frameWidth: number }) => {
         const bytes = readFileSync('public' + url);
-        const count = bytes.readUInt32BE(16) / config.frameWidth;
+        // Lossless WebP stores the width, minus one, in 14 bits.
+        const count = ((bytes.readUInt32LE(21) & 0x3fff) + 1) / config.frameWidth;
         textures.set(key, Array.from({ length: count }, (_, i) => String(i)));
       }),
       start: vi.fn(),
@@ -97,7 +98,7 @@ describe('remote-friendly asset loading', () => {
     };
   }
 
-  it('uses WebP atlases, skips manifest fetch when prefetched, defers retinue sheets until create(), and pauses 2x detail until deferred sheets arrive', () => {
+  it('uses AVIF atlases, skips manifest fetch when prefetched, defers retinue sheets until create(), and pauses 2x detail until deferred sheets arrive', () => {
     const h = createHarness();
     const art = new ArtRuntime(h.scene);
     art.preload(['orcs', 'fairies'], undefined, {
@@ -107,7 +108,7 @@ describe('remote-friendly asset loading', () => {
     });
     expect(h.load.json).not.toHaveBeenCalled();
     expect(h.queuedAtlases.map(a => a.key).sort()).toEqual(['fairy-0', 'orc-0']);
-    expect(h.queuedAtlases.every(a => a.image.endsWith('.webp'))).toBe(true);
+    expect(h.queuedAtlases.every(a => a.image.endsWith('.avif'))).toBe(true);
 
     art.ready();
     expect(art.loaded).toBe(true);
@@ -152,11 +153,44 @@ describe('remote-friendly asset loading', () => {
     art.preload(['orcs', 'fairies'], undefined, {
       manifest,
       deferSupplemental: true,
-      immediateIds: new Set(['orc-hq', 'core:orcs-commander']),
+      immediateIds: new Set(['orc-hq', 'fairy-hq', 'core:orcs-commander']),
     });
     expect(h.queuedAtlases.map(a => a.key).sort()).toEqual(['fairy-0', 'orc-0', 'retinue-orcs-0']);
     art.ready();
     expect(art.loaded).toBe(true);
+  });
+
+  it('starts with the visible faction and streams a rival that is still in the fog', () => {
+    const h = createHarness();
+    const art = new ArtRuntime(h.scene);
+    art.preload(['orcs', 'fairies'], undefined, { manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq', 'orc-worker']) });
+    expect(h.queuedAtlases.map(a => a.key)).toEqual(['orc-0']);
+    art.ready();
+    expect(art.loaded).toBe(true);
+
+    h.setDefer(true);
+    art.loadDeferred();
+    expect(h.queuedAtlases[1].key).toBe('fairy-0');
+    const state = createGame('orcs', 4127, 'fairies');
+    const rival = state.entities.find(e => e.side === 1 && e.role === 'hq')!;
+    expect(art.entity(rival, state, 100, 100)).toBe(false);
+    h.completeDeferred();
+    expect(art.entity(rival, state, 100, 100)).toBe(true);
+    expect(art.loaded).toBe(true);
+  });
+
+  it('reports incomplete artwork when a streamed atlas fails', () => {
+    const h = createHarness();
+    const art = new ArtRuntime(h.scene);
+    art.preload(['orcs', 'fairies'], undefined, { manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq']) });
+    art.ready();
+    h.setDefer(true);
+    const onFailed = vi.fn();
+    art.loadDeferred(onFailed);
+    expect(onFailed).not.toHaveBeenCalled();
+    h.load.emit('complete');
+    expect(art.loaded).toBe(false);
+    expect(onFailed).toHaveBeenCalledOnce();
   });
 
   it('updates and resets the loading progress bar in the HUD overlay', () => {

@@ -15,7 +15,7 @@ export function cosmeticSvg(item:Cosmetic):string{
 }
 export function cosmeticImage(item:Cosmetic):string {
   const local=COSMETICS.find(c=>c.id===item.id&&c.factionId===item.factionId&&c.slot===item.slot);
-  if(local)return `/assets/cosmetic-${local.id}.png`;
+  if(local)return `/assets/cosmetic-${local.id}.webp`;
   return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(cosmeticSvg(item));
 }
 

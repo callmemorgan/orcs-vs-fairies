@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { worldSourceProof, checkCurrentSession, downloadWorldBuildReport, sha } from './world/proof-common.mjs';
+import { revealTools } from './ui-tools.mjs';
 const { chromium } = await import(process.env.OVF_PLAYWRIGHT_MODULE ?? 'playwright');
 
 // Run after the combined content/editor build is available. The default server
@@ -52,7 +53,7 @@ async function servedAssetHashes(build) {
   return values;
 }
 async function openCommunity(page) {
-  await page.getByRole('button', { name: 'Community packages', exact: true }).click();
+  await revealTools(page); await page.getByRole('button', { name: 'Community packages', exact: true }).click();
   await page.getByRole('dialog', { name: 'Community packages', exact: true }).waitFor();
 }
 async function openWorkbench(page) {
@@ -403,7 +404,7 @@ try {
   await save('community-mod-old-revision-match.json', pinned);
   checked('installing a changed revision preserves the old installed package and its exact launch closure');
 
-  await receiverPage.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
+  await revealTools(receiverPage); await receiverPage.getByRole('button', { name: 'Map and scenario editor', exact: true }).click();
   await receiverPage.getByRole('tab', { name: 'Scenario editor', exact: true }).click();
   await receiverPage.getByLabel('Scenario content', { exact: true }).selectOption(publishedOriginal.detail.hash);
   await receiverPage.getByRole('button', { name: 'Use selected scenario content', exact: true }).click();

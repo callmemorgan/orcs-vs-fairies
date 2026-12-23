@@ -105,7 +105,7 @@ class ReviewScene extends Phaser.Scene {
     for (const role of roles) {
       const def = FACTIONS[faction].units[role];
       const figure = document.createElement('figure');
-      const image = document.createElement('img'); image.src = `/assets/selection-${def.id}.png`; image.alt = def.name;
+      const image = document.createElement('img'); image.src = `/assets/selection-${def.id}.webp`; image.alt = def.name;
       const caption = document.createElement('figcaption'); caption.textContent = def.name;
       figure.append(image, caption); portraits.append(figure);
     }

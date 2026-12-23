@@ -8,15 +8,45 @@ The editable sources are Blender scenes. Phaser draws transparent, pre-rendered 
 
 [ArtRuntime](../src/game/ArtRuntime.ts) loads the sheets needed by the participants and shared world actors. A unit or building record lists its atlas keys in `pages`. A frame name follows `assetId/state/direction/index`. Its sheet rectangle is `frame`, its original offset is `spriteSourceSize`, and its untrimmed dimensions are `sourceSize`. Phaser uses the logical canvas for the origin and pixel hit testing. Padding around the cropped pixels prevents texture bleeding. `visualTop` provides an upper bound for health bars.
 
+## Delivery and caching
+
+Source code, stylesheets and the manifest use plain URLs such as `/assets/orc-0.avif`. The dev server serves those names. In a production build, the [asset version plugin](../scripts/build/asset-versions.ts) gives every file below `public/assets` a content hash in its name and rewrites the references:
+
+- Complete URLs in TypeScript, CSS and the manifest become hashed names during the build.
+- A URL with one expression, such as `` `/assets/portrait-${id}.webp` ``, is looked up at run time. Only files the manifest does not already name are in that table, which adds about 3 KB to the compressed script.
+- The build fails when a URL names a missing file or is assembled in a way it cannot version, for example by joining strings with `+`.
+
+The script names one hashed manifest, and that manifest names the image and JSON of each atlas. A page therefore cannot combine two repacks of one atlas. After a deployment, an old page either finds its exact file in the cache or gets a 404 for it.
+
+The Node server, [nginx](../deploy/nginx.conf) and `vite preview` send hashed names with a one-year `immutable` lifetime. Every other file, including the plain `/assets/manifest.json` kept for scripts, is revalidated on each use. The build also writes `.br` and `.gz` files beside its HTML, JavaScript, CSS and JSON. The Node server sends them when they are at least as new as the source and compresses on request otherwise. nginx sends the `.gz` files. `scripts/verify_served_build.mjs` checks a running server for matching atlas hashes and headers.
+
+A match starts as soon as the scenery and the atlases of actors the player can already see have loaded. Retinues and rivals still in the fog stream in afterwards. Replays and spectators load every faction first, because they can change sides at once. If a streamed atlas cannot load, its actors keep placeholder shapes and a notice asks the player to refresh.
+
+While the menu is idle, [ArtPrefetch](../src/game/ArtPrefetch.ts) downloads the scenery, the chosen faction's atlas and then the opponent's into the browser cache. It waits 600 ms after a faction change and stops when a match starts. It does nothing when the browser signals data saver or a 2G connection. The editor, community, online, competition and tournament panels are separate scripts that load on first use through [LazyPanel](../src/ui/LazyPanel.ts).
+
+## Image formats
+
+Actor sheets are AVIF with full-resolution color (4:4:4). Every current Chromium, Firefox and Safari release decodes it, including alpha, so there is no second copy in an older format. Safari needs version 16.4 or later. Alpha is stored at high quality rather than exactly: a value can differ from the render by a few percent. At the alpha 32 hit-test threshold this changes about two edge pixels per frame. Terrain, scenery, portraits and icons are lossless WebP. [Sheet encoding](REGENERATING_ASSETS.md#sheet-encoding) has the settings and measurements.
+
 ## Close-up detail
 
-Each actor and non-terrain prop can also have a `detail` array. Each entry names a [WebP sheet](../public/assets/detail/) for one facing, indexed in the same direction order as the regular sprites. A cell has one crop shared by all its poses. Its `x` and `y` are offsets into the double-resolution canvas, `w` and `h` are the size in texture pixels, and `cols` is the number of cells per row. Read cells left to right in the clip order below. Field props follow their strip order.
+Each actor and non-terrain prop can also have a `detail` array. Each entry names a [sheet](../public/assets/detail/) for one facing, AVIF for actors and lossless WebP for props, indexed in the same direction order as the regular sprites. A cell has one crop shared by all its poses. Its `x` and `y` are offsets into the double-resolution canvas, `w` and `h` are the size in texture pixels, and `cols` is the number of cells per row. Read cells left to right in the clip order below. Field props follow their strip order.
 
 [SpriteDetail](../src/game/SpriteDetail.ts) starts requesting visible sheets at 1.25 screen pixels per world pixel. This takes display density into account. Below 1.1 it switches back to the regular sprites. For example, a 2× display at the default zoom uses the close-up art, while a standard display at that zoom makes no extra image requests.
 
 The cache reserves up to 96 MiB of RGBA pixels, including at most two downloads in progress. It evicts offscreen sheets first. The regular artwork stays available during loading, when a file fails, when the browser signals data saver, or when a crowd fills the budget. Switching resolution keeps the original world-space size, anchor, overhead markers and 1× selection mask. A match restart releases the cache. The memory limit describes the optional images only and excludes renderer overhead and browser caches.
 
-Terrain uses the world-resolution ground cache. Its 17 tile images are filtered separately to avoid bright borders along adjoining diamonds. This keeps the map texture at its original size.
+Terrain uses the world-resolution ground cache described below, at either display density.
+
+## Terrain and fog
+
+[TerrainPainter](../src/game/TerrainPainter.ts) packs the tile images into one small sheet at startup and runs [a fragment shader](../src/game/TerrainShader.ts) once to paint the whole map into a cached texture. The shader feathers neighboring terrains along irregular borders, adds wet banks and foam, darkens deep water by distance from land, shades terraces and fades the map edge into mist. Boulders, conifer thickets and bridge decks mark the cliff, forest and bridge tiles. Frames only draw the finished texture.
+
+Every pixel depends only on its position and nearby tiles. After a terrain change, `changedArea` in [TerrainCells](../src/game/TerrainCells.ts) finds the affected rectangle and only that part is repainted. Maps wider than the GPU texture limit, or 4,096 pixels, are split into chunks. A restored WebGL context repaints everything. The boulder outline in `TerrainPainter` follows `tile-rock.png` and the thicket crop follows `tree-pine.png`; update them if that art changes.
+
+If WebGL or a tile image is unavailable, `ArtRuntime.ground` stamps the plain tiles instead.
+
+[FogField](../src/game/FogField.ts) smooths visibility on the CPU at four samples per tile, and only when a tile changes. The unexplored fog and the space around the map share the noise and colors in [TerrainNoise](../src/game/TerrainNoise.ts), so no line shows where they meet.
 
 ## Playback
 
@@ -25,7 +55,7 @@ Terrain uses the world-resolution ground cache. Its 17 tile images are filtered 
 | Units | Idle 1–4, walk 5–12, attack 13–18, fall 19–24 | Eight facings. Idle and walk loop. Attacks follow their clip rate. Entity falls fill the existing 1.2-second removal interval. |
 | Buildings | Complete 1, construction 2–4, rubble 5 | One facing. Construction progress picks the phase. Completed gates also have an open state at frame 6. |
 | Animated scenery | 8 or 12 frames plus a matching closing pose | A horizontal strip with `frames` and `fps`. The closing pose is checked and omitted from the strip. |
-| Static scenery | One still | A single transparent PNG in `image`. Terrain is cached in a render texture, split into chunks on larger maps. |
+| Static scenery | One still | A single transparent lossless WebP in `image`. Terrain tiles are source material for the cached ground. |
 
 Neutral creatures animate from visible movement and cooldown changes. A creature that was visible and then reaches zero health can play its fall once. Losing visibility removes the sprite. A missing creature in a remote snapshot does not generate a death event.
 
@@ -35,4 +65,4 @@ Neutral creatures animate from visible movement and cooldown changes. A creature
 
 The six base houses, specialists, trade assets and the bundled Lantern Keepers edition have local Blender renders. The [content registry](../src/core/content-registry.ts) uses the pinned Lantern package hash to select this edition. A modified package with the same IDs retains its supplied art. The portable SVGs and content hashes still travel with packages and replays.
 
-The HUD uses `selection-<slug>.png` for actors and `portrait-<faction>.png` for the default faction pictures. A slug replaces the content ID's namespace separator with a hyphen. The collection uses `cosmetic-<id>.png` for commander close-ups, victory banners and honor seals. The two order icons are independent PNGs. The explicit `?art=placeholder` diagnostic mode remains available.
+The HUD uses `selection-<slug>.webp` for actors and `portrait-<faction>.webp` for the default faction pictures. A slug replaces the content ID's namespace separator with a hyphen. The collection uses `cosmetic-<id>.webp` for commander close-ups, victory banners and honor seals. The two order icons are separate files. All of these pictures are lossless WebP. The explicit `?art=placeholder` diagnostic mode remains available.

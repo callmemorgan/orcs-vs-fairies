@@ -3,6 +3,7 @@
 import argparse, json, math
 from pathlib import Path
 from PIL import Image, ImageFilter
+from sprite_encoding import save_lossless
 from sprite_sampling import SpriteSheets, sample, tile_sample
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ def pack_portraits(source:Path,out:Path,kinds=('units',),asset_ids=None):
             padding=4*scale
             im=im.crop((max(0,bounds[0]-padding),max(0,bounds[1]-padding),min(im.width,bounds[2]+padding),min(im.height,bounds[3]+padding)))
             im.thumbnail((256,256),Image.Resampling.LANCZOS)
-            filename=f'portrait-{faction}.png';im.save(out/filename,optimize=True)
+            filename=f'portrait-{faction}.webp';save_lossless(im,out/filename)
             portraits[faction]=f'/assets/{filename}'
     for kind in ('units','buildings'):
         if kind not in kinds:continue
@@ -50,7 +51,7 @@ def pack_portraits(source:Path,out:Path,kinds=('units',),asset_ids=None):
             with Image.open(path) as im:
                 im=im.convert('RGBA');bounds=im.getchannel('A').getbbox()
                 if not bounds:raise ValueError(f'Empty selection portrait: {path}')
-                im=im.crop(bounds);im.thumbnail((128,128),Image.Resampling.LANCZOS);im.save(out/f'selection-{path.parent.name}.png',optimize=True)
+                im=im.crop(bounds);im.thumbnail((128,128),Image.Resampling.LANCZOS);save_lossless(im,out/f'selection-{path.parent.name}.webp')
     return portraits
 
 def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_ids=None):
@@ -139,7 +140,7 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
         data=json.loads(env.read_text());entries=data.get('assets',data) if isinstance(data,dict) else data
         if isinstance(entries,dict):entries=[dict(v,id=k) for k,v in entries.items()]
         for item in entries:
-            path=env.parent/item['file'];filename=f"{item['id']}.png"
+            path=env.parent/item['file'];filename=f"{item['id']}.webp"
             asset={**item,'kind':'environment','image':f'/assets/{filename}'}
             size=(item['width'],item['height'])
             with Image.open(path) as im:
@@ -149,12 +150,12 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
                     detail=SpriteSheets(size)
                     frame=detail.add(0,im)
                     detail.write(out,item['id'],asset)
-                frame.save(out/filename,optimize=True)
+                save_lossless(frame,out/filename)
             manifest['assets'][item['id']]=asset
         for icon in ('ui-halt.png','ui-hold.png'):
             if (source/icon).exists():
                 with Image.open(source/icon) as im:
-                    sample(im,(128,128)).save(out/icon,optimize=True)
+                    save_lossless(sample(im,(128,128)),(out/icon).with_suffix('.webp'))
     manifest.setdefault('portraits',{}).update(pack_portraits(source,out,kinds,asset_ids))
     if asset_ids is not None:
         for path,atlas in shared_data.items():

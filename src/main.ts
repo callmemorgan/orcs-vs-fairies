@@ -10,16 +10,14 @@ import { alliedAiStatus, createGame, createMatch, issueCommand, isGameOver } fro
 import { createScenario, scenarioSessionForState } from './core/scenarios';
 import type { ScenarioOverlay } from './game/ScenarioOverlay';
 import { ScenarioCampaignHost } from './ui/ScenarioCampaignHost';
-import { ContentLibrary, productionQueueKey, upgradeFor, factionFor, createContentBundle, decodeContentPackage } from './core/content-registry';
+import { ContentLibrary, productionQueueKey, upgradeFor, factionFor } from './core/content-registry';
 import { mountModLibrary } from './ui/ModLibrary';
-import { mountEditorTools } from './ui/EditorTools';
-import { createEditedMatch } from './editor/launch';
-import { canonicalMapHash } from './editor/map-package';
-import { decodeScenarioPackage } from './editor/scenario-package';
-import { mountCommunityBrowser } from './ui/CommunityBrowser';
-import { CommunityLibrary } from './online/community-client';
-import { communityPackageValidators } from './editor/package-validation';
-import type { MapPackage } from './editor/map-package';
+// Panels loaded on demand keep their styles here so the cascade order does not depend on what was opened.
+import './ui/scenario-authoring.css';
+import './ui/editor-tools.css';
+import './ui/community-browser.css';
+import type { PackageIdentity } from './ui/CreatorPanels';
+import { mountLazyPanel } from './ui/LazyPanel';
 import { mountShell } from './ui/Hud';
 import { mountWorldBiome, mountWorldTools } from './ui/WorldTools';
 import { mountObjectivePanel } from './ui/ObjectivePanel';
@@ -37,7 +35,7 @@ import type { SessionFile, SessionPlanning } from './core/session-storage';
 import { OnlineApi, OnlineMatchConnection } from './online/client';
 import { observationToRenderState } from './online/render-state';
 import type { OnlineRenderState } from './online/render-state';
-import { mountOnlineLobby } from './ui/OnlineLobby';
+import './ui/online-lobby.css';
 import type { OnlineMatchRequest } from './ui/OnlineLobby';
 import { mountPlanningSession } from './game/PlanningSession';
 import type { PlanningEditContext } from './game/PlanningSession';
@@ -47,17 +45,17 @@ import { mountTeamAITools } from './ui/TeamAITools';
 import { normalizeAiConfig } from './core/ai-policy';
 import { PlayerView } from './core/observation';
 import { mountPracticeCoach } from './ui/PracticeCoach';
-import { mountTournamentDashboard } from './ui/TournamentDashboard';
-import { createTournamentDashboardSource } from './tournament/client';
-import { mountCompetitionTools } from './ui/CompetitionTools';
+import './ui/tournament-dashboard.css';
+import './ui/competition-tools.css';
 import { mountCosmeticTools } from './ui/CosmeticTools';
 import { CosmeticApi } from './online/cosmetic-client';
+import { ArtPrefetcher, battleArtUrls, savesData } from './game/ArtPrefetch';
 import { resolveCosmeticLoadout, type CosmeticLoadout } from './game/Cosmetics';
 import type { Account } from './online/protocol';
 import './ui/style.css';
 declare const __OVF_BUILD_ID__:string;
 
-const editedPackages=new WeakMap<GameState,{packageHash:string;worldHash:string;label?:string}>();
+const editedPackages=new WeakMap<GameState,PackageIdentity>();
 type EngineRuntime=typeof import('./game/engine-runtime');
 let engineRuntime:EngineRuntime|undefined;
 let enginePromise:Promise<EngineRuntime>|undefined;
@@ -72,6 +70,7 @@ function prefetchManifest():Promise<unknown>{
   if(typeof fetch!=='function'||new URLSearchParams(location.search).get('art')==='placeholder')return Promise.resolve(undefined);
   return (manifestPromise??=fetch('/assets/manifest.json').then(r=>r.ok?r.json():undefined).then(data=>{if(data&&typeof data==='object')prefetchedManifest=data;return prefetchedManifest;}).catch(()=>{manifestPromise=undefined;return undefined;}));
 }
+const artPrefetcher=new ArtPrefetcher();
 let game:Phaser.Game|undefined;
 let scene:GameScene|undefined;
 let scenarioOverlay:ScenarioOverlay|undefined;
@@ -84,7 +83,7 @@ let benchmarkCentered=false;
 let renderDensity=1;
 const root=document.querySelector<HTMLElement>('#app')!;
 const shell=mountShell(root,start);
-const setupHost=document.createElement('section');root.querySelector('.begin-match')!.before(setupHost);
+const setupHost=document.createElement('section'),advancedSetup=root.querySelector<HTMLElement>('.menu-advanced-body')!;advancedSetup.append(setupHost);
 let roster:SkirmishRoster;
 const menuFaction=()=>root.querySelector<HTMLElement>('[data-faction].selected')!.dataset.faction as FactionId;
 const menuOpponent=()=>root.querySelector<HTMLSelectElement>('#opponent')!.value as FactionId;
@@ -95,7 +94,7 @@ root.querySelector('#opponent')!.addEventListener('change',()=>roster.updateDefa
 const modLibrary=new ContentLibrary();
 try{const installed=localStorage.getItem('ovf-mod-library-v1');if(installed)modLibrary.restore(JSON.parse(installed));}catch(error){console.error('Installed mods could not be restored',error);}
 roster.setContent(modLibrary.bundle());
-mountModLibrary(root.querySelector<HTMLElement>('.menu-content')!,{installed:()=>modLibrary.list(),install:input=>{const admitted=modLibrary.install(input);localStorage.setItem('ovf-mod-library-v1',JSON.stringify(modLibrary.list()));roster.setContent(modLibrary.bundle());return admitted;},launch:id=>{const size=root.querySelector<HTMLSelectElement>('#map-size')!.value as MapSize,seed=Number(root.querySelector<HTMLInputElement>('#map-seed')!.value);start(id as FactionId,root.querySelector<HTMLSelectElement>('#opponent')!.value as FactionId,size,seed);}});
+mountModLibrary(advancedSetup,{installed:()=>modLibrary.list(),install:input=>{const admitted=modLibrary.install(input);localStorage.setItem('ovf-mod-library-v1',JSON.stringify(modLibrary.list()));roster.setContent(modLibrary.bundle());return admitted;},launch:id=>{const size=root.querySelector<HTMLSelectElement>('#map-size')!.value as MapSize,seed=Number(root.querySelector<HTMLInputElement>('#map-seed')!.value);start(id as FactionId,root.querySelector<HTMLSelectElement>('#opponent')!.value as FactionId,size,seed);}});
 const selectedBiome=mountWorldBiome(root.querySelector<HTMLElement>('.map-settings')??root.querySelector<HTMLElement>('#map-size')!.parentElement!);
 const controls=new ControlProfiles();
 const saves=new SaveRepository(localStorage);
@@ -154,6 +153,7 @@ const callbacks:HudCallbacks={
  level:()=>scene?.viewLevel??0,
  bindingLabel:action=>controls.bindingsFor(action as ControlAction).map(displayBinding).join(' / '),
  center:(x,y,level)=>{if(level!==undefined)scene?.setViewLevel(level);scene?.centerOn(x,y);},
+ orderOnMap:(x,y,secondary,queued)=>scene?.orderOnMap(x,y,secondary,queued)??false,
  groups:()=>scene?.controlGroups()??{},
  recallGroup:group=>scene?.recallGroup(group),
  cameraCorners:()=>{if(!scene?.cameras?.main||!engineRuntime)return [];const c=scene.cameras.main;const {top,bottom}=shell.battlefieldBounds();return [[0,top],[innerWidth,top],[innerWidth,bottom],[0,bottom]].map(([x,y])=>{const p=c.getWorldPoint(x*renderDensity,y*renderDensity);return engineRuntime!.unproject(p.x,p.y);});}
@@ -206,16 +206,18 @@ function start(next:FactionId,nextOpponent:FactionId=opponent,mapSize:MapSize="m
   roster.setContent(modLibrary.bundle());
   const state=benchmark?createPerformanceGame():custom||roster.enabled?createMatch({...(custom||modLibrary.list().length?{content:modLibrary.bundle()}:{}),map:{seed,size:mapSize,biome:selectedBiome()},players:roster.getPlayers(next,nextOpponent,aiOptions.value),rules:roster.getRules()}):createGame(next,seed,nextOpponent,{mapSize,biome:selectedBiome(),ai:[{},aiOptions.value]});
   campaignHost.clear();replacementGeneration++;launch(state);
- }catch(error){shell.notice(error instanceof Error?error.message:'Cannot start this skirmish.');}
+ }catch(error){if(roster.enabled)root.querySelector<HTMLDetailsElement>('.menu-advanced')!.open=true;shell.notice(error instanceof Error?error.message:'Cannot start this skirmish.');}
 }
 /** Launch an admitted editor mission through the normal application host. */
 export function launchAuthoredScenario(definition:unknown,label?:string):GameState {
  const session=createScenario(definition);campaignHost.clear();replacementGeneration++;launch(session.state);
  shell.notice(label??session.definition.title);return session.state;
 }
+const launching=()=>!!(game||retiring)||!root.querySelector<HTMLElement>('.loading-battle')!.hidden;
 function launch(state:GameState,history?:ReplayArchive,playback?:ReplayPlayer,remote?:{connection:OnlineMatchConnection;render:OnlineRenderState},generation=replacementGeneration,planningData?:SessionPlanning,inspectionReason?:string){
  if(generation!==replacementGeneration){remote?.connection.dispose();playback?.dispose();return;}
  if(game||retiring){retireGame(()=>launch(state,history,playback,remote,generation,planningData,inspectionReason));return;}
+ artPrefetcher.stop();
  const human=state.controllers.findIndex(c=>c==='human'),external=state.controllers.findIndex(c=>c==='external');
  const side=(remote?remote.render.localSide:playback?replayPerspective:human>=0?human:external>=0?external:0) as Side;
  if(!engineRuntime){
@@ -388,36 +390,36 @@ const teamAiTools=mountTeamAITools(root,{toolbar:sessionToolbar,command:command=
 function hasOtherModal(source:string){return openModals.size>(openModals.has(source)?1:0);}
 function teamAiBlocked(){return !scene||!!replay||scene.readOnly||scene.photoMode||scene.state.eliminated[playerSide()]||isGameOver(scene.state)||hasOtherModal('team-ai')||(scene.paused&&(!openModals.has('team-ai')||pausedBeforeModal));}
 const cosmetics=mountCosmeticTools(root,{api:cosmeticApi,toolbar:sessionToolbar,isBlocked:()=>toolBlocked('cosmetics'),getFaction:()=>scene?.state.players[playerSide()].faction??menuFaction(),onVisibility:open=>setModal('cosmetics',open),onEquipment:(id,loadout,accountId)=>{if(accountId!==cosmeticAccountId)return;accountLoadouts.set(id,loadout);applyCosmetics();},onProfile:async(_profile,account)=>{if(account?.id===cosmeticAccountId)await refreshHostedCosmetics();}});
-const competitions=mountCompetitionTools(root,{toolbar:sessionToolbar,isBlocked:()=>toolBlocked('competition'),onJoinMatch:joinOnline,onVisibility:open=>setModal('competition',open)});
-mountOnlineLobby(root,{api:onlineApi,toolbar:sessionToolbar,onJoinMatch:joinOnline,onVisibility:open=>setModal('online',open),onAccount:accountChanged});
-const tournaments=mountTournamentDashboard(root,{source:createTournamentDashboardSource(),toolbar:sessionToolbar,onReplay:importReplay,onVisibility:open=>setModal('tournament',open)});
-const packageBadge=document.createElement('p');packageBadge.className='editor-package-badge';packageBadge.setAttribute('aria-label','Running community package');packageBadge.hidden=true;root.append(packageBadge);
-function rememberPackage(state:GameState,packageHash:string,worldHash:string,label?:string){editedPackages.set(state,{packageHash,worldHash,label});updatePackageBadge();}
-function updatePackageBadge(){const value=scene&&editedPackages.get(scene.state);const label=value?.label??'';if(packageBadge.textContent!==label)packageBadge.textContent=label;if(packageBadge.hidden!==!label)packageBadge.hidden=!label;}
-function editorBlocked(source:string){return !!scene?.photoMode||hasOtherModal(source);}
-const communityLibrary=new CommunityLibrary({validators:communityPackageValidators});
-const editor=mountEditorTools(root,{
- toolbar:sessionToolbar,blocked:()=>editorBlocked('editor'),onOpen:open=>setModal('editor',open),
- contentOptions:()=>[...(modLibrary.list().length?[{id:'local-mods',label:'Installed local mods',content:modLibrary.bundle()}]:[]),...communityLibrary.list().filter(record=>record.kind==='mod').map(record=>({id:record.hash,label:`${record.title} ${record.version}`,content:createContentBundle(communityLibrary.packagesFor(record.hash))}))],
- playMap:pkg=>{const state=createEditedMatch(pkg);campaignHost.clear();rememberPackage(state,pkg.hash,canonicalMapHash(pkg.map));replacementGeneration++;launch(state);},
- playScenario:pkg=>{const state=launchAuthoredScenario(pkg.scenario);rememberPackage(state,pkg.hash,pkg.map.contentHash);}
+const panelError=(message:string)=>shell.notice(message);
+const competitions=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
+ launchers:[{label:'Competitions',className:'competition-open small-button',attributes:{'aria-expanded':'false'}}],
+ mount:async toolbar=>(await import('./ui/CompetitionTools')).mountCompetitionTools(root,{toolbar,isBlocked:()=>toolBlocked('competition'),onJoinMatch:joinOnline,onVisibility:open=>setModal('competition',open)})
 });
-mountCommunityBrowser(root,{
- library:communityLibrary,toolbar:sessionToolbar,blocked:()=>editorBlocked('community'),onOpen:open=>setModal('community',open),
- getPublishedPackage:()=>editor.getMap(),getPublishedScenario:()=>editor.getScenarioPackage(),
- play:record=>{
-  const label=`${record.title} · version ${record.version}`;
-  if(record.kind==='scenario'){const pkg=decodeScenarioPackage(record.package),state=launchAuthoredScenario(pkg.scenario,label);rememberPackage(state,pkg.hash,pkg.map.contentHash,label);return;}
-  const state=record.kind==='map'?createEditedMatch(record.package as MapPackage):(()=>{const pkg=decodeContentPackage(record.package);return createMatch({content:createContentBundle(communityLibrary.packagesFor(record.hash)),map:{seed:4127,size:'small'},players:[{id:0,teamId:0,factionId:pkg.factions[0].id,controller:'human'},{id:1,teamId:1,factionId:'orcs',controller:'ai',ai:aiOptions.value}]});})();
-  campaignHost.clear();const pkg=record.package as {hash:string;contentHash?:string};rememberPackage(state,pkg.hash,pkg.contentHash??'',label);replacementGeneration++;launch(state);
+mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
+ launchers:[{label:'Online',className:'online-open small-button'}],
+ mount:async toolbar=>(await import('./ui/OnlineLobby')).mountOnlineLobby(root,{api:onlineApi,toolbar,onJoinMatch:joinOnline,onVisibility:open=>setModal('online',open),onAccount:accountChanged})
+});
+const tournaments=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
+ launchers:[{label:'Tournaments',attributes:{'data-tournament-tool':'dashboard','aria-haspopup':'dialog','aria-expanded':'false'}}],
+ mount:async toolbar=>{
+  const [{mountTournamentDashboard},{createTournamentDashboardSource}]=await Promise.all([import('./ui/TournamentDashboard'),import('./tournament/client')]);
+  return mountTournamentDashboard(root,{source:createTournamentDashboardSource(),toolbar,onReplay:importReplay,onVisibility:open=>setModal('tournament',open)});
  }
 });
+const packageBadge=document.createElement('p');packageBadge.className='editor-package-badge';packageBadge.setAttribute('aria-label','Running community package');packageBadge.hidden=true;root.append(packageBadge);
+function rememberPackage(state:GameState,identity:PackageIdentity){editedPackages.set(state,identity);updatePackageBadge();}
+function updatePackageBadge(){const value=scene&&editedPackages.get(scene.state);const label=value?.label??'';if(packageBadge.textContent!==label)packageBadge.textContent=label;if(packageBadge.hidden!==!label)packageBadge.hidden=!label;}
+function editorBlocked(source:string){return !!scene?.photoMode||hasOtherModal(source);}
+const creators=mountLazyPanel({toolbar:sessionToolbar,onError:panelError,
+ launchers:[{label:'Map and scenario editor',className:'editor-entry'},{label:'Community packages',className:'community-entry'}],
+ mount:async toolbar=>(await import('./ui/CreatorPanels')).mountCreatorPanels(root,{
+  toolbar,blocked:editorBlocked,onOpen:(panel,open)=>setModal(panel,open),
+  localMods:()=>modLibrary.list().length?modLibrary.bundle():null,opponentAi:()=>aiOptions.value,
+  launchMatch:(state,identity)=>{campaignHost.clear();rememberPackage(state,identity);replacementGeneration++;launch(state);},
+  launchScenario:(definition,identity)=>rememberPackage(launchAuthoredScenario(definition,identity.label),identity)
+ })
+});
 
-let lastToolPanelTop='';
-function alignToolPanels(){const next=`${Math.max(126,Math.ceil(sessionToolbar.getBoundingClientRect().bottom)+8)}px`;if(next!==lastToolPanelTop){lastToolPanelTop=next;root.style.setProperty('--tool-panel-top',next);}}
-new ResizeObserver(alignToolPanels).observe(sessionToolbar);
-new MutationObserver(alignToolPanels).observe(sessionToolbar.parentElement!,{attributes:true,attributeFilter:['class']});
-window.addEventListener('resize',alignToolPanels);alignToolPanels();
 const tacticTools=mountTacticsTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false});
 const factionTools=mountFactionTools(root,{toolbar:sessionToolbar,state:()=>scene?.state??null,selected:()=>scene?.selected??[],side:playerSide,enabled:()=>scene?.canIssueCommands??false,command:c=>scene?.command(c)??false,coreCommand:c=>scene?.command(c)??false});
 root.querySelector('[data-tactics-launch]')!.addEventListener('click',()=>factionTools.close());
@@ -522,7 +524,7 @@ Object.defineProperty(window,'editorDiagnostics',{value:()=>{
  const state=scene.state,metadata=editedPackages.get(state),scenario=state.scenario;
  return {packageHash:metadata?.packageHash??'',worldHash:metadata?.worldHash??'',tick:state.tick,starts:structuredClone(state.starts),width:state.width,height:state.height,terrain:[...state.terrain],resources:structuredClone(state.resources),players:structuredClone(state.players),world:structuredClone(state.world),selected:[...scene.selected],viewLevel:scene.viewLevel,entities:structuredClone(state.entities),content:state.content?structuredClone(state.content):null,art:structuredClone(scene.artStatus),camera:{x:scene.cameras.main.scrollX,y:scene.cameras.main.scrollY,zoom:scene.cameras.main.zoom,width:scene.cameras.main.width,height:scene.cameras.main.height},scenario:scenario?{runtime:structuredClone(scenario.runtime),definition:structuredClone(scenario.definition),entities:structuredClone(state.entities)}:null};
 },writable:false});
-if(location.pathname.endsWith('/editor.html'))editor.open();
+if(location.pathname.endsWith('/editor.html'))void creators.open();
 if(location.hostname==='127.0.0.1'&&new URLSearchParams(location.search).has('qa'))setInterval(()=>{
  if(!scene||!game)return;
  const s=scene.state;
@@ -538,9 +540,17 @@ if(import.meta.env.DEV && !benchmark && location.hostname==='127.0.0.1' && new U
   void launchDevelopmentMatch();
 }else if(!benchmark){
   const warmRuntime=()=>{
-    if((navigator as Navigator&{connection?:{saveData?:boolean}}).connection?.saveData)return;
-    void loadEngineRuntime().catch(()=>{});
-    void prefetchManifest();
+    if(savesData())return;
+    void loadEngineRuntime().then(warmArt,()=>{});
+    for(const button of Array.from(root.querySelectorAll('[data-faction]')))button.addEventListener('click',queueArt);
+    root.querySelector('#opponent')!.addEventListener('change',queueArt);
+  };
+  // Browsing the factions should not download every atlas on the way past.
+  let artTimer:ReturnType<typeof setTimeout>|undefined;
+  const queueArt=()=>{clearTimeout(artTimer);artTimer=setTimeout(warmArt,600);};
+  const warmArt=async()=>{
+    const manifest=await prefetchManifest();
+    if(manifest&&!launching())artPrefetcher.request(battleArtUrls(manifest,[menuFaction(),menuOpponent()]));
   };
   const win=window as Window&{requestIdleCallback?:(cb:()=>void,opts?:{timeout:number})=>number};
   if(typeof win.requestIdleCallback==='function')win.requestIdleCallback(warmRuntime,{timeout:1500});

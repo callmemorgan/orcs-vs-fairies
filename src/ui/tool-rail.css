@@ -1,0 +1,53 @@
+/* One toolbar, two presentations: an icon rail in a match and a sidebar on the start screen. */
+.session-tools .session-toolbar button { display: flex; align-items: center; justify-content: flex-start; margin: 0; cursor: pointer; box-shadow: none; font-family: var(--font-body); }
+.session-tools .session-toolbar button::before { content: ''; flex: 0 0 18px; width: 18px; height: 18px; background: currentColor; mask: var(--tool-icon) center / contain no-repeat; }
+.tool-group, .tool-destinations { display: flex; flex-direction: column; }
+
+/* Match rail */
+.session-toolbar { position: absolute; top: var(--hud-top); right: 10px; display: flex; flex-direction: column; gap: 0; padding: 4px; pointer-events: auto; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-panel); box-shadow: var(--shadow-float); }
+.session-toolbar > .tool-group { gap: 1px; }
+.session-toolbar > .tool-group + .tool-group, .session-toolbar > .tool-more { margin-top: 4px; }
+.session-toolbar > .tool-group + .tool-group { padding-top: 4px; border-top: 1px solid var(--edge-soft); }
+.session-toolbar > .tool-group > .tool-group-title { display: none; }
+.session-tools .session-toolbar > .tool-group > button, .session-tools .session-toolbar > .tool-more { position: relative; justify-content: center; width: var(--rail-size); height: var(--rail-size); padding: 0; border: 1px solid transparent; border-radius: var(--radius-control); background: transparent; color: var(--ink); font-size: 0; }
+.session-tools .session-toolbar > .tool-group > button:hover:not(:disabled), .session-tools .session-toolbar > .tool-more:hover { background: var(--control-hover); border-color: var(--edge); color: var(--accent); }
+.session-tools .session-toolbar button[aria-expanded='true'] { background: var(--control-active); border-color: var(--accent); color: var(--accent); }
+.session-tools .session-toolbar button:disabled { opacity: .38; cursor: default; }
+.session-tools .session-toolbar :focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+/* Labels appear beside the rail for pointer and keyboard users alike. The empty
+   alternative text keeps them out of the accessible name, which is the button text. */
+.session-toolbar > .tool-group > button::after, .session-toolbar > .tool-more::after { content: attr(data-tool) / ''; position: absolute; right: calc(100% + 10px); top: 50%; translate: 4px -50%; padding: 6px 10px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-float); font-size: 12px; line-height: 1.3; white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .12s, translate .12s; }
+.session-toolbar > .tool-group > button[data-shortcut]::after { content: attr(data-tool) '  ·  ' attr(data-shortcut) / ''; }
+.session-toolbar > .tool-group > button:is(:hover, :focus-visible)::after, .session-toolbar > .tool-more:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; translate: 0 -50%; }
+.session-toolbar.tools-open > .tool-more::after { visibility: hidden; }
+
+.session-toolbar > .tool-destinations { position: absolute; right: calc(100% + 8px); bottom: 0; width: 230px; gap: 10px; padding: 10px; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-panel); box-shadow: var(--shadow-panel); }
+.session-toolbar:not(.tools-open) > .tool-destinations { display: none; }
+.tool-group-title { padding: 2px 8px 5px; color: var(--accent); font: 600 11px var(--font-body); letter-spacing: 1.2px; text-transform: uppercase; }
+.session-tools .tool-destinations button { gap: 10px; width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid transparent; background: transparent; color: var(--ink); font-size: 13px; text-align: left; border-radius: var(--radius-control); }
+.session-tools .tool-destinations button:hover:not(:disabled) { background: var(--control-hover); border-color: var(--edge); }
+
+/* The console leaves little room on short screens, so the rail becomes two columns. */
+@media (max-height: 699px) { :root { --rail-offset: calc(var(--rail-size) * 2 + 34px); } .session-toolbar > .tool-group { display: grid; grid-template-columns: repeat(2, var(--rail-size)); } .session-tools .session-toolbar > .tool-more { width: 100%; } }
+
+/* Nothing can be opened until the battlefield is ready. */
+[data-screen='loading'] :is(.session-toolbar, .practice-coach, .world-tools) { visibility: hidden; }
+
+/* Start screen sidebar */
+[data-screen='menu'] .session-toolbar { inset: 0 auto 0 0; width: var(--menu-rail); gap: 14px; padding: 22px 12px; overflow-y: auto; overscroll-behavior: contain; background: linear-gradient(180deg, #101b17f2, #0a1310f2); border: 0; border-right: 1px solid #a88e5359; border-radius: 0; box-shadow: 6px 0 30px #0005; scrollbar-width: thin; scrollbar-color: var(--edge-soft) transparent; }
+[data-screen='menu'] :is(.tool-more, [data-tool-group='match'], [data-tool='Photo mode'], [data-tool='Analysis']) { display: none !important; }
+[data-screen='menu'] .session-toolbar > .tool-destinations { position: static; display: flex; width: auto; gap: 14px; padding: 0; background: none; border: 0; box-shadow: none; }
+[data-screen='menu'] .session-toolbar > .tool-group { gap: 0; margin: 0; padding: 0; border: 0; }
+[data-screen='menu'] .session-toolbar > .tool-group > .tool-group-title { display: block; }
+[data-screen='menu'] .session-toolbar .tool-group > button { justify-content: flex-start; gap: 11px; width: 100%; height: auto; min-height: 38px; padding: 7px 10px; font-size: 13.5px; text-align: left; color: #dfe3d3; border: 1px solid transparent; background: transparent; }
+[data-screen='menu'] .session-toolbar .tool-group > button::before { background: var(--accent); }
+[data-screen='menu'] .session-toolbar .tool-group > button::after { display: none; }
+[data-screen='menu'] .session-toolbar .tool-group > button:hover:not(:disabled) { background: #2a4034; border-color: #857a5880; color: #fff6df; }
+
+@media (max-width: 1000px) {
+  [data-screen='menu'] .session-toolbar { inset: 0 0 auto 0; width: auto; height: var(--menu-strip); flex-direction: row; align-items: center; gap: 4px; padding: 6px 10px; overflow: auto hidden; border-right: 0; border-bottom: 1px solid #a88e5359; }
+  [data-screen='menu'] .session-toolbar :is(.tool-destinations, .tool-group) { flex-direction: row; gap: 4px; }
+  [data-screen='menu'] .session-toolbar .tool-group > .tool-group-title { display: none; }
+  [data-screen='menu'] .session-toolbar .tool-group > button { width: auto; min-height: 36px; padding: 6px 10px; gap: 7px; font-size: 12.5px; white-space: nowrap; }
+}
