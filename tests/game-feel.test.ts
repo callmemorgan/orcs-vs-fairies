@@ -173,5 +173,5 @@ describe('presentation helpers', () => {
     effects.draw(g, 10.05, () => true); expect(effects.count).toBe(180);
     effects.draw(g, 11, () => true); expect(effects.count).toBe(0);
   });
-  it('identifies the new rules for replays', () => { expect(SIMULATION_REVISION).toBe('4.2.0'); });
+  it('identifies the new rules for replays', () => { expect(SIMULATION_REVISION).toBe('4.3.0'); });
 });

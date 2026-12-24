@@ -20,7 +20,7 @@ function wagon(s:GameState,x=20.5,y=20.5) {const e=spawnFactionDefinition(s,0,CO
 
 describe('faction mechanics through authoritative encounters',()=>{
  it('hostile damage earns bounded Fury, selected assault raises real damage, and the chant expires',()=>{
-  const s=fixture('orcs'),a=unit(s,0,'ranged'),b=unit(s,1,'melee',24.5,20.5);const hp=b.hp;fire(s,a,b);const baseline=hp-b.hp;expect(s.factionSystems!.fury[0]).toBeCloseTo(baseline*.12);expect(issueCommand(s,0,{type:'warChant',ids:[a.id],chant:'assault'})).toBe(false);
+  const s=fixture('orcs'),a=unit(s,0,'ranged'),b=unit(s,1,'melee',24.5,20.5);const hp=b.hp;fire(s,a,b);const baseline=hp-b.hp;expect(s.factionSystems!.fury[0]).toBeCloseTo(baseline*.07);expect(issueCommand(s,0,{type:'warChant',ids:[a.id],chant:'assault'})).toBe(false);
   s.factionSystems!.fury[0]=40;expect(issueCommand(s,0,{type:'warChant',ids:[a.id],chant:'assault'})).toBe(true);expect(s.factionSystems!.fury[0]).toBe(15);const next=b.hp;a.momentum=0;fire(s,a,b);expect(next-b.hp).toBeGreaterThan(baseline);a.cooldown=100;advance(s,12.1);expect(a.factionState!.chant).toBeUndefined();
  });
  it('a dying Orc earns Fury for its completed simultaneous attack regardless of target group order',()=>{

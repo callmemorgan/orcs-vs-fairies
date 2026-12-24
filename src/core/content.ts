@@ -7,7 +7,7 @@ type BaseFaction=Omit<FactionDef,'units'|'buildings'> & {units:Record<'worker'|'
 const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  orcs:{id:'orcs',name:'Ironclad',subtitle:'Strength in the struggle',color:0xd07745,accent:'#dba35d',description:'Armored warbands gather fury as they fight. Hold the line, build momentum, and break the enemy stronghold.',ai:{aggression:1,armySize:9,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:unit('orc-worker','Scrapper','worker',50,0,85,5,1,1.3,2.1,1.4,12,undefined,'Harvest timber, ore and crystal. Raise and repair your settlement.'),
- melee:unit('orc-melee','Ironjaw','melee',70,25,175,15,3,1.4,1.8,1.15,36,'momentum','Armored front line. Sustained attacks build Fury, granting up to 40% damage and 15% attack speed.'),
+ melee:unit('orc-melee','Ironjaw','melee',70,25,175,15,3,1.4,1.8,1.15,36,'momentum','Armored front line. Sustained attacks build Fury, granting up to 28% damage and 10% attack speed.'),
  ranged:unit('orc-ranged','Boltspitter','ranged',85,35,100,15,1,6.5,2,1.5,40,'momentum','Crossbow volleys punish exposed enemies. Builds Fury with each hit.'),
  special:unit('orc-special','Wardrum','special',120,70,190,21,3,1.6,1.65,1.65,56,'momentum','Heavy shock infantry. Fury makes prolonged brawls devastating.')},buildings:{
  hq:building('orc-hq','Iron Hall','hq',240,120,1800,3,55,'Your stronghold. Trains Scrappers and supports 12 population.'),
@@ -53,7 +53,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  automata:{id:'automata',name:'Automata',subtitle:'Repair. Recharge. Return.',color:0xb69ae9,accent:'#d8cbb0',description:'Ceramic machines carry shields that recharge after six seconds without damage. Ward Engines restore shields to sustain the formation.',ai:{aggression:.95,armySize:8,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:{...unit('automata-worker','Assembler','worker',50,0,55,4,0,1.3,2.15,1.4,12,undefined,'Gather wood, ore and crystal. Carries a 12-point rechargeable shield.'),shield:12},
  melee:{...unit('automata-melee','Sentinel','melee',70,25,135,15,2,1.4,1.95,1.2,35,undefined,'A 45-point shield absorbs damage before ceramic armor takes harm. Shields recharge at 4/s after 6 seconds without damage.'),shield:45},
- ranged:{...unit('automata-ranged','Prism Archer','ranged',85,40,75,19,0,7,2.1,1.6,42,undefined,'Crystal beams reach across the front line. Carries a 35-point rechargeable shield.'),shield:35},
+ ranged:{...unit('automata-ranged','Prism Archer','ranged',85,40,75,19,0,7,2.1,1.5,42,undefined,'Crystal beams reach across the front line. Carries a 35-point rechargeable shield.'),shield:35},
  special:{...unit('automata-special','Ward Engine','special',120,80,135,12,2,5,1.8,1.7,56,'ward','Q restores 24 shield to nearby friendly machines. Casts automatically when shields are damaged. 20s cooldown. Carries a 45-point shield.'),shield:45}},buildings:{
  hq:building('automata-hq','Core Foundry','hq',240,120,1750,3,55,'Trains Assemblers and supports 12 population.'),
  depot:building('automata-depot','Crystal Depot','depot',100,0,580,2,22,'Resource drop-off for wood, ore and crystal. Adds 10 population capacity.'),

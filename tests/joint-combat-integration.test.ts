@@ -266,7 +266,7 @@ describe('mixed authoritative weapon paths', () => {
     const fury = [...s.factionSystems!.fury], xp = gun.veteran?.experience ?? 0, hp = target.hp, resumed = loadGame(saveGame(s));
     const events = advance(s, 1.1); advance(resumed, 1.1);
     expect(target.hp).toBeLessThan(hp); expect(gun.veteran?.experience ?? 0).toBe(xp);
-    expect(s.factionSystems!.fury[0] - fury[0]).toBeCloseTo((hp - target.hp) * .12, 6);
+    expect(s.factionSystems!.fury[0] - fury[0]).toBeCloseTo((hp - target.hp) * .07, 6);
     expect(s.factionSystems!.fury[1]).toBeCloseTo(fury[1], 6);
     const historic = events.filter(e => e.type === 'attack' && e.source === gun.id && e.target === target.id);
     expect(historic.length).toBeGreaterThan(0); expect(historic.every(e => e.side === 0)).toBe(true); expect(saveGame(resumed)).toEqual(saveGame(s));

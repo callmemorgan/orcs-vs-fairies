@@ -22,7 +22,16 @@ export interface AiProfile {
  decisionInterval:number; mistakeEvery:number; counterStrength:number; trainingQueue:number;
  retreatHealth:number; retreatRatio:number; regroupSeconds:number; workerTarget:number;
  attackSizeFactor:number; waveIntervalFactor:number; expansionWorkers:number; scoutAt:number;
+ /** An easy commander leaves a beginner time to build, and sends small parties that grow slowly. */
+ gentle?:GentlePace;
 }
+export interface GentlePace {
+ /** Seconds until the first attack, and until each age may be researched. */
+ peaceUntil:number; townAgeAt:number; citadelAgeAt:number;
+ /** Fighters in the first attack and in the whole army at the start, and seconds in which each grows by one. */
+ party:number; partyGrowth:number; army:number; armyGrowth:number;
+}
+export const gentleSize=(first:number,growth:number,time:number,from=0)=>first+Math.floor(Math.max(0,time-from)/growth);
 export function normalizeAiConfig(input?:Partial<AiConfig>):AiConfig {
  if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['difficulty','personality','opening'].includes(key))))throw new Error('Invalid AI configuration.');
  const difficulty=input?.difficulty??DEFAULT_AI_CONFIG.difficulty,personality=input?.personality??DEFAULT_AI_CONFIG.personality;
@@ -32,8 +41,8 @@ export function normalizeAiConfig(input?:Partial<AiConfig>):AiConfig {
  if(!Object.hasOwn(AI_OPENINGS,opening))throw new Error('Unknown AI opening.');
  return {difficulty,personality,opening};
 }
-const AI_DIFFICULTY_PROFILES:Record<AiDifficulty,Pick<AiProfile,'decisionInterval'|'mistakeEvery'|'counterStrength'|'trainingQueue'|'retreatHealth'|'retreatRatio'|'regroupSeconds'>> = {
- easy:{decisionInterval:2.8,mistakeEvery:5,counterStrength:0,trainingQueue:1,retreatHealth:.18,retreatRatio:2.5,regroupSeconds:24},
+const AI_DIFFICULTY_PROFILES:Record<AiDifficulty,Pick<AiProfile,'decisionInterval'|'mistakeEvery'|'counterStrength'|'trainingQueue'|'retreatHealth'|'retreatRatio'|'regroupSeconds'|'gentle'>> = {
+ easy:{decisionInterval:2.8,mistakeEvery:5,counterStrength:0,trainingQueue:1,retreatHealth:.18,retreatRatio:2.5,regroupSeconds:24,gentle:Object.freeze({peaceUntil:330,townAgeAt:300,citadelAgeAt:840,party:3,partyGrowth:110,army:4,armyGrowth:55})},
  normal:{decisionInterval:1,mistakeEvery:0,counterStrength:.65,trainingQueue:2,retreatHealth:.3,retreatRatio:1.65,regroupSeconds:18},
  hard:{decisionInterval:.55,mistakeEvery:0,counterStrength:1.25,trainingQueue:3,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12},
 };

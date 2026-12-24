@@ -9,7 +9,7 @@ import { wantedArtIds } from './ArtDemand';
 import { SceneSprites } from './SceneSprites';
 import GameAudio from './GameAudio';
 import type { Side, GameState, BuildingRole, Command, Entity, ResourceNode, Vec } from '../core/types';
-import { canPlace, isHostile, isVisible, issueCommand, stepGame } from '../core/simulation';
+import { canPlace, emplaced, isHostile, isVisible, issueCommand, stepGame } from '../core/simulation';
 import { PlayerView } from '../core/observation';
 import { publicObjectives } from '../core/objectives';
 import { buildingFor, entityDefinition, factionFor, unitFor } from '../core/content-registry';
@@ -1425,7 +1425,7 @@ export default class GameScene extends Phaser.Scene {
         else this.drawBadge(g,cx,badgeY,building,shape,fillColor,strokeColor);
       }
       if(unit.entrenchedAt!==undefined){
-        const ready=this.state.time-unit.entrenchedAt>=3;marks.lineStyle(ready?3:1,0xedc675,ready?.7:.4).strokeEllipse(cx,cy+1,58,29);
+        const ready=emplaced(this.state,unit);marks.lineStyle(ready?3:1,0xedc675,ready?.7:.4).strokeEllipse(cx,cy+1,58,29);
         if(unit.role==='special'&&sel.has(unit.id)){
           const range=unitFor(this.state,unit).range+(ready?3:0);
           marks.lineStyle(1,0xedc675,.3).strokeEllipse(cx,cy,range*64*Math.SQRT2,range*32*Math.SQRT2);

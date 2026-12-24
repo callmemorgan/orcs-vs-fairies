@@ -21,6 +21,8 @@ export const MAX_TEAM_MARCHES=16;
 const STAGING_DISTANCE=20;
 /** An ally this many seconds closer than the slowest one waits where it is. */
 const HEAD_START=3;
+/** An army has gathered when its middle is this close to the meeting place, or when it stands still beside it. */
+const CLOSE_UP=4;
 /** After this many seconds whoever has arrived attacks anyway. */
 const GATHER_LIMIT=150,MARCH_LIMIT=420;
 const SMALLEST_ARMY=3;
@@ -140,7 +142,8 @@ function raid(s:GameState,march:TeamMarch,riders:Contingent|undefined,hooks:Marc
 function gather(s:GameState,march:TeamMarch,armies:Contingent[],hooks:MarchHooks,lead?:readonly Entity[]):void {
  const {staging}=march,room=groupRadius(armies.reduce((sum,a)=>sum+a.units.length,0))+2.5;
  const states=armies.map(army=>{
-  const body=bodyOf(army.units),arrived=army.units.filter(e=>distance(e,staging)<=room).length>=army.units.length*.7;
+  const body=bodyOf(army.units),arrived=army.units.filter(e=>distance(e,staging)<=room).length>=army.units.length*.7
+   &&(distance(body,staging)<=CLOSE_UP||army.units.filter(e=>e.order.type!=='attackMove').length>=army.units.length*.7);
   return {army,arrived,seconds:arrived?0:pathLength(body,route(s,body,staging,3,army.side))/pace(army.units,hooks)};
  });
  let slowest=Math.max(...states.map(state=>state.seconds)),ready=states.every(state=>state.arrived);

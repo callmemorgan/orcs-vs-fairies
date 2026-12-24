@@ -38,7 +38,8 @@ describe('allied armies', () => {
     }
     expect(waited).toBe(true); expect(marches(s)[0].phase).toBe('assault'); expect(saveGame(restored!)).toEqual(saveGame(s));
     expect(distance(middle(near), middle(far))).toBeLessThan(10);
-    const arrival = (units: Entity[]) => { for (const e of units) if (e.hp > 0 && distance(e, s.starts[3]) < 8) return true; return false; };
+    // One soldier may have scouted ahead, so three count as an arrival.
+    const arrival = (units: Entity[]) => units.filter(e => e.hp > 0 && distance(e, s.starts[3]) < 8).length >= 3;
     const arrived: number[] = []; for (let i = 0; i < 20 * 60 && !(arrived[0] && arrived[1]); i++) { stepGame(s, .05); if (arrival(near)) arrived[0] ??= s.time; if (arrival(far)) arrived[1] ??= s.time; }
     expect(Math.abs(arrived[0] - arrived[1])).toBeLessThan(5);
   });

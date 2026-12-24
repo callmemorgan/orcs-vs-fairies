@@ -2,7 +2,7 @@ import { canObserveTacticalEntity, isCrewless } from '../core/tactics';
 import { technologyTree } from './TechnologyTree';
 import { researchRequirement, playerAge, buildingAgeRequired, AGE_NAMES, upgradeAppliesTo } from '../core/progression';
 import { observedHealth, PlayerView } from '../core/observation';
-import { isAllied } from '../core/simulation';
+import { emplaced, isAllied } from '../core/simulation';
 import { scenarioSessionForState } from '../core/scenarios';
 import { ABILITIES, FACTIONS } from '../core/content';
 import { availableBuildings, availableUnits, buildingFor, contentAssetUrl, entityDefinition, factionFor, isNormalBuildingDefinition, productionQueueKey, queuedUnitFor, unitFor, upgradeFor } from '../core/content-registry';
@@ -273,7 +273,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
           const orderLabel=resource?`Gathering ${resource.kind}`:({idle:'Ready',hold:'Holding position',move:'Moving',attackMove:'Advancing',attack:'Attacking',build:'Building'} as Record<string,string>)[first.order.type]??first.order.type;
           orderSuffix=` · ${orderLabel}`;
         }
-        const statusText=`${Math.ceil(first.hp)} / ${first.maxHp} health${orderSuffix}${first.entrenchedAt!==undefined?(s.time-first.entrenchedAt>=3?' · Emplaced':' · Preparing emplacement'):''}${first.maxShield?` · Shield ${Math.ceil(first.shield??0)}/${first.maxShield}`:''}${(first.surgeUntil??0)>s.time?' · Surging':''}${first.raised?' · Raised'+(first.expires>s.time?' · '+Math.ceil(first.expires-s.time)+'s remaining':''):''}${first.side===localSide&&first.rally?' · Rally set':''}${first.role==='gate'?(first.gateBarred?' · Barred':first.gateOpen?' · Open':' · Shut, opens for friends'):''}${first.side===localSide&&first.research?` · Researching ${upgradeFor(s,first.side,first.research).name} ${Math.floor(first.researchProgress*100)}%`:''}${first.side!==localSide?(isAllied(s,localSide,first.side)?' · Ally':' · Enemy'):''}`;
+        const statusText=`${Math.ceil(first.hp)} / ${first.maxHp} health${orderSuffix}${first.entrenchedAt!==undefined?(emplaced(s,first)?' · Emplaced':' · Preparing emplacement'):''}${first.maxShield?` · Shield ${Math.ceil(first.shield??0)}/${first.maxShield}`:''}${(first.surgeUntil??0)>s.time?' · Surging':''}${first.raised?' · Raised'+(first.expires>s.time?' · '+Math.ceil(first.expires-s.time)+'s remaining':''):''}${first.side===localSide&&first.rally?' · Rally set':''}${first.role==='gate'?(first.gateBarred?' · Barred':first.gateOpen?' · Open':' · Shut, opens for friends'):''}${first.side===localSide&&first.research?` · Researching ${upgradeFor(s,first.side,first.research).name} ${Math.floor(first.researchProgress*100)}%`:''}${first.side!==localSide?(isAllied(s,localSide,first.side)?' · Ally':' · Enemy'):''}`;
         setNodeText(selectionStatusEl,statusText);
         assign(constructionTrack,'hidden',first.progress>=1&&(first.side!==localSide||!first.research));
         assign(constructionFill.style,'width',`${(first.progress<1?first.progress:first.researchProgress)*100}%`);
