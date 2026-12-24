@@ -171,15 +171,21 @@ export class Launcher {
       type: Phaser.AUTO, parent: 'game-canvas', backgroundColor: '#14201e', roundPixels: false, transparent: false,
       scale: { mode: Phaser.Scale.FIT, width: Math.round(innerWidth * density), height: Math.round(innerHeight * density) },
       scene: [match.scene!],
+      // src/game/TouchControl.ts reads fingers itself. Phaser would also treat them as a left mouse button.
+      input: { touch: false },
       render: { antialias: true, antialiasGL: density === 1, pixelArt: false, smoothPixelArt: false, powerPreference: 'high-performance' },
       fps: { target: 144, smoothStep: false },
     });
+    let kept: { x: number; y: number; scrollX: number; scrollY: number } | undefined;
     const resize = () => {
       const camera = match.game === game ? match.scene?.cameras?.main : undefined;
-      const width = camera?.width ?? 0, height = camera?.height ?? 0;
+      // The edge of the map can push the view aside in the new shape. A tablet that is turned back finds its old place.
+      const place = camera && (kept && kept.scrollX === camera.scrollX && kept.scrollY === camera.scrollY ? kept : { x: camera.scrollX + camera.width / 2, y: camera.scrollY + camera.height / 2 });
       game.scale.setGameSize(Math.round(innerWidth * density), Math.round(innerHeight * density));
+      if (!camera || !place) return;
       // Keep the same ground in the middle of the window.
-      camera?.setScroll(camera.scrollX + (width - camera.width) / 2, camera.scrollY + (height - camera.height) / 2);
+      camera.setScroll(place.x - camera.width / 2, place.y - camera.height / 2);
+      kept = { x: place.x, y: place.y, scrollX: camera.clampX(camera.scrollX), scrollY: camera.clampY(camera.scrollY) };
     };
     window.addEventListener('resize', resize);
     game.events.once(Phaser.Core.Events.DESTROY, () => window.removeEventListener('resize', resize));

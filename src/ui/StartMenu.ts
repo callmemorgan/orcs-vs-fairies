@@ -1,6 +1,7 @@
 import { FACTIONS } from '../core/content';
 import type { BuiltinFactionId, FactionId, MapSize } from '../core/types';
 import { LOADING_TIPS, loadingMarkup, showLoadingScene, type LoadingScene } from './LoadingScreen';
+import { inputWords } from './touch-mode';
 import './theme.css';
 import './style.css';
 import './start-menu.css';
@@ -47,7 +48,8 @@ const menuMarkup = `
     </div></div>
     <footer class="menu-launch">
       <div class="menu-launch-notes"><p class="menu-objective">Gather wood, ore and crystal, build your settlement, then destroy all enemy strongholds.</p>
-      <div class="menu-guide"><span><kbd>Drag</kbd> Select army</span><span><kbd>Right click</kbd> Give orders</span><span><kbd>A</kbd> Attack-move</span><span><kbd>Arrows</kbd> Pan camera</span></div></div>
+      <div class="menu-guide"><span><kbd>Drag</kbd> Select army</span><span><kbd>Right click</kbd> Give orders</span><span><kbd>A</kbd> Attack-move</span><span><kbd>Arrows</kbd> Pan camera</span></div>
+      <div class="menu-guide touch-guide"><span><kbd>Drag</kbd> Move the view</span><span><kbd>Pinch</kbd> Zoom</span><span><kbd>Tap</kbd> Select and give orders</span><span><kbd>Hold, then drag</kbd> Select an army</span></div></div>
       <button class="primary begin-match">Begin skirmish <span>→</span></button>
     </footer>
   </section>`;
@@ -141,7 +143,7 @@ export function mountStartMenu(root: HTMLElement, onStart: StartHandler) {
     },
     openAdvanced() { advanced.open = true; },
     notice(text: string) {
-      setText(notice, text);
+      setText(notice, inputWords(text));
       notice.hidden = false;
       clearTimeout(noticeTimer);
       noticeTimer = setTimeout(clearNotice, 4500);

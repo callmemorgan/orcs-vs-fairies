@@ -14,6 +14,7 @@ const generate = (entry, ...args) => node('scripts/verify-browser/run-ts.mjs', e
 export const CHECKS = [
   { name: 'appearance', server: 'source' },
   { name: 'controls', server: 'source' },
+  { name: 'touch', server: 'source', run: ({ url, out }) => ({ args: [url, out] }) },
   { name: 'planning', server: 'source' },
   { name: 'coach', server: 'source' },
   { name: 'factions', server: 'source', run: ({ url }) => ({ env: { OVF_FACTIONS_URL: url } }) },

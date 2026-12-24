@@ -3,6 +3,7 @@ import type { Entity } from '../core/types';
 import { displayBinding } from '../game/Controls';
 import type { ControlAction } from '../game/Controls';
 import type { HudCallbacks } from '../ui/Hud';
+import { touchInput } from '../ui/touch-mode';
 import { summarizeMatch } from '../ui/MatchResult';
 import type { App } from './app';
 import { loadedEngine } from './engine';
@@ -42,7 +43,8 @@ export function createHudCallbacks(app: App): HudCallbacks {
 
     build: (role, definitionId) => {
       match.scene?.setBuildRole(role, definitionId);
-      shell.notice('Choose a clear location on explored ground. Right-click to cancel.');
+      // By touch, the bar with the Build here button says it.
+      if (!touchInput.active) shell.notice('Choose a clear location on explored ground. Right-click to cancel.');
     },
     train: (role, definitionId) => {
       if (!match.scene) return;

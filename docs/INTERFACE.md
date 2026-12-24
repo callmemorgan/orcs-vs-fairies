@@ -1,6 +1,6 @@
 # Interface guide
 
-The interface supports 1280 × 720 and larger. Narrower windows keep every control reachable, with the sidebar turned into a scrolling strip. A phone or tablet without a mouse gets a notice (`src/ui/DeviceNotice.ts`) that explains the game needs a mouse and keyboard, offers to share the link, and lets the visitor look around anyway.
+With a mouse the interface supports 1280 × 720 and larger. Narrower windows keep every control reachable, with the sidebar turned into a scrolling strip. A finger brings up its own layout, described under [Touch](#touch).
 
 ## Start screen
 
@@ -63,6 +63,31 @@ Promotions and artifacts sit at the foot of the orders panel. Each kind of unit 
 Until it is finished or skipped, the coach card leads with four steps: gather, build, recruit and fight. `src/ui/FirstMatchGuide.ts` reads each step from the player's observation, so orders given any way count. **Show me** selects the units involved. The guide is left out of missions and of matches loaded after their opening, and the coach settings can bring it back.
 
 The practice coach writes out its first tip and lists the others by title. Hover or focus a title to read it, or press × to dismiss it. The checkbox turns the coach off.
+
+## Touch
+
+`src/ui/touch-mode.ts` watches the last pointer and writes it to `<html data-input>`. All of `src/ui/touch.css` hangs on `data-input='touch'`, so a mouse never sees any of it, and a laptop with a touch screen changes over with each tap or mouse movement. A pen counts as a finger.
+
+| Gesture | Result |
+| --- | --- |
+| Drag | Moves the view, which coasts a little when the finger leaves in motion |
+| Pinch | Zooms about the fingers and moves the view with them |
+| Tap | Selects an own unit or building. With a selection, gives the order that fits the ground or target |
+| Tap twice | Selects every unit of that kind on screen |
+| Hold, then drag | Selects everyone in a box |
+| Hold a unit | Adds it to the selection, or takes it out |
+| Hold a button | Shows its tooltip, without pressing it |
+| Hold a place on the tactical map | Sends the selection there. A tap moves the view, or gives the attack-move that is waiting |
+
+With workers selected, a tap on a damaged building sends them to repair it; the second of two quick taps selects it instead. With a headquarters or barracks selected, a tap on the ground sets the rally point.
+
+The strip at the bottom has Box, Add, Army, Idle, Groups, Attack, Hold and Clear. **Box** makes the next drag a selection box. **Add** stays on until pressed again and does what Shift does: taps add to the selection and orders queue. **Groups** saves and recalls five control groups. The buttons keep their places, so a second tap lands on the same one.
+
+A new building starts as an outline on open ground near the middle of the view. Drag it, or tap where it should stand, then press **Build here** or **Cancel**. While an attack-move or an ability waits for its target, the strip shows what to tap and a Cancel button.
+
+**Menu** in the resource bar opens the tool rail as a list with names, together with sound, display, full screen, home, last alert and the touch help. **Panels** hides the console and the coach. The coach folds when its title is tapped, and starts folded on a phone after the first battle. Panels with nothing to show stay out of the way. A phone held upright pauses the battle and asks to be turned.
+
+`src/game/TouchGestures.ts` turns contacts into gestures and knows nothing about the game. `src/game/TouchControl.ts` gives them meaning on the battlefield, and `src/ui/TouchControls.ts` holds the strip, the menu and the long press. Phaser's own touch input is off. Contacts wider than 70 pixels count as a resting palm. Text that names the mouse goes through `inputWords`, so write instructions for the mouse and check how they read by touch.
 
 ## After a battle
 

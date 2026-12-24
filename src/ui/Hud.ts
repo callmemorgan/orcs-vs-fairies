@@ -15,6 +15,7 @@ import { Minimap } from './Minimap';
 import type { LoadingScene } from './LoadingScreen';
 import { matchDuration, renderMatchResult, type PlayerResult } from './MatchResult';
 import { createTooltip } from './Tooltip';
+import { inputWords, touchInput } from './touch-mode';
 import { abilityTargetReason } from './availability';
 import { AppearancePreferences, appearancePreferences } from '../game/Appearance';
 import { displaySettings } from './DisplaySettings';
@@ -157,7 +158,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   function order(event:MouseEvent){
     const rect=map.getBoundingClientRect();
     if(!state||!rect.width||!rect.height)return false;
-    return callbacks?.orderOnMap?.((event.clientX-rect.left)/rect.width*state.width,(event.clientY-rect.top)/rect.height*state.height,event.button===2,event.shiftKey)??false;
+    return callbacks?.orderOnMap?.((event.clientX-rect.left)/rect.width*state.width,(event.clientY-rect.top)/rect.height*state.height,event.button===2,event.shiftKey||touchInput.adding)??false;
   }
   map.addEventListener('contextmenu',event=>event.preventDefault());
   map.addEventListener('pointerdown',event=>{
@@ -234,6 +235,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       return cachedBounds;
     },
     notice:frame.notice,
+    explain:tooltip.show,hideTooltip:tooltip.hide,
     activateActionSlot:(slot:number)=>{const action=actions.find(a=>a.hotkey===['Z','C','B','V','N','M'][slot-1]);if(hud.inert||!action||display.isOpen()||paused||!menu.hidden||document.querySelector('.session-overlay:not([hidden])'))return false;action.button.click();return true;},
     update:(s:GameState,selected:number[],cb:HudCallbacks)=>{
       if(cb.isReplay?.()&&state!==s)minimapAlerts.reset();state=s;callbacks=cb;paused=cb.isPaused?.()??paused;const nextSide=cb.side?.()??0;if(nextSide!==localSide){localSide=nextSide;playerView=new PlayerView(localSide);actionsKey='';}tree.update(s,paused,localSide,cb.canCommand?.()===false);if(!menu.hidden)return;const player=s.players[localSide],definition=factionFor(s,localSide);applyFaction(player.faction);const art=(id:string)=>id.includes(':')?contentAssetUrl(s,id):`/assets/selection-${id}.webp`;
@@ -324,7 +326,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         for(const [index,e] of keep.entries()){
           const existing=previous.get(String(e.id));
           if(existing){if(roster.children[index]!==existing)roster.insertBefore(existing,roster.children[index]??null);continue;}
-          const d=entityDefinition(s,e);const button=document.createElement('button');button.className='roster-unit';button.dataset.id=String(e.id);attribute(button,'aria-label',`Select ${d.name} ${e.id}`);button.innerHTML=`<img src="${art(d.id)}" alt=""/><span class="mini-health"><i></i></span>`;button.addEventListener('click',event=>callbacks?.select(event.shiftKey?Array.from(roster.querySelectorAll<HTMLElement>('.roster-unit'),b=>Number(b.dataset.id)).filter(id=>id!==e.id):[e.id]));roster.insertBefore(button,roster.children[index]??null);}}
+          const d=entityDefinition(s,e);const button=document.createElement('button');button.className='roster-unit';button.dataset.id=String(e.id);attribute(button,'aria-label',`Select ${d.name} ${e.id}`);button.innerHTML=`<img src="${art(d.id)}" alt=""/><span class="mini-health"><i></i></span>`;button.addEventListener('click',event=>callbacks?.select(event.shiftKey||touchInput.adding?Array.from(roster.querySelectorAll<HTMLElement>('.roster-unit'),b=>Number(b.dataset.id)).filter(id=>id!==e.id):[e.id]));roster.insertBefore(button,roster.children[index]??null);}}
       toggle(selectionPanel,'has-roster',roster.childElementCount>0);
       if(roster.childElementCount){
         for(let i=0;i<roster.children.length;i++){
@@ -360,7 +362,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         if(engineers.length&&actionMode==='orders'){add('Temporary bridge',art(unitFor(s,engineers[0]).id),'Bridge three tiles for 60 seconds. Click visible ground within 4 tiles; the span must cross water.',()=>callbacks?.engineerBuild?.('bridge'),{wood:60,ore:0,crystal:0});add('Field barricade',art('core:field-barricade'),'Place a temporary obstacle for 60 seconds. Click open visible ground within 4 tiles.',()=>callbacks?.engineerBuild?.('barricade'),{wood:35,ore:15,crystal:0});add('Field repair','/assets/ui-hold.webp','Click a damaged allied building or siege engine within 4 tiles. Restore up to 60 health for up to 6 ore.',()=>callbacks?.fieldRepair?.());}
         setNodeText(commandHintEl,watching?'SPECTATING':hasWorkers&&selectedProducer?'':own.length?'YOUR ORDERS':'SELECT A UNIT');
       }
-      assign(orderHintEl,'textContent',watching?'Watching only':selectedProducer?'Right-click ground to set rally':'Right-click to give orders');
+      assign(orderHintEl,'textContent',inputWords(watching?'Watching only':selectedProducer?'Right-click ground to set rally':'Right-click to give orders'));
       let reserved=0;
       for(let i=0;i<s.entities.length;i++){const e=s.entities[i];if(e.side===localSide&&e.hp>0)reserved+=e.queue.length;}
       const econReserved=cb.economyReserved?.();

@@ -1,3 +1,4 @@
+import { touchInput } from './touch-mode';
 import { factionFor, unitFor } from '../core/content-registry';
 import type { Command, Entity, GameState, Side, Vec } from '../core/types';
 import { ARTIFACTS, PROMOTIONS, equipmentEligible, observedArtifacts, promotionChoices } from '../core/unit-progression';
@@ -61,7 +62,7 @@ function promotionRow(group: PromotionGroup, faction: string, context: Specialis
     button.title = units.length === 1 ? description : `${description} Click to promote the most experienced, or Shift+click for all ${units.length}.`;
     button.onclick = event => {
       const ranked = [...units].sort(byExperience);
-      for (const unit of event.shiftKey ? ranked : ranked.slice(0, 1)) context.command?.({ type: 'promote', id: unit.id, promotion });
+      for (const unit of event.shiftKey || touchInput.adding ? ranked : ranked.slice(0, 1)) context.command?.({ type: 'promote', id: unit.id, promotion });
     };
     options.append(button);
   }
