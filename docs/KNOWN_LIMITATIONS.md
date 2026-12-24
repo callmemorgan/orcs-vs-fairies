@@ -24,6 +24,7 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 - Saves live in the browser's local storage: 12 named slots and three autosaves, for that browser only. Clearing site data removes them, so export the ones that matter.
 - A replay plays only under the rules revision that recorded it.
 - A release can change the server's engine fingerprint. Unfinished online matches from the earlier build are then set aside and cannot resume. Each release also disconnects players briefly.
+- The battle report of an online match covers only the player's own side and what that side saw, from the moment the page joined. A report cannot be saved on its own: it is rebuilt from the recording.
 - One server process runs every online match, at most 24 at once. The [other limits](SERVER_DEPLOYMENT.md#limits-and-retention) are listed with the deployment.
 
 ## Speed

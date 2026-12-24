@@ -37,7 +37,7 @@
 .replay-bar .replay-bar-speeds button[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
 .replay-bar .replay-bar-exit { border-color: var(--edge); background: var(--control); }
 /* Narrow windows put the bar below the objective line. */
-@media (max-width: 1360px) { .replay-bar { top: calc(var(--hud-top) + 40px); } }
+@media (max-width: 1360px) { .replay-bar { top: calc(var(--hud-top) + 40px); width: min(620px, 100vw - 120px); } }
 /* Notices keep clear of the bar. */
 [data-replay] .notice { top: calc(var(--hud-top) + 92px); }
 @media (max-width: 1360px) { [data-replay] .notice { top: calc(var(--hud-top) + 132px); } }
