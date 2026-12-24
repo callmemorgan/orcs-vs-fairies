@@ -184,7 +184,8 @@ export default class GameAudio {
     const strokes = Math.min(busy.length, 5) * seconds / STROKE;
     for (let i = Math.floor(strokes) + (Math.random() < strokes % 1 ? 1 : 0); i > 0; i--) {
       const { at, sound } = busy[Math.floor(Math.random() * busy.length)];
-      this.placed(sound, at, .6 + Math.random() * .4);
+      // Work goes on behind a battle, but nobody listens for it then.
+      this.placed(sound, at, (.6 + Math.random() * .4) * (this.mood.mood === 'battle' ? .5 : 1));
     }
   }
 

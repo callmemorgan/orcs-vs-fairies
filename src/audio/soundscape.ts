@@ -49,7 +49,7 @@ export class Soundscape {
   private readonly gesture = (event: Event) => { if (event.isTrusted) this.open(); };
   private readonly visibility = () => {
     if (!this.context || this.context.state === 'closed') return;
-    if (document.hidden) void this.context.suspend().catch(() => {}); else if (this.settings.audible) this.resume();
+    if (document.hidden) void this.context.suspend().catch(() => {}); else if (this.settings.audible) void this.context.resume().catch(() => {});
   };
   /** A quiet tick for buttons that have no sound of their own. */
   private readonly click = (event: Event) => {

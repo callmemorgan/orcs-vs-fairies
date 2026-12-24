@@ -9,7 +9,7 @@ export type Blend = Record<'calm' | 'tension' | 'battle', number>;
 export type Chord = number | `${number}${'M' | 'm' | '5'}`;
 export interface Phrase {
   chords: readonly Chord[];
-  /** One string per bar with `degree:beats`. 8 is the octave of 1, `r` is a rest and `#` raises a semitone. */
+  /** One string per bar with `degree:beats`. 8 is the octave of 1 and `r` is a rest. */
   melody?: readonly string[];
   /** Semitones of another scale, for a change of light. */
   scale?: readonly number[];
@@ -127,8 +127,7 @@ export class Composer {
     if (closing && last) result.tempo *= .8;
     if (!this.ended) for (const [name, part] of Object.entries(style.parts)) {
       let loud = Object.entries(part.mix).reduce((sum, [key, share]) => sum + (share ?? 0) * blend[key as keyof Blend], 0);
-      if (this.resting.has(name)) loud *= heat;
-      if (loud < .02) continue;
+      if (loud < .02 || this.resting.has(name)) continue;
       // The last bar of an ending only holds its chord.
       if (closing && last && part.play.kind !== 'pad' && part.play.kind !== 'drone' && part.play.kind !== 'lead') continue;
       const before = result.notes.length;
@@ -166,7 +165,18 @@ export class Composer {
     this.phrase = choices[index];
     this.length = this.phrase.chords.length;
     this.busy++;
-    if (family !== 'calm') { this.lead = entering || random.chance(.75); this.turn = Math.floor(random.next() * 4); return; }
+    if (family !== 'calm') {
+      this.lead = entering || random.chance(.75);
+      this.turn = Math.floor(random.next() * 4);
+      if (!entering) this.rest(.22);
+      return;
+    }
+    // The second half of another tune answers this one now and then, so the same eight bars seldom return.
+    const other = random.pick(choices);
+    if (this.total && other !== this.phrase && other.chords.length === this.length && this.length > 4 && random.chance(.45)) {
+      const half = this.length / 2, rests = Array<string>(half).fill(`r:${style.beats}`), { chords, melody } = this.phrase;
+      this.phrase = { chords: [...chords.slice(0, half), ...other.chords.slice(half)], melody: [...melody?.slice(0, half) ?? rests, ...other.melody?.slice(half) ?? rests] };
+    }
     // Every third or fourth phrase thins out to its longest notes, so a long match leaves room for the world.
     if (this.busy > 2 && random.chance(.45) || this.busy > 4) {
       this.busy = 0;
@@ -175,9 +185,12 @@ export class Composer {
     }
     this.lead = !this.breath && (this.total < 2 || random.chance(.68));
     this.turn = Math.floor(random.next() * 4);
-    for (const [name, part] of Object.entries(style.parts)) {
-      if (!part.steady && part.play.kind !== 'lead' && (this.breath || random.chance(.3))) this.resting.add(name);
-    }
+    this.rest(this.breath ? 1 : .3);
+  }
+
+  /** Lets some of the parts that are not steady sit out until the next phrase. */
+  private rest(share: number) {
+    for (const [name, part] of Object.entries(this.style.parts)) if (!part.steady && part.play.kind !== 'lead' && this.random.chance(share)) this.resting.add(name);
   }
 
   private write(out: Note[], part: string, { play }: Part, classes: number[], root: number, scale: readonly number[], last: boolean) {
@@ -252,8 +265,12 @@ export class Composer {
       const [name, duration] = token.split(':'), beats = Number(duration);
       if (name !== 'r') {
         const degree = parseInt(name, 10) - 1;
-        const written = this.style.tonic + 12 * octave + scale[mod(degree, scale.length)] + 12 * Math.floor(degree / scale.length) + (name.includes('#') ? 1 : 0);
-        out.push({ at, beats: beats * .96, midi: beats >= 1 || at % 2 === 0 ? settle(written, classes) : written, velocity: at === 0 ? .95 : .84, part });
+        const pitch = (step: number) => this.style.tonic + 12 * octave + scale[mod(step, scale.length)] + 12 * Math.floor(step / scale.length);
+        const midi = beats >= 1 || at % 2 === 0 ? settle(pitch(degree), classes) : pitch(degree);
+        // A long note sometimes turns to its neighbour before it moves on.
+        const turn = beats >= 1.5 && this.random.chance(.2) ? .5 : 0;
+        out.push({ at, beats: (beats - turn) * .96, midi, velocity: at === 0 ? .95 : .84, part });
+        if (turn) out.push({ at: at + beats - turn, beats: turn * .9, midi: pitch(degree + (this.random.chance(.6) ? 1 : -1)), velocity: .7, part });
       }
       at += beats;
     }

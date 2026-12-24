@@ -38,15 +38,14 @@ export class Mixer {
   readonly output: GainNode;
   readonly analyser: AnalyserNode;
   private readonly duckGain: GainNode;
+  private readonly duckRoom: GainNode;
   private readonly nodes: AudioNode[];
 
   constructor(readonly context: BaseAudioContext, levels: Readonly<SoundLevels>) {
     const gain = (value = 1) => { const node = context.createGain(); node.gain.value = value; return node; };
     this.music = gain(); this.effects = gain(); this.ambience = gain(); this.output = gain(levels.muted ? 0 : MAKEUP);
-    this.musicRoom = gain(); this.effectsRoom = gain(); this.duckGain = gain();
+    this.musicRoom = gain(); this.effectsRoom = gain(); this.duckGain = gain(); this.duckRoom = gain();
     this.analyser = context.createAnalyser(); this.analyser.fftSize = 512;
-    const reverbs = [this.musicRoom, this.effectsRoom].map(send => { const reverb = context.createConvolver(); reverb.buffer = this.impulse ??= hall(context, 2.2); send.connect(reverb); return reverb; });
-    reverbs[0].connect(this.music); reverbs[1].connect(this.effects);
     const limiter = context.createDynamicsCompressor();
     for (const [key, value] of Object.entries(LIMITER)) limiter[key as keyof typeof LIMITER].value = value;
     // The recordings lean on their lower harmonics. Small loudspeakers need more of the upper ones.
@@ -55,23 +54,33 @@ export class Mixer {
     this.music.connect(warmth).connect(air).connect(this.duckGain).connect(limiter);
     this.effects.connect(rumble).connect(limiter); this.ambience.connect(limiter);
     limiter.connect(this.output).connect(this.analyser).connect(context.destination);
-    this.nodes = [this.music, this.effects, this.ambience, this.output, this.musicRoom, this.effectsRoom, this.duckGain, this.analyser, warmth, air, rumble, limiter, ...reverbs];
-    for (const channel of CHANNELS) this[channel].gain.value = FULL[channel] * sliderGain(levels[channel]);
+    // Reverb is the most expensive node by far, so music and effects share one hall and scale what they send.
+    const reverb = context.createConvolver();
+    reverb.buffer = hall(context, 1.8);
+    this.musicRoom.connect(this.duckRoom).connect(reverb); this.effectsRoom.connect(reverb);
+    reverb.connect(limiter);
+    this.nodes = [this.music, this.effects, this.ambience, this.output, this.musicRoom, this.effectsRoom, this.duckGain, this.analyser, warmth, air, rumble, limiter, reverb, this.duckRoom];
+    for (const channel of CHANNELS) for (const { gain } of this.faders(channel)) gain.value = FULL[channel] * sliderGain(levels[channel]);
   }
-  private impulse?: AudioBuffer;
+
+  private faders(channel: Channel): GainNode[] {
+    return channel === 'music' ? [this.music, this.musicRoom] : channel === 'effects' ? [this.effects, this.effectsRoom] : [this.ambience];
+  }
 
   apply(levels: Readonly<SoundLevels>) {
     const now = this.context.currentTime;
-    for (const channel of CHANNELS) this[channel].gain.setTargetAtTime(FULL[channel] * sliderGain(levels[channel]), now, .04);
+    for (const channel of CHANNELS) for (const { gain } of this.faders(channel)) gain.setTargetAtTime(FULL[channel] * sliderGain(levels[channel]), now, .04);
     this.output.gain.setTargetAtTime(levels.muted ? 0 : MAKEUP, now, .02);
   }
 
   /** Lowers the music for a moment, so that an alert or a fanfare comes through. */
   duck(depth: number, seconds: number) {
-    const now = this.context.currentTime, { gain } = this.duckGain;
-    gain.cancelScheduledValues(now);
-    gain.setTargetAtTime(depth * this.calm, now, .05);
-    gain.setTargetAtTime(this.calm, now + seconds, .5);
+    const now = this.context.currentTime;
+    for (const { gain } of [this.duckGain, this.duckRoom]) {
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(depth * this.calm, now, .05);
+      gain.setTargetAtTime(this.calm, now + seconds, .5);
+    }
   }
   private calm = 1;
   /** Steps back while the match is paused. */
@@ -80,8 +89,7 @@ export class Mixer {
     if (level === this.calm) return;
     this.calm = level;
     const now = this.context.currentTime;
-    this.duckGain.gain.cancelScheduledValues(now);
-    this.duckGain.gain.setTargetAtTime(level, now, .35);
+    for (const { gain } of [this.duckGain, this.duckRoom]) { gain.cancelScheduledValues(now); gain.setTargetAtTime(level, now, .35); }
   }
 
   dispose() { for (const node of this.nodes) node.disconnect(); }
