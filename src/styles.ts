@@ -21,6 +21,7 @@ import './ui/resource-icons.css';
 import './ui/loading-screen.css';
 import './ui/match-result.css';
 import './ui/display-settings.css';
+import './ui/sound-settings.css';
 import './ui/minimap-alerts.css';
 import './ui/specialist-ui.css';
 import './ui/device-notice.css';

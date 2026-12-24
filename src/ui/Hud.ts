@@ -18,6 +18,9 @@ import { createTooltip } from './Tooltip';
 import { abilityTargetReason } from './availability';
 import { AppearancePreferences, appearancePreferences } from '../game/Appearance';
 import { displaySettings } from './DisplaySettings';
+import { soundSettingsDialog } from './SoundSettings';
+import { iconMask, TOOL_CATALOG } from './toolCatalog';
+import { soundscape } from '../audio/soundscape';
 import { levelOf } from '../core/world-map';
 import { MinimapAlerts, type MinimapAlertKind } from './MinimapAlerts';
 import { heroRecruitmentReason } from '../core/specialist-systems';
@@ -83,7 +86,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         <div class="resource" title="Workers gather ore from deposits"><span class="resource-icon ore"></span><div><small>ORE</small><b id="ore">0</b></div></div>
         <div class="resource" title="Crystal funds advanced troops and defensive towers"><span class="resource-icon crystal"></span><div><small>CRYSTAL</small><b id="crystal">0</b></div></div>
         <div class="resource" title="Build a depot to raise your population limit"><span class="resource-icon supply"></span><div><small id="supply-label">SUPPLY</small><b id="population">0 / 0</b></div></div>
-        <div class="match-clock" id="clock">00:00</div><button id="display-button" class="small-button">Display</button><button id="technology-button" class="small-button">Technologies</button><button id="sound-button" class="small-button" aria-pressed="false">Mute sound</button><button id="pause-button" class="small-button">Pause</button><button id="restart-button" class="small-button">Restart</button>
+        <div class="match-clock" id="clock">00:00</div><button id="display-button" class="small-button">Display</button><button id="technology-button" class="small-button">Technologies</button><button id="sound-button" class="small-button" aria-pressed="false">Mute sound</button><button id="sound-settings-button" class="small-button" aria-label="Sound settings" title="Sound settings"></button><button id="pause-button" class="small-button">Pause</button><button id="restart-button" class="small-button">Restart</button>
       </header>
       <div class="objective-tag">Destroy all enemy strongholds</div>
       <footer class="tactical-bar">
@@ -96,8 +99,9 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   frame.main.insertAdjacentHTML('beforeend',`<section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="overlay-stats" id="overlay-stats" hidden></div>
       <div class="overlay-actions"><button id="resume-button" class="primary">Return to battle</button><button id="overlay-rematch" class="primary" hidden>Rematch</button><button id="overlay-restart" class="small-button">New skirmish</button><button id="overlay-replay" class="small-button" hidden>Watch replay</button><button id="overlay-analysis" class="small-button" hidden>Full analysis</button></div></div></section>`);
   const tree=technologyTree(root,(id,building)=>callbacks?.research(id,building));
-  const display=displaySettings(root,appearance),minimapAlerts=new MinimapAlerts();
+  const display=displaySettings(root,appearance),sound=soundSettingsDialog(root,soundscape.settings,()=>{soundscape.play('order');}),minimapAlerts=new MinimapAlerts();
   root.querySelector<HTMLButtonElement>('#display-button')!.onclick=()=>display.open();
+  const soundSettingsButton=root.querySelector<HTMLButtonElement>('#sound-settings-button')!;soundSettingsButton.style.setProperty('--tool-icon',iconMask(TOOL_CATALOG['Sound settings'].icon));soundSettingsButton.onclick=()=>sound.open();
   root.querySelector<HTMLButtonElement>('#technology-button')!.onclick=()=>{if(!hud.inert&&menu.hidden)tree.open();};
   const el=<T extends HTMLElement=HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
   const tooltip=createTooltip(root);
@@ -132,7 +136,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
     setNodeText(factionNameEl,known.name);
     bannerPortrait.src=`/assets/portrait-${id}.webp`;
   };
-  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;frame.clearNotice();savedGroupsEl.dataset.key='';display.close();minimapAlerts.reset();tooltip.hide();frame.hideLoading();paused=false;overlay.hidden=true;clearResult();actionsKey='';actionMode='build';lastStatsMarkup='';selectionStatsEl.replaceChildren();specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
+  const reset=()=>{tree.close();actions.length=0;actionButtonsEl.replaceChildren();setNodeText(selectionNameEl,'Your command awaits');hud.inert=false;frame.clearNotice();savedGroupsEl.dataset.key='';display.close();sound.close();minimapAlerts.reset();tooltip.hide();frame.hideLoading();paused=false;overlay.hidden=true;clearResult();actionsKey='';actionMode='build';lastStatsMarkup='';selectionStatsEl.replaceChildren();specialistControlsEl.dataset.key='';specialistControlsEl.replaceChildren();specialistControlsEl.hidden=true;selectionRosterEl.dataset.ids='';selectionRosterEl.replaceChildren();productionQueueEl.dataset.key='';productionQueueEl.replaceChildren();savedGroupsEl.replaceChildren();selectionPanel.classList.remove('has-roster','has-queue','has-groups');};
   modeButtons.forEach(button=>button.addEventListener('click',()=>{actionMode=button.dataset.mode as 'build'|'recruit'|'orders';actionsKey='';}));
   const togglePause=()=>{if(!callbacks||callbacks.canPause?.()===false||(state?.winner!==null||state?.draw))return;paused=!paused;callbacks.pause();paused=callbacks.isPaused?.()??paused;overlay.hidden=!paused||!!callbacks.isReplay?.()||!!callbacks.isInspection?.();};
   pauseButton.addEventListener('click',togglePause);
@@ -218,9 +222,10 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   }
   return {
     appearance,
-    destroy:()=>{layoutObserver?.disconnect();minimap.dispose();window.removeEventListener('resize',invalidateLayout);reset();tree.close();tooltip.destroy();root.replaceChildren();},
+    destroy:()=>{layoutObserver?.disconnect();minimap.dispose();window.removeEventListener('resize',invalidateLayout);reset();tree.close();sound.dispose();tooltip.destroy();root.replaceChildren();},
     minimapAlerts,
     openDisplaySettings:()=>display.open(),
+    openSoundSettings:()=>sound.open(),
     showMenu:()=>{tree.close();reset();frame.show();hud.hidden=true;invalidateLayout();},
     showGame:(id:FactionId=frame.faction,scene:LoadingScene={})=>{reset();applyFaction(id);frame.showLoading(id,scene);hud.hidden=false;hud.inert=true;invalidateLayout();},
     setLoadingProgress:frame.setLoadingProgress,

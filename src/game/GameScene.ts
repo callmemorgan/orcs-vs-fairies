@@ -6,7 +6,7 @@ import Phaser from 'phaser';
 import ArtRuntime from './ArtRuntime';
 import { wantedArtIds } from './ArtDemand';
 import { SceneSprites } from './SceneSprites';
-import GameAudio from './GameAudio';
+import GameAudio,{type SoundView} from './GameAudio';
 import type { Side, GameState, BuildingRole, Command, Entity, ResourceNode, Vec } from '../core/types';
 import { canPlace, isHostile, isVisible, issueCommand, stepGame } from '../core/simulation';
 import { PlayerView } from '../core/observation';
@@ -725,6 +725,7 @@ export default class GameScene extends Phaser.Scene {
       this.fogClock=0;this.drawFog();
     }
     this.sprites?.easeFog(delta);
+    this.audio?.follow(()=>this.soundView());
   }
   private processEvents(events:readonly GameEvent[]=this.state.events){
     const state=this.state;
@@ -762,7 +763,7 @@ export default class GameScene extends Phaser.Scene {
           const entity=state.entities.find(e=>e.side===this.viewSide&&levelOf(e)===levelOf(event)&&e.kind==='unit'&&Math.hypot(e.x-event.x,e.y-event.y)<.1);
           this.options.onNotice(entity?`${entityDefinition(state,entity).name} ready.`:'Unit recruited.');
         }
-        if(event.type==='research'&&event.text?.endsWith('complete')){this.audio?.play('train');this.options.onNotice(`${event.text}.`);}
+        if(event.type==='research'&&event.text?.endsWith('complete')){this.audio?.play('research');this.options.onNotice(`${event.text}.`);}
       }
     }
     if((state.winner!==null||state.draw)&&!this.resultSoundPlayed){this.resultSoundPlayed=true;this.audio?.play(state.winningTeam===state.teams[this.viewSide]?'victory':'defeat');}
@@ -861,17 +862,20 @@ export default class GameScene extends Phaser.Scene {
     const style:ShotStyle=def?.buildingDamageMultiplier?'heavy':faction==='automata'?'beam':source.role==='special'?'orb':'arrow';
     this.combatEffects.shot(from,to,style,color,state.time);
   }
-  /** Sounds and effects for an event the player can see. Fights away from the camera are quieter. */
+  /** Sounds and effects for an event the player can see. */
   private showEvent(event:GameEvent,entities:ReadonlyMap<number,Entity>){
-    const at=project(event.x,event.y),view=this.cameraBounds(),onScreen=!view||at.x>=view.left&&at.x<=view.right&&at.y>=view.top&&at.y<=view.bottom;
-    const source=event.source===undefined?undefined:entities.get(event.source),volume=onScreen?1:.3,now=this.state.time;
-    if(event.type==='attack'){
-      const ranged=!!source&&(source.kind==='building'||unitFor(this.state,source).range>3);
-      this.audio?.play(ranged?'shot':'attack',volume);
-    }else if(event.type==='death'&&source){
-      if(source.kind==='building'){this.combatEffects.collapse(at,buildingFor(this.state,source).size/2,now);this.audio?.play('collapse',volume);}
-      else {this.combatEffects.dust(at,now);if(!source.illusion)this.audio?.play('death',volume);}
-    }else if(event.type==='ability'&&event.text==='Siege impact'){this.combatEffects.blast(at,90,now);this.audio?.play('collapse',volume*.7);}
+    const at=project(event.x,event.y),now=this.state.time;
+    const source=event.source===undefined?undefined:entities.get(event.source);
+    this.audio?.event(event,source,event.target===undefined?undefined:entities.get(event.target),at);
+    if(event.type==='death'&&source){
+      if(source.kind==='building')this.combatEffects.collapse(at,buildingFor(this.state,source).size/2,now);
+      else this.combatEffects.dust(at,now);
+    }else if(event.type==='ability'&&event.text==='Siege impact')this.combatEffects.blast(at,90,now);
+  }
+  private soundView():SoundView{
+    const camera=this.cameras.main;
+    return {state:this.state,side:this.viewSide,level:this.viewLevel,paused:this.paused,watching:this.readOnly,zoom:camera.zoom/this.pixelDensity,screen:camera.worldView?.width>0?camera.worldView:null,entities:this.visibleEntities,project,
+      terrainAt:(x,y)=>{const p=unproject(x,y);return p.x<0||p.y<0||p.x>=this.state.width||p.y>=this.state.height?undefined:terrainAt(this.state,p.x,p.y,this.viewLevel);}};
   }
   private cameraBounds(){
     const view=this.cameras?.main?.worldView;

@@ -8,12 +8,14 @@ import { ScenarioCampaignHost } from '../ui/ScenarioCampaignHost';
 import { mountTeamAITools } from '../ui/TeamAITools';
 import type { App } from './app';
 
-export function mountDisplayLauncher(app: App) {
-  const launcher = document.createElement('button');
-  launcher.type = 'button';
-  launcher.textContent = 'Display settings';
-  launcher.onclick = () => app.shell.openDisplaySettings();
-  app.sessionTools.toolbar.append(launcher);
+export function mountSettingsLaunchers(app: App) {
+  for (const [name, open] of [['Display settings', () => app.shell.openDisplaySettings()], ['Sound settings', () => app.shell.openSoundSettings()]] as const) {
+    const launcher = document.createElement('button');
+    launcher.type = 'button';
+    launcher.textContent = name;
+    launcher.onclick = open;
+    app.sessionTools.toolbar.append(launcher);
+  }
 }
 
 export function mountCampaign(app: App) {

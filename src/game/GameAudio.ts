@@ -1,220 +1,205 @@
-export type GameCue = 'selection' | 'order' | 'denied' | 'attack' | 'shot' | 'death' | 'collapse' | 'alert' | 'build' | 'train' | 'victory' | 'defeat';
-type Note = readonly [frequency:number, offset:number, duration:number, volume:number];
-const PREFERENCE = 'orcs-vs-fairies.audio-muted';
-const CUES:Record<GameCue,readonly Note[]> = {
-  selection:[[520,0,.055,.14]],
-  order:[[350,0,.065,.14],[465,.055,.07,.11]],
-  denied:[[196,0,.07,.10],[165,.07,.09,.10]],
-  attack:[[145,0,.07,.18],[92,.025,.065,.12]],
-  shot:[[620,0,.05,.055],[310,.012,.06,.05]],
-  death:[[170,0,.13,.11],[110,.05,.16,.10]],
-  collapse:[[82,0,.34,.24],[55,.06,.46,.22],[123,.02,.16,.10]],
-  alert:[[587,0,.11,.13],[440,.13,.11,.13],[587,.26,.16,.13]],
-  build:[[392,0,.13,.15],[494,.08,.13,.13],[587,.16,.16,.12]],
-  train:[[523,0,.10,.14],[698,.09,.17,.13]],
-  victory:[[392,0,.20,.14],[494,.12,.20,.13],[587,.24,.30,.13]],
-  defeat:[[330,0,.20,.14],[294,.14,.20,.13],[220,.28,.28,.13]],
+import type { Surroundings } from '../audio/ambience-player';
+import type { EffectId } from '../audio/effects';
+import { MatchMood } from '../audio/match-mood';
+import { soundscape as shared, type Soundscape } from '../audio/soundscape';
+import { styleFor } from '../audio/styles';
+import { ABILITIES } from '../core/content';
+import { unitFor } from '../core/content-registry';
+import { environmentPhase } from '../core/environment';
+import { playerAge } from '../core/progression';
+import type { BuiltinFactionId, Entity, GameEvent, GameState, Side, TerrainKind, Vec } from '../core/types';
+
+export type GameCue = 'selection' | 'order' | 'denied' | 'alert' | 'build' | 'train' | 'research' | 'victory' | 'defeat';
+
+/** What the player sees and from where. Positions are pixels of the projected world. */
+export interface SoundView {
+  state: GameState;
+  side: Side;
+  level: number;
+  paused: boolean;
+  /** A spectator or a replay takes no side. */
+  watching: boolean;
+  /** 1 at the standard zoom. */
+  zoom: number;
+  screen: { left: number; right: number; top: number; bottom: number } | null;
+  /** Entities that this player can see on this level. */
+  entities: readonly Entity[];
+  project(x: number, y: number): Vec;
+  terrainAt(x: number, y: number): TerrainKind | undefined;
+}
+
+type Kit = Readonly<Record<'melee' | 'ranged' | 'special' | 'siege' | 'death' | 'power' | 'recruit', EffectId>>;
+const KITS: Readonly<Record<BuiltinFactionId, Kit>> = {
+  orcs: { melee: 'axe', ranged: 'bolt', special: 'axe', siege: 'catapult', death: 'fallen', power: 'horn', recruit: 'recruitOrcs' },
+  fairies: { melee: 'thorn', ranged: 'arrow', special: 'orb', siege: 'catapult', death: 'fallenFairy', power: 'cast', recruit: 'recruitFairies' },
+  dwarves: { melee: 'hammer', ranged: 'musket', special: 'cannon', siege: 'cannon', death: 'fallen', power: 'place', recruit: 'recruitDwarves' },
+  undead: { melee: 'bone', ranged: 'arrow', special: 'orb', siege: 'catapult', death: 'fallenBones', power: 'curse', recruit: 'recruitUndead' },
+  tideborn: { melee: 'shell', ranged: 'harpoon', special: 'orb', siege: 'catapult', death: 'fallen', power: 'heal', recruit: 'recruitTideborn' },
+  automata: { melee: 'piston', ranged: 'beam', special: 'beam', siege: 'beam', death: 'fallenMachine', power: 'ward', recruit: 'recruitAutomata' },
+};
+const POWERS: ReadonlySet<string> = new Set(Object.values(ABILITIES).map(ability => ability.name));
+const FOLLOW_MS = 150;
+/** Seconds between two strokes of one worker. */
+const STROKE = 1.15;
+/** Troops this close to a building of the player, in tiles, make the music tense. */
+const THREAT_DISTANCE = 13;
+
+const kitOf = (state: GameState, entity: Entity) => {
+  const faction = entity.definitionFaction ?? state.players[entity.side]?.faction ?? 'orcs';
+  return KITS[Object.hasOwn(KITS, faction) ? faction as BuiltinFactionId : styleFor(faction) as BuiltinFactionId];
 };
 
-/** Shortest gap between two plays of a cue, so a large battle stays readable. */
-const INTERVALS:Partial<Record<GameCue,number>> = {attack:.18,shot:.16,death:.25,collapse:.4,selection:.075,order:.10,denied:.25,alert:4};
-/** Combat cues slide down in pitch and vary slightly between plays. */
-const COMBAT:ReadonlySet<GameCue> = new Set(['attack','shot','death','collapse']);
+/** The sound of an attack, or nothing for siege shells, which are heard when they leave and when they land. */
+export function weaponSound(state: GameState, source: Entity, target: Entity | undefined, chance: number): EffectId | undefined {
+  if (source.role === 'siege' || source.factionState?.artillery) return undefined;
+  const kit = kitOf(state, source);
+  if (source.kind === 'building') return kit.ranged;
+  const { range } = unitFor(state, source);
+  if (range > 3) return source.role === 'special' ? kit.special : kit.ranged;
+  if (target?.kind === 'building' && chance < .6) return 'wall';
+  return source.role === 'spear' || source.role === 'cavalry' && chance > .5 ? 'blade' : kit.melee;
+}
 
-/** Quiet procedural cues. A trusted input gesture must create/resume the graph. */
+/**
+ * The sound of one match. It turns what this player can see into effects, chooses the mood of the
+ * music and describes the place on screen. It reads the match and never changes it.
+ */
 export default class GameAudio {
-  private context?: AudioContext;
-  private master?: GainNode;
-  private analyser?: AnalyserNode;
-  private readonly waveform = new Float32Array(256);
-  private readonly voices = new Map<OscillatorNode, GainNode>();
-  private readonly lastCue = new Map<GameCue, number>();
-  private readonly scheduledCues: Partial<Record<GameCue, number>> = {};
-  private unavailable = false;
-  private disposed = false;
-  private resuming?: AudioContext;
-  private animationFrame?: number;
-  private currentPeak = 0;
-  private currentRms = 0;
-  private lastSignalPeak = 0;
-  private lastSignalRms = 0;
-  private lastSignalAt: number | null = null;
-  private _muted = false;
-  private readonly gesture = (event: Event) => { if (event.isTrusted) this.unlock(); };
-  private readonly inputRoot = typeof document === 'undefined' ? undefined : document;
+  private readonly mood = new MatchMood();
+  private view?: SoundView;
+  private nextFollow = 0;
+  private nextSurvey = 0;
+  private nextGround = 0;
+  private lastFollow = 0;
+  private water = 0;
+  private age = 0;
+  private result?: 'victory' | 'defeat';
 
-  constructor() {
-    try { this._muted = localStorage.getItem(PREFERENCE) === 'true'; } catch { /* Storage may be disabled. */ }
-    this.inputRoot?.addEventListener('pointerdown', this.gesture, true);
-    this.inputRoot?.addEventListener('keydown', this.gesture, true);
-  }
+  constructor(private readonly sound: Soundscape = shared) { sound.install(); }
 
-  get muted() { return this._muted; }
+  get muted() { return this.sound.settings.value.muted; }
+  toggleMuted() { this.sound.settings.set({ muted: !this.muted }); return this.muted; }
+  get status() { return this.sound.status; }
 
-  toggleMuted() {
-    this._muted = !this._muted;
-    try { localStorage.setItem(PREFERENCE, String(this._muted)); } catch { /* Keep the session preference. */ }
-    const context = this.context;
-    if (context && context.state !== 'closed' && this.master) {
-      this.master.gain.cancelScheduledValues(context.currentTime);
-      this.master.gain.setTargetAtTime(this._muted ? 0 : .12, context.currentTime, .005);
-      if (this._muted) {
-        if (context.state === 'running') {
-          for (const voice of this.voices.keys()) {
-            try { voice.stop(context.currentTime + .006); } catch { this.release(voice); }
-          }
-        } else {
-          this.reset();
-        }
+  /** Sounds that belong to the player rather than to a place on the map. */
+  play(cue: GameCue) {
+    switch (cue) {
+      case 'selection': this.sound.play('select'); return;
+      case 'build': this.sound.play('finished'); return;
+      case 'train': this.sound.play(this.view ? KITS[styleFor(this.view.state.players[this.view.side].faction) as BuiltinFactionId].recruit : 'finished'); return;
+      case 'research': {
+        const age = this.view ? playerAge(this.view.state.players[this.view.side]) : this.age;
+        this.sound.play(age > this.age ? 'age' : 'learned');
+        this.age = age;
+        return;
       }
-    }
-    return this._muted;
-  }
-
-  private unlock() {
-    if (this.disposed || this.unavailable || typeof window === 'undefined') return;
-    try {
-      if (this.context?.state === 'closed') this.releaseGraph();
-      if (!this.context) {
-        const AudioConstructor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AudioConstructor) {
-          this.unavailable = true;
-          return;
-        }
-        this.context = new AudioConstructor();
-        this.master = this.context.createGain();
-        this.master.gain.value = this._muted ? 0 : .12;
-        this.analyser = this.context.createAnalyser();
-        this.analyser.fftSize = this.waveform.length;
-        this.master.connect(this.analyser);
-        this.analyser.connect(this.context.destination);
-      }
-      const context = this.context;
-      if (context.state !== 'running' && this.resuming !== context) {
-        this.resuming = context;
-        void context.resume().then(
-          () => { if (this.context === context && this.voices.size) this.monitor(); },
-          () => { /* A later gesture can retry. */ },
-        ).finally(() => { if (this.resuming === context) this.resuming = undefined; });
-      }
-    } catch {
-      this.releaseGraph();
-      this.unavailable = true;
+      case 'victory': case 'defeat':
+        this.result = cue;
+        this.sound.setMood(cue);
+        // Without music a short sign still marks the end.
+        if (!this.sound.settings.value.music) this.sound.play(cue === 'victory' ? 'age' : 'curse');
+        return;
+      case 'alert': this.mood.blow(2); this.sound.play('alert'); return;
+      default: this.sound.play(cue);
     }
   }
 
-  play(cue: GameCue, level = 1) {
-    const context = this.context, master = this.master;
-    if (this.disposed || this._muted || !context || context.state !== 'running' || !master) return;
-    const now = context.currentTime;
-    const interval = INTERVALS[cue] ?? .3, combat = COMBAT.has(cue), pitch = combat ? .92 + Math.random() * .16 : 1;
-    if (now - (this.lastCue.get(cue) ?? -Infinity) < interval) return;
-    this.lastCue.set(cue, now);
-    try {
-      for (const [frequency, offset, duration, volume] of CUES[cue]) {
-        const oscillator = context.createOscillator(), gain = context.createGain();
-        this.voices.set(oscillator, gain);
-        oscillator.onended = () => this.release(oscillator);
-        try {
-          const start = now + offset, end = start + duration;
-          oscillator.type = combat ? 'triangle' : 'sine';
-          oscillator.frequency.setValueAtTime(frequency * pitch, start);
-          if (combat) oscillator.frequency.exponentialRampToValueAtTime(frequency * pitch * .65, end);
-          gain.gain.setValueAtTime(0, start);
-          gain.gain.linearRampToValueAtTime(volume * level, start + .008);
-          gain.gain.exponentialRampToValueAtTime(.0001, end);
-          oscillator.connect(gain);
-          gain.connect(master);
-          oscillator.start(start);
-          oscillator.stop(end + .015);
-        } catch (error) {
-          try { oscillator.stop(); } catch { /* The oscillator may not have started. */ }
-          this.release(oscillator);
-          throw error;
-        }
-      }
-      this.scheduledCues[cue] = (this.scheduledCues[cue] ?? 0) + 1;
-    } catch { /* Audio failure must not interrupt the game. */ }
-    if (this.voices.size) this.monitor();
+  /** An event that this player can see. */
+  event(event: GameEvent, source: Entity | undefined, target: Entity | undefined, at: Vec) {
+    const { view } = this;
+    if (!view) return;
+    const { state, side } = view;
+    if (event.type === 'attack' && source) {
+      const involved = view.watching || source.side === side || target?.side === side;
+      this.mood.blow((involved ? 1 : .3) * (target?.kind === 'building' && target.side === side ? 2 : 1));
+      const sound = weaponSound(state, source, target, Math.random());
+      if (sound) this.placed(sound, at);
+    } else if (event.type === 'death' && source) {
+      if (source.kind === 'building') { this.placed('collapse', at); this.mood.blow(4); }
+      else if (!source.illusion) { this.placed(source.role === 'siege' ? 'fallenMachine' : kitOf(state, source).death, at); this.mood.blow(2); }
+    } else if (event.type === 'ability') {
+      const { text } = event;
+      if (text && /impact/i.test(text)) { this.placed('impact', at); this.mood.blow(3); }
+      else if (text && /launched/.test(text)) this.placed(source ? kitOf(state, source).siege : 'catapult', at);
+      else if (text?.startsWith('Field repair')) this.placed('build', at);
+      else if (source && (!text || POWERS.has(text))) this.placed(kitOf(state, source).power, at);
+    } else if (event.type === 'build' && !event.text && event.side === side) this.placed('place', at);
   }
 
-  private release(oscillator: OscillatorNode) {
-    const gain = this.voices.get(oscillator);
-    if (!gain) return;
-    this.voices.delete(oscillator);
-    oscillator.onended = null;
-    oscillator.disconnect();
-    gain.disconnect();
+  /** Call every frame. Most calls return at once. */
+  follow(look: () => SoundView) {
+    const now = performance.now();
+    if (now < this.nextFollow) return;
+    this.nextFollow = now + FOLLOW_MS;
+    const passed = Math.min(1, (now - this.lastFollow) / 1000), first = !this.view, view = this.view = look(), { state, side } = view;
+    this.lastFollow = now;
+    if (first) this.age = playerAge(state.players[side]);
+    this.sound.setStyle(styleFor(state.players[side].faction));
+    this.sound.setPaused(view.paused && !this.result);
+    if (now >= this.nextSurvey) { this.nextSurvey = now + 900; this.survey(view); }
+    const mood = this.mood.update(state.time);
+    if (this.result && state.winner === null && !state.draw) this.result = undefined;
+    if (!this.result) this.sound.setMood(mood);
+    if (!view.paused && !this.result) this.work(view, passed);
   }
 
-  /** Keep restart from overlapping the previous match's result chord. */
-  reset() {
-    for (const voice of this.voices.keys()) {
-      try { voice.stop(); } catch { /* The voice may already have ended. */ }
-      this.release(voice);
-    }
-    if (this.animationFrame !== undefined) {
-      cancelAnimationFrame(this.animationFrame);
-      this.animationFrame = undefined;
-    }
-    this.currentPeak = this.currentRms = 0;
-    this.lastCue.clear();
-  }
-
-  private measure() {
-    if (!this.analyser || this.context?.state !== 'running') {
-      this.currentPeak = this.currentRms = 0;
-      return;
-    }
-    this.analyser.getFloatTimeDomainData(this.waveform);
-    let peak = 0, squares = 0;
-    for (const value of this.waveform) {
-      peak = Math.max(peak, Math.abs(value));
-      squares += value * value;
-    }
-    this.currentPeak = peak;
-    this.currentRms = Math.sqrt(squares / this.waveform.length);
-    if (peak > .00001) {
-      this.lastSignalPeak = peak;
-      this.lastSignalRms = this.currentRms;
-      this.lastSignalAt = Date.now();
-    }
-  }
-
-  private monitor() {
-    if (this.animationFrame !== undefined || this.disposed || this.context?.state !== 'running' ||
-        typeof requestAnimationFrame !== 'function') return;
-    this.animationFrame = requestAnimationFrame(() => {
-      this.animationFrame = undefined;
-      this.measure();
-      if (this.voices.size) this.monitor();
-    });
-  }
-
-  get status() {
-    this.measure();
-    return {
-      state: this.disposed ? 'closed' : this.context?.state ?? (this.unavailable ? 'unavailable' : 'locked'),
-      muted: this._muted, scheduledCues: { ...this.scheduledCues }, activeVoices: this.voices.size,
-      currentPeak: this.currentPeak, currentRms: this.currentRms,
-      lastSignalPeak: this.lastSignalPeak, lastSignalRms: this.lastSignalRms, lastSignalAt: this.lastSignalAt,
+  private survey(view: SoundView) {
+    const { state, side } = view, phase = environmentPhase(state);
+    const homes = view.watching ? [] : view.entities.filter(entity => entity.side === side && entity.kind === 'building' && entity.hp > 0);
+    this.mood.threatened(homes.length > 0 && view.entities.some(entity => entity.kind === 'unit' && entity.hp > 0 && entity.role !== 'worker' && state.teams[entity.side] !== state.teams[side]
+      && homes.some(home => Math.hypot(home.x - entity.x, home.y - entity.y) < THREAT_DISTANCE)));
+    const now = performance.now();
+    if (now >= this.nextGround) { this.nextGround = now + 1500; this.water = this.waterOnScreen(view); }
+    const place: Surroundings = {
+      biome: state.world?.biome ?? 'temperate', night: phase.day === 'night' || phase.day === 'dusk', weather: phase.weather, underground: view.level > 0,
+      water: this.water, closeness: Math.max(.35, Math.min(1, view.zoom)),
     };
+    this.sound.setPlace(place);
   }
 
-  private releaseGraph() {
-    this.reset();
-    this.master?.disconnect();
-    this.analyser?.disconnect();
-    const context = this.context;
-    this.context = this.master = this.analyser = this.resuming = undefined;
-    if (context && context.state !== 'closed') void context.close().catch(() => {});
+  private waterOnScreen({ screen, terrainAt }: SoundView): number {
+    if (!screen) return 0;
+    let wet = 0, seen = 0;
+    for (let row = 0; row < 6; row++) for (let column = 0; column < 9; column++) {
+      const terrain = terrainAt(screen.left + (screen.right - screen.left) * (column + .5) / 9, screen.top + (screen.bottom - screen.top) * (row + .5) / 6);
+      if (!terrain) continue;
+      seen++;
+      if (terrain === 'water') wet++; else if (terrain === 'shallows') wet += .7;
+    }
+    return seen ? wet / seen : 0;
   }
 
-  dispose() {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.inputRoot?.removeEventListener('pointerdown', this.gesture, true);
-    this.inputRoot?.removeEventListener('keydown', this.gesture, true);
-    this.releaseGraph();
+  /** Axes, picks and hammers of the workers on screen. */
+  private work({ entities, screen, project }: SoundView, seconds: number) {
+    if (!screen) return;
+    const busy: { at: Vec; sound: EffectId }[] = [];
+    for (const entity of entities) {
+      if (entity.role !== 'worker' || entity.animation !== 'attack' || entity.hp <= 0) continue;
+      const order = entity.order?.type, sound = order === 'gather' ? ({ wood: 'chop', ore: 'mine', crystal: 'crystal' } as const)[entity.carriedKind] : order === 'build' ? 'build' : undefined;
+      if (!sound) continue;
+      const at = project(entity.x, entity.y);
+      if (at.x > screen.left && at.x < screen.right && at.y > screen.top && at.y < screen.bottom) busy.push({ at, sound });
+    }
+    // Twenty workers are a busy yard, not twenty times the noise.
+    const strokes = Math.min(busy.length, 5) * seconds / STROKE;
+    for (let i = Math.floor(strokes) + (Math.random() < strokes % 1 ? 1 : 0); i > 0; i--) {
+      const { at, sound } = busy[Math.floor(Math.random() * busy.length)];
+      this.placed(sound, at, .6 + Math.random() * .4);
+    }
   }
+
+  /** Pans by the place on screen. Farther from its edge, or from higher above, a sound is quieter. */
+  private placed(sound: EffectId, at: Vec, loud = 1) {
+    const { view } = this;
+    if (!view) return;
+    if (!view.screen) { this.sound.play(sound, { volume: loud }); return; }
+    const { left, right, top, bottom } = view.screen, half = (right - left) / 2, outside = Math.hypot(Math.max(left - at.x, 0, at.x - right), Math.max(top - at.y, 0, at.y - bottom));
+    const distance = outside / half, volume = loud * Math.max(.45, Math.min(1.1, .35 + view.zoom * .65)) * (outside > 0 ? .55 * Math.exp(-distance * 1.4) : 1);
+    this.sound.play(sound, { volume, pan: (at.x - left) / half - 1, far: distance > .15 });
+  }
+
+  /** Another match begins in the same scene. */
+  reset() { this.mood.reset(); this.result = undefined; this.view = undefined; this.nextFollow = this.nextSurvey = this.nextGround = 0; this.sound.reset(); }
+  /** The match closes and the start screen's music returns. */
+  dispose() { this.reset(); this.sound.setPlace(undefined); this.sound.setPaused(false); this.sound.setStyle('menu'); }
 }

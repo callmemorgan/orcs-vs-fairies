@@ -32,7 +32,7 @@ vi.mock('../src/game/ArtRuntime', () => ({ default: class {
   enabled = false; loaded = true; dispose() {} preload() {} ready() {} reset() {} begin() {} end() {} ground() {}
   top() { return null; } contains() { return null; } entity() { return true; } environment() { return true; }
 } }));
-vi.mock('../src/game/GameAudio', () => ({ default: class { play() {} dispose() {} reset() {} } }));
+vi.mock('../src/game/GameAudio', () => ({ default: class { play() {} event() {} follow() {} dispose() {} reset() {} } }));
 import GameScene, { project } from '../src/game/GameScene';
 
 const scenes: GameScene[] = [];

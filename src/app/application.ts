@@ -1,6 +1,7 @@
 import { scenarioSessionForState } from '../core/scenarios';
 import type { FactionId, MapSize } from '../core/types';
 import type { Biome } from '../core/world-types';
+import { soundscape } from '../audio/soundscape';
 import { savesData } from '../game/data-saver';
 import { mountHud } from '../ui/Hud';
 import { mountReplayBar } from '../ui/ReplayBar';
@@ -23,7 +24,7 @@ import { ReplayControl } from './replay-control';
 import { SaveControl } from './save-control';
 import { mountSessionToolsHost } from './session-tools-host';
 import { SkirmishSetup } from './skirmish-setup';
-import { mountAllyRequests, mountCampaign, mountCosmetics, mountDestinations, mountDisplayLauncher, mountObjectives } from './toolbar-panels';
+import { mountAllyRequests, mountCampaign, mountCosmetics, mountDestinations, mountObjectives, mountSettingsLaunchers } from './toolbar-panels';
 
 export interface ApplicationOptions extends Pick<App, 'root' | 'menu' | 'controls' | 'seedField'> {
   /** Holds the computer player's options. The team list goes below them. */
@@ -45,6 +46,8 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
   const app = { ...page } as App;
   const { root, menu } = app;
   app.shell = mountHud(menu);
+  soundscape.install();
+  soundscape.setStyle('menu');
   app.match = new ActiveMatch(app);
   app.modals = new Modals(app);
   app.launcher = new Launcher(app);
@@ -56,7 +59,7 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
   if (pageOptions.benchmark) app.benchmark = new Benchmark(app);
   app.skirmish = new SkirmishSetup(app, setupHost, aiOptions, biome);
   app.sessionTools = mountSessionToolsHost(app);
-  mountDisplayLauncher(app);
+  mountSettingsLaunchers(app);
   app.campaign = mountCampaign(app);
   app.objectives = mountObjectives(app);
   const updateAllyRequests = mountAllyRequests(app);

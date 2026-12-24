@@ -21,7 +21,7 @@ export function installDiagnostics(app: App) {
     const { connection, render } = online;
     return {
       state: scene.state, viewLevel: scene.viewLevel, viewSide: scene.viewSide, readOnly: scene.readOnly, selected: [...scene.selected],
-      art: scene.artStatus, cosmetics: scene.cosmeticStatus, fps: match.game?.loop.actualFps, paused: scene.paused,
+      art: scene.artStatus, cosmetics: scene.cosmeticStatus, fps: match.game?.loop.actualFps, paused: scene.paused, audio: scene.audioStatus,
       mode: connection ? 'online' : replay.player ? 'replay' : 'local', simulationEnabled: scene.simulationEnabled,
       get activeScenario() {
         const session = scenarioSessionForState(scene.state);
