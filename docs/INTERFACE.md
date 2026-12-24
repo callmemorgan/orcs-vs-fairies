@@ -76,7 +76,7 @@ A player who has the Online dialog open follows the host into the match when it 
 
 ### Playback
 
-`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider, five speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The Replay page keeps the same controls and adds perspective and export.
+`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider, five speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The Replay page keeps the same controls and adds perspective and export. For a recording from other rules it shows a summary with charts, and can start a new match from the same opening.
 
 ## Adding a tool
 

@@ -1,6 +1,8 @@
 import { factionFor } from '../core/content-registry';
-import { ReplayPlayer, decodeReplay } from '../core/replays';
+import { readRecordedBattle, type RecordedBattle } from '../core/recorded-battle';
+import { ReplayPlayer, decodeReplay, replayRulesCompatible } from '../core/replays';
 import type { ReplayArchive } from '../core/replays';
+import { loadGame } from '../core/saves';
 import { isGameOver } from '../core/simulation';
 import type { Side } from '../core/types';
 import type { ReplaySpeed, SessionReplayStatus } from '../ui/SessionTools';
@@ -33,6 +35,8 @@ export class ReplayControl {
   perspective: Side = 0;
   /** The recording reaches the end of its match. */
   complete = false;
+  /** A recording from other rules. It is described, not played, so the battle on screen goes on. */
+  recorded?: { battle: RecordedBattle; archive: ReplayArchive };
   private playWhenReady = false;
   private pendingTicks = 0;
   private clock = performance.now();
@@ -43,6 +47,7 @@ export class ReplayControl {
   /** Takes over the recording that the launcher opens, or none for any other match. */
   begin(player: ReplayPlayer | undefined) {
     this.player?.dispose();
+    this.recorded = undefined;
     this.player = player;
     this.playing = false;
     this.pendingTicks = 0;
@@ -92,13 +97,26 @@ export class ReplayControl {
 
   async import(input: unknown) {
     const { match, campaign, launcher } = this.app;
-    const source = decodeReplay(input), token = match.supersede(), verified = await verifyArchive(source);
+    const source = decodeReplay(input);
+    this.recorded = undefined;
+    if (!replayRulesCompatible(source)) { this.recorded = { battle: readRecordedBattle(source), archive: source }; return; }
+    const token = match.supersede(), verified = await verifyArchive(source);
     if (!match.isCurrent(token)) throw new Error('Another replay load replaced this request.');
     const player = verified.player.forkForSeek(source.initial.state.tick);
     campaign.clear();
     this.perspective = 0;
     this.complete = verified.complete;
     launcher.launch({ state: player.state, playback: player });
+  }
+
+  /** Starts a new match from the opening of a recording that cannot be played back. */
+  playOpening() {
+    const { match, campaign, launcher } = this.app;
+    if (!this.recorded?.battle.playable) throw new Error('This recording has no opening to play from.');
+    const state = loadGame(this.recorded.archive.initial);
+    campaign.clear();
+    match.supersede();
+    launcher.launch({ state, message: 'A new match from the start of the recorded battle.' });
   }
 
   async seek(tick: number) {

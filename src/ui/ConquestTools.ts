@@ -127,6 +127,7 @@ export class ConquestTools {
     const definition = conquestWorldFor(profile.faction), reachable = new Set(reachableConquestRegions(profile));
     this.status.textContent = `${definition.title} · ${name(profile.faction)} · turn ${profile.turn}${profile.active ? ` · ${readOnly ? 'recorded ' : ''}${profile.active.mode === 'attack' ? 'battle' : 'passage'} in ${definition.regions.find(r => r.id === profile.active!.regionId)!.name}${readOnly ? '' : '; finish or resume it before another decision'}` : ''}`;
     this.overview.replaceChildren(element('p', `Treasury: ${bank(profile.treasury)}. Connected income per turn: ${bank(conquestSupply(profile))}. Persistent army: ${profile.army.length} survivors.`));
+    if (profile.carried) this.overview.append(element('p', `Turns 1–${profile.carried.turn} were played under earlier rules. Their results stand as recorded.`));
     const previous = this.foreign.value; this.foreign.replaceChildren();
     for (const id of Object.keys(FACTIONS) as FactionId[]) if (id !== profile.faction) { const option = element('option', name(id)); option.value = id; this.foreign.append(option); }
     if (previous && previous !== profile.faction) this.foreign.value = previous;

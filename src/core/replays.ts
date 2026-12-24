@@ -18,7 +18,10 @@ export interface ReplayArchive {
   finalTick:number;finalChecksum:string;checksumVersion?:number;simulationRevision?:string;
   analysis:AnalysisSample[];
   technologies:TechnologyTiming[];
+  /** How the match ended, so a later release that cannot play the recording can still say who won. */
+  result?:ReplayResult;
 }
+export interface ReplayResult {winningTeam:number|null;draw:boolean}
 const FORMAT='orcs-vs-fairies/replay';
 const MAX_TICKS=432_000;
 const MAX_ACTIONS=100_000;
@@ -46,6 +49,8 @@ function armySample(s:GameState,side:Side,losses:number,gathered:number,building
   const armyValue=living.filter(e=>e.kind==='unit'&&e.role!=='worker').reduce((sum,e)=>sum+entityValue(s,e),0);
   return {wood:p.wood,ore:p.ore,crystal:p.crystal,units:living.filter(e=>e.kind==='unit').length,buildings:living.filter(e=>e.kind==='building'&&e.progress===1).length,losses,gathered,armyValue,buildingLosses,lostValue,upgrades:[...p.upgrades]};
 }
+
+const replayResult=(state:GameState):ReplayResult=>({winningTeam:state.winningTeam,draw:state.draw});
 
 export class MatchRecorder {
   private initial:SaveEnvelope|OriginalSaveEnvelope;
@@ -121,14 +126,14 @@ export class MatchRecorder {
   get technologyTimings(){return structuredClone(this.technologies);}
   export(knownSave?:SaveEnvelope):ReplayArchive {
     if(this.error)throw new Error(this.error);
-    return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial:structuredClone(this.initial),actions:structuredClone(this.actions),finalTick:this.state.tick,finalChecksum:knownSave?hashEnvelope(knownSave):replayChecksum(this.state),analysis:this.analysis,technologies:this.technologyTimings};
+    return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial:structuredClone(this.initial),actions:structuredClone(this.actions),finalTick:this.state.tick,finalChecksum:knownSave?hashEnvelope(knownSave):replayChecksum(this.state),analysis:this.analysis,technologies:this.technologyTimings,...(isGameOver(this.state)?{result:replayResult(this.state)}:{})};
   }
   dispose(){this.unsubscribe();}
 }
 
 export function decodeReplay(input:unknown):ReplayArchive {
   if(typeof input==='string'){if(input.length>20*1024*1024)throw new Error('Replay exceeds 20 MiB.');try{input=JSON.parse(input);}catch{throw new Error('Invalid replay JSON.');}}
-  if(!record(input)||!exactKeys(input,['format','version','initial','actions','finalTick','finalChecksum','analysis','technologies','checksumVersion','simulationRevision'])||input.format!==FORMAT||input.version!==1)throw new Error('Unsupported replay format or version.');
+  if(!record(input)||!exactKeys(input,['format','version','initial','actions','finalTick','finalChecksum','analysis','technologies','checksumVersion','simulationRevision','result'])||input.format!==FORMAT||input.version!==1)throw new Error('Unsupported replay format or version.');
   const initial=decodeOriginalSaveEnvelope(input.initial).state;
   if(!record(input.initial)||!integer(input.initial.version)||![1,2,3,4].includes(input.initial.version)||input.checksumVersion!==undefined&&input.checksumVersion!==input.initial.version)throw new Error('Replay checksum version must match its original save version.');
   if(input.simulationRevision!==undefined&&(typeof input.simulationRevision!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(input.simulationRevision)))throw new Error('Invalid simulation rules revision.');
@@ -158,6 +163,8 @@ export function decodeReplay(input:unknown):ReplayArchive {
   for(const tech of input.technologies){
     if(!record(tech)||!exactKeys(tech,['side','upgrade','tick','time'])||!validSide(tech.side)||typeof tech.upgrade!=='string'||tech.upgrade.length>80||!integer(tech.tick)||tech.tick<initial.tick||tech.tick>input.finalTick||typeof tech.time!=='number'||!Number.isFinite(tech.time)||tech.time<initial.time)throw new Error('Invalid technology timing.');
   }
+  const {result}=input;
+  if(result!==undefined&&(!record(result)||!exactKeys(result,['winningTeam','draw'])||typeof result.draw!=='boolean'||(result.draw?result.winningTeam!==null:!(initial.teams as unknown[]|undefined)?.includes(result.winningTeam))))throw new Error('Invalid replay result.');
   const decoded=structuredClone(input) as unknown as ReplayArchive;
   decoded.checksumVersion=input.initial.version;
   decoded.simulationRevision=input.simulationRevision as string|undefined??LEGACY_SIMULATION_REVISIONS[input.initial.version];
@@ -186,6 +193,7 @@ export class ReplayPlayer {
       this.cursor++;
     }
     if(this.finished&&replayChecksum(this.state,this.archive.checksumVersion??this.archive.initial.version)!==this.archive.finalChecksum)throw new Error('Replay final state diverged.');
+    const {result}=this.archive;if(this.finished&&result&&(result.winningTeam!==this.state.winningTeam||result.draw!==this.state.draw))throw new Error('Replay result does not match its match.');
   }
   /** Advance bounded work; callers can yield between batches to keep the UI responsive. */
   advance(ticks:number):number {

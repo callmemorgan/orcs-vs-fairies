@@ -20,7 +20,7 @@ export function mountCampaign(app: App) {
   const { root, match, launcher, modals, loadouts, replay, shell } = app;
   return new ScenarioCampaignHost(root, app.sessionTools.toolbar, {
     state: () => match.state,
-    launch: (session, inspectionReason) => { match.supersede(); launcher.launch({ state: session.state, inspectionReason }); },
+    launch: (session, inspectionReason, message) => { match.supersede(); launcher.launch({ state: session.state, inspectionReason, message }); },
     menu: () => launcher.returnToMenu(),
     select: ids => match.scene?.selectEntities(ids),
     center: (x, y) => match.scene?.centerOn(x, y),

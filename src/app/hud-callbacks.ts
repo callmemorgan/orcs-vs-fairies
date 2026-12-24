@@ -25,6 +25,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     canCommand: () => !!match.scene && !match.scene.readOnly && !match.scene.photoMode && !match.isEliminated && !match.isOver,
     canPause: () => !online.connection,
     showsSeed: () => !online.connection,
+    missionNote: () => app.campaign?.message,
     resourceMemory: () => online.render?.resourceMemory,
     economyReserved: () => online.render?.economy?.recruits.length ?? match.scene?.state.economy?.recruits.filter(recruit => recruit.side === match.side).length ?? 0,
     cosmetics: () => match.scene?.getCosmetics(match.side) ?? {},

@@ -2,10 +2,13 @@ import { CAMPAIGNS, SCENARIOS } from '../scenarios/campaigns';
 import { captureScenario, createScenario, restoreScenario, scenarioRulesCompatibility } from './scenarios';
 import { scenarioJson } from './scenario-validation';
 import { decodeScenarioRecording, ScenarioRecorder, scenarioCheckpointChecksum, scenarioRecordingRulesCompatibility, scenarioStateEquals, verifyScenarioRecording } from './scenario-recordings';
+import { unitFor } from './content-registry';
+import { earlierRules, laterRules } from './rules-order';
+import { initializeTactics } from './tactics';
 import { SIMULATION_REVISION } from './versions';
 import type { ScenarioRecording } from './scenario-recordings';
 import type { ScenarioCheckpoint, ScenarioSession } from './scenario-types';
-import type { Entity, GameState, Side } from './types';
+import type { Entity, FactionId, GameState, Side } from './types';
 
 export interface CampaignBattle {
   missionId: string;
@@ -21,6 +24,8 @@ export interface CampaignProfile {
   revision: number;
   history: CampaignResult[];
   active: CampaignBattle | null;
+  /** The first chapters were won under earlier rules. Their results stand as recorded and are not replayed. */
+  carried?: { chapters: number };
 }
 export interface CampaignArtifact { id: number; definitionId: 'core:ember-blade' | 'core:iron-aegis' | 'core:wind-charm'; owner?: Side; holder?: number; position?: { x: number; y: number; level?: number } }
 export interface CampaignSoldier { entity: Entity; label: string | null; artifacts?: CampaignArtifact[] }
@@ -41,13 +46,28 @@ function boundedProfile(profile: CampaignProfile): CampaignProfile {
   if (!Number.isSafeInteger(profile.revision) || profile.revision < 0) throw new Error('The campaign revision limit has been reached. Start another profile.');
   scenarioJson(profile, CAMPAIGN_PROFILE_LIMITS); return profile;
 }
+const carriedChapters = (profile: CampaignProfile): number => profile.carried?.chapters ?? 0;
+const newerRules = (subject: string, revision: string) => `This ${subject} uses newer simulation rules ${revision}; this build uses ${SIMULATION_REVISION}. Reload the page to update the game. Until then it is available for inspection.`;
+export const rulesMismatch = (subject: string, revision: string): string => laterRules(revision) ? newerRules(subject, revision)
+  : `This ${subject} uses simulation rules ${revision}; this build uses ${SIMULATION_REVISION}. It is available for inspection.`;
+/** Gives a unit from an earlier revision the health, shield and guard that its kind has now. Rank, equipment and identity stay. */
+export function refreshSoldier(faction: FactionId, soldier: CampaignSoldier): CampaignSoldier {
+  const result = copy(soldier), { entity } = result, context = { players: [{ faction }] } as GameState;
+  const { hp, shield } = unitFor(context, entity), health = entity.hp / entity.maxHp;
+  if (entity.maxHp !== hp) { entity.maxHp = hp; entity.hp = hp * health; }
+  if ((entity.maxShield ?? 0) !== (shield ?? 0)) {
+    if (shield) { entity.maxShield = shield; entity.shield = shield; } else { delete entity.maxShield; delete entity.shield; }
+  }
+  if (entity.tactics?.guard) { delete entity.tactics.guard; initializeTactics(context, entity); }
+  return result;
+}
 function campaign(profile: CampaignProfile) { if (!Object.hasOwn(CAMPAIGNS, profile.campaignId)) throw new Error('Unknown campaign.'); return CAMPAIGNS[profile.campaignId]; }
 
 export function campaignRulesCompatibility(profile: CampaignProfile): { compatible: boolean; reason: string | null; revision: string } {
   const revision = profile.simulationRevision ?? 'unknown';
   let reason = profile.simulationRevision === undefined ? 'This campaign has no pinned simulation rules. It is available for inspection.'
-    : revision !== SIMULATION_REVISION ? `This campaign uses simulation rules ${revision}; this build uses ${SIMULATION_REVISION}. It is available for inspection.` : null;
-  if (reason === null) for (const battle of [...profile.history, ...(profile.active ? [profile.active] : [])]) {
+    : revision !== SIMULATION_REVISION ? rulesMismatch('campaign', revision) : null;
+  if (reason === null) for (const battle of [...profile.history.slice(carriedChapters(profile)), ...(profile.active ? [profile.active] : [])]) {
     const checkpoint = scenarioRulesCompatibility(battle.checkpoint);
     if (!checkpoint.compatible) { reason = checkpoint.reason; break; }
     const journal = scenarioRecordingRulesCompatibility(battle.recording);
@@ -97,10 +117,10 @@ export function chooseCampaignBranch(profile: CampaignProfile, choiceId: string)
 /** Reserves survive while deployed losses disappear; illusions and raised troops never enter the roster. */
 export function campaignArmy(profile: CampaignProfile): CampaignSoldier[] {
   const army = new Map<number, CampaignSoldier>();
-  for (const result of profile.history) {
+  for (const [index, result] of profile.history.entries()) {
     for (const id of result.deployedIds) army.delete(id);
     const session = restoreScenario(result.checkpoint);
-    for (const soldier of survivingScenarioArmy(session)) army.set(soldier.entity.id, soldier);
+    for (const soldier of survivingScenarioArmy(session)) army.set(soldier.entity.id, index < carriedChapters(profile) ? refreshSoldier(campaign(profile).faction, soldier) : soldier);
   }
   return [...army.values()].sort((a, b) => a.entity.id - b.entity.id);
 }
@@ -195,7 +215,9 @@ export function decodeCampaignProfile(input: unknown): CampaignProfile {
   if (typeof raw === 'string') { if (raw.length > 20 * 1024 * 1024) throw new Error('Campaign profile is too large.'); raw = JSON.parse(raw); }
   const profile = scenarioJson(raw, CAMPAIGN_PROFILE_LIMITS) as CampaignProfile;
   const exact = (value: unknown, fields: string[], optional: string[] = []) => !!value && typeof value === 'object' && !Array.isArray(value) && fields.every(k => Object.hasOwn(value, k)) && Object.keys(value).every(k => fields.includes(k) || optional.includes(k));
-  if (!exact(profile, ['format', 'version', 'id', 'campaignId', 'choiceId', 'revision', 'history', 'active'], ['simulationRevision']) || profile.format !== 'orcs-vs-fairies-campaign' || profile.version !== 1 || typeof profile.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(profile.id) || !Number.isSafeInteger(profile.revision) || profile.revision < 0 || !Array.isArray(profile.history) || profile.history.length > 4 || profile.simulationRevision !== undefined && (typeof profile.simulationRevision !== 'string' || profile.simulationRevision.length > 80 || !/^\d+\.\d+\.\d+$/.test(profile.simulationRevision))) throw new Error('Invalid campaign profile.');
+  if (!exact(profile, ['format', 'version', 'id', 'campaignId', 'choiceId', 'revision', 'history', 'active'], ['simulationRevision', 'carried']) || profile.format !== 'orcs-vs-fairies-campaign' || profile.version !== 1 || typeof profile.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(profile.id) || !Number.isSafeInteger(profile.revision) || profile.revision < 0 || !Array.isArray(profile.history) || profile.history.length > 4 || profile.simulationRevision !== undefined && (typeof profile.simulationRevision !== 'string' || profile.simulationRevision.length > 80 || !/^\d+\.\d+\.\d+$/.test(profile.simulationRevision))) throw new Error('Invalid campaign profile.');
+  const carried = carriedChapters(profile);
+  if (profile.carried !== undefined && (!exact(profile.carried, ['chapters']) || !Number.isSafeInteger(carried) || carried < 1 || carried > profile.history.length || profile.simulationRevision === undefined)) throw new Error('Invalid campaign chapters from earlier rules.');
   const definition = campaign(profile);
   if (profile.choiceId !== null && !definition.choice.options.some(c => c.id === profile.choiceId) || profile.history.length < 2 && profile.choiceId !== null || profile.history.length > 2 && profile.choiceId === null) throw new Error('Invalid saved campaign branch.');
   const seen = new Set<string>(), checkpoints = new Map<CampaignBattle, ScenarioSession>();
@@ -211,6 +233,8 @@ export function decodeCampaignProfile(input: unknown): CampaignProfile {
   profile.history.forEach((result, index) => {
     const expected = expectedChapter(index); validateBattle(result, expected, true);
     if (result.resultId !== `${profile.id}/${expected}` || seen.has(result.resultId)) throw new Error('Duplicate or invalid campaign result.'); seen.add(result.resultId);
+    // Only a chapter that really names earlier rules may skip the replay below.
+    if (index < carried && !(earlierRules(result.recording.simulationRevision, profile.simulationRevision) && earlierRules(result.checkpoint.simulationRevision, profile.simulationRevision))) throw new Error('A campaign chapter from the current rules must match its replay.');
   });
   if (profile.active !== null) {
     const expected = nextCampaignMission({ ...profile, active: null }); if (!expected) throw new Error('A campaign cannot have an active battle before its branch choice or after its finale.');
@@ -218,13 +242,18 @@ export function decodeCampaignProfile(input: unknown): CampaignProfile {
   }
   if (!campaignRulesCompatibility(profile).compatible) return profile;
 
+  for (let index = 0; index < carried; index++) {
+    const survivors = new Set(campaignArmy({ ...profile, history: profile.history.slice(0, index) }).map(soldier => soldier.entity.id));
+    if (profile.history[index].deployedIds.some(id => !survivors.has(id))) throw new Error('A campaign chapter from earlier rules deployed troops that did not survive to it.');
+  }
   let canonical = createCampaignProfile(profile.campaignId, profile.id);
+  if (profile.carried) canonical = { ...canonical, history: profile.history.slice(0, carried), choiceId: carried > 2 ? profile.choiceId : null, carried: { chapters: carried } };
   const validateCurrentBattle = (battle: CampaignBattle): void => {
     if (JSON.stringify(battle.recording.initial.definition) !== JSON.stringify(SCENARIOS[battle.missionId])) throw new Error('Campaign battle checkpoint disagrees with its recording.');
     if (!scenarioStateEquals(verifyScenarioRecording(battle.recording), checkpoints.get(battle)!)) throw new Error('Campaign checkpoint does not match its replay.');
   };
-  profile.history.forEach((result, index) => {
-    if (index === 2) canonical = chooseCampaignBranch(canonical, profile.choiceId!);
+  profile.history.slice(carried).forEach((result, offset) => {
+    if (carried + offset === 2) canonical = chooseCampaignBranch(canonical, profile.choiceId!);
     validateCurrentBattle(result);
     const prepared = prepareCampaignMission(canonical); prepared.recorder.destroy();
     if (!scenarioStateEquals(prepared.session, restoreScenario(result.recording.initial)) || JSON.stringify(prepared.profile.active!.deployedIds) !== JSON.stringify(result.deployedIds)) throw new Error('Campaign history starts from an altered detachment.');
@@ -242,6 +271,7 @@ export function decodeCampaignProfile(input: unknown): CampaignProfile {
 /** Server achievements require all four canonical chapters and their real replayed outcomes. */
 export function verifyCanonicalCampaignVictory(input: unknown, missionId: string) {
   const profile = decodeCampaignProfile(input); requireCampaignRules(profile);
+  if (profile.carried) throw new Error('Some chapters of this campaign were won under earlier rules, which this server cannot replay. Complete a new campaign to earn its reward.');
   const definition = campaign(profile), finale = profile.history.at(-1);
   if (profile.history.length !== 4 || profile.active || !finale || finale.missionId !== missionId || missionId !== definition.chapters[3]) throw new Error('Complete the canonical campaign finale before claiming this achievement.');
   return { campaignId: definition.id, missionId, factionId: definition.faction };

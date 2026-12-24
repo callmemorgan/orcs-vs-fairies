@@ -1,11 +1,12 @@
 import { FACTIONS } from './content';
-import { deployScenarioArmy, survivingScenarioArmy, type CampaignSoldier } from './campaign';
+import { deployScenarioArmy, rulesMismatch, survivingScenarioArmy, type CampaignSoldier } from './campaign';
 import { captureScenario, createScenario, restoreScenario, scenarioRulesCompatibility } from './scenarios';
 import { decodeScenarioRecording, ScenarioRecorder, scenarioCheckpointChecksum, scenarioRecordingRulesCompatibility, scenarioStateEquals, verifyScenarioRecording } from './scenario-recordings';
+import { earlierRules } from './rules-order';
 import { SIMULATION_REVISION } from './versions';
 import { scenarioJson } from './scenario-validation';
 import { conquestWorldFor } from '../scenarios/conquest-world';
-import type { ConquestAction, ConquestBattle, ConquestMission, ConquestProfile } from './conquest-types';
+import type { ConquestAction, ConquestBaseline, ConquestBattle, ConquestMission, ConquestProfile } from './conquest-types';
 import type { ScenarioActor, ScenarioDefinition, ScenarioSession } from './scenario-types';
 import type { ScenarioRecording } from './scenario-recordings';
 import type { Cost, FactionId, TerrainKind } from './types';
@@ -28,12 +29,12 @@ function conquestAid(profile: ConquestProfile): string[] {
 export function conquestRulesCompatibility(profile: ConquestProfile): { compatible: boolean; reason: string | null; revision: string } {
   const revision = profile.simulationRevision ?? 'unknown';
   let reason = profile.simulationRevision === undefined ? 'This conquest has no pinned simulation rules. It is available for inspection.'
-    : revision !== SIMULATION_REVISION ? `This conquest uses simulation rules ${revision}; this build uses ${SIMULATION_REVISION}. It is available for inspection.` : null;
+    : revision !== SIMULATION_REVISION ? rulesMismatch('conquest', revision) : null;
   if (reason === null && profile.active) {
     const checkpoint = scenarioRulesCompatibility(profile.active.checkpoint);
     if (!checkpoint.compatible) reason = checkpoint.reason;
   }
-  if (reason === null) for (const recording of [...profile.history.flatMap(action => action.type === 'battle' ? [action.recording] : []), ...(profile.active ? [profile.active.recording] : [])]) {
+  if (reason === null) for (const recording of [...profile.history.slice(profile.carried?.decisions ?? 0).flatMap(action => action.type === 'battle' ? [action.recording] : []), ...(profile.active ? [profile.active.recording] : [])]) {
     const journal = scenarioRecordingRulesCompatibility(recording);
     if (!journal.compatible) { reason = journal.reason; break; }
   }
@@ -185,6 +186,17 @@ export function completeConquestBattle(profile: ConquestProfile, session: Scenar
   next.active = null; next.turn++; next.history.push({ type: 'battle', regionId, mode, recording }); return boundedProfile(next);
 }
 
+/** Land and alliances from earlier rules must follow from the decisions that are still on record. */
+export function validateCarriedStanding(profile: ConquestProfile, standing: Pick<ConquestBaseline, 'turn' | 'regions' | 'relations'> & { decisions: number }): void {
+  const decisions = profile.history.slice(0, standing.decisions);
+  if (standing.turn !== decisions.filter(action => action.type === 'battle' || action.type === 'wait').length) throw new Error('The conquest turn from earlier rules disagrees with its decisions.');
+  for (const site of world(profile).regions) {
+    const { owner } = standing.regions[site.id];
+    if (owner !== site.owner && !(owner === profile.faction && decisions.some(action => action.type === 'battle' && action.mode === 'attack' && action.regionId === site.id))) throw new Error('A conquest region changed hands without a recorded battle.');
+  }
+  for (const [faction, relation] of Object.entries(standing.relations)) if (relation.alliance && !decisions.some(action => action.type === 'alliance' && action.faction === faction)) throw new Error('A conquest alliance has no recorded agreement.');
+}
+
 /** Historical realms retain their recorded ownership; current realms must match their decisions. */
 export function decodeConquestProfile(input: unknown): ConquestProfile {
   let raw = input; if (typeof raw === 'string') { if (raw.length > 30 * 1024 * 1024) throw new Error('Conquest profile is too large.'); raw = JSON.parse(raw); }
@@ -201,48 +213,63 @@ export function decodeConquestProfile(input: unknown): ConquestProfile {
   };
   const faction = (value: unknown) => typeof value === 'string' && Object.hasOwn(FACTIONS, value);
   const cost = (value: Cost) => exact(value, [...resources]) && resources.every(key => finite(value[key], 0, 1000000));
-  if (!exact(saved, ['format', 'version', 'id', 'worldId', 'faction', 'turn', 'treasury', 'regions', 'relations', 'army', 'history', 'active'], ['simulationRevision']) || saved.format !== 'orcs-vs-fairies-conquest' || saved.version !== 1 || !Array.isArray(saved.history) || saved.history.length > 256 || saved.simulationRevision !== undefined && (typeof saved.simulationRevision !== 'string' || saved.simulationRevision.length > 80 || !/^\d+\.\d+\.\d+$/.test(saved.simulationRevision))) throw new Error('Invalid conquest profile.');
+  if (!exact(saved, ['format', 'version', 'id', 'worldId', 'faction', 'turn', 'treasury', 'regions', 'relations', 'army', 'history', 'active'], ['simulationRevision', 'carried']) || saved.format !== 'orcs-vs-fairies-conquest' || saved.version !== 1 || !Array.isArray(saved.history) || saved.history.length > 256 || saved.simulationRevision !== undefined && (typeof saved.simulationRevision !== 'string' || saved.simulationRevision.length > 80 || !/^\d+\.\d+\.\d+$/.test(saved.simulationRevision))) throw new Error('Invalid conquest profile.');
   if (!faction(saved.faction) || typeof saved.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(saved.id)) throw new Error('Invalid conquest faction or profile ID.');
   const definition = conquestWorldFor(saved.faction), regionIds = definition.regions.map(region => region.id);
   if (saved.worldId !== definition.id) throw new Error('Unknown conquest world.');
-  if (!finite(saved.turn, 0, 1000, true) || !cost(saved.treasury) || !exact(saved.regions, regionIds) || !exact(saved.relations, Object.keys(FACTIONS))) throw new Error('Invalid conquest ownership, treasury or relations.');
-  for (const value of Object.values(saved.regions)) if (!exact(value, ['owner', 'garrison']) || !faction(value.owner) || !finite(value.garrison, 1, CONQUEST_PROFILE_LIMITS.maxArrayLength, true)) throw new Error('Invalid conquest region.');
-  for (const value of Object.values(saved.relations)) if (!exact(value, ['score', 'warPressure', 'alliance', 'truceUntil', 'treasury']) || !finite(value.score, -100, 100, true) || !finite(value.warPressure, 0, 10, true) || typeof value.alliance !== 'boolean' || !finite(value.truceUntil, 0, 1008, true) || !cost(value.treasury)) throw new Error('Invalid conquest relation.');
-  if (!Array.isArray(saved.army)) throw new Error('Invalid conquest army.');
-  const armyIds = new Set<number>();
-  for (const soldier of saved.army) {
-    const entity = soldier?.entity;
-    if (!exact(soldier, ['entity', 'label'], ['artifacts']) || !entity || typeof entity !== 'object' || Array.isArray(entity) || !finite(entity.id, 1, 0x7fffffff, true) || armyIds.has(entity.id) || entity.side !== 0 || entity.kind !== 'unit' || !['worker', 'melee', 'ranged', 'special', 'cavalry', 'spear', 'siege'].includes(entity.role) || !finite(entity.maxHp, Number.MIN_VALUE, 1e9) || !finite(entity.hp, Number.MIN_VALUE, entity.maxHp) || entity.illusion !== false || entity.raised !== undefined && entity.raised !== false || soldier.label !== null && (typeof soldier.label !== 'string' || soldier.label.length > 96 || !/^[a-zA-Z][a-zA-Z0-9_.-]*$/.test(soldier.label))) throw new Error('Invalid conquest soldier.');
-    for (const key of ['x', 'y', 'cooldown', 'animTime', 'expires'] as const) if (!finite(entity[key], 0, 1e9)) throw new Error('Invalid conquest soldier state.');
-    for (const key of ['progress', 'trainProgress', 'momentum'] as const) if (!finite(entity[key], 0, 1)) throw new Error('Invalid conquest soldier state.');
-    for (const key of ['abilityReadyAt', 'entrenchedAt', 'lastDamagedAt', 'surgeUntil', 'shield', 'maxShield'] as const) if (entity[key] !== undefined && !finite(entity[key], 0, 1e9)) throw new Error('Invalid conquest soldier state.');
-    for (const key of ['definitionId', 'definitionFaction'] as const) if (entity[key] !== undefined && (typeof entity[key] !== 'string' || entity[key]!.length < 1 || entity[key]!.length > 100)) throw new Error('Invalid conquest soldier definition.');
-    if (entity.lastAttacker !== undefined && !finite(entity.lastAttacker, 1, 0x7fffffff, true) || entity.gateOpen !== undefined && typeof entity.gateOpen !== 'boolean' || entity.shield !== undefined && entity.shield > (entity.maxShield ?? 0)) throw new Error('Invalid conquest soldier state.');
-    if (!finite(entity.researchProgress, 0, 2) || !finite(entity.facing, 0, 7, true) || !finite(entity.carried, 0, 18) || !resources.includes(entity.carriedKind) || !['idle', 'walk', 'attack', 'death'].includes(entity.animation) || !order(entity.order) || !Array.isArray(entity.queue) || entity.queue.length !== 0 || !Array.isArray(entity.path) || entity.path.some(value => !point(value)) || entity.orderQueue !== undefined && (!Array.isArray(entity.orderQueue) || entity.orderQueue.some(value => !order(value))) || entity.level !== undefined && !finite(entity.level, 0, 63, true)) throw new Error('Invalid conquest soldier state.');
-    const artifacts = soldier.artifacts ?? [], artifactIds = new Set<number>();
-    if (!Array.isArray(artifacts)) throw new Error('Invalid conquest soldier artifacts.');
-    for (const item of artifacts) {
-      if (!exact(item, ['id', 'definitionId', 'owner', 'holder']) || !finite(item.id, 1, 0x7fffffff, true) || artifactIds.has(item.id) || !['core:ember-blade', 'core:iron-aegis', 'core:wind-charm'].includes(item.definitionId) || item.owner !== 0 || item.holder !== entity.id) throw new Error('Invalid conquest soldier artifact.');
-      artifactIds.add(item.id);
+  /** The realm at one moment: now, or when earlier rules ended. */
+  const validateStanding = (standing: Pick<ConquestBaseline, 'turn' | 'treasury' | 'regions' | 'relations' | 'army'>): Set<number> => {
+    if (!finite(standing.turn, 0, 1000, true) || !cost(standing.treasury) || !exact(standing.regions, regionIds) || !exact(standing.relations, Object.keys(FACTIONS))) throw new Error('Invalid conquest ownership, treasury or relations.');
+    for (const value of Object.values(standing.regions)) if (!exact(value, ['owner', 'garrison']) || !faction(value.owner) || !finite(value.garrison, 1, CONQUEST_PROFILE_LIMITS.maxArrayLength, true)) throw new Error('Invalid conquest region.');
+    for (const value of Object.values(standing.relations)) if (!exact(value, ['score', 'warPressure', 'alliance', 'truceUntil', 'treasury']) || !finite(value.score, -100, 100, true) || !finite(value.warPressure, 0, 10, true) || typeof value.alliance !== 'boolean' || !finite(value.truceUntil, 0, 1008, true) || !cost(value.treasury)) throw new Error('Invalid conquest relation.');
+    if (!Array.isArray(standing.army)) throw new Error('Invalid conquest army.');
+    const armyIds = new Set<number>();
+    for (const soldier of standing.army) {
+      const entity = soldier?.entity;
+      if (!exact(soldier, ['entity', 'label'], ['artifacts']) || !entity || typeof entity !== 'object' || Array.isArray(entity) || !finite(entity.id, 1, 0x7fffffff, true) || armyIds.has(entity.id) || entity.side !== 0 || entity.kind !== 'unit' || !['worker', 'melee', 'ranged', 'special', 'cavalry', 'spear', 'siege'].includes(entity.role) || !finite(entity.maxHp, Number.MIN_VALUE, 1e9) || !finite(entity.hp, Number.MIN_VALUE, entity.maxHp) || entity.illusion !== false || entity.raised !== undefined && entity.raised !== false || soldier.label !== null && (typeof soldier.label !== 'string' || soldier.label.length > 96 || !/^[a-zA-Z][a-zA-Z0-9_.-]*$/.test(soldier.label))) throw new Error('Invalid conquest soldier.');
+      for (const key of ['x', 'y', 'cooldown', 'animTime', 'expires'] as const) if (!finite(entity[key], 0, 1e9)) throw new Error('Invalid conquest soldier state.');
+      for (const key of ['progress', 'trainProgress', 'momentum'] as const) if (!finite(entity[key], 0, 1)) throw new Error('Invalid conquest soldier state.');
+      for (const key of ['abilityReadyAt', 'entrenchedAt', 'lastDamagedAt', 'surgeUntil', 'shield', 'maxShield'] as const) if (entity[key] !== undefined && !finite(entity[key], 0, 1e9)) throw new Error('Invalid conquest soldier state.');
+      for (const key of ['definitionId', 'definitionFaction'] as const) if (entity[key] !== undefined && (typeof entity[key] !== 'string' || entity[key]!.length < 1 || entity[key]!.length > 100)) throw new Error('Invalid conquest soldier definition.');
+      if (entity.lastAttacker !== undefined && !finite(entity.lastAttacker, 1, 0x7fffffff, true) || entity.gateOpen !== undefined && typeof entity.gateOpen !== 'boolean' || entity.shield !== undefined && entity.shield > (entity.maxShield ?? 0)) throw new Error('Invalid conquest soldier state.');
+      if (!finite(entity.researchProgress, 0, 2) || !finite(entity.facing, 0, 7, true) || !finite(entity.carried, 0, 18) || !resources.includes(entity.carriedKind) || !['idle', 'walk', 'attack', 'death'].includes(entity.animation) || !order(entity.order) || !Array.isArray(entity.queue) || entity.queue.length !== 0 || !Array.isArray(entity.path) || entity.path.some(value => !point(value)) || entity.orderQueue !== undefined && (!Array.isArray(entity.orderQueue) || entity.orderQueue.some(value => !order(value))) || entity.level !== undefined && !finite(entity.level, 0, 63, true)) throw new Error('Invalid conquest soldier state.');
+      const artifacts = soldier.artifacts ?? [], artifactIds = new Set<number>();
+      if (!Array.isArray(artifacts)) throw new Error('Invalid conquest soldier artifacts.');
+      for (const item of artifacts) {
+        if (!exact(item, ['id', 'definitionId', 'owner', 'holder']) || !finite(item.id, 1, 0x7fffffff, true) || artifactIds.has(item.id) || !['core:ember-blade', 'core:iron-aegis', 'core:wind-charm'].includes(item.definitionId) || item.owner !== 0 || item.holder !== entity.id) throw new Error('Invalid conquest soldier artifact.');
+        artifactIds.add(item.id);
+      }
+      if (entity.equipment !== undefined && (!exact(entity.equipment, [], ['weapon', 'armor', 'trinket']) || Object.values(entity.equipment).some(id => !artifactIds.has(id)))) throw new Error('Invalid conquest soldier equipment.');
+      armyIds.add(entity.id);
     }
-    if (entity.equipment !== undefined && (!exact(entity.equipment, [], ['weapon', 'armor', 'trinket']) || Object.values(entity.equipment).some(id => !artifactIds.has(id)))) throw new Error('Invalid conquest soldier equipment.');
-    armyIds.add(entity.id);
-  }
+    return armyIds;
+  };
+  const armyIds = validateStanding(saved);
   const validateRecording = (recording: ScenarioRecording, regionId: string, mode: 'attack' | 'passage') => {
     if (!regionIds.includes(regionId) || !['attack', 'passage'].includes(mode)) throw new Error('Invalid conquest battle reference.');
     const decoded = decodeScenarioRecording(recording), expected = `conquest-${saved.faction}-${regionId}-${mode}`;
     if (decoded.initial.definition.id !== expected || decoded.initial.runtime.definitionId !== expected || decoded.initial.definition.faction !== saved.faction) throw new Error('Invalid conquest battle identity.');
     return decoded;
   };
+  const carried = saved.carried;
+  if (carried !== undefined) {
+    if (!exact(carried, ['decisions', 'turn', 'treasury', 'regions', 'relations', 'army']) || !finite(carried.decisions, 1, saved.history.length, true) || saved.simulationRevision === undefined) throw new Error('Invalid conquest decisions from earlier rules.');
+    validateStanding(carried);
+  }
   let turns = 0;
-  for (const action of saved.history) {
+  for (const [index, action] of saved.history.entries()) {
     const fields = action?.type === 'tribute' ? ['type', 'faction', 'amount'] : action?.type === 'truce' ? ['type', 'faction', 'turns'] : action?.type === 'alliance' ? ['type', 'faction'] : action?.type === 'wait' ? ['type'] : action?.type === 'battle' ? ['type', 'regionId', 'mode', 'recording'] : [];
     if (!fields.length || !exact(action, fields)) throw new Error('Invalid conquest decision.');
-    if (action.type === 'battle') { validateRecording(action.recording, action.regionId, action.mode); turns++; }
+    if (action.type === 'battle') {
+      const recording = validateRecording(action.recording, action.regionId, action.mode); turns++;
+      // Only a battle that really names earlier rules may skip the replay below.
+      if (carried && index < carried.decisions && !(earlierRules(recording.simulationRevision, saved.simulationRevision) && earlierRules(recording.initial.simulationRevision, saved.simulationRevision))) throw new Error('A conquest battle from the current rules must match its replay.');
+    }
     else if (action.type === 'wait') turns++;
     else if (!faction(action.faction) || action.faction === saved.faction || action.type === 'tribute' && !finite(action.amount, 25, 300, true) || action.type === 'truce' && !finite(action.turns, 1, 8, true)) throw new Error('Invalid conquest diplomatic decision.');
   }
   if (saved.turn !== turns) throw new Error('Conquest turn disagrees with its recorded decisions.');
+  if (carried) validateCarriedStanding(saved, carried);
   if (saved.active !== null) {
     if (!exact(saved.active, ['regionId', 'mode', 'deployedIds', 'checkpoint', 'recording']) || !Array.isArray(saved.active.deployedIds) || saved.active.deployedIds.length > 4096 || saved.active.deployedIds.some(id => !finite(id, 1, 0x7fffffff, true)) || new Set(saved.active.deployedIds).size !== saved.active.deployedIds.length) throw new Error('Invalid active conquest battle.');
     const recording = validateRecording(saved.active.recording, saved.active.regionId, saved.active.mode), checkpoint = restoreScenario(saved.active.checkpoint);
@@ -252,7 +279,9 @@ export function decodeConquestProfile(input: unknown): ConquestProfile {
   if (!conquestRulesCompatibility(saved).compatible) return saved;
 
   let canonical = createConquestProfile(saved.faction, saved.id);
-  for (const action of saved.history) {
+  // The simulation cannot replay earlier rules, so the realm resumes from what they left and is checked from there.
+  if (carried) canonical = { ...canonical, turn: carried.turn, treasury: copy(carried.treasury), regions: copy(carried.regions), relations: copy(carried.relations), army: copy(carried.army), history: saved.history.slice(0, carried.decisions), carried };
+  for (const action of saved.history.slice(carried?.decisions ?? 0)) {
     if (action.type === 'battle') {
       const prepared = prepareConquestBattle(canonical, action.regionId, action.mode); prepared.recorder.destroy();
       const verified = verifyScenarioRecording(action.recording); canonical = completeConquestBattle(prepared.profile, verified, action.recording);

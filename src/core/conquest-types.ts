@@ -20,10 +20,16 @@ export type ConquestAction =
   | { type: 'alliance'; faction: FactionId }
   | { type: 'wait' }
   | { type: 'battle'; regionId: string; mode: 'attack' | 'passage'; recording: ScenarioRecording };
+/** The realm as earlier rules left it. Its first `decisions` stand as recorded and are not replayed. */
+export interface ConquestBaseline {
+  decisions: number; turn: number; treasury: Cost; regions: Record<string, ConquestRegion>;
+  relations: Record<string, ConquestRelation>; army: CampaignSoldier[];
+}
 export interface ConquestProfile {
   format: 'orcs-vs-fairies-conquest'; version: 1; id: string; worldId: string; faction: FactionId;
   simulationRevision?: string;
   turn: number; treasury: Cost; regions: Record<string, ConquestRegion>; relations: Record<string, ConquestRelation>;
   army: CampaignSoldier[]; history: ConquestAction[]; active: ConquestBattle | null;
+  carried?: ConquestBaseline;
 }
 export interface ConquestMission { profile: ConquestProfile; session: ScenarioSession; recorder: ScenarioRecorder }
