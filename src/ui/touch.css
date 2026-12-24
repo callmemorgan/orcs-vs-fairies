@@ -72,7 +72,7 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 /* Placing and aiming */
 [data-input='touch'] .touch-task { display: flex; justify-content: flex-end; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0 auto; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; border: 1px solid var(--accent); border-radius: var(--radius-control); background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: var(--shadow-float); }
 .touch-task-text { min-width: 0; font-size: 13px; line-height: 1.25; color: var(--ink); }
-.touch-task .touch-button { min-width: 74px; font-size: 13px; }
+.touch-task .touch-button { min-width: 74px; padding: 0 10px; font-size: 13px; }
 .touch-task .confirm:not([aria-disabled='true']) { border-color: var(--accent); background: var(--accent); color: var(--surface-sunken); }
 [data-input='touch'] [data-touch-task='place'] > :is(.selection-panel, .command-panel) { display: none; }
 [data-input='touch'] [data-touch-task='place'] > .touch-strip { grid-area: 2 / 2 / 3 / 4; }
@@ -127,6 +127,9 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] :is(.session-overlay, .economy-overlay, .display-settings-overlay, .objective-overlay) { padding: max(8px, var(--safe-top)) max(8px, var(--safe-right)) max(8px, var(--safe-bottom)) max(8px, var(--safe-left)); }
 [data-input='touch'] .command-tooltip { z-index: 130; }
 [data-input='touch'] [data-screen='match'] .notice { top: calc(var(--hud-top) + 4px); }
+
+[data-input='touch'] [data-replay] .replay-bar { top: var(--hud-top); }
+[data-input='touch'] [data-replay] .notice { top: calc(var(--hud-top) + 64px) !important; }
 
 /* Start screen */
 [data-input='touch'] .menu-guide:not(.touch-guide) { display: none; }
@@ -248,6 +251,8 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   .touch-help dl { margin-bottom: 8px; }
   .touch-help dl > div { padding: 5px 0; }
 }
+@media (max-height: 599px) and (max-width: 760px) { [data-input='touch'] { --touch-map: 92px; --touch-commands: 196px; } }
+@media (min-height: 600px) and (max-width: 860px) { [data-input='touch'] .touch-keys { grid-template-columns: repeat(4, minmax(0, 76px)); } }
 @media (orientation: portrait) and (max-width: 600px) {
   [data-input='touch'] :is([data-screen='match'], [data-screen='loading']) .touch-turn { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: 24px; background: var(--surface-sunken); color: var(--ink); text-align: center; }
   .touch-turn i { display: block; width: 74px; height: 42px; margin: 0 auto 18px; border: 3px solid var(--accent); border-radius: 8px; }
