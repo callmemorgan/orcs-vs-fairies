@@ -331,7 +331,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const stop=(event:Event)=>event.stopPropagation();for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','contextmenu','wheel'])host.addEventListener(type,stop);
   host.addEventListener('keydown',event=>{if(opened||event.target instanceof HTMLButtonElement&&['Enter',' ','Spacebar'].includes(event.key))event.stopPropagation();});
   return {
-    toolbar,
+    toolbar,close,
     update(nextState:GameState|null,nextStatus:SessionToolsStatus={}){if(disposed)return;state=nextState;status=nextStatus;host.classList.toggle('session-in-match',!!state);rail.setInMatch(!!state);photoButton.disabled=!state;try{for(const tab of ['production','analysis'] as Tab[]){const disabled=tab==='production'?!state:!state&&!callbacks.getAnalysis();toolbarButtons.get(tab)!.disabled=disabled;}}catch(error){showError(error);}if(nextStatus.notice&&nextStatus.notice!==statusNotice)showMessage(nextStatus.notice);statusNotice=nextStatus.notice??'';refreshActive();},
     dispose(){if(disposed)return;close();disposed=true;++saveRequest;document.removeEventListener('keydown',keyboard,true);rail.dispose();host.remove();}
   };

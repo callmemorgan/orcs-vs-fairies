@@ -85,7 +85,7 @@ export class ScenarioCampaignHost {
     file.onchange = () => { const selected = file.files?.[0]; file.value = ''; if (selected) void this.importCampaignFile(selected); };
     const label = node('label', 'Load campaign profile'); label.append(file); profileControls.append(this.status, this.resumeCampaign, this.saveCampaign, label, this.claimReward); this.panel.append(profileControls);
     this.updateNotice.className = 'scenario-update-notice'; this.updateNotice.setAttribute('role', 'note'); this.updateNotice.hidden = true; close.after(this.updateNotice);
-    this.vault = new ProfileVault(this.storage, download); this.panel.append(this.vault.controls);
+    this.vault = new ProfileVault(this.storage, download);
     this.realmTools = new ConquestTools(this.panel, {
       profile: () => this.owner?.kind === 'conquest' ? this.owner.profile : null, readOnlyReason: () => this.reason(),
       start: faction => this.showRealm({ kind: 'conquest', profile: createConquestProfile(faction, crypto.randomUUID()) }),
@@ -96,6 +96,7 @@ export class ScenarioCampaignHost {
       hasSave: () => this.hasRealmSave, import: input => this.restoreRealm(input),
       save: () => { if (this.owner?.kind === 'conquest') { const owner = this.snapshot()!; download(`${owner.profile.id}-realm.json`, owner.profile); } }, notice: callbacks.notice,
     });
+    this.panel.append(this.vault.controls);
     const missions = this.panel.querySelector<HTMLDetailsElement>('.scenario-tools details')!, realms = this.panel.querySelector<HTMLDetailsElement>('.conquest-tools')!;
     realms.addEventListener('toggle', () => { if (realms.open) missions.open = false; }); missions.addEventListener('toggle', () => { if (missions.open) realms.open = false; });
     this.panel.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); this.setOpen(false); } });
@@ -154,13 +155,13 @@ export class ScenarioCampaignHost {
   private installRun(kind: 'campaign' | 'conquest', run: CampaignMission | ConquestMission, message?: string): void {
     this.clear(); this.owner = { kind, profile: run.profile } as SessionScenarioProfile; this.recorder = run.recorder; this.launch(run.session, undefined, message); this.persist();
   }
-  private showRealm(owner: Extract<SessionScenarioProfile, { kind: 'conquest' }>, message?: string): void { this.clear(); this.owner = owner; this.updateMessage = message; this.callbacks.menu(); this.persist(); this.setOpen(true); }
+  private showRealm(owner: Extract<SessionScenarioProfile, { kind: 'conquest' }>, message?: string): void { this.clear(); this.owner = owner; this.updateMessage = message; this.callbacks.menu(); this.persist(); this.setOpen(true); this.panel.querySelector<HTMLDetailsElement>('.conquest-tools')!.open = true; }
   /** Brings a decoded profile from earlier rules up to date. If that fails, the original stays open for inspection. */
   private carryOn<T extends CampaignProfile | ConquestProfile>(decoded: T, migrate: (profile: T) => ProfileMigration<T> | null): { profile: T; message?: string } {
     let migration: ProfileMigration<T> | null = null;
     try { migration = migrate(decoded); } catch (error) { this.callbacks.notice(`This profile could not be updated to the current rules, so it is open for inspection. ${error instanceof Error ? error.message : ''}`.trim()); }
     if (!migration) return { profile: decoded };
-    const kind = 'campaignId' in decoded ? 'campaign' : 'realm', message = `The game's rules changed. Your ${kind} from ${rulesName(migration.from)} carries on, and everything you won stays.${migration.restarted ? ' The battle you were in starts again from its beginning.' : ''}`;
+    const kind = 'campaignId' in decoded ? 'campaign' : 'realm', message = `The rules of the game changed. Your ${kind} from ${rulesName(migration.from)} carries on, and everything you won stays.${migration.restarted ? ' The battle you were in starts again from its beginning.' : ''}`;
     return { profile: migration.profile, message };
   }
   private restoreCampaign(input: unknown): void {
@@ -179,10 +180,10 @@ export class ScenarioCampaignHost {
     else this.showRealm({ kind: 'conquest', profile }, message);
   }
   /** Opens a saved match whose campaign or realm has to be brought up to date first. False when it needs no update. */
-  resume(owner: SessionScenarioProfile): boolean {
+  resume(owner: SessionScenarioProfile, before?: () => void): boolean {
     let updated: boolean;
     try { updated = !!(owner.kind === 'campaign' ? migrateCampaignProfile(owner.profile) : migrateConquestProfile(owner.profile)); } catch { return false; }
-    if (updated) { if (owner.kind === 'campaign') this.restoreCampaign(owner.profile); else this.restoreRealm(owner.profile); }
+    if (updated) { before?.(); this.run(() => { if (owner.kind === 'campaign') this.restoreCampaign(owner.profile); else this.restoreRealm(owner.profile); }); }
     return updated;
   }
   install(owner: SessionScenarioProfile | undefined, state: GameState): string | null {

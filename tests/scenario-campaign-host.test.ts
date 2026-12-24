@@ -135,6 +135,8 @@ describe('campaign controls in the canonical app host', () => {
   it('continues an old campaign between chapters', () => {
     localStorage.setItem('ovf.campaign.v1', real('4.0.2', 'campaign-between')); const ui = setup(); ui.button('Resume saved campaign').click();
     expect(ui.launch.mock.calls[0][1]).toBeUndefined(); expect(ui.launch.mock.calls[0][2]).toContain('rules 4.0.2');
+    const file = createSessionFile(ui.getState(), undefined, undefined, ui.host.snapshot()), reopened = setup();
+    expect(reopened.installFile(JSON.stringify(file)).reason).toBeNull(); reopened.host.clear(); reopened.root.remove();
     ui.root.querySelector<HTMLButtonElement>('[data-choice="bridge"]')!.click(); ui.button('Continue campaign').click();
     expect(ui.getState().scenario!.definition.id).toBe('orcs-3'); expect(ui.host.reason()).toBeNull();
     expect(ui.root.textContent).toContain('Chapters 1–2 were won under earlier rules');
