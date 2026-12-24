@@ -7,6 +7,7 @@ import type { Entity, GameState, FactionId, Side, Vec } from '../core/types';
 import { CREATURE_ART, TERRAIN_SHEET, factionArtIds } from './ArtDemand';
 import { contentArt, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
 import type { ContentArt, ContentBundle } from '../core/content-registry';
+import type { SceneryBiome } from './Scenery';
 
 interface Animation {
   frames: number;
@@ -29,6 +30,10 @@ interface Asset {
   /** Small looping field props use a single horizontal strip. */
   frames?: number;
   fps?: number;
+  /** Models of one biome share its sheet, which loads only for maps that show it. */
+  biome?: SceneryBiome;
+  /** Rectangle on that sheet, then its offset on the logical canvas. */
+  crop?: [x: number, y: number, width: number, height: number, left: number, top: number];
 }
 
 export interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number; /** Mirror the picture around its anchor. */ flip?: boolean }
@@ -40,6 +45,8 @@ export interface ArtPreloadOptions {
   deferSupplemental?: boolean;
   /** Art IDs the match needs by now, checked again while it runs. Without this, every deferred atlas streams at once. */
   wantedIds?: () => ReadonlySet<string>;
+  /** Biomes on this map. The first loads with the match, the others in the background. */
+  scenery?: readonly SceneryBiome[];
   /** Already-fetched manifest JSON to avoid an extra preload round-trip. */
   manifest?: unknown;
 }
@@ -54,14 +61,15 @@ const MANIFEST_KEY = 'rts-manifest';
 const MANIFEST_LOADED = 'filecomplete-json-rts-manifest';
 const ENVIRONMENT_IDS = [
   'tile-grass-0', 'tile-grass-1', 'tile-grass-2', 'tile-grass-3', 'tile-dirt-0', 'tile-dirt-1', 'tile-dirt-2',
-  'tile-stone', 'tree-pine', 'tree-oak', 'ore', 'stump', 'ruin-pillar', 'ruin-ring', 'crystal', 'reeds',
+  'tile-stone', 'ruin-pillar', 'ruin-ring', 'reeds',
   'tile-ice', 'tile-sand', 'tile-snow', 'tile-forest', 'sapling', 'market', 'cargo', 'salvage', 'village', 'monster-den', 'passage',
   'tile-water', 'tile-shallows', 'tile-mud', 'tile-rock', 'tile-bridge',
   'world-fire', 'remains', 'objective-relic', 'objective-banner',
   'artifact-ember-blade', 'artifact-iron-aegis', 'artifact-wind-charm',
 ];
-/** Scenery that hides units or takes clicks often. */
-const RESOURCE_IDS = ['tree-pine', 'tree-oak', 'ore', 'crystal'];
+const sceneryKey = (biome: SceneryBiome) => `scenery:${biome}`;
+/** Opacity of a tree with a unit behind it, and the seconds it takes to get there. */
+const VEILED = 0.3, VEIL_SECONDS = 0.18;
 /** Addresses of atlases uploaded in strips. They keep no image in memory, so a lost context loads them again. */
 const streamed = new WeakMap<Phaser.Textures.Texture, string>();
 /** Solid pixels of each atlas, for the pointer. Reading them from a large image could decode all of it again. */
@@ -103,6 +111,7 @@ function validAsset(value: unknown): value is Asset {
       ![value.mounts.banner, value.mounts.seal].every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(finite)))) return false;
   if (value.kind === 'environment') {
     if (typeof value.image !== 'string' || !value.image) return false;
+    if (value.biome !== undefined && !(typeof value.biome === 'string' && Array.isArray(value.crop) && value.crop.length === 6 && value.crop.every(finite))) return false;
     if (value.frames === undefined && value.fps === undefined) return true;
     return finite(value.frames) && Number.isInteger(value.frames) && value.frames > 1 &&
       finite(value.fps) && value.fps > 0;
@@ -143,6 +152,7 @@ interface SpriteEntry {
   scale: number;
   flip: boolean;
   visible: boolean;
+  lean?: number;
   asset: Asset;
   detail?: string;
   movement?: { facing: number; lastMove: number; cooldown: number; lastAttack: number; fallStart?: number };
@@ -224,15 +234,12 @@ export default class ArtRuntime {
     }));
   }
 
-  /** Prepares hit masks for the field resources, and for atlases that the loading screen brought in the ordinary way. */
+  /** Prepares hit masks for the deposits, and for atlases that the loading screen brought in the ordinary way. */
   private loadHitMasks() {
     if (!this.stream || this.masksRequested) return;
     this.masksRequested = true;
     const { textures } = this.scene, sheets = [...this.manifest?.atlases ?? []];
-    for (const id of RESOURCE_IDS) {
-      const image = this.manifest?.assets[id]?.image;
-      if (image) sheets.push({ key: `env:${id}`, image, data: '' });
-    }
+    for (const [biome, image] of this.scenerySheets) sheets.push({ key: sceneryKey(biome), image, data: '' });
     for (const { key, image } of sheets) {
       if (!textures.exists(key)) continue;
       const texture = textures.get(key);
@@ -253,6 +260,10 @@ export default class ArtRuntime {
   };
 
   private preloadOptions?: ArtPreloadOptions;
+  private readonly scenerySheets = new Map<SceneryBiome, string>();
+  private readonly sceneryRequested = new Set<SceneryBiome>();
+  /** Opacity of trees with someone behind them, and where it is heading. */
+  private readonly veils = new Map<string, { alpha: number; hiding: boolean }>();
   private readonly loadManifest = (_key: string, _type: string, data: unknown) => this.loadAssets(data);
 
   private customArt: Record<string, ContentArt> = {};
@@ -285,6 +296,10 @@ export default class ArtRuntime {
     if (!manifest) return;
     if (!this.scene.textures.exists(TERRAIN_SHEET.key)) this.scene.load.image(TERRAIN_SHEET.key, TERRAIN_SHEET.url);
     const options = this.preloadOptions;
+    this.scenerySheets.clear();
+    for (const { biome, image } of Object.values(manifest.assets)) if (biome && image) this.scenerySheets.set(biome, image);
+    const surface = options?.scenery?.[0] ?? 'temperate', sheet = this.scenerySheets.get(surface);
+    if (sheet && !this.scene.textures.exists(sceneryKey(surface))) this.scene.load.image(sceneryKey(surface), sheet);
     const immediatePages = new Set<string>();
     const pages = new Set<string>();
     for (const id of this.requiredIds) {
@@ -310,7 +325,8 @@ export default class ArtRuntime {
         asset.detail.forEach((grid, direction) => {
           if (asset.kind === 'environment') {
             const frames = Array.from({ length: asset.frames ?? 1 }, (_, i) => String(i));
-            this.detail.register(grid, asset.width, asset.height, frames, `env:${id}`);
+            if (asset.biome) this.detail.register(grid, asset.width, asset.height, [id]);
+            else this.detail.register(grid, asset.width, asset.height, frames, `env:${id}`);
           } else if (asset.animations && !this.customArt[id]) {
             // A later match may reuse an already loaded faction page without
             // another preload. Register offsets now and fetch only visible art.
@@ -319,7 +335,7 @@ export default class ArtRuntime {
           }
         });
       }
-      if (asset.kind === 'environment' && asset.image && !this.scene.textures.exists(`env:${id}`)) {
+      if (asset.kind === 'environment' && asset.image && !asset.biome && !this.scene.textures.exists(`env:${id}`)) {
         if (asset.frames) {
           this.scene.load.spritesheet(`env:${id}`, asset.image, { frameWidth: asset.width, frameHeight: asset.height });
         } else this.scene.load.image(`env:${id}`, asset.image);
@@ -354,6 +370,31 @@ export default class ArtRuntime {
     this.scene.game?.events?.off(Phaser.Core.Events.STEP, this.pumpOpening);
   }
 
+  /** Names the models on a sheet that has arrived. */
+  private cutScenery(biome: SceneryBiome) {
+    const { textures } = this.scene, key = sceneryKey(biome);
+    if (!textures.exists(key)) return;
+    const texture = textures.get(key);
+    for (const [id, asset] of Object.entries(this.manifest?.assets ?? {})) {
+      if (asset.biome !== biome || !asset.crop || texture.has(id)) continue;
+      const [x, y, width, height, left, top] = asset.crop;
+      texture.add(id, 0, x, y, width, height)?.setTrim(asset.width, asset.height, left, top, width, height);
+    }
+  }
+
+  /** Brings in the scenery of another level, once. Until it arrives, its deposits keep their plain shapes. */
+  private requestScenery(biome: SceneryBiome) {
+    const { load, textures } = this.scene, key = sceneryKey(biome), image = this.scenerySheets.get(biome);
+    if (!image || textures.exists(key) || this.sceneryRequested.has(biome)) return;
+    this.sceneryRequested.add(biome);
+    load.once(`filecomplete-image-${key}`, () => {
+      this.cutScenery(biome);
+      this.stream?.loadMask(image, mask => { if (mask && textures.exists(key)) hitMasks.set(textures.get(key), mask); });
+    });
+    load.image(key, image);
+    if (!load.isLoading()) load.start();
+  }
+
   private indexAtlas(key: string): boolean {
     if (!this.scene.textures.exists(key)) return true;
     const texture = this.scene.textures.get(key);
@@ -377,6 +418,7 @@ export default class ArtRuntime {
     const manifest = this.manifest;
     if (!manifest) return;
     let unique = true;
+    for (const biome of this.scenerySheets.keys()) this.cutScenery(biome);
     for (const atlas of manifest.atlases) {
       if (!this.scene.textures.exists(atlas.key)) continue;
       this.deferredPages.delete(atlas.key);
@@ -390,6 +432,7 @@ export default class ArtRuntime {
         return this.hasAnimationFrames(asset);
       }) &&
       Object.entries(manifest.assets).every(([id, asset]) => asset.kind !== 'environment' ||
+        !!asset.biome && asset.biome !== (this.preloadOptions?.scenery?.[0] ?? 'temperate') ||
         this.hasEnvironment(id) && (!asset.frames || this.scene.textures.get(`env:${id}`).getFrameNames().length === asset.frames));
   }
 
@@ -408,6 +451,7 @@ export default class ArtRuntime {
     this.openStream();
     this.deferredFailed = onFailed;
     this.streamWanted();
+    for (const biome of this.preloadOptions?.scenery ?? []) this.requestScenery(biome);
   }
 
   private streamWanted() {
@@ -469,10 +513,15 @@ export default class ArtRuntime {
   get detailMiB() { return this.detail.decodedMiB; }
   get assetCount() { return this.assetsInManifest; }
   hasEnvironment(id: string) {
-    return this.manifest?.assets[id]?.kind === 'environment' && this.scene.textures.exists(`env:${id}`);
+    const asset = this.manifest?.assets[id];
+    if (asset?.kind !== 'environment') return false;
+    if (!asset.biome) return this.scene.textures.exists(`env:${id}`);
+    const key = sceneryKey(asset.biome);
+    return this.scene.textures.exists(key) && this.scene.textures.get(key).has(id);
   }
-  begin() {
+  begin(seconds = 0) {
     this.stream?.pump();
+    this.moveVeils(seconds);
     const camera = this.scene.cameras?.main;
     if (!this.streaming && this.deferredPages.size > 0 && performance.now() >= this.nextDemandCheck) this.streamWanted();
     // The 2x art waits for the first sheets only. Later ones must not blur a close-up.
@@ -516,6 +565,7 @@ export default class ArtRuntime {
     for (const ghost of this.ghosts) ghost.destroy();
     this.ghosts.length = 0;
     this.detail.clear();
+    this.veils.clear();
     this.begin();
   }
   private destroyTerrain() {
@@ -531,6 +581,7 @@ export default class ArtRuntime {
     this.streaming = undefined;
     if (this.opening) this.stopOpening();
     this.openingStreamed = this.masksRequested = false;
+    this.sceneryRequested.clear();
     this.deferredPages.clear();
     this.failedPages.clear();
     this.nextDemandCheck = Infinity;
@@ -553,16 +604,35 @@ export default class ArtRuntime {
   covered(ids: readonly number[]): number[] {
     if (!ids.length) return [];
     const screens = [...this.sprites].filter(([key, entry]) =>
-      entry.visible && entry.alpha === 1 && (entry.asset.kind === 'building' || key.startsWith('resource:')));
-    return ids.filter(id => {
-      const unit = this.sprites.get(`entity:${id}`);
-      if (!unit?.visible) return false;
-      const top = unit.asset.visualTop ?? unit.asset.anchor[1] - 50, height = (unit.asset.anchor[1] - top) * unit.scale;
-      const near = screens.filter(([, entry]) => entry.depth > unit.depth && Math.abs(entry.x - unit.x) <= entry.asset.width / 2);
-      // Head, chest and knees: two of the three must be hidden.
-      const hidden = [0.85, 0.5, 0.2].filter(share => near.some(([key]) => this.contains(key, unit.x, unit.y - height * share) === true));
-      return hidden.length >= 2;
-    });
+      entry.visible && entry.alpha === 1 && (entry.asset.kind === 'building' || key.startsWith('resource:')) && !this.veils.get(key)?.hiding);
+    return ids.filter(id => this.screensOf(id, screens).length > 0);
+  }
+  /** Lets trees fade while they hide one of these units, so that it can be seen and clicked. */
+  veilTrees(ids: readonly number[], instantly = false) {
+    const trees = [...this.sprites].filter(([key, entry]) => entry.visible && key.startsWith('resource:') && entry.lean !== undefined);
+    const hiding = new Set(trees.length ? ids.flatMap(id => this.screensOf(id, trees)) : []);
+    for (const key of hiding) if (!this.veils.has(key)) this.veils.set(key, { alpha: 1, hiding: true });
+    for (const [key, veil] of this.veils) {
+      veil.hiding = hiding.has(key);
+      if (instantly) veil.alpha = veil.hiding ? VEILED : 1;
+    }
+  }
+  private moveVeils(seconds: number) {
+    const step = seconds * (1 - VEILED) / VEIL_SECONDS;
+    for (const [key, veil] of this.veils) {
+      veil.alpha = veil.hiding ? Math.max(VEILED, veil.alpha - step) : Math.min(1, veil.alpha + step);
+      if (veil.alpha === 1 && !veil.hiding) this.veils.delete(key);
+    }
+  }
+  /** Keys of the sprites that together hide most of a unit. */
+  private screensOf(id: number, screens: readonly [string, SpriteEntry][]): string[] {
+    const unit = this.sprites.get(`entity:${id}`);
+    if (!unit?.visible) return [];
+    const top = unit.asset.visualTop ?? unit.asset.anchor[1] - 50, height = (unit.asset.anchor[1] - top) * unit.scale;
+    const near = screens.filter(([, entry]) => entry.depth > unit.depth && Math.abs(entry.x - unit.x) <= entry.asset.width / 2);
+    // Head, chest and knees: two of the three must be hidden.
+    const over = near.length ? [0.85, 0.5, 0.2].map(share => near.filter(([key]) => this.contains(key, unit.x, unit.y - height * share) === true)) : [];
+    return over.filter(keys => keys.length > 0).length >= 2 ? [...new Set(over.flat().map(([key]) => key))] : [];
   }
   /** Repeats a covered unit as a flat silhouette above whatever hides it. */
   ghost(key: string, color: number) {
@@ -603,7 +673,7 @@ export default class ArtRuntime {
     }
     const originX = asset.anchor[0] / asset.width, originY = asset.anchor[1] / asset.height;
     const detail = this.detail.active ? this.detail.resolve(
-      asset.kind === 'environment' ? texture : frame ?? '', x - asset.anchor[0] * scale, y - asset.anchor[1] * scale, scale, flip,
+      asset.kind === 'environment' && !asset.biome ? texture : frame ?? '', x - asset.anchor[0] * scale, y - asset.anchor[1] * scale, scale, flip,
     ) : undefined;
     if (!entry) {
       const pooled = this.spritePool.pop();
@@ -611,6 +681,7 @@ export default class ArtRuntime {
         entry = pooled;
         entry.movement = undefined;
         entry.drift = undefined;
+        if (entry.lean !== undefined) { entry.sprite.setRotation(0); entry.lean = undefined; }
         entry.sprite.setActive(true);
       } else {
         const sprite = this.scene.add.image(x, y, texture, frame);
@@ -623,6 +694,7 @@ export default class ArtRuntime {
     const densityChanged = entry.detail !== detail;
     if (densityChanged || entry.texture !== texture || entry.frame !== frame) {
       sprite.setTexture(detail ?? texture, detail ? frame ?? '0' : frame);
+      if (entry.lean !== undefined && entry.frame !== frame) { sprite.setRotation(0); entry.lean = undefined; }
       entry.texture = texture;
       entry.frame = frame;
       entry.detail = detail;
@@ -664,18 +736,29 @@ export default class ArtRuntime {
   }
   environment(key: string, id: string, x: number, y: number, inView = true, style?: FieldStyle) {
     const asset = this.manifest?.assets[id];
-    if (!asset || !this.hasEnvironment(id)) return false;
-    const texture = `env:${id}`;
-    const existing = this.sprites.get(key);
+    if (!asset) return false;
+    if (!this.hasEnvironment(id)) {
+      if (asset.biome) this.requestScenery(asset.biome);
+      return false;
+    }
+    const texture = asset.biome ? sceneryKey(asset.biome) : `env:${id}`;
+    const existing = this.sprites.get(key), alpha = this.veils.size && this.veils.get(key)?.alpha || 1;
     if (!this.detail.active && (!style || style.depth === undefined) && !asset.frames && existing && !existing.detail && inView && existing.visible && existing.texture === texture &&
-        existing.x === x && existing.y === y && existing.depth === y &&
+        (!asset.biome || existing.frame === id) && existing.alpha === alpha && existing.x === x && existing.y === y && existing.depth === y &&
         existing.scale === (style?.scale ?? 1) && existing.tint === (style?.tint ?? 0xffffff) && existing.flip === !!style?.flip) {
       this.seen.add(key);
       return true;
     }
-    const frame = asset.frames && asset.fps
+    const frame = asset.biome ? id : asset.frames && asset.fps
       ? String(Math.floor(Math.max(0, style?.time ?? 0) * asset.fps) % asset.frames) : undefined;
-    return this.place(key, asset, texture, frame, x, y, style?.depth ?? y, 1, inView, style?.tint, style?.scale, style?.flip);
+    return this.place(key, asset, texture, frame, x, y, style?.depth ?? y, alpha, inView, style?.tint, style?.scale, style?.flip);
+  }
+  /** Marks a sprite as a tree and leans it around its foot, by an angle too small to matter for clicks. */
+  lean(key: string, angle: number) {
+    const entry = this.sprites.get(key);
+    if (!entry?.visible || entry.lean === angle) return;
+    entry.sprite.setRotation(angle);
+    entry.lean = angle;
   }
   /** Infer motion from visible positions, including online snapshots without AI paths. */
   creature(id: number, monster: boolean, x: number, y: number, time: number, cooldown: number, fallen = false) {

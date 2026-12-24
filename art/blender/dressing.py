@@ -16,6 +16,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
+import environment
 from environment import palette, rock
 from scenery_forms import blade, branch, frond
 
@@ -157,6 +158,106 @@ def build(name):
         for side in (-1, 1):
             C.uv("eye socket", (0.066 + side * 0.034, -0.066 + side * 0.034, 0.088), (0.024, 0.024, 0.027), color("socket", "2b2a2a"))
         long_bone(bone, -0.18, -0.08, 0.9, 0.2)
+    elif name == "prickly-pear":
+        green, pale_green, fruit = color("cactus pad", "6f8a4a"), color("cactus pad light", "8ea55c"), color("cactus fruit", "b5523f")
+        for x, y, h, turn in [(0, 0, 0.11, 0.7), (0.08, 0.06, 0.25, 0.9), (-0.08, -0.05, 0.24, 0.4), (0.13, 0.11, 0.11, 1.0), (0.01, 0.01, 0.35, 0.8)]:
+            pad = C.uv("cactus pad", (x, y, h), (0.085, 0.035, 0.105), green if h > 0.2 else pale_green, 18, 12)
+            pad.rotation_euler.z = turn
+        for x, y, h in [(0.01, 0.01, 0.46), (0.11, 0.08, 0.35), (-0.11, -0.07, 0.34)]:
+            C.uv("cactus fruit", (x, y, h), (0.025, 0.025, 0.035), fruit)
+        pebbles([color("warm stone", "a4835f")], [(0.2, -0.06, 0.4), (-0.17, 0.09, 0.35)])
+    elif name == "barrel-cactus":
+        green, spine, bloom = color("barrel cactus", "66813f"), color("cactus spine", "cdbf8a"), color("cactus bloom", "d9763f")
+        for x, y, r, h in [(0, 0, 0.12, 0.2), (0.19, -0.08, 0.075, 0.12), (-0.15, -0.11, 0.06, 0.1)]:
+            C.uv("barrel", (x, y, h * 0.8), (r, r, h), green, 24, 14)
+            for k in range(9):
+                a = k * math.tau / 9
+                points = [(x + math.cos(a) * r * s, y + math.sin(a) * r * s, h * 0.8 + h * t) for s, t in ((0.55, -0.75), (1.0, 0.0), (0.7, 0.72), (0.2, 0.98))]
+                C.curve("cactus rib", points, 0.009, spine)
+            C.uv("cactus bloom", (x, y, h * 1.8), (r * 0.35, r * 0.35, 0.022), bloom)
+    elif name == "tumbleweed":
+        dry, dark = color("tumbleweed", "a98a58"), color("tumbleweed shade", "7d6440")
+        for k in range(26):
+            a, tilt = k * 2.399, (k % 7) / 7 * math.pi
+            points = [(math.cos(a + t) * 0.17 * math.cos(tilt + t), math.sin(a + t) * 0.17 * math.cos(tilt + t), 0.17 + 0.16 * math.sin(tilt + t)) for t in (0, 0.5, 1.0, 1.5)]
+            C.curve("tangled twig", points, 0.008, dry if k % 3 else dark)
+    elif name == "dry-shrub":
+        dark = color("dry shrub stem", "7b6546")
+        for k in range(13):
+            a, h = k * 2.399, R.uniform(0.2, 0.38)
+            x, y = math.cos(a) * R.uniform(0.1, 0.2), math.sin(a) * R.uniform(0.1, 0.2)
+            branch("dry stem", [(0, 0, 0), (x * 0.6, y * 0.6, h * 0.55), (x, y, h)], [0.014, 0.01, 0.003], dark, 6)
+            for side in (-1, 1):
+                b = a + side * 0.9
+                blade("dry shrub leaf", [(x, y, h), (x + math.cos(b) * 0.04, y + math.sin(b) * 0.04, h + 0.025), (x + math.cos(b) * 0.09, y + math.sin(b) * 0.09, h)], [0.004, 0.024, 0], straw if k % 2 else pale)
+    elif name == "snowy-shrub":
+        snow, twig, green = color("lying snow", "dfe8ee"), color("bare twig", "6d5747"), color("winter leaf", "4a6b5c")
+        for k in range(11):
+            a, h = k * 2.399, R.uniform(0.18, 0.34)
+            x, y = math.cos(a) * 0.19, math.sin(a) * 0.17
+            branch("winter twig", [(0, 0, 0), (x * 0.6, y * 0.6, h * 0.6), (x, y, h)], [0.013, 0.01, 0.004], twig, 6)
+            frond("winter leaf", (x * 0.5, y * 0.5, h * 0.55), a, 0.17, 0.045, green)
+            C.uv("snow on twig", (x * 0.8, y * 0.8, h * 0.88), (0.05, 0.045, 0.026), snow)
+    elif name == "snow-mound":
+        snow, stone = color("lying snow", "cfdbe3"), color("cold stone", "68757f")
+        pebbles([stone], [(0.02, 0.03, 2.1), (0.2, -0.03, 1.2), (-0.17, -0.05, 1.3)])
+        for x, y, s, h in [(0.02, 0.05, 0.13, 0.085), (0.2, -0.02, 0.075, 0.05), (-0.17, -0.04, 0.08, 0.055)]:
+            C.uv("snow on stone", (x, y, h), (s, s * 0.8, 0.03), snow, 24, 12)
+    elif name == "winter-berries":
+        twig, berry, frost = color("berry twig", "5b4a3f"), color("winter berry", "b8392f"), color("rime", "dce5e4")
+        for k in range(12):
+            a, h = k * 2.399, R.uniform(0.2, 0.36)
+            x, y = math.cos(a) * R.uniform(0.08, 0.2), math.sin(a) * R.uniform(0.08, 0.18)
+            branch("berry twig", [(0, 0, 0), (x * 0.5, y * 0.5, h * 0.6), (x, y, h)], [0.012, 0.009, 0.004], twig, 6)
+            for n in range(3):
+                C.uv("berry", (x + R.uniform(-0.035, 0.035), y + R.uniform(-0.035, 0.035), h - n * 0.035), (0.022, 0.022, 0.022), berry)
+            C.uv("frost on twig", (x, y, h + 0.02), (0.028, 0.025, 0.014), frost)
+    elif name == "cattails":
+        reed, fresh, seed = color("marsh blade", "7d8f50"), color("fresh marsh blade", "a0ad68"), color("cattail head", "6b4327")
+        tuft([reed, fresh], 20, 0.13, 0.36, 0.12)
+        for x, y, h in [(0.02, 0.0, 0.46), (-0.09, 0.05, 0.38), (0.11, -0.05, 0.36), (0.05, 0.12, 0.42)]:
+            C.curve("cattail stalk", [(x, y, 0), (x + 0.01, y, h * 0.6), (x + 0.02, y, h)], 0.009, reed)
+            C.uv("cattail", (x + 0.02, y, h), (0.024, 0.024, 0.065), seed)
+    elif name == "marigolds":
+        for x, y in ring(9, 0.24):
+            C.uv("marigold leaf", (x, y, 0.035), (0.075, 0.065, 0.016), m["leafLight" if x > 0 else "moss"], 16, 8)
+        flowers(m, color("marigold petal", "e2b23a"), color("marigold heart", "b67a1e"), 7, 0.13, 5, 0.047)
+    elif name == "mossy-log":
+        bark, cut = m["bark"], color("cut wood", "b3935f")
+        branch("mossy log", [(-0.33, 0.1, 0.075), (0.0, 0.0, 0.08), (0.31, -0.1, 0.075)], [0.075, 0.08, 0.07], bark, 14)
+        C.beam("log end", (0.305, -0.098, 0.075), (0.325, -0.105, 0.075), 0.056, cut, 14)
+        for x, y, s in [(-0.2, 0.05, 0.10), (0.02, 0.02, 0.12), (0.17, -0.03, 0.07)]:
+            C.uv("moss on log", (x, y, 0.13), (s, 0.06, 0.03), m["moss"])
+        mushrooms(color("russet cap", "a5623f"), stem, [(0.1, -0.13, 0.6), (-0.03, -0.12, 0.45)])
+    elif name == "toadstools":
+        red, spot = color("scarlet cap", "b23a2c"), color("cap spot", "ece2cc")
+        places = [(0, 0, 1.35), (0.15, -0.05, 0.9), (-0.12, -0.09, 0.75), (0.02, 0.15, 0.6)]
+        mushrooms(red, stem, places)
+        for x, y, s in places[:3]:
+            for k in range(5):
+                a = k * 1.257
+                C.uv("cap spot", (x + 0.01 + math.cos(a) * 0.045 * s, y + math.sin(a) * 0.045 * s, 0.173 * s), (0.011 * s, 0.011 * s, 0.006), spot, 12, 8)
+        tuft([m["moss"], m["grassLight"]], 10, 0.18, 0.1, 0.07)
+    elif name == "foxgloves":
+        bell, bud = color("foxglove bell", "a86aa8"), color("foxglove bud", "c99bc4")
+        tuft([m["moss"], m["leafLight"]], 16, 0.15, 0.13, 0.11)
+        for x, y, h in [(0, 0, 0.5), (0.14, 0.03, 0.4), (-0.12, -0.04, 0.36), (0.03, -0.14, 0.3)]:
+            C.curve("foxglove stem", [(x, y, 0), (x, y, h * 0.6), (x + 0.02, y, h)], 0.009, m["moss"])
+            for k in range(9):
+                a, t = k * 2.1, 0.4 + k * 0.068
+                C.uv("foxglove bell", (x + math.cos(a) * 0.033, y + math.sin(a) * 0.033, h * t), (0.026 - k * 0.0015, 0.026 - k * 0.0015, 0.03), bell if k < 6 else bud, 12, 8)
+    elif name == "seedling":
+        C.beam("seedling stem", (0, 0, 0), (0, 0, 0.42), 0.016, m["bark"])
+        for tier in range(5):
+            h, r = 0.09 + tier * 0.078, 0.19 - tier * 0.031
+            for k in range(6):
+                frond("seedling fan", (0, 0, h + 0.03), k * math.tau / 6 + tier * 0.5, r, r * 0.3, m["pineLight" if (k + tier) % 3 == 0 else "pine"])
+        blade("seedling tip", [(0, 0, 0.4), (0.012, 0, 0.47), (0, 0, 0.54)], [0.008, 0.02, 0], m["pineLight"])
+    elif name == "stalagmites":
+        rock_mats = [color("cave stone", "78747f"), color("cave stone light", "9a95a0"), color("cave stone dark", "5a5763")]
+        for i, (x, y, r, h) in enumerate([(0, 0.03, 0.095, 0.46), (0.15, -0.03, 0.07, 0.29), (-0.14, -0.02, 0.075, 0.33), (0.04, -0.13, 0.05, 0.17), (-0.06, 0.15, 0.055, 0.24)]):
+            branch("stalagmite", [(x, y, 0), (x + 0.005, y, h * 0.45), (x, y, h)], [r, r * 0.55, r * 0.1], rock_mats[i % 3], 9)
+        pebbles(rock_mats, [(0.22, 0.08, 0.4), (-0.21, -0.1, 0.4), (0.13, -0.15, 0.3)])
     else:
         raise ValueError(name)
     C.setup_render(*SIZE, ANCHOR)
@@ -169,7 +270,29 @@ def build(name):
 DRESSING = [
     "tuft", "tall-grass", "dry-grass", "frost-grass", "clover", "fern", "daisies", "bluebells", "buttercups", "mushrooms",
     "glowcaps", "pebbles", "beach-stones", "shells", "leaves", "twigs", "driftwood", "bones", "skull",
+    "prickly-pear", "barrel-cactus", "tumbleweed", "dry-shrub", "snowy-shrub", "snow-mound", "winter-berries",
+    "cattails", "marigolds", "mossy-log", "toadstools", "foxgloves", "seedling", "stalagmites",
 ]
+
+
+def crag(variant):
+    """Boulder groups beside the one of the rock tile, so that a cliff does not repeat one stamp."""
+    R.seed(71 + variant)
+    environment.R.seed(71 + variant)
+    C.reset_scene()
+    m = palette()
+    mats = [C.material("crag " + key, value) for key, value in (("middle", "697980"), ("light", "7f8f96"), ("dark", "56646b"))]
+    layouts = (
+        [(-0.05, 0.08, 0.52, 0.34), (0.29, -0.12, 0.27, 0.23), (-0.31, -0.2, 0.21, 0.2), (0.22, 0.31, 0.25, 0.19), (-0.34, 0.24, 0.24, 0.19), (0.02, -0.36, 0.15, 0.14)],
+        [(-0.26, 0.05, 0.33, 0.28), (0.2, 0.16, 0.39, 0.27), (0.13, -0.24, 0.25, 0.24), (-0.18, -0.33, 0.16, 0.16), (-0.08, 0.37, 0.27, 0.2), (0.38, -0.08, 0.17, 0.15), (-0.41, -0.18, 0.13, 0.12)],
+    )
+    for i, (x, y, h, r) in enumerate(layouts[variant]):
+        rock("crag boulder", (x, y, 0), (r, r * 0.88, h), mats[i % 3])
+    if variant:
+        for x, y in ring(4, 0.4):
+            C.uv("crag moss", (x, y, 0.015), (0.09, 0.07, 0.025), m["grassDark"])
+    C.setup_render(64, 64, (32, 44))
+    C.render(str(OUT / f"boulders-{variant + 1}.png"))
 
 
 def render_scene(asset, output, hide=()):
@@ -194,3 +317,5 @@ if __name__ == "__main__":
         # The slab hides the boulders' outline, so they are rendered on their own.
         render_scene("tile-rock", "boulders", hide=["terrain tile"])
         render_scene("tree-pine", "pine")
+        for variant in range(2):
+            crag(variant)

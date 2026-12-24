@@ -5,13 +5,14 @@ import { MIST_DARK, MIST_FINE, MIST_LIGHT, MIST_WIDE } from './TerrainNoise';
  * texels for each of them. Its sides are deliberately not powers of two, so it gets no mipmaps.
  */
 export const SHEET = {
-  cell: 72, columns: 8, width: 576, height: 296, centerX: 36, centerY: 48, meanY: 216, meanSize: 12,
+  cell: 72, columns: 8, width: 576, height: 328, centerX: 36, centerY: 48, meanY: 216, meanSize: 12,
   dressY: 230, dressWidth: 48, dressHeight: 32, dressColumns: 12, dressX: 24, dressFoot: 24,
 } as const;
 export const SHEET_DENSITY = 2;
 export const SHEET_SLOTS = {
   water: 0, shallows: 1, ice: 2, mud: 3, road: 4, sand: 5, rock: 6, snow: 7, grass: 8, forest: 9,
   grass1: 10, grass2: 11, grass3: 12, road1: 13, road2: 14, stones: 15, thicket: 16,
+  thicket1: 17, thicket2: 18, thicket3: 19, stones1: 20, stones2: 21,
 } as const;
 
 const vec3 = (rgb: readonly number[]) => `vec3(${rgb.map(v => (v / 255).toFixed(5)).join(',')})`;
@@ -248,7 +249,9 @@ void main() {
     float size = 0.94 + 0.24 * fract(tile.b * 0.213);
     p = vec2(mod(tile.b, 2.0) > 0.5 ? -p.x : p.x, p.y) / size;
     p.x += fract(tile.b * 0.391) * 8.0 - 4.0;
-    vec4 object = sheet(overlay < 1.5 ? 15.0 : 16.0, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
+    // Three groups of boulders and four mixtures of trees.
+    float kind = fract(tile.b * 0.291), slot = overlay > 1.5 ? 16.0 + floor(kind * 4.0) : kind < 0.4 ? 15.0 : kind < 0.7 ? 20.0 : 21.0;
+    vec4 object = sheet(slot, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
     if (object.a <= 0.0) continue;
     float shade = (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2);
     ground = mix(ground, object.rgb / object.a * shade, object.a);

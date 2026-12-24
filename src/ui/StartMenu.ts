@@ -135,6 +135,7 @@ export function mountStartMenu(root: HTMLElement, onStart: StartHandler) {
     onSetupChange(listener: () => void) {
       for (const card of cards) card.addEventListener('click', listener);
       opponentSelect.addEventListener('change', listener);
+      el('.map-settings').addEventListener('change', listener);
     },
     onAdvancedOpen(listener: () => void) {
       advanced.addEventListener('toggle', () => { if (advanced.open) listener(); });

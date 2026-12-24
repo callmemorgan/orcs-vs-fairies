@@ -38,7 +38,7 @@ def check_detail(assets, directory, renders=None):
             assert list(asset["animations"]) == clips, f"Unexpected clip order for {name}"
             count = sum(asset["animations"][state]["frames"] for state in clips)
         for direction, grid in enumerate(asset["detail"]):
-            lossless = kind == "environment"
+            lossless = kind == "environment" and "biome" not in asset
             path = directory / "detail" / f"{slug}-{direction}.{'webp' if lossless else 'avif'}"
             assert grid["image"] == f"/assets/detail/{path.name}", name
             x, y, w, h, cols = [grid[key] for key in ("x", "y", "w", "h", "cols")]

@@ -15,6 +15,7 @@ import { buildingFor, entityDefinition, factionFor, unitFor } from '../core/cont
 import { elevationAt, fogKey, levelOf, terrainRevision } from '../core/world-map';
 import { beginActiveIndex, endActiveIndex, visibilityRevision } from '../core/step-cache';
 import { terrainAt } from '../core/maps';
+import { environmentPhase } from '../core/environment';
 import { ruinGeometry } from '../core/ruins';
 import { ControlProfiles, inputIsSuppressed } from './Controls';
 import type { ControlAction, KeyboardState } from './Controls';
@@ -30,6 +31,7 @@ import type { ConstructionBlueprint } from '../core/planning';
 import type { GameEvent } from '../core/types';
 import { TerrainPainter } from './TerrainPainter';
 import { resourceLook } from './ResourceLook';
+import { biomeAt, depositArt, depositShadow, matchScenery, treeLean } from './Scenery';
 import { MIST_DARK } from './TerrainNoise';
 import { AppearancePreferences, appearancePreferences, markerPolygon, ownershipStyle, type OwnershipStyle } from './Appearance';
 import { abilityNeedsTarget } from '../core/specialist-systems';
@@ -120,7 +122,7 @@ export default class GameScene extends Phaser.Scene {
   private art!:ArtRuntime;
   private sprites?:SceneSprites;
   private terrainPainter?:TerrainPainter;
-  private ambience?:Ambience;
+  private ambience?:Ambience;private frameSeconds=0;
   private statusPlans:ReadonlyMap<number,StatusPlan>=new Map();
   private coveredUnits:number[]=[];
   private nextPlanAt=0;
@@ -271,6 +273,7 @@ export default class GameScene extends Phaser.Scene {
       immediateIds:this.immediateAssetIds(),
       deferSupplemental:true,
       wantedIds:()=>wantedArtIds(this.state),
+      scenery:matchScenery(this.state),
       manifest:this.options.prefetchedManifest,
     });
     const releaseArt=()=>{
@@ -639,7 +642,8 @@ export default class GameScene extends Phaser.Scene {
   }
   update(_time:number,delta:number){
     if(!this.actors)return;
-    if(!this.paused)this.ambience?.advance(Math.min(delta,100)/1000);
+    this.frameSeconds=Math.min(delta,100)/1000;
+    if(!this.paused)this.ambience?.advance(this.frameSeconds);
     const simulating=this.simulationEnabled&&!this.paused&&(this.state.winner===null&&!this.state.draw);
     if(simulating){
       this.accumulated+=Math.min(delta/1000,.15);
@@ -881,7 +885,7 @@ export default class GameScene extends Phaser.Scene {
   private drawSceneObjects(){
     // Collect actors and world-space overlays together. End the frame only
     // after all visible sprites have been claimed, including after a view change.
-    this.art.begin();
+    this.art.begin(this.frameSeconds);
     this.drawActors();
     this.drawCosmetics();
     this.drawOverlay();
@@ -962,19 +966,22 @@ export default class GameScene extends Phaser.Scene {
     const appearance=this.appearance.current,teams=(this.state as GameState&{teams?:number[]}).teams;
     const explored=this.state.explored[this.viewSide];
     const sw=this.state.width,levelOff=this.viewLevel*sw*this.state.height;
+    const biome=biomeAt(this.state,this.viewLevel),wind=this.ambience?.wind(this.viewLevel===0,!!this.state.world&&(this.remoteFrame?.worldPhase??environmentPhase(this.state)).weather==='wind')??0;
     const drawResource=(r:{id:number;x:number;y:number;kind:string;amount:number;level?:number})=>{
       if((r.level??0)!==this.viewLevel)return;
       if(!explored.has(fogKey(this.state,r)))return;
       const wx=OX+(r.x-r.y)*32,wy=OY+(r.x+r.y)*16;
       const vis=inView(wx,wy);
       if(r.amount<=0){
-        if(r.kind==='wood')this.art.environment(`resource:${r.id}`,'stump',wx,wy,vis,resourceLook(r.id,r.kind));
+        const rest=depositArt(r.kind,r.x,r.y,biome,true);
+        if(rest)this.art.environment(`resource:${r.id}`,rest,wx,wy,vis,resourceLook(r.id,r.kind));
         return;
       }
-      const environment=r.kind==='crystal'?'crystal':r.kind==='ore'?'ore':r.id%3===0?'tree-oak':'tree-pine';
+      const environment=depositArt(r.kind,r.x,r.y,biome)!;
       const look=resourceLook(r.id,r.kind);
       if(this.art.environment(`resource:${r.id}`,environment,wx,wy,vis,look)){
-        if(vis&&useSprites)this.sprites!.addShadow(wx,wy,(r.kind==='wood'?107:r.kind==='ore'?102:82)*look.scale!);
+        if(vis&&r.kind==='wood')this.art.lean(`resource:${r.id}`,wind&&treeLean(r.id,wx,wy,this.ambience!.time,wind));
+        if(vis&&useSprites)this.sprites!.addShadow(wx,wy,depositShadow(r.kind,environment)*look.scale!);
         return;
       }
       if(!vis)return;
@@ -1157,16 +1164,21 @@ export default class GameScene extends Phaser.Scene {
   private drawStatus(inView:(x:number,y:number)=>boolean){
     const sprites=this.sprites!,subjects:{unit:Entity;subject:StatusSubject}[]=[];
     const replan=this.time.now>=this.nextPlanAt;
-    const watched:number[]=[],creatures=this.creatureSubjects(inView);
+    const watched:number[]=[],veiled:number[]=[],creatures=this.creatureSubjects(inView);
     if(replan)this.nextPlanAt=this.time.now+PLAN_INTERVAL;
     for(const unit of this.visibleEntities){
       const at=this.renderCoords.get(unit.id);
       if(unit.hp<=0||!at||!inView(at.wx,at.wy))continue;
       const subject=this.statusSubject(unit,at.wx,at.wy);
       if(subject)subjects.push({unit,subject});
-      if(replan&&unit.kind==='unit'&&(this.selectedSet.has(unit.id)||unit.id===this.hoveredId))watched.push(unit.id);
+      if(!replan||unit.kind!=='unit')continue;
+      const focus=this.selectedSet.has(unit.id)||unit.id===this.hoveredId;
+      if(focus)watched.push(unit.id);
+      // Workers stand behind the tree they fell all the time. It stays solid, unless the player looks for them.
+      if(focus||unit.order.type!=='gather')veiled.push(unit.id);
     }
     if(replan){
+      this.art.veilTrees(veiled,REDUCED_MOTION);
       this.coveredUnits=this.art.covered(watched);
       this.statusPlans=planStatusBars([...subjects.map(item=>item.subject),...creatures],this.cameras.main.zoom/this.pixelDensity,this.statusPlans);
     }

@@ -45,7 +45,10 @@ function loadArt(faction: FactionId, content?: ContentBundle) {
     load, cache: { json: { get: () => manifest } },
     textures: {
       exists: (key: string) => textures.has(key),
-      get: (key: string) => ({ source: [], getFrameNames: () => textures.get(key) }),
+      get: (key: string) => ({
+        source: [], getFrameNames: () => textures.get(key), has: (name: string) => !!textures.get(key)?.includes(name),
+        add: (name: string) => { textures.get(key)!.push(name); return { setTrim() {} }; },
+      }),
     },
     add: { image(_x: number, _y: number, key: string, name: string) { sprite.setTexture(key, name); return sprite; } },
   } as unknown as Phaser.Scene;
