@@ -7,6 +7,7 @@ import type { SessionPlanning } from '../core/session-storage';
 import { ArtPrefetcher, battleArtUrls } from '../game/ArtPrefetch';
 import type { OnlineMatchConnection } from '../online/client';
 import type { OnlineRenderState } from '../online/render-state';
+import type { ChronicleData } from '../report/chronicle';
 import { awaitsBriefing } from './active-match';
 import type { App } from './app';
 import { mountBattlePanels } from './battle-panels';
@@ -16,6 +17,8 @@ export interface LaunchRequest {
   state: GameState;
   /** The recording so far, when a save continues it. */
   history?: ReplayArchive;
+  /** The record behind the battle report, up to this state. For a replay, of the whole recording. */
+  chronicle?: ChronicleData;
   /** Opens the state as a replay. */
   playback?: ReplayPlayer;
   /** Opens the state as a view of a match on the server. */
@@ -73,6 +76,7 @@ export class Launcher {
     match.recorder?.dispose();
     match.recorder = undefined;
     replay.close();
+    this.app.reports.close();
     this.retire();
     shell.showMenu();
     seedField.offer();
@@ -152,6 +156,7 @@ export class Launcher {
       onActionSlot: slot => { shell.activateActionSlot(slot); },
       viewBounds: () => { const { top, bottom } = shell.battlefieldBounds(); return { top: top * density, bottom: bottom * density }; },
     });
+    app.reports.begin({ previous: request.chronicle, replay: !!playback, remote: remote?.render });
     scene.inputBlocked = modals.blocksInput;
     scene.paused = !!playback || !!inspectionReason || modals.active || briefing;
     app.packages.update();

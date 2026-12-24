@@ -1,8 +1,9 @@
 import { OnlineApi, OnlineMatchConnection } from '../online/client';
 import { observationToRenderState } from '../online/render-state';
 import type { OnlineRenderState } from '../online/render-state';
+import type { GameEvent, Side } from '../core/types';
 import type { OnlineMatchRequest } from '../ui/OnlineLobby';
-import type { App } from './app';
+import { errorText, type App } from './app';
 
 const SNAPSHOT_TIMEOUT_MS = 45_000;
 
@@ -11,6 +12,8 @@ export class OnlineMatch {
   readonly api = new OnlineApi();
   connection?: OnlineMatchConnection;
   render?: OnlineRenderState;
+  /** What was asked for to see the match on screen. */
+  private request?: OnlineMatchRequest;
   private connecting?: OnlineMatchConnection;
 
   constructor(private readonly app: App) {}
@@ -24,7 +27,12 @@ export class OnlineMatch {
       api: this.api, ...request,
       onObservation: view => {
         latest = observationToRenderState(view, request.role);
-        if (this.connection === connection) { this.render = latest; match.scene?.applyRemoteFrame(latest); }
+        if (this.connection !== connection) return;
+        const before = match.scene?.state.tick ?? -1;
+        this.render = latest;
+        match.scene?.applyRemoteFrame(latest);
+        this.app.reports.observeRemote(latest, before);
+        if (request.role === 'spectator' && match.scene) this.app.camera.observe(match.scene.state, latest.observedEvents.filter(event => event.tick > before) as GameEvent[]);
       },
       onStatus: (_status, message) => noticeWhileWanted(message),
       onReceipt: receipt => {
@@ -38,11 +46,23 @@ export class OnlineMatch {
       await connection.waitForSnapshot(SNAPSHOT_TIMEOUT_MS);
       if (!match.isCurrent(token) || !latest) throw new Error('Another match replaced this connection request.');
       campaign.clear();
+      this.request = request;
       launcher.launch({ state: latest.state, remote: { connection, render: latest }, token });
     } catch (error) {
       connection.dispose();
       if (this.connecting === connection) this.connecting = undefined;
       throw error;
+    }
+  }
+
+  /** A spectator asks for another player's view. The server decides, and the present view stays if it refuses. */
+  async watchAs(side: Side) {
+    const { request } = this;
+    if (request?.role !== 'spectator' || !this.connection || side === this.render?.localSide) return;
+    try {
+      await this.join({ ...request, perspective: side });
+    } catch (error) {
+      this.app.shell.notice(errorText(error, 'That view is not available.'));
     }
   }
 

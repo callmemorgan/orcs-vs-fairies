@@ -1,6 +1,7 @@
 /* Playback controls, centred under the resource bar while a replay is on screen. */
-.replay-bar { position: absolute; z-index: 40; top: var(--hud-top); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 10px; width: clamp(440px, 100vw - 760px, 620px); padding: 6px 8px; box-sizing: border-box; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-panel); box-shadow: var(--shadow-float); color: var(--ink); font: 12px var(--font-body); }
-.replay-bar[hidden], [data-screen]:not([data-screen='match']) .replay-bar { display: none; }
+.replay-bar { position: absolute; z-index: 40; top: var(--hud-top); left: 50%; translate: -50% 0; display: grid; gap: 6px; width: clamp(440px, 100vw - 760px, 660px); padding: 6px 8px; box-sizing: border-box; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-panel); box-shadow: var(--shadow-float); color: var(--ink); font: 12px var(--font-body); }
+.replay-bar-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.replay-bar[hidden], .replay-bar-row[hidden], [data-screen]:not([data-screen='match']) .replay-bar { display: none; }
 .replay-bar button { height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-control); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .replay-bar button:hover { border-color: var(--edge); background: var(--control-hover); }
 .replay-bar .replay-bar-play { display: grid; flex: 0 0 32px; place-items: center; padding: 0; border-color: var(--edge); background: var(--control); color: var(--accent); }
@@ -10,10 +11,27 @@
 .replay-bar :is(.replay-bar-time, .replay-bar-total) { min-width: 34px; font-variant-numeric: tabular-nums; }
 .replay-bar-time { text-align: right; }
 .replay-bar-total { color: var(--ink-soft); }
-.replay-bar-position { flex: 1; min-width: 60px; height: 20px; margin: 0; appearance: none; background: linear-gradient(90deg, var(--accent) var(--played, 0%), var(--edge-soft) var(--played, 0%)) center / 100% 4px no-repeat; cursor: pointer; }
+.replay-bar-track { position: relative; flex: 1; min-width: 60px; }
+.replay-bar-position { display: block; width: 100%; height: 20px; margin: 0; appearance: none; background: linear-gradient(90deg, var(--accent) var(--played, 0%), var(--edge-soft) var(--played, 0%)) center / 100% 4px no-repeat; cursor: pointer; }
 .replay-bar-position::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
 .replay-bar-position::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--accent); }
 .replay-bar[aria-busy] .replay-bar-position { opacity: .5; }
+.replay-bar-marks { position: absolute; inset: auto 6px 0; height: 3px; pointer-events: none; }
+.replay-bar-marks i { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 2px; background: #ff9d7c; }
+.replay-bar[data-jumping] .replay-bar-position { opacity: .5; }
+.replay-bar-watch { padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--edge) 45%, transparent); }
+.replay-bar-watch :is([hidden]) { display: none; }
+.replay-bar-watch label { display: flex; flex: 0 1 auto; align-items: center; gap: 5px; min-width: 0; color: var(--ink-soft); }
+.replay-bar-watch select { width: 104px; min-width: 0; height: 28px; padding: 0 6px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--control); color: var(--ink); font: inherit; }
+.replay-bar .replay-bar-watch > button { border-color: var(--edge); background: var(--control); white-space: nowrap; }
+.replay-bar .replay-bar-watch > button:hover:not(:disabled) { background: var(--control-hover); }
+.replay-bar .replay-bar-watch > button:disabled { opacity: .5; cursor: default; }
+.replay-bar-next { margin-left: auto; }
+.replay-bar .replay-bar-director { display: flex; align-items: center; gap: 6px; }
+.replay-bar-director::before { content: ''; width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
+.replay-bar .replay-bar-director[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
+.replay-bar-director[aria-pressed='true']::before { background: currentColor; }
+.replay-bar-live { color: var(--ink-soft); white-space: nowrap; }
 .replay-bar-speeds { display: flex; }
 .replay-bar .replay-bar-speeds button { padding: 0 6px; color: var(--ink-soft); }
 .replay-bar .replay-bar-speeds button[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
@@ -21,5 +39,5 @@
 /* Narrow windows put the bar below the objective line. */
 @media (max-width: 1360px) { .replay-bar { top: calc(var(--hud-top) + 40px); } }
 /* Notices keep clear of the bar. */
-[data-replay] .notice { top: calc(var(--hud-top) + 50px); }
-@media (max-width: 1360px) { [data-replay] .notice { top: calc(var(--hud-top) + 92px); } }
+[data-replay] .notice { top: calc(var(--hud-top) + 92px); }
+@media (max-width: 1360px) { [data-replay] .notice { top: calc(var(--hud-top) + 132px); } }

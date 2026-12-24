@@ -60,7 +60,7 @@ function makeCallbacks() {
     exportReplay: vi.fn(() => ({ format: 'replay', commands: [] })),
     seekReplay: vi.fn((_tick: number) => true),
     setReplayPlaying: vi.fn((_playing: boolean) => true),
-    setReplaySpeed: vi.fn((_speed: .25 | .5 | 1 | 2 | 4) => true),
+    setReplaySpeed: vi.fn((_speed: .25 | .5 | 1 | 2 | 4 | 8) => true),
     setReplayPerspective: vi.fn((_side: Side) => true),
     getAnalysis: vi.fn((): SessionAnalysis | null => null),
     train: vi.fn((_id: number, _role: Parameters<Callbacks['train']>[1]) => true),

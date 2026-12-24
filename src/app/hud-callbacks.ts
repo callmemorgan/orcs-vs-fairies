@@ -92,6 +92,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     rematch: () => match.scene && app.skirmish.rematch(match.scene.state),
     watchReplay: () => match.scene && match.recorder && !match.recorder.failure ? () => replay.watchRecording() : undefined,
     matchResult: () => match.scene && match.recorder ? summarizeMatch(recordedAnalysis(app), match.side) : [],
+    showReport: host => { void app.reports.show(host); },
     openAnalysis: () => root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(),
   };
 }

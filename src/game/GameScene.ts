@@ -206,6 +206,11 @@ export default class GameScene extends Phaser.Scene {
     const pending=this.blueprintPlacement;if(!pending)return false;
     this.blueprintPlacement=undefined;pending.point({x:pending.role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y:pending.role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,level:this.viewLevel});return true;
   }
+  /** How far a replay has come between two steps, from 0 to 1. The replay steps outside this scene. */
+  public playback:(()=>number)|undefined;
+  /** Call before and after each replay step, so movement, sounds and effects match a live battle. */
+  public beforePlaybackStep(){this.snapshotPrevPositions();}
+  public afterPlaybackStep(state:GameState){this.state=state;this.processEvents();}
   public get viewSide(){return this._viewSide;}
   public set viewSide(side:Side){if(!Number.isInteger(side)||!this.state.players[side])throw new Error('Perspective must identify a player in this match.');if(this._viewSide===side)return;this._viewSide=side;this.playerView=new PlayerView(side);this.groups={};this.select([]);if(this.fog){this.drawSceneObjects();this.drawFog();}}
   public get photoMode(){return this._photoMode;}
@@ -653,6 +658,9 @@ export default class GameScene extends Phaser.Scene {
       const running=this.state.winner===null&&!this.state.draw;
       this.renderAlpha=running&&this.prevPos.size>0?Math.max(0,Math.min(1,this.accumulated/.05)):1;
       this.renderTime=this.state.time+(running?this.accumulated:0);
+    }else if(this.playback&&this.prevPos.size>0){
+      this.renderAlpha=this.playback();
+      this.renderTime=this.state.time+this.renderAlpha*.05;
     }else{
       if(this.prevPos.size>0)this.prevPos.clear();
       this.renderAlpha=1;
@@ -743,6 +751,8 @@ export default class GameScene extends Phaser.Scene {
         }
       }
       if(levelOf(event)===this.viewLevel&&state.visible[this.viewSide].has(fogKey(state,event)))this.showEvent(event,entityById);
+      // Notices and alarms are for the player who can still act on them.
+      if(this.playback)continue;
       if(event.type==='attack'){
         const target=event.target!==undefined?entityById.get(event.target):undefined;
         // An own target is known even if its attacker is outside vision. Never reveal the attacker.

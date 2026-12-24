@@ -8,6 +8,7 @@ import type { SkirmishOptions } from '../ui/SkirmishOptions';
 import { mountWorldTools } from '../ui/WorldTools';
 import { ActiveMatch } from './active-match';
 import type { App } from './app';
+import { BattleReports } from './battle-reports';
 import { Benchmark } from './benchmark';
 import { CosmeticLoadouts } from './cosmetic-loadouts';
 import { launchDevelopmentMatch } from './development-match';
@@ -23,6 +24,7 @@ import { ReplayControl } from './replay-control';
 import { SaveControl } from './save-control';
 import { mountSessionToolsHost } from './session-tools-host';
 import { SkirmishSetup } from './skirmish-setup';
+import { SpectatorCamera } from './spectator-camera';
 import { mountAllyRequests, mountCampaign, mountCosmetics, mountDestinations, mountDisplayLauncher, mountObjectives } from './toolbar-panels';
 
 export interface ApplicationOptions extends Pick<App, 'root' | 'menu' | 'controls' | 'seedField'> {
@@ -49,6 +51,8 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
   app.modals = new Modals(app);
   app.launcher = new Launcher(app);
   app.replay = new ReplayControl(app);
+  app.reports = new BattleReports(app);
+  app.camera = new SpectatorCamera(app);
   app.saves = new SaveControl(app);
   app.online = new OnlineMatch(app);
   app.loadouts = new CosmeticLoadouts(app);
@@ -127,12 +131,22 @@ function mountMatchWorldTools({ root, match, online, shell }: App) {
   });
 }
 
-function mountMatchReplayBar({ root, replay, launcher, campaign, match, shell }: App) {
+function mountMatchReplayBar({ root, replay, reports, camera, online, launcher, campaign, match, shell }: App) {
   return mountReplayBar(root, {
     status: () => match.scene?.photoMode ? null : replay.status(),
     setPlaying: playing => replay.setPlaying(playing),
     setSpeed: speed => replay.setSpeed(speed),
     seek: tick => replay.seek(tick),
+    spectator: () => camera.status(),
+    moments: () => reports.replayRecord,
+    direct: (on, focus) => { if (on) camera.start(focus); else camera.stop(); },
+    nextBattle: () => { const battle = camera.nextBattle; if (battle) void replay.watchMoment({ tick: battle.start, x: battle.x, y: battle.y, level: battle.level }); },
+    setView: view => {
+      if (view === 'everyone') replay.setEveryone();
+      else if (replay.player) replay.setPerspective(view);
+      else void online.watchAs(view);
+    },
+    openReport: () => reports.open(),
     exit: () => { campaign.clear(); launcher.returnToMenu(); },
     onError: message => shell.notice(message),
   });

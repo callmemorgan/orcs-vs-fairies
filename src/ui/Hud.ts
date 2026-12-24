@@ -42,7 +42,7 @@ export interface HudCallbacks {
   /** Each player's totals once the match has ended. */
   matchResult?:()=>PlayerResult[];
   /** Present only while the current match can be played again or watched. */
-  rematch?:()=>(()=>void)|undefined; watchReplay?:()=>(()=>void)|undefined; openAnalysis?:()=>void;
+  rematch?:()=>(()=>void)|undefined; watchReplay?:()=>(()=>void)|undefined; showReport?:(host:HTMLElement)=>void; openAnalysis?:()=>void;
   cameraCorners:()=>Array<{x:number;y:number}>; groups:()=>Record<string,number[]>; recallGroup:(group:string)=>void;
 }
 const costMarkup=(cost:Cost)=>`<span class="cost wood">${cost.wood}<i>wood</i></span><span class="cost ore">${cost.ore}<i>ore</i></span>${cost.crystal?`<span class="cost crystal">${cost.crystal}<i>crystal</i></span>`:''}`;
@@ -93,7 +93,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       </footer>
     </section>
 `);
-  frame.main.insertAdjacentHTML('beforeend',`<section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="overlay-stats" id="overlay-stats" hidden></div>
+  frame.main.insertAdjacentHTML('beforeend',`<section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="overlay-stats" id="overlay-stats" hidden></div><div class="battle-report" id="overlay-report" hidden></div>
       <div class="overlay-actions"><button id="resume-button" class="primary">Return to battle</button><button id="overlay-rematch" class="primary" hidden>Rematch</button><button id="overlay-restart" class="small-button">New skirmish</button><button id="overlay-replay" class="small-button" hidden>Watch replay</button><button id="overlay-analysis" class="small-button" hidden>Full analysis</button></div></div></section>`);
   const tree=technologyTree(root,(id,building)=>callbacks?.research(id,building));
   const display=displaySettings(root,appearance),minimapAlerts=new MinimapAlerts();
@@ -113,7 +113,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   const commandHintEl=el('#command-hint'),commandTabsEl=el('#command-tabs'),actionButtonsEl=el('#action-buttons'),orderHintEl=el('#order-hint');
   const minimapAlertListEl=el('.minimap-alert-list'),minimapAlertStatusEl=el('.minimap-alert-status');
   const overlayEyebrowEl=el('#overlay-eyebrow'),overlayTitleEl=el('#overlay-title'),overlayDescEl=el('#overlay-description'),overlayRestartEl=el('#overlay-restart'),resumeButtonEl=el('#resume-button');
-  const overlayCardEl=el('.overlay-card'),overlayPortraitEl=el<HTMLImageElement>('.overlay-portrait'),overlayDurationEl=el('#overlay-duration'),overlayStatsEl=el('#overlay-stats'),overlayRematchEl=el('#overlay-rematch'),overlayReplayEl=el('#overlay-replay'),overlayAnalysisEl=el('#overlay-analysis');
+  const overlayCardEl=el('.overlay-card'),overlayPortraitEl=el<HTMLImageElement>('.overlay-portrait'),overlayDurationEl=el('#overlay-duration'),overlayStatsEl=el('#overlay-stats'),overlayRematchEl=el('#overlay-rematch'),overlayReplayEl=el('#overlay-replay'),overlayAnalysisEl=el('#overlay-analysis'),overlayReportEl=el('#overlay-report');
   const keyHints=Array.from(root.querySelectorAll<HTMLElement>('.key-guide [data-binding]'));
   const modeButtons=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode]'));
   let cachedBounds:{top:number;bottom:number}|null=null;
@@ -210,11 +210,11 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
     renderMatchResult(overlayStatsEl,cb.matchResult?.()??[]);
     assign(overlayRematchEl,'hidden',!rematch);overlayRestartEl.className=rematch?'small-button':'primary';
     assign(overlayReplayEl,'hidden',!cb.watchReplay?.());assign(overlayAnalysisEl,'hidden',!cb.openAnalysis||overlayStatsEl.hidden);
-    assign(overlayDurationEl,'hidden',false);
+    assign(overlayDurationEl,'hidden',false);cb.showReport?.(overlayReportEl);
   }
   function clearResult(){
     delete overlayCardEl.dataset.result;overlayRestartEl.className='small-button';
-    for(const part of [overlayDurationEl,overlayStatsEl,overlayRematchEl,overlayReplayEl,overlayAnalysisEl])part.hidden=true;
+    for(const part of [overlayDurationEl,overlayStatsEl,overlayReportEl,overlayRematchEl,overlayReplayEl,overlayAnalysisEl])part.hidden=true;
   }
   return {
     appearance,
