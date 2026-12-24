@@ -37,6 +37,8 @@ uniform vec4 uRect;
 uniform vec4 uBounds;
 // Half the width of an antialiased edge, in tiles.
 uniform float uSoft;
+// Snow on grass, roads and rock, from 0 to 1.
+uniform float uSnow;
 
 vec4 cell(vec2 c) {
   c = clamp(c, vec2(0.0), uGrid - 1.0);
@@ -197,6 +199,18 @@ void main() {
     ground += vec3(0.13, 0.12, 0.07) * bank * max(-facing, 0.0);
   }
 
+  // Seasonal snow gathers in drifts and leaves bare patches. Sand and shores stay clear.
+  vec3 snow = vec3(0.77, 0.84, 0.90) * (0.93 + grain.r * 0.10) * (0.97 + (coarse.g - 0.5) * 0.12);
+  if (uSnow > 0.0) {
+    float hold = dot(weight, step(7.5, code) + 0.80 * vec4(same(code.x, 4.0), same(code.y, 4.0), same(code.z, 4.0), same(code.w, 4.0))
+      + 0.72 * vec4(same(code.x, 3.0), same(code.y, 3.0), same(code.z, 3.0), same(code.w, 3.0)) + 0.9 * vec4(same(code.x, 6.0), same(code.y, 6.0), same(code.z, 6.0), same(code.w, 6.0)));
+    float pile = noise(m + 21.0, 37.0).g * 0.46 + coarse.r * 0.30 + fine.b * 0.16 + grain.g * 0.08;
+    float lying = smoothstep(0.42, 0.60, pile + (hold - 1.0) * 0.55 + (uSnow - 1.0) * 0.25);
+    ground = mix(ground, snow, lying * 0.80 * uSnow);
+    // The rest is dusted, more thinly.
+    ground = mix(ground, snow, (1.0 - lying) * hold * 0.16 * uSnow);
+  }
+
   // Water: wet bank, broken foam, bright shallows, then darker blue with distance from land.
   float shore = water + (fine.b - 0.5) * 0.16;
   float wetness = smoothstep(0.22, 0.47, shore);
@@ -231,6 +245,7 @@ void main() {
     vec4 object = dressing(item.r - 1.0, p) * dry;
     // Take on a little of the ground below, so the details stay behind units and resources.
     vec3 lit = object.rgb * (0.80 + 0.18 * fract(item.b * 0.617));
+    lit = mix(lit, snow * object.a, uSnow * 0.42);
     ground = ground * (1.0 - object.a) + mix(lit, ground * object.a, 0.16);
   }
 
@@ -251,7 +266,10 @@ void main() {
     vec4 object = sheet(overlay < 1.5 ? 15.0 : 16.0, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
     if (object.a <= 0.0) continue;
     float shade = (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2);
-    ground = mix(ground, object.rgb / object.a * shade, object.a);
+    vec3 solid = object.rgb / object.a;
+    // The lit upper sides of boulders and boughs carry snow.
+    float top = smoothstep(overlay < 1.5 ? 0.50 : 0.22, overlay < 1.5 ? 0.66 : 0.40, dot(solid, vec3(0.3, 0.6, 0.1)) + (grain.b - 0.5) * 0.14);
+    ground = mix(ground, mix(solid * shade, snow * 1.06, top * uSnow * 0.82), object.a);
   }
 
   float clear_ = smoothstep(0.0, 1.0, clamp(edge / 1.15, 0.0, 1.0) * (0.65 + coarse.r * 0.8));

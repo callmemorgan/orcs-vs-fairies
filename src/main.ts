@@ -4,6 +4,7 @@ import { pageOptions } from './app/page-options';
 import type { Application } from './app/application';
 import { normalizeAiConfig } from './core/ai-policy';
 import type { FactionId, MapSize } from './core/types';
+import { festival } from './festival/season';
 import { ControlProfiles } from './game/Controls';
 import { savesData } from './game/data-saver';
 import { mountDeviceNotice } from './ui/DeviceNotice';
@@ -61,6 +62,16 @@ async function begin(faction: FactionId, opponent: FactionId, mapSize: MapSize, 
     if (!(await loadApplication()).start(faction, opponent, mapSize, seed)) menu.show();
   } catch { /* Reported by loadApplication. */ }
 }
+
+/** Snow and lights on the page, downloaded only when the festival is on. */
+let dressed = false;
+function dressPage() {
+  if (dressed || !festival.active) return;
+  dressed = true;
+  import('./festival/look').then(({ mountFestivalLook }) => mountFestivalLook(menu.menu)).catch(() => { dressed = false; });
+}
+festival.subscribe(dressPage);
+dressPage();
 
 /** The first frame callback runs before the start screen is drawn, and the timer after it. */
 function afterFirstPaint(run: () => void) { requestAnimationFrame(() => setTimeout(run)); }

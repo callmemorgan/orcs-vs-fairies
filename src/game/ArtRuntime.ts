@@ -29,9 +29,11 @@ interface Asset {
   /** Small looping field props use a single horizontal strip. */
   frames?: number;
   fps?: number;
+  /** Another environment asset with the same canvas, whose outline decides about clicks. */
+  outline?: string;
 }
 
-export interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number; /** Mirror the picture around its anchor. */ flip?: boolean }
+export interface FieldStyle { time?: number; depth?: number; tint?: number; scale?: number; alpha?: number; /** Mirror the picture around its anchor. */ flip?: boolean }
 
 export interface ArtPreloadOptions {
   /** Art IDs the player can already see at launch. Without this set, only retinue atlases are deferred. */
@@ -471,6 +473,15 @@ export default class ArtRuntime {
   hasEnvironment(id: string) {
     return this.manifest?.assets[id]?.kind === 'environment' && this.scene.textures.exists(`env:${id}`);
   }
+  /** Adds a picture that the manifest does not list, such as seasonal decoration. */
+  addScenery(id: string, image: HTMLImageElement, look: Pick<Asset, 'width' | 'height' | 'anchor' | 'outline'>, detail: string): boolean {
+    const key = `env:${id}`, { width, height, anchor, outline } = look;
+    if (!this.manifest || image.naturalWidth !== width || image.naturalHeight !== height) return false;
+    if (!this.scene.textures?.exists(key) && !this.scene.textures?.addImage(key, image)) return false;
+    this.manifest.assets[id] = { kind: 'environment', width, height, anchor, outline };
+    this.detail.register({ image: detail, x: 0, y: 0, w: width * 2, h: height * 2, cols: 1 }, width, height, ['0'], key);
+    return true;
+  }
   begin() {
     this.stream?.pump();
     const camera = this.scene.cameras?.main;
@@ -584,9 +595,9 @@ export default class ArtRuntime {
     const py = Math.floor((y - entry.y) / scale + asset.anchor[1]);
     if (px < 0 || py < 0 || px >= asset.width || py >= asset.height) return false;
     if (!usePixelAlpha) return true;
-    const mask = hitMasks.get(this.scene.textures.get(entry.texture));
-    if (!mask) return (this.scene.textures.getPixelAlpha(px, py, entry.texture, entry.frame) ?? 0) > 32;
-    const frame = this.scene.textures.getFrame(entry.texture, entry.frame);
+    const texture = asset.outline ? `env:${asset.outline}` : entry.texture, mask = hitMasks.get(this.scene.textures.get(texture));
+    if (!mask) return (this.scene.textures.getPixelAlpha(px, py, texture, entry.frame) ?? 0) > 32;
+    const frame = this.scene.textures.getFrame(texture, entry.frame);
     if (!frame) return false;
     // Move from the logical canvas to the cropped rectangle on the sheet.
     const fx = px - frame.x, fy = py - frame.y;
@@ -669,13 +680,13 @@ export default class ArtRuntime {
     const existing = this.sprites.get(key);
     if (!this.detail.active && (!style || style.depth === undefined) && !asset.frames && existing && !existing.detail && inView && existing.visible && existing.texture === texture &&
         existing.x === x && existing.y === y && existing.depth === y &&
-        existing.scale === (style?.scale ?? 1) && existing.tint === (style?.tint ?? 0xffffff) && existing.flip === !!style?.flip) {
+        existing.scale === (style?.scale ?? 1) && existing.tint === (style?.tint ?? 0xffffff) && existing.alpha === (style?.alpha ?? 1) && existing.flip === !!style?.flip) {
       this.seen.add(key);
       return true;
     }
     const frame = asset.frames && asset.fps
       ? String(Math.floor(Math.max(0, style?.time ?? 0) * asset.fps) % asset.frames) : undefined;
-    return this.place(key, asset, texture, frame, x, y, style?.depth ?? y, 1, inView, style?.tint, style?.scale, style?.flip);
+    return this.place(key, asset, texture, frame, x, y, style?.depth ?? y, style?.alpha ?? 1, inView, style?.tint, style?.scale, style?.flip);
   }
   /** Infer motion from visible positions, including online snapshots without AI paths. */
   creature(id: number, monster: boolean, x: number, y: number, time: number, cooldown: number, fallen = false) {

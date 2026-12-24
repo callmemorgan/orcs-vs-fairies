@@ -4,6 +4,7 @@ import { changedArea, packTerrain, type PixelRect } from './TerrainCells';
 import { NOISE_SIZE, terrainNoise } from './TerrainNoise';
 import { TERRAIN_FRAGMENT } from './TerrainShader';
 import { TERRAIN_SHEET } from './ArtDemand';
+import { snowOnLevel } from './FestivalSnow';
 import { packDressing, type DressingInput } from './TerrainDressing';
 
 const MAP_KEY = '__ovf_terrain_map', DRESSING_KEY = '__ovf_terrain_dressing', NOISE_KEY = '__ovf_terrain_noise';
@@ -43,6 +44,10 @@ export class TerrainPainter {
   private height = 0;
   private level = -1;
   private failed = false;
+  /** Share of snow on open ground, from 0 to 1. Set it before the ground is painted. */
+  snow = 0;
+  /** The same for the painted level. */
+  private lying = 0;
 
   constructor(private readonly scene: Phaser.Scene, private readonly ox: number, private readonly oy: number) {}
 
@@ -58,6 +63,7 @@ export class TerrainPainter {
       this.upload(DRESSING_KEY, layers.dressing, state.width, state.height);
       this.width = state.width;
       this.height = state.height;
+      this.lying = snowOnLevel(this.snow, state.terrain, level);
       this.createSurfaces(state.width, state.height);
       this.draw(this.bounds);
     } catch (error) {
@@ -238,7 +244,7 @@ export class TerrainPainter {
         name: 'OvfTerrain', fragmentSource: TERRAIN_FRAGMENT,
         initialUniforms: {
           uMap: 0, uSheet: 1, uNoise: 2, uDressing: 3, uGrid: [width, height],
-          uBounds: [bounds.x, bounds.y, bounds.width, bounds.height], uRect: [0, 0, 1, 1], uSoft: 1,
+          uBounds: [bounds.x, bounds.y, bounds.width, bounds.height], uRect: [0, 0, 1, 1], uSoft: 1, uSnow: this.lying,
         },
       },
     } as Phaser.Types.GameObjects.Shader.ShaderConfig, false).setOrigin(0, 0);

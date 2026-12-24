@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APPEARANCE_STORAGE_KEY, AppearancePreferences, DEFAULT_APPEARANCE, PALETTES } from '../src/game/Appearance';
+import { Festival } from '../src/festival/season';
 import { displaySettings, type DisplaySettingsDialog } from '../src/ui/DisplaySettings';
 
 const mounted: DisplaySettingsDialog[] = [];
@@ -40,6 +41,20 @@ function key(target: EventTarget, value: string, shiftKey = false, type = 'keydo
 }
 
 describe('display settings', () => {
+  it('turns the winter festival off and on, and a reset brings it back', () => {
+    const festival = new Festival({ now: () => new Date(2026, 11, 24) }), root = document.createElement('div');
+    document.body.append(root);
+    mounted.push(displaySettings(root, new AppearancePreferences(null), festival));
+    const input = root.querySelector<HTMLInputElement>('[data-display-setting="festival"]')!;
+    expect(input.checked).toBe(true);
+    expect(input.closest('label')!.textContent).toContain('18 December to 6 January');
+    input.click();
+    expect(festival).toMatchObject({ enabled: false, active: false });
+    root.querySelector<HTMLButtonElement>('footer button')!.click();
+    expect(festival.active).toBe(true);
+    expect(input.checked).toBe(true);
+  });
+
   it('opens an accessible dialog, labels native controls, and restores the launcher on close', () => {
     const { launch, settings, dialog, close, palette, patterns, outlines } = setup();
     expect(settings.isOpen()).toBe(false);

@@ -1,6 +1,7 @@
 import { canObserveTacticalEntity, isCrewless } from '../core/tactics';
 import { drawTacticsOverlay } from './TacticsOverlay';
 import { Ambience } from './Ambience';
+import { FestivalScenery } from './FestivalScenery';
 import { activityOf, planStatusBars, type StatusPlan, type StatusSubject } from './StatusBars';
 import Phaser from 'phaser';
 import ArtRuntime from './ArtRuntime';
@@ -121,6 +122,7 @@ export default class GameScene extends Phaser.Scene {
   private sprites?:SceneSprites;
   private terrainPainter?:TerrainPainter;
   private ambience?:Ambience;
+  private festival?:FestivalScenery;
   private statusPlans:ReadonlyMap<number,StatusPlan>=new Map();
   private coveredUnits:number[]=[];
   private nextPlanAt=0;
@@ -291,6 +293,8 @@ export default class GameScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(`rgb(${MIST_DARK.join(',')})`);
     this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);this.groundMarks=this.add.graphics().setDepth(.45);
     this.sprites=new SceneSprites(this,OX,OY);this.ambience=new Ambience(this.sprites,REDUCED_MOTION);this.terrainPainter=new TerrainPainter(this,OX,OY);
+    this.festival=new FestivalScenery(this,this.art,REDUCED_MOTION,this.pixelDensity,()=>{const painter=this.terrainPainter;if(!painter)return;painter.snow=this.festival!.snow;painter.restore();this.drawGround();});
+    this.terrainPainter.snow=this.festival.snow;
     this.drawGround();
     this.cameras.main.setBounds(OX-this.state.height*32-64,-80,(this.state.width+this.state.height)*32+128,(this.state.width+this.state.height)*16+320).setZoom(this.pixelDensity);
     this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);
@@ -370,7 +374,7 @@ export default class GameScene extends Phaser.Scene {
       window.removeEventListener('mousemove',trackEdge);document.documentElement.removeEventListener('mouseleave',leaveWindow);window.removeEventListener('blur',leaveWindow);
       for(const type of ['mousedown','mouseup','touchstart','touchend'])canvas.removeEventListener(type,captureQueue,true);
       clearPointerDrag();this.controllerCursor=null;this.gamepadConnected=false;audio.dispose();
-      this.sprites?.dispose();this.sprites=undefined;this.terrainPainter?.dispose();this.terrainPainter=undefined;
+      this.sprites?.dispose();this.sprites=undefined;this.terrainPainter?.dispose();this.terrainPainter=undefined;this.festival?.dispose();this.festival=undefined;
       for(const g of this.worldShapes.values())g.destroy();this.worldShapes.clear();
       for(const g of this.worldShapePool)g.destroy();this.worldShapePool.length=0;
       this.cancelBlueprintPlacement();this.blueprints=[];
@@ -639,7 +643,7 @@ export default class GameScene extends Phaser.Scene {
   }
   update(_time:number,delta:number){
     if(!this.actors)return;
-    if(!this.paused)this.ambience?.advance(Math.min(delta,100)/1000);
+    if(!this.paused){this.ambience?.advance(Math.min(delta,100)/1000);this.festival?.advance(Math.min(delta,100)/1000);}
     const simulating=this.simulationEnabled&&!this.paused&&(this.state.winner===null&&!this.state.draw);
     if(simulating){
       this.accumulated+=Math.min(delta/1000,.15);
@@ -968,12 +972,12 @@ export default class GameScene extends Phaser.Scene {
       const wx=OX+(r.x-r.y)*32,wy=OY+(r.x+r.y)*16;
       const vis=inView(wx,wy);
       if(r.amount<=0){
-        if(r.kind==='wood')this.art.environment(`resource:${r.id}`,'stump',wx,wy,vis,resourceLook(r.id,r.kind));
+        if(r.kind==='wood')this.art.environment(`resource:${r.id}`,this.festival?.dress('stump')??'stump',wx,wy,vis,resourceLook(r.id,r.kind));
         return;
       }
       const environment=r.kind==='crystal'?'crystal':r.kind==='ore'?'ore':r.id%3===0?'tree-oak':'tree-pine';
       const look=resourceLook(r.id,r.kind);
-      if(this.art.environment(`resource:${r.id}`,environment,wx,wy,vis,look)){
+      if(this.art.environment(`resource:${r.id}`,this.festival?.dress(environment)??environment,wx,wy,vis,look)){
         if(vis&&useSprites)this.sprites!.addShadow(wx,wy,(r.kind==='wood'?107:r.kind==='ore'?102:82)*look.scale!);
         return;
       }
@@ -1094,7 +1098,7 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,grove.x,grove.y,grove.level??0))continue;
         const wx=OX+(grove.x-grove.y)*32,wy=OY+(grove.x+grove.y)*16;
         if(!inView(wx,wy))continue;
-        if(this.art.environment(`grove:${grove.id}`,'sapling',wx,wy))continue;
+        if(this.art.environment(`grove:${grove.id}`,this.festival?.dress('sapling')??'sapling',wx,wy))continue;
         const eg=shape(`grove:${grove.id}`,wy);
         eg.lineStyle(3,0x987141).lineBetween(wx,wy,wx,wy-15);eg.fillStyle(0x92bf65).fillEllipse(wx-5,wy-14,13,7).fillEllipse(wx+5,wy-20,13,7);
       }
@@ -1123,6 +1127,10 @@ export default class GameScene extends Phaser.Scene {
       }
     }
     if(this.state.world)this.drawWorldObjects(g,shape);
+    this.festival?.draw({
+      state:this.state,level:this.viewLevel,shown:visEntities,at:this.renderCoords,inView,placing:!!this.buildRole||!!this.blueprintPlacement,
+      resources:each=>this.remoteFrame?this.remoteFrame.resourceMemory.forEach(each):this.playerView.forEachResource(this.state,each),
+    });
     for(const [id,graphic] of this.worldShapes){
       if(worldSeen.has(id))continue;
       graphic.clear().setVisible(false);
