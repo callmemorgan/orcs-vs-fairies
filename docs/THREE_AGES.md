@@ -8,13 +8,26 @@ The Technologies button opens the technology tree. Its age columns show availabl
 
 Settlement troops include workers, melee infantry, ranged troops and pikes. Town Age adds faction specialists and mounted raiders, walls, gates and expansion headquarters. Citadel Age adds siege engines. Pikes deal triple damage to cavalry; cavalry deals 70% extra damage to ranged troops. Siege has long range, slow movement and attacks, and quadruple damage against buildings. It needs a screening army.
 
-Harvest Drills and Courier Training improve the economy. Forged Weapons and Tempered Armor improve melee damage and armor in Town Age. Veteran Arms requires Citadel Age and Forged Weapons. Ranged Arms and Cavalry Barding arrive in Town Age, and Siege Gears in Citadel Age. Also in Citadel Age, ranged troops can take either Focused Volleys for damage or Skirmish Drills for speed; one locks the other. Players can invest in these technologies or spend the same resources on more troops and faster advancement.
+Harvest Drills and Courier Training improve the economy. Forged Weapons and Tempered Armor improve melee damage and armor in Town Age. Veteran Arms requires Citadel Age and Forged Weapons. Ranged Arms and Cavalry Barding arrive in Town Age, and Siege Gears in Citadel Age. Also in Citadel Age, ranged troops can take either Focused Volleys for damage or Skirmish Drills for speed; one locks the other.
 
-Walls can join without the normal building clearance. Gates are controlled explicitly: select one and choose Open gate or Close gate. Open gates admit both sides, and gates cannot close on a unit. The final completed headquarters determines defeat, so an established expansion keeps a player alive after losing the starting base. Unfinished foundations do not prevent defeat.
+Pikes choose between Braced Pikes (3 armor) and Pike Drill (30% damage and 15% speed) in Town Age. Headquarters research Masonry, which gives every building 3 armor, and in Citadel Age Tower Crews, which gives towers 40% damage. Each faction also has one Citadel Age technology for its specialist:
+
+| Faction | Technology | Effect |
+| --- | --- | --- |
+| Ironclad | War Drums | Wardrums gain Fury twice as fast and move 20% faster |
+| Wild Court | Deep Veil | Veil doubles have 60% health instead of 30% and last 10 seconds longer |
+| Deepforge | Gun Carriages | Siege Cannons move 40% faster and emplace in 1 second |
+| Ashen Host | Grave Oath | The raised return at full health and serve for 60 seconds |
+| Tideborn | Spring Tide | Returning Tide reaches 5 tiles and heals 50 health |
+| Automata | Twin Coils | Ward Engines restore 40 shield instead of 24 |
+
+Players can invest in these technologies or spend the same resources on more troops and faster advancement.
+
+Walls can join without the normal building clearance. Drag to draw a line of up to 24 segments; the label beside the pointer shows its length and price, and blocked tiles are red. Hold Shift to add more lines for the same workers. A gate fits an opening two tiles wide. It opens by itself for its owner and allies, closes behind them and never admits enemies. **Bar gate** shuts it for everybody. The final completed headquarters determines defeat, so an established expansion keeps a player alive after losing the starting base. Unfinished foundations do not prevent defeat.
 
 Huge maps are 88 × 88 tiles. They retain symmetric starting resources and have additional outer wood, ore and crystal clusters connected to the road network. Expansion headquarters recruit workers, accept all resource deliveries and provide population capacity.
 
-The AI grows its workforce as it advances, researches economic and military technologies, chooses pikes against visible cavalry and cavalry against visible ranged troops, recruits siege in Citadel Age, expands near observed outer deposits, and builds a defensive screen with a gate near its tower. Its observations obey ordinary fog rules.
+The AI grows its workforce as it advances, researches economic technologies and those military ones that most of its troops use, chooses pikes against visible cavalry and cavalry against visible ranged troops, recruits siege in Citadel Age, expands near observed outer deposits, and builds a defensive screen with a gate near its tower. Its observations obey ordinary fog rules.
 
 ## Verification record
 

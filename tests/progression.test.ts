@@ -63,18 +63,17 @@ describe('expansion, counters and fortifications',()=>{
   const {s,hq,building}=place('hq');hq.hp=0;advance(s,1);expect(s.winner).toBeNull();
   building.hp=0;advance(s,1);expect(s.winner).toBe(1);
  });
- it('opens gates for passage and refuses to close on troops',()=>{
+ it('opens gates for their owner and refuses to bar them on troops',()=>{
   const {s,worker,building}=place('gate');
-  expect(walkable(s,building.x,building.y)).toBe(false);
+  expect(walkable(s,building.x,building.y)).toBe(false);expect(walkable(s,building.x,building.y,0,1)).toBe(false);
+  expect(walkable(s,building.x,building.y,0,0)).toBe(true);
   expect(issueCommand(s,1,{type:'toggleGate',ids:[building.id]})).toBe(false);
-  expect(issueCommand(s,0,{type:'toggleGate',ids:[building.id]})).toBe(true);
-  expect(walkable(s,building.x,building.y)).toBe(true);
-  expect(segmentWalkable(s,{x:building.x,y:building.y-.7},{x:building.x,y:building.y+.7})).toBe(true);
+  expect(segmentWalkable(s,{x:building.x,y:building.y-.7},{x:building.x,y:building.y+.7},0)).toBe(true);
   worker.x=building.x;worker.y=building.y;
   expect(issueCommand(s,0,{type:'toggleGate',ids:[building.id]})).toBe(false);
   worker.x=building.x+4;worker.y=building.y;
   expect(issueCommand(s,0,{type:'toggleGate',ids:[building.id]})).toBe(true);
-  expect(walkable(s,building.x,building.y)).toBe(false);
+  expect(walkable(s,building.x,building.y,0,0)).toBe(false);
  });
  it('enforces cavalry and siege age unlocks when recruiting',()=>{
   const {s,building}=place('barracks');s.players[0].upgrades=[];

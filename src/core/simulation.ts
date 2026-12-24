@@ -15,6 +15,8 @@ import { DIRECTIONS_24, DIRECTIONS_32, facing8, length2D } from './geometry';
 import { commanderArtifact, creditCombat, dropArtifact, dropArtifacts, equipArtifact, promote, progressionStats, recordCombatExposure, recoverArtifact, stepVeterans, unequipArtifact } from './unit-progression';
 import { commanderDied, engineerBuild, fieldRepair, heroRecruitmentReason, launchSpecialistShot, specialistShotReady, resolveSpecialistShots, runSpecialistAI, specialistAbility, stepSpecialists, updateBeacons } from './specialist-systems';
 import { BaseLayout, isPocket } from './base-layout';
+import { planWall } from './wall-line';
+import type { WallPlan } from './wall-line';
 import type { SpecialistHooks } from './specialist-systems';
 import type { SpecialistSource } from './specialist-types';
 import { aiProfile, chooseAiRecruit, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from './ai-policy';
@@ -396,6 +398,17 @@ export function issueCommand(s:GameState,side:Side,c:Command):boolean{
 }
 /** Fractions of the full group spacing to try when something stands between a unit's place and the ordered point. */
 const GROUP_SHARES=[1,.7,.4,.2];
+/** Length, cost and state of every segment of a wall between two points. */
+export function wallPlan(s:GameState,side:Side,from:Vec,to:Vec):WallPlan {return planWall(s,side,from,to,at=>canPlace(s,side,'wall',at.x,at.y,undefined,levelOf(at)));}
+/** Charge for a building and lay its foundation. Friends in the way step aside; without room for them nothing happens. */
+function placeFoundation(s:GameState,side:Side,def:BuildingDef,at:Vec,level:number,definitionId?:string):Entity|undefined {
+ const p=s.players[side],overlapping=s.entities.filter(e=>e.kind==='unit'&&alive(e)&&levelOf(e)===level&&isAllied(s,e.side,side)&&footprintOverlap(e,at.x,at.y,def.size));
+ const shoves:{e:Entity;x:number;y:number}[]=[];
+ for(const u of overlapping){const dest=shovePoint(s,{side,role:def.role,definitionId},at.x,at.y,def.size,level);if(!dest)return undefined;shoves.push({e:u,...dest});}
+ p.wood-=def.cost.wood;p.ore-=def.cost.ore;p.crystal-=def.cost.crystal;const b=spawnEntity(s,side,'building',def.role,at.x,at.y,0,definitionId,level);recordEconomyPaid(s,b,def.cost);
+ for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;invalidateNavigation(s,shove.e);}
+ return b;
+}
 function applyCommand(s:GameState,side:Side,c:Command):boolean{
  if(!validateCommand(c)||isGameOver(s)||!s.players[side]||s.eliminated[side])return false;
  if(c.type==='draftChoice'){const accepted=applyDraftChoice(s.draft,s.rules,draftPlayers(s),side,c.definitionId,s.content);if(accepted&&s.draft.status==='complete')finalizeDraft(s);return accepted;}
@@ -479,10 +492,21 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  }
  if(c.type==='build'){
  const level=c.level??0,workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&levelOf(e)===level);const d=c.definitionId?availableBuildings(s,side).find(d=>d.id===c.definitionId&&d.role===c.role):f.buildings[c.role];if(!workers.length||!d||!isNormalBuildingDefinition(d)||playerAge(p)<buildingAgeRequired(d)||p.wood<d.cost.wood||p.ore<d.cost.ore||p.crystal<d.cost.crystal||!canPlace(s,side,c.role,c.x,c.y,c.definitionId,level))return false;
- const overlapping=s.entities.filter(e=>e.kind==='unit'&&alive(e)&&levelOf(e)===level&&isAllied(s,e.side,side)&&footprintOverlap(e,c.x,c.y,d.size));
- const shoves:{e:Entity;x:number;y:number}[]=[];
- for(const u of overlapping){const dest=shovePoint(s,{side,role:c.role,definitionId:c.definitionId},c.x,c.y,d.size,level);if(!dest)return false;shoves.push({e:u,...dest});}
- p.wood-=d.cost.wood;p.ore-=d.cost.ore;p.crystal-=d.cost.crystal;const b=spawnEntity(s,side,'building',c.role,c.x,c.y,0,c.definitionId,level);recordEconomyPaid(s,b,d.cost);for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;invalidateNavigation(s,shove.e);}for(const e of workers)commandOrder(s,e,{type:'build',target:b.id});emit(s,'build',b);return true;
+ const b=placeFoundation(s,side,d,c,level,c.definitionId);if(!b)return false;
+ for(const e of workers)commandOrder(s,e,{type:'build',target:b.id});emit(s,'build',b);return true;
+ }
+ if(c.type==='buildWall'){
+  const level=c.level??0,def=f.buildings.wall,workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&levelOf(e)===level);
+  if(!workers.length||playerAge(p)<buildingAgeRequired(def))return false;
+  // One worker's list of orders is limited, so a line that would not fit is refused as a whole.
+  const waiting=c.queued?Math.max(...workers.map(e=>e.orderQueue?.length??0)):0;
+  const at={level},plan=wallPlan(s,side,{x:c.x,y:c.y,...at},{x:c.toX,y:c.toY,...at});
+  if(!plan.segments||plan.tooLong||waiting+plan.segments>MAX_ORDER_QUEUE||p.wood<plan.cost.wood||p.ore<plan.cost.ore||p.crystal<plan.cost.crystal)return false;
+  // Start at the end that is closer to the builders.
+  const cells=plan.cells.filter(cell=>cell.state==='free'),last=cells[cells.length-1];if(distance(workers[0],last)<distance(workers[0],cells[0]))cells.reverse();
+  const sites=cells.flatMap(cell=>{const site=canPlace(s,side,'wall',cell.x,cell.y,undefined,level)?placeFoundation(s,side,def,cell,level):undefined;return site?[site]:[];});if(!sites.length)return false;
+  for(const e of workers)sites.forEach((site,i)=>commandOrder(s,e,{type:'build',target:site.id},i>0||c.queued));
+  emit(s,'build',sites[0]);return true;
  }
  if(c.type==='ability'){let success=false;for(const e of units){const special=specialistAbility(s,e,c,specialistHooks(s));if(special??useAbility(s,e))success=true;}return success;}
  if(c.type==='move'||c.type==='attackMove'){
@@ -940,7 +964,7 @@ export function stepGame(s:GameState,dt:number):void{
 /** Damage of a shot from a tower. */
 const TOWER_DAMAGE=19;
 /** Damage that one point of a unit's shield stops. */
-const SHIELD_STRENGTH=1.25;
+const SHIELD_STRENGTH=1.4;
 /** Machines repair themselves at this many hit points a second, once their shield is full again. */
 const SHIELDED_REPAIR=4;
 /** Full Fury fades in about 29 seconds without attacking, so it rewards one long fight rather than a whole campaign. */
@@ -1380,6 +1404,8 @@ const RETREAT_LIMIT=45;
 const MUSTER_DISTANCE=9;
 /** Seconds after one attack before a commander joins an attack of another player. */
 const ALLY_ATTACK_PAUSE=20;
+/** Soldiers below HURT of their health go to a healing building, and leave it above HEALED. */
+const HURT=.55,HEALED=.85,HEAL_REACH=5.5;
 /** A hard commander considers a raid once in this many decisions, with at most so many riders. */
 const RAID_DECISIONS=110,RAIDERS=5;
 /** The share of its ordinary army that each commander brings to an allied attack. */
@@ -1524,7 +1550,8 @@ export function runAI(s:GameState,side:Side=1):void{
   for(const e of tacticalArmy)if(marching.has(e.id)&&(distance(e,hq)<MARCH_RECALL||raiders>=guards+MARCH_RECALL_ODDS))marching.delete(e.id);
   for(const march of rt.teamAI.marches??[])for(const p of march.participants)if(p.side===side)p.ids=p.ids.filter(id=>marching.has(id));
  }
- const readyArmy=tacticalArmy.filter(e=>!directiveIds.has(e.id)&&!marching.has(e.id));if(isVisible(s,side,enemyStart.x,enemyStart.y,levelOf(enemyStart))&&!seen.some(e=>e.role==='hq'&&distance(e,enemyStart)<4))rt.clearedEnemyStarts[side].add(enemySide);rt.enemyStartCleared[side]=rt.clearedEnemyStarts[side].has(enemySide);
+ const healing=threat||!incomeRecoverable||config.difficulty==='easy'?new Set<number>():sendToHeal();
+ const readyArmy=tacticalArmy.filter(e=>!directiveIds.has(e.id)&&!marching.has(e.id)&&!healing.has(e.id));if(isVisible(s,side,enemyStart.x,enemyStart.y,levelOf(enemyStart))&&!seen.some(e=>e.role==='hq'&&distance(e,enemyStart)<4))rt.clearedEnemyStarts[side].add(enemySide);rt.enemyStartCleared[side]=rt.clearedEnemyStarts[side].has(enemySide);
 
  if(coordinatedAiTeam(s,side)&&incomeRecoverable){
   if(threat){const defenders=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined&&!marching.has(e.id));if(defenders.length)issueCommand(s,side,{type:'attackMove',ids:defenders.map(e=>e.id),x:threat.x,y:threat.y,...(threat.level===undefined?{}:{level:threat.level})});}
@@ -1566,6 +1593,17 @@ issueCommand(s,side,{type:'attackMove',ids:readyArmy.filter(e=>e.entrenchedAt===
  }else if(!rt.initialScoutDispatched[side]&&s.time>profile.scoutAt&&readyArmy.length&&readyArmy.every(e=>e.order.type==='idle')){const scout=readyArmy[0];if(issueCommand(s,side,{type:'attackMove',ids:[scout.id],x:hq.x+(enemyStart.x-hq.x)*.7,y:hq.y+(enemyStart.y-hq.y)*.7}))rt.initialScoutDispatched[side]=true;}
  fieldTactics();
  startRaid();
+ /** Badly hurt soldiers at home rest beside a building that heals, and miss the next attack until they are fit. */
+ function sendToHeal():Set<number> {
+  const resting=new Set<number>(),places=buildings.filter(b=>b.progress===1&&buildingDef(s,b).ability==='heal');if(!places.length)return resting;
+  for(const e of tacticalArmy){
+   if(e.hp>=e.maxHp*HEALED||e.maxShield||e.order.type!=='idle'&&e.order.type!=='move'||e.entrenchedAt!==undefined||directiveIds.has(e.id)||marching.has(e.id)||distance(e,hq!)>20)continue;
+   const place=places.reduce((best,b)=>distance(e,b)<distance(e,best)?b:best),away=distance(e,place);
+   if(away<HEAL_REACH)resting.add(e.id);
+   else if(away<22&&e.hp<e.maxHp*HURT&&(e.order.type==='move'&&distance(e.order,place)<HEAL_REACH||issueCommand(s,side,{type:'move',ids:[e.id],x:place.x+(e.x-place.x)/away*3,y:place.y+(e.y-place.y)/away*3,...(e.level===undefined?{}:{level:e.level})})))resting.add(e.id);
+  }
+  return resting;
+ }
  function defendOutposts():boolean {
   const idle=readyArmy.filter(e=>e.entrenchedAt===undefined&&e.id!==rt.expansionScout[side]&&distance(e,hq!)<20&&!(e.order.type==='attackMove'&&distance(e.order,hq!)>20&&distance(e,hq!)>14));
   const defense=outpostDefense(s,hq!,owned,idle,seen);

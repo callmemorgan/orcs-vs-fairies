@@ -1,6 +1,6 @@
 # Known limitations
 
-What the game does not do, or does not do well, as of December 2026 and rules revision 4.2.0. The documents listed as records in the [README](../README.md#documentation) describe the limits of earlier versions.
+What the game does not do, or does not do well, as of December 2026 and rules revision 4.3.0. The documents listed as records in the [README](../README.md#documentation) describe the limits of earlier versions.
 
 ## Devices and browsers
 
@@ -14,9 +14,8 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 
 - The factions are not equal. In the latest computer-player sample, under the final 4.2.0 rules, their share of wins ran from 36% (Ironclad) to 61% (Tideborn), and it differs by map size. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
 - Pikes, cavalry and siege engines share their base statistics across factions. They differ in name, artwork, cavalry and siege abilities, and the Automata cavalry's shield.
-- Pikes, faction specialists and buildings have no technologies of their own. The only exclusive choice is between Focused Volleys and Skirmish Drills for ranged troops.
-- An open gate lets both sides through.
-- Walls are placed one segment at a time.
+- Only two technology choices exclude each other: one for ranged troops and one for pikes.
+- A wall line holds at most 24 segments, and a gate needs an opening; it cannot replace a finished wall.
 - There are no ships.
 
 ## Saves, replays and online matches

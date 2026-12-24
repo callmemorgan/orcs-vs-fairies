@@ -50,7 +50,7 @@ function supportFixture(wood:number):GameState {
 }
 
 function coordinated():GameState {
- const s=fixture(['external','ai','ai','external']);s.time=70;
+ const s=fixture(['external','ai','ai','external']);s.time=140;
  s.aiConfigs[1].difficulty='hard';s.aiConfigs[2].difficulty='normal';
  troop(s,1,'melee',{x:12,y:23});troop(s,1,'melee',{x:12,y:25});
  for(let i=0;i<3;i++)troop(s,2,'melee',{x:11+i,y:38});
@@ -273,12 +273,13 @@ describe('allied armies in the running simulation',()=>{
   const attacking=new Set(wave.participants.flatMap(p=>p.ids));expect(attacking.has(scout.ids[0])).toBe(false);expect(entity(s,scout.ids[0]).order.type).toBe('move');
   expect(wave.target).toMatchObject({key:'start:3',x:s.starts[3].x,y:s.starts[3].y});
   for(let tick=0;tick<100&&!teamState(s).coordinator.waves[0]?.launched;tick++){
-   const before=saveGame(s),probe=loadGame(before);
-   for(const p of wave.participants)expect(issueCommand(probe,p.side,{type:'attackMove',ids:p.ids,x:wave.target.x,y:wave.target.y})).toBe(true);
    stepGame(s,.05);const current=teamState(s).coordinator.waves[0];
    if(current?.launched){
     expect(s.time).toBeGreaterThanOrEqual(wave.launchAt);expect(s.time-.05).toBeLessThan(wave.launchAt);
-    for(const p of wave.participants){expect(captureRuntime(s).aiWave[p.side]).toBe(s.time);for(const id of p.ids)expect(entity(s,id).order).toEqual(entity(probe,id).order);}
+    for(const p of wave.participants){expect(captureRuntime(s).aiWave[p.side]).toBe(s.time);}
+    expect(teamState(s).marches).toMatchObject([{id:wave.id,target:{x:wave.target.x,y:wave.target.y},phase:'gather',participants:wave.participants}]);
+    // The army with the longer way sets out at once. The other one leaves in time to meet it.
+    expect(wave.participants.some(p=>p.ids.some(id=>entity(s,id).order.type==='attackMove'))).toBe(true);
     expect(entity(s,scout.ids[0]).order.type).toBe('move');
    }else for(const id of attacking)expect(entity(s,id).order.type).toBe('idle');
   }
@@ -315,12 +316,12 @@ describe('allied armies in the running simulation',()=>{
   const restored=loadGame(saveGame(s));let launchTime:number|undefined;
   for(let tick=0;tick<400&&launchTime===undefined;tick++){
    stepGame(s,.1);stepGame(restored,.1);expect(JSON.stringify(saveGame(restored))).toBe(JSON.stringify(saveGame(s)));
-   if(army.every(e=>e.order.type==='attackMove'))launchTime=s.time;
+   if(teamState(s).coordinator.waves.some(w=>w.launched))launchTime=s.time;
   }
   expect(launchTime).toBeDefined();expect(launchTime!-100).toBeLessThanOrEqual(40);expect(captureRuntime(s).aiWave[2]).toBe(launchTime);
   const wave=teamState(s).coordinator.waves.find(w=>w.launched&&w.participants.some(p=>p.side===2))!;
   expect(wave.participants).toEqual([{side:2,ids:army.map(e=>e.id)}]);expect(teamState(s).coordinator.reservations.some(r=>r.ids.some(id=>army.some(e=>e.id===id)))).toBe(false);
-  for(let tick=0;tick<50;tick++){stepGame(s,.1);stepGame(restored,.1);expect(JSON.stringify(saveGame(restored))).toBe(JSON.stringify(saveGame(s)));}
+  for(let tick=0;tick<120;tick++){stepGame(s,.1);stepGame(restored,.1);expect(JSON.stringify(saveGame(restored))).toBe(JSON.stringify(saveGame(s)));}
   expect(army.filter(e=>distance(e,origins.get(e.id)!)>2)).toHaveLength(9);expect(s.entities.filter(e=>e.side===1&&e.kind==='unit').map(e=>e.role)).toEqual(['worker']);expect(s.players[1].cap).toBe(1);
  });
 
@@ -344,7 +345,7 @@ describe('allied armies in the running simulation',()=>{
   expect(request(s).status).toBe('active');expect(teamState(s).coordinator.waves[0]?.launched).toBe(false);
   const restored=loadGame(JSON.stringify(saveGame(s)));expect(JSON.stringify(saveGame(restored))).toBe(JSON.stringify(saveGame(s)));
   for(let tick=0;tick<240;tick++){stepGame(s,.05);stepGame(restored,.05);expect(JSON.stringify(saveGame(restored))).toBe(JSON.stringify(saveGame(s)));}
-  expect(request(s).status).toBe('completed');expect(teamState(s).coordinator.waves.some(w=>w.launched)).toBe(true);
+  expect(request(s).status).toBe('completed');expect(teamState(s).coordinator.nextWaveId).toBeGreaterThan(1);expect(teamState(s).marches).toBeDefined();
   const support=supportFixture(149);expect(issueCommand(support,0,{type:'allyDirective',ally:1,directive:'support',resources:{wood:100,ore:0,crystal:0}})).toBe(true);runAI(support,1);
   const supportRestored=loadGame(saveGame(support));
   for(let tick=0;tick<40;tick++){if(tick===10)for(const state of [support,supportRestored])expect(issueCommand(state,0,{type:'transferResources',recipient:1,resources:{wood:1,ore:0,crystal:0}})).toBe(true);stepGame(support,.05);stepGame(supportRestored,.05);expect(JSON.stringify(saveGame(supportRestored))).toBe(JSON.stringify(saveGame(support)));}

@@ -36,7 +36,7 @@ Soldiers left idle in the field rejoin the attack instead of waiting for the nex
 
 ### Attack waves
 
-Units differ widely in speed, so an army sent straight at a distant base arrives one unit at a time. Normal and hard commanders therefore march in short legs measured from the main body, and fast troops wait at the end of each leg. On contact, or within 13 tiles of the target, everyone attacks. Raiders, allied waves and easy commanders go straight in.
+Units differ widely in speed, so an army sent straight at a distant base arrives one unit at a time. Normal and hard commanders therefore march in short legs measured from the main body, and fast troops wait at the end of each leg. On contact, or within 13 tiles of the target, everyone attacks. Raiders and easy commanders go straight in. Allied armies march as described [below](#allied-armies).
 
 A wave grows with the travel time to the enemy, because reinforcements take as long to follow. It should also outnumber the fighters seen in the last 90 seconds. Both rules lapse after two wave intervals, so a commander never waits forever. Walls and distant expansions no longer hold up housing and barracks, a rich commander raises two buildings at once, a builder that cannot reach its enclosed site is released, and a barracks trains something else while crystal is short.
 
@@ -90,13 +90,27 @@ Five of the 179 earlier games were unfinished; none of the 300 later ones were, 
 
 A second check used seeds 901 and 5150, with 120 games under each set of rules. Win shares ran from 23% to 85% under 4.0.2 and from 38% to 60% under 4.1.0: Ironclad 48%, Wild Court 60%, Deepforge 53%, Ashen Host 38%, Tideborn 58%, Automata 45%. Every game finished, the longest in 25 minutes. Automata won 80% on small maps but only 10% on medium ones. This check includes the abandoned-engine rule; the 300-game sample was played before it.
 
+### Choices in the field
+
+Barracks research the technology that helps the most troops for its price. Exclusive choices follow the personality: rushers and raiders take the fast branch. Headquarters add Masonry and Tower Crews when a commander has two towers or a fortify personality, and otherwise only out of a surplus.
+
+Normal and hard commanders send idle troops at home to an expansion, outer depot or worker under attack, once enough of them are there to win. Badly hurt soldiers at home rest beside a Moonwell and miss the next attack until they are fit. Ironclad commanders spend shared Fury on war chants and raise trophy standards in a fight. Commander and cavalry abilities wait for a moment that is worth the cooldown: a heal for real wounds, a drain for the weakest soldier, a leap at archers and engines.
+
+A hard commander also sends up to five idle riders against outer depots and the workers around them. They look for workers first, turn back when as many soldiers appear, and come home.
+
 ## Allied coordination
 
 Two or more living allied AI commanders coordinate from reports of their own available troops, visible threats, remembered buildings and public starting positions. The planner never reads a full match. One commander scouts at a time, and one can reserve an observed expansion deposit. Scout reservations last 30 seconds and expansion reservations last 45 seconds.
 
-A shared attack needs at least two owners and four combined fighters. Every owner must already know the target's coordinates. A wave waits at least three seconds, has a 12-second deadline, and issues all participating owners' ordinary attack-move commands in the same simulation step. If a commander has enough troops for its ordinary solo wave but no shared attack forms, it waits at most 12 seconds beyond its wave deadline before attacking a location it already knows. Death, elimination, a request or an emergency defense can remove troops from a pending wave. A commander that cannot recover its income keeps its final assault and leaves coordination; a remaining commander resumes ordinary solo waves.
+### Allied armies
+
+A shared attack needs at least two owners and four combined fighters, and each brings at least 60% of its ordinary army unless it has waited for two wave intervals. Every owner must already know the target's coordinates. A wave waits at least three seconds, has a 12-second deadline, and starts all participating armies in the same simulation step. If a commander has enough troops for its ordinary solo wave but no shared attack forms, it waits at most 12 seconds beyond its wave deadline before attacking a location it already knows. Death, elimination, a request or an emergency defense can remove troops from a pending wave. A commander that cannot recover its income keeps its final assault and leaves coordination; a remaining commander resumes ordinary solo waves.
 
 A commander can report a visible threat near its headquarters and ask allied troops to help at that waypoint. This communication works when shared vision is disabled. The recipient receives attack-move coordinates, but gains no enemy entity, targetable enemy ID, observed-unit memory, recruitment counter information or visible fog tiles. Moving the reported enemy through the fog does not update the recipient's knowledge.
+
+The armies then march together (`src/core/team-march.ts`). They meet about 20 tiles short of the target, and whoever has the shorter way sets out later, so that they arrive within seconds of each other. From there they advance as one army in short legs. A threat at home turns back only troops within 22 tiles, unless the base is outnumbered.
+
+Commanders also join a human ally, or any other allied player that is not a computer. When at least four of that player's soldiers head for a known enemy base, each ally with three free soldiers follows, says so in a notice, and paces its march to arrive with them. It goes home if the other player breaks off before the fight. A commander knows only what its team's shared sight shows, so this does not work with shared sight off.
 
 ## Ally requests
 

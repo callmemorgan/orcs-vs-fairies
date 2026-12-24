@@ -42,7 +42,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
 
     build: (role, definitionId) => {
       match.scene?.setBuildRole(role, definitionId);
-      shell.notice('Choose a clear location on explored ground. Right-click to cancel.');
+      shell.notice(role === 'wall' ? 'Drag to draw a wall, or click for one segment. Hold Shift to add more lines.' : 'Choose a clear location on explored ground. Right-click to cancel.');
     },
     train: (role, definitionId) => {
       if (!match.scene) return;

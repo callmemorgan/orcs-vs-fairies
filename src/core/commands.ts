@@ -1,6 +1,7 @@
 import { PROMOTIONS } from './unit-progression';
 import { isEconomyCommand, validateEconomyCommand } from './economy-validation';
 import { UPGRADES } from './content';
+import { MAX_WALL_SEGMENTS, wallLength } from './wall-line';
 import type { AlliedCommand, Command } from './types';
 
 const roles=['worker','melee','ranged','special','spear','cavalry','siege'];
@@ -19,7 +20,7 @@ export function isPlayerCommand(command:Command):command is AlliedCommand{return
 export function validateCommand(v:unknown):v is Command {
   if(!record(v)||typeof v.type!=='string')return false;
   if(isEconomyCommand(v as {type:string}))return validateEconomyCommand(v);
-  const queued=['move','attackMove','attack','gather','repair'].includes(v.type);
+  const queued=['move','attackMove','attack','gather','repair','buildWall'].includes(v.type);
   if('queued' in v&&(!queued||typeof v.queued!=='boolean'))return false;
   if(v.type==='draftChoice')return keys(v,['type','definitionId'])&&typeof v.definitionId==='string'&&v.definitionId.length>0&&v.definitionId.length<=128;
   if(v.type==='collectRelic')return keys(v,['type','id','relicId'])&&id(v.id)&&id(v.relicId);
@@ -60,5 +61,6 @@ export function validateCommand(v:unknown):v is Command {
   if(v.type==='ability')return allowed(['type','ids','x','y','level','target'])&&(!('target' in v)||id(v.target))&&(!('level' in v)||index(v.level)&&(v.level as number)<=1)&&((!('x' in v)&&!('y' in v))||finite(v.x)&&finite(v.y))&&(!(('x' in v)||('y' in v))||!('target' in v));
   if(v.type==='engineerBuild')return allowed(['type','ids','kind','x','y','level'])&&['bridge','barricade'].includes(v.kind as string)&&finite(v.x)&&finite(v.y)&&(!('level' in v)||index(v.level)&&(v.level as number)<=1);
   if(['attack','gather','repair'].includes(v.type))return allowed(['type','ids','target'])&&id(v.target);
+  if(v.type==='buildWall')return allowed(['type','ids','x','y','toX','toY','level'])&&(!('level' in v)||index(v.level)&&(v.level as number)<=1)&&[v.x,v.y,v.toX,v.toY].every(n=>finite(n)&&n>=0&&n<=256)&&wallLength({x:v.x as number,y:v.y as number},{x:v.toX as number,y:v.toY as number})<=MAX_WALL_SEGMENTS;
   return v.type==='build'&&allowed(['type','ids','role','x','y','definitionId','level'])&&definition(v.definitionId)&&(v.level===undefined||Number.isInteger(v.level)&&(v.level as number)>=0&&(v.level as number)<=1)&&buildings.includes(v.role as string)&&finite(v.x)&&finite(v.y);
 }
