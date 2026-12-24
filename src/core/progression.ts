@@ -32,5 +32,5 @@ export function canCompleteResearch(s:GameState,side:Side,id:UpgradeId,entityId:
 
 /** Optional definition targets narrow a role upgrade without affecting other units in that role. */
 export function upgradeAppliesTo(upgrade:UpgradeDef,unit:Pick<UnitDef,'id'|'role'>):boolean {
-  return upgrade.appliesTo===unit.role&&(!upgrade.appliesToDefinitions||upgrade.appliesToDefinitions.includes(unit.id));
+  return !upgrade.appliesToBuildings&&upgrade.appliesTo===unit.role&&(!upgrade.appliesToDefinitions||upgrade.appliesToDefinitions.includes(unit.id));
 }

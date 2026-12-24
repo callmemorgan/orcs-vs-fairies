@@ -66,8 +66,8 @@ export function createHudCallbacks(app: App): HudCallbacks {
       const scene = running();
       if (!scene) return;
       const gates = scene.state.entities.filter(entity => scene.selected.includes(entity.id) && entity.side === match.side && entity.role === 'gate' && entity.hp > 0 && entity.progress === 1);
-      const closing = gates.some(gate => gate.gateOpen), ids = gates.filter(gate => !!gate.gateOpen === closing).map(gate => gate.id);
-      if (!match.command({ type: 'toggleGate', ids })) shell.notice('Clear the doorway before closing the gate.');
+      const barring = gates.some(gate => !gate.gateBarred), ids = gates.filter(gate => !gate.gateBarred === barring).map(gate => gate.id);
+      if (!match.command({ type: 'toggleGate', ids })) shell.notice('Clear the doorway before you bar the gate.');
       match.refreshHud();
     },
     clearRally: () => { if (running() && match.command({ type: 'clearRally', ids: match.selected })) match.refreshHud(); },

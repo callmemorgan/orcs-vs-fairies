@@ -159,7 +159,7 @@ function bankClear(s:WorldGame,p:Positioned):boolean {
  if(p.x<.35||p.y<.35||p.x>s.width-.35||p.y>s.height-.35)return false;
  for(let y=Math.floor(p.y-.27);y<=Math.floor(p.y+.27);y++)for(let x=Math.floor(p.x-.27);x<=Math.floor(p.x+.27);x++)if(['water','rock','forest','ice'].includes(terrain(s,{x:x+.5,y:y+.5,level:p.level})))return false;
  if(s.resources.some(n=>n.amount>0&&levelOf(n)===levelOf(p)&&length2D(n.x-p.x,n.y-p.y)<.7))return false;
- return !s.entities.some(e=>e.hp>0&&e.kind==='building'&&!e.gateOpen&&levelOf(e)===levelOf(p)&&Math.abs(e.x-p.x)<buildingFor(s,e).size/2+.27&&Math.abs(e.y-p.y)<buildingFor(s,e).size/2+.27);
+ return !s.entities.some(e=>e.hp>0&&e.kind==='building'&&levelOf(e)===levelOf(p)&&Math.abs(e.x-p.x)<buildingFor(s,e).size/2+.27&&Math.abs(e.y-p.y)<buildingFor(s,e).size/2+.27);
 }
 function evacuate(s:WorldGame,e:Entity,hooks?:EnvironmentHooks):void {
  let best:Positioned|undefined,bestDistance=Infinity;

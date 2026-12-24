@@ -71,11 +71,25 @@ const expansionNames:Record<BuiltinFactionId,[string,string,string]>={
 };
 const cavalryAbilities:Record<BuiltinFactionId,import('./specialist-types').CavalryAbility>={orcs:'impact-fury',fairies:'forest-leap',dwarves:'armored-brace',undead:'terror',tideborn:'wet-surge',automata:'shield-dash'};
 const siegeAbilities:Record<BuiltinFactionId,import('./specialist-types').SiegeAbility>={orcs:'incendiary-shell',fairies:'rooting-shell',dwarves:'ammunition-cannon',undead:'corpse-shell',tideborn:'flood-shell',automata:'powered-beam'};
+/** One technology for each faction's specialist. Their effects are part of the abilities, see useAbility(). */
+const specialistResearch=(faction:string,id:string,name:string,description:string,effects:UpgradeDef['effects']={}):UpgradeDef=>({id:`core:${faction}-${id}`,name,description,cost:{wood:140,ore:160,crystal:30},researchTime:45,building:'barracks',appliesTo:'special',appliesToDefinitions:[SPECIALISTS[faction as BuiltinFactionId]],age:3,requires:['citadel-age'],effects});
+const SPECIALISTS=Object.fromEntries(Object.entries(BASE_FACTIONS).map(([id,base])=>[id,base.units.special.id])) as Record<BuiltinFactionId,string>;
+export const SPECIALIST_TECH={
+ 'war-drums':'core:orcs-war-drums','deep-veil':'core:fairies-deep-veil','gun-carriages':'core:dwarves-gun-carriages','grave-oath':'core:undead-grave-oath','spring-tide':'core:tideborn-spring-tide','twin-coils':'core:automata-twin-coils',
+} as const satisfies Record<string,UpgradeDef['id']>;
+const factionResearch:Record<BuiltinFactionId,UpgradeDef>={
+ orcs:specialistResearch('orcs','war-drums','War Drums','Wardrums gain Fury twice as fast and move 20% faster.',{speed:1.2}),
+ fairies:specialistResearch('fairies','deep-veil','Deep Veil','Veil doubles have 60% of the original health instead of 30%, and last 10 seconds longer.'),
+ dwarves:specialistResearch('dwarves','gun-carriages','Gun Carriages','Siege Cannons move 40% faster and emplace in 1 second instead of 3.',{speed:1.4}),
+ undead:specialistResearch('undead','grave-oath','Grave Oath','Gravecallers raise the fallen at full health, and they serve for 60 seconds.'),
+ tideborn:specialistResearch('tideborn','spring-tide','Spring Tide','Returning Tide reaches 5 tiles instead of 3.5 and heals 50 health instead of 35.'),
+ automata:specialistResearch('automata','twin-coils','Twin Coils','Ward Engines restore 40 shield instead of 24.'),
+};
 export const FACTIONS:Record<FactionId,FactionDef>=Object.fromEntries(Object.entries(BASE_FACTIONS).map(([id,base])=>{
  const faction=id as BuiltinFactionId,prefix=base.units.worker.id.split('-')[0],names=expansionNames[faction];
- return [id,{...base,buildings:{...base.buildings,
+ return [id,{...base,research:[factionResearch[faction]],buildings:{...base.buildings,
   wall:{...building(`${prefix}-wall`,'Stone Wall','wall',30,25,1100,1,15,'A durable barrier. Siege engines break walls quickly.'),age:2},
-  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Open to let armies pass. An open gate also admits enemies. Cannot close on a unit.'),age:2},
+  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Opens for you and your allies and closes behind them. Keeps enemies out.'),age:2},
  },units:{...base.units,special:{...base.units.special,age:2},
   cavalry:{...unit(`${prefix}-cavalry`,names[0],'cavalry',100,65,210,18,2,1.5,3.5,1.3,42,undefined,'Fast raider. Strong against ranged troops; vulnerable to pikes.'),age:2,ability:cavalryAbilities[faction],...(faction==='automata'?{shield:60}:{}),bonusAgainst:{ranged:1.7}},
   spear:{...unit(`${prefix}-spear`,names[1],'spear',55,25,125,11,1,1.9,2.1,1.25,28,undefined,'Long pike infantry. Deals triple damage to cavalry.'),age:1,bonusAgainst:{cavalry:3}},
@@ -123,6 +137,11 @@ export const UPGRADES:Record<UpgradeDef['id'],UpgradeDef>={
  'core:siege-gears':{id:'core:siege-gears',name:'Siege Gears',description:'Siege engines move 30% faster.',cost:{wood:150,ore:160,crystal:25},researchTime:45,building:'barracks',appliesTo:'siege',age:3,requires:['citadel-age'],effects:{speed:1.3}},
  'core:ranged-focus':{id:'core:ranged-focus',name:'Focused Volleys',description:'Ranged troops deal another 25% damage. Locks Skirmish Drills.',cost:{wood:140,ore:180,crystal:25},researchTime:45,building:'barracks',appliesTo:'ranged',age:3,requires:['core:ranged-arms'],exclusiveGroup:'core:ranged-doctrine',effects:{damage:1.25}},
  'core:ranged-mobility':{id:'core:ranged-mobility',name:'Skirmish Drills',description:'Ranged troops move 25% faster. Locks Focused Volleys.',cost:{wood:120,ore:160,crystal:25},researchTime:40,building:'barracks',appliesTo:'ranged',age:3,requires:['core:ranged-arms'],exclusiveGroup:'core:ranged-doctrine',effects:{speed:1.25}},
+
+ 'core:braced-pikes':{id:'core:braced-pikes',name:'Braced Pikes',description:'Pikes gain 3 armor. Locks Pike Drill.',cost:{wood:80,ore:110,crystal:0},researchTime:35,building:'barracks',appliesTo:'spear',age:2,requires:['town-age'],exclusiveGroup:'core:pike-doctrine',effects:{armor:3}},
+ 'core:pike-drill':{id:'core:pike-drill',name:'Pike Drill',description:'Pikes deal 30% more damage and move 15% faster. Locks Braced Pikes.',cost:{wood:90,ore:100,crystal:0},researchTime:35,building:'barracks',appliesTo:'spear',age:2,requires:['town-age'],exclusiveGroup:'core:pike-doctrine',effects:{damage:1.3,speed:1.15}},
+ 'core:masonry':{id:'core:masonry',name:'Masonry',description:'All your buildings gain 3 armor.',cost:{wood:160,ore:120,crystal:0},researchTime:40,building:'hq',appliesTo:'worker',appliesToBuildings:['hq','depot','barracks','tower','wall','gate'],age:2,requires:['town-age'],effects:{armor:3}},
+ 'core:tower-crews':{id:'core:tower-crews',name:'Tower Crews',description:'Towers deal 40% more damage.',cost:{wood:140,ore:160,crystal:20},researchTime:40,building:'hq',appliesTo:'worker',appliesToBuildings:['tower'],age:3,requires:['core:masonry'],effects:{damage:1.4}},
 
  'worker-harvest':{id:'worker-harvest',name:'Harvest Drills',description:'Workers gather 30% faster.',cost:{wood:100,ore:50,crystal:0},researchTime:30,building:'hq',appliesTo:'worker',effects:{gather:1.3}},
  'worker-speed':{id:'worker-speed',name:'Courier Training',description:'Workers move 20% faster.',cost:{wood:75,ore:50,crystal:0},researchTime:25,building:'hq',appliesTo:'worker',effects:{speed:1.2}},
