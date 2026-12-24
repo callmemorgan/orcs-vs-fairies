@@ -139,7 +139,7 @@ function mountMatchReplayBar({ root, replay, reports, camera, online, launcher, 
     seek: tick => replay.seek(tick),
     spectator: () => camera.status(),
     moments: () => reports.replayRecord,
-    direct: (on, focus) => { if (on) camera.start(focus); else camera.stop(); },
+    direct: (on, focus) => { if (on) camera.start(focus); else camera.stop(); replay.showBanner(focus); },
     nextBattle: () => { const battle = camera.nextBattle; if (battle) void replay.watchMoment({ tick: battle.start, x: battle.x, y: battle.y, level: battle.level }); },
     setView: view => {
       if (view === 'everyone') replay.setEveryone();

@@ -9,6 +9,8 @@ export interface BattleReportOptions {
   data: ChronicleData;
   /** The player who reads the report. */
   viewer: Side;
+  /** The reader also played as this player. */
+  played?: boolean;
   /** The colour a player has on the battlefield and the map. */
   color: (side: Side) => string;
   /** The picture of a unit or building. */
@@ -72,7 +74,7 @@ export function renderBattleReport(host: HTMLElement, options: BattleReportOptio
   if (last < 1) { host.append(make('p', 'report-note', 'This match was too short for a report.')); return; }
   const start = data.samples[0].time, span = Math.max(1, data.endTime - start), moments = keyMoments(data);
   const across = (time: number) => Math.max(0, Math.min(1, (time - start) / span));
-  const name = (side: Side) => `${data.players[side].name}${side === viewer ? ' (you)' : ''}`;
+  const name = (side: Side) => `${data.players[side].name}${side === viewer && options.played ? ' (you)' : ''}`;
   const chip = (side: Side) => {
     const svg = makeSvg('svg', { viewBox: '-1.2 -1.2 2.4 2.4', class: 'report-chip', 'aria-hidden': 'true' });
     svg.append(makeSvg('polygon', { points: MARKER_SHAPES[side % MARKER_SHAPES.length].map(point => point.join(',')).join(' '), fill: color(side) }));
@@ -259,7 +261,7 @@ export function renderBattleReport(host: HTMLElement, options: BattleReportOptio
     return card;
   };
   if (best) honours.append(soldier('Best soldier', best));
-  if (own && own.entity !== best?.entity) honours.append(soldier('Your best soldier', own));
+  if (own && options.played && own.entity !== best?.entity) honours.append(soldier('Your best soldier', own));
   const won = awards(data);
   if (won.length) {
     const prizes = make('ul', 'report-awards');

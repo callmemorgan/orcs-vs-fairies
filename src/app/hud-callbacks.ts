@@ -21,6 +21,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     isPaused: () => match.scene?.paused ?? false,
     isMuted: () => match.scene?.muted ?? false,
     isReplay: () => !!replay.player,
+    showsAlerts: () => !replay.player || !replay.everyone,
     isInspection: () => !!replay.player || !!match.scene?.readOnly,
     canCommand: () => !!match.scene && !match.scene.readOnly && !match.scene.photoMode && !match.isEliminated && !match.isOver,
     canPause: () => !online.connection,

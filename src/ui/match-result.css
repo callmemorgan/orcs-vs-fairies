@@ -27,8 +27,9 @@
 .overlay-card[data-result]:has(.battle-report:not([hidden])) h2 { font-size: 36px; margin: 0; }
 .overlay-card[data-result]:has(.battle-report:not([hidden])) > p { margin: 0; }
 .overlay-card[data-result]:has(.battle-report:not([hidden])) :is(.overlay-stats, .battle-report) { clear: both; }
-.overlay-card[data-result]:has(.battle-report:not([hidden])) .overlay-stats { margin-top: 12px; }
+.overlay-card[data-result]:has(.battle-report:not([hidden])) .overlay-stats { margin-top: 20px; }
 .overlay-card[data-result] .battle-report { margin-top: 14px; }
 .overlay-card[data-result]:has(.battle-report:not([hidden])) .overlay-actions { position: sticky; bottom: 0; z-index: 3; margin: 16px -28px 0; padding: 12px 28px; background: var(--surface); border-top: 1px solid color-mix(in srgb, var(--edge) 55%, transparent); }
 .overlay-card[data-result]:has(.battle-report:not([hidden])) .overlay-actions button { min-height: 38px; padding: 7px 18px; }
 @media (max-height: 740px) { .overlay-portrait { width: 96px; height: 96px; } .overlay-card[data-result] h2 { font-size: 42px; } }
+.overlay-card[data-result]:has(.battle-report:not([hidden])) :is(.overlay-stats th, .overlay-stats td) { padding-block: 5px; }

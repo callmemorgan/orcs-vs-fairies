@@ -212,6 +212,14 @@ export class ReplayControl {
     this.app.camera.jumped();
   }
 
+  /** The resource bar shows the player that the camera follows, unless the view belongs to another. */
+  showBanner(side: Side | null) {
+    const { scene } = this.app.match;
+    if (!this.player || !scene || !this.everyone || side === null) return;
+    this.perspective = side;
+    scene.viewSide = side;
+  }
+
   setEveryone() {
     const { scene } = this.app.match;
     if (!this.player || !scene) throw new Error('Import a replay first.');

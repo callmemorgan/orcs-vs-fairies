@@ -3,6 +3,7 @@
 .battle-report[hidden] { display: none; }
 .battle-report[aria-busy] { min-height: 330px; }
 .battle-report :is(h3, p, ol, ul) { margin: 0; padding: 0; }
+.battle-report p { font: inherit; }
 .battle-report :is(ol, ul) { list-style: none; }
 .battle-report h3 { font: 600 15px var(--font-display); color: var(--accent); letter-spacing: .01em; }
 .battle-report small { display: block; font-size: 12px; line-height: 1.35; color: var(--ink-soft); }
@@ -12,7 +13,7 @@
 .battle-report .report-tabs button { min-width: 0; min-height: 0; padding: 4px 12px; border: 0; border-radius: 3px; background: none; color: var(--ink-soft); }
 .battle-report .report-tabs button:hover { color: var(--ink); background: var(--control); }
 .battle-report .report-tabs button[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
-.report-description { font-size: 12px; color: var(--ink-soft); }
+.battle-report .report-description { font-size: 12px; color: var(--ink-soft); }
 .report-chip { flex: none; width: 13px; height: 13px; }
 .report-chip polygon { stroke: #0008; stroke-width: .16; }
 

@@ -46,7 +46,7 @@ export class BattleReports {
 
   /** Puts the report on the result card. The card shows first and the report follows when its code has arrived. */
   async show(host: HTMLElement) {
-    const { match, replay } = this.app, { scene } = match, data = match.isOver || replay.player ? this.export() : undefined;
+    const { match, online, replay } = this.app, { scene } = match, data = match.isOver || replay.player ? this.export() : undefined;
     if (!scene || !data) return;
     if (data.samples.length < 2 && !host.closest('dialog')) return;
     host.hidden = false;
@@ -56,7 +56,7 @@ export class BattleReports {
       if (match.scene !== scene) return;
       const palette = PALETTES[this.app.shell.appearance.current.palette], seekable = !!replay.player || !!match.recorder && !match.recorder.failure;
       renderBattleReport(host, {
-        data, viewer: match.side,
+        data, viewer: match.side, played: scene.state.controllers[match.side] === 'human' || online.render?.role === 'player',
         color: (side: Side) => `#${palette[side % palette.length].toString(16).padStart(6, '0')}`,
         art: id => id.includes(':') ? contentAssetUrl(scene.state, id) : `/assets/selection-${id}.webp`,
         ...(seekable ? { watch: (moment: ReplayMoment) => { this.dialog?.close(); void replay.watchMoment(moment); } } : {}),

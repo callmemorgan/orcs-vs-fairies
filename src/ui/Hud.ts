@@ -30,6 +30,8 @@ import { cosmeticImage, type CosmeticLoadout } from '../game/Cosmetics';
 export interface HudCallbacks {
   economyReserved?:()=>number;
   isReplay?:()=>boolean;
+  /** False when nobody on screen needs warning. */
+  showsAlerts?:()=>boolean;
   canCommand?:()=>boolean;canPause?:()=>boolean;isInspection?:()=>boolean;
   /** False when the server keeps the map seed to itself. */
   showsSeed?:()=>boolean;
@@ -93,7 +95,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       </footer>
     </section>
 `);
-  frame.main.insertAdjacentHTML('beforeend',`<section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="overlay-stats" id="overlay-stats" hidden></div><div class="battle-report" id="overlay-report" hidden></div>
+  frame.main.insertAdjacentHTML('beforeend',`<section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="battle-report" id="overlay-report" hidden></div><div class="overlay-stats" id="overlay-stats" hidden></div>
       <div class="overlay-actions"><button id="resume-button" class="primary">Return to battle</button><button id="overlay-rematch" class="primary" hidden>Rematch</button><button id="overlay-restart" class="small-button">New skirmish</button><button id="overlay-replay" class="small-button" hidden>Watch replay</button><button id="overlay-analysis" class="small-button" hidden>Full analysis</button></div></div></section>`);
   const tree=technologyTree(root,(id,building)=>callbacks?.research(id,building));
   const display=displaySettings(root,appearance),minimapAlerts=new MinimapAlerts();
@@ -177,7 +179,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   map.addEventListener('click',event=>{if(event.detail===0)pan(event);});
   function drawMinimap(s:GameState) {
     if(document.visibilityState==='hidden')return;
-    const alerts=minimapAlerts.update(s,localSide),memory=callbacks?.resourceMemory?.();
+    const alerts=callbacks?.showsAlerts?.()===false?[]:minimapAlerts.update(s,localSide),memory=callbacks?.resourceMemory?.();
     minimap.draw(s,{
       side:localSide,level:callbacks?.level?.()??0,appearance:appearance.current,alerts,corners:callbacks?.cameraCorners()??[],
       forEachResource:visit=>{if(memory)memory.forEach(visit);else playerView.forEachResource(s,visit);},

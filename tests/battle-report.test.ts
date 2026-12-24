@@ -34,7 +34,7 @@ function story(): ChronicleData {
     living: [{ ...soldier, entity: 7, died: null }], fallen: [{ ...soldier, entity: 9, side: 1, name: 'Sprite', killValue: 200, died: 105 }],
   };
 }
-const options = (data: ChronicleData, extra = {}) => ({ data, viewer: 0 as Side, color: () => '#ffffff', art: (id: string) => `/art/${id}`, ...extra });
+const options = (data: ChronicleData, extra = {}) => ({ data, viewer: 0 as Side, played: true, color: () => '#ffffff', art: (id: string) => `/art/${id}`, ...extra });
 
 it('records a match without changing it, and agrees with the recorder', () => {
   const plain = match(), watched = match(), recorder = new MatchRecorder(watched), chronicle = new Chronicle(watched);
@@ -120,7 +120,7 @@ it('draws a chart that works by pointer, by keyboard and in words', () => {
   const watch = vi.fn(), host = document.createElement('div');
   document.body.append(host);
   renderBattleReport(host, options(story(), { watch }));
-  const plot = host.querySelector<HTMLElement>('.report-plot')!, lines = [...host.querySelectorAll('.report-lines polyline')];
+  const plot = host.querySelector<HTMLElement>('.report-plot')!, lines = Array.from(host.querySelectorAll('.report-lines polyline'));
   expect(new Set(lines.map(line => line.getAttribute('stroke-dasharray'))).size).toBe(2);
   expect(plot.getAttribute('aria-valuetext')).toBe('3:20. Army: Orcs (you) 900, Fairies 200');
   plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
@@ -133,7 +133,7 @@ it('draws a chart that works by pointer, by keyboard and in words', () => {
   expect(rows).toHaveLength(4);
   rows[2].click();
   expect(watch).toHaveBeenLastCalledWith(expect.objectContaining({ tick: 2000, x: 20, y: 22 }));
-  [...host.querySelectorAll<HTMLButtonElement>('.report-tabs button')].find(tab => tab.textContent === 'Destroyed')!.click();
+  Array.from(host.querySelectorAll<HTMLButtonElement>('.report-tabs button')).find(tab => tab.textContent === 'Destroyed')!.click();
   expect(host.querySelector('.report-words table')!.textContent).toContain('1,000');
   expect(host.querySelector('.report-soldier')!.textContent).toContain('4 kills · 1 building destroyed · 310 damage');
   expect(host.querySelector('.report-units table')!.textContent).toContain('Grunt92101,000');

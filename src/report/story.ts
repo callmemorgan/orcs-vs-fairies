@@ -26,6 +26,7 @@ const INCOME_WINDOW = 60;
 /** Lesser battles listed besides the biggest one. */
 const OTHER_BATTLES = 4;
 const MAX_AWARDS = 4;
+const AGE_GROUP = 4;
 /** With fewer troops on the field than this, a lead means nothing yet. */
 const MIN_STRENGTH = 500;
 
@@ -114,7 +115,22 @@ export function keyMoments(data: ChronicleData): StoryMoment[] {
     return { kind, tick, time, side, x, y, level, title, detail };
   });
   // The last stronghold and the defeat it causes are one moment.
-  const moments = events.filter(event => event.kind !== 'strongholdLost' || !events.some(other => other.kind === 'eliminated' && other.side === event.side && other.tick - event.tick <= 1 && other.tick >= event.tick));
+  const moments = data.players.length < AGE_GROUP ? events : groupAges(data, events);
+  return withBattles(data, moments.filter(event => event.kind !== 'strongholdLost' || !events.some(other => other.kind === 'eliminated' && other.side === event.side && other.tick - event.tick <= 1 && other.tick >= event.tick)));
+}
+
+/** With many players, one line for each age instead of one for each player who reached it. */
+function groupAges(data: ChronicleData, events: StoryMoment[]): StoryMoment[] {
+  const kept = events.filter(event => event.kind !== 'townAge' && event.kind !== 'citadelAge');
+  for (const [kind, title] of [['townAge', 'Town Age'], ['citadelAge', 'Citadel Age']] as const) {
+    const reached = events.filter(event => event.kind === kind);
+    if (reached.length) kept.push({ ...reached[0], title: `${data.players[reached[0].side!].name} first in the ${title}`, detail: reached.length > 1 ? `Then ${reached.slice(1).map(event => `${data.players[event.side!].name} ${matchDuration(event.time)}`).join(', ')}.` : 'Nobody else got there.' });
+  }
+  return kept;
+}
+
+/** Adds the battles that mattered, and puts everything in order. */
+function withBattles(data: ChronicleData, moments: StoryMoment[]): StoryMoment[] {
   const turning = turningPoint(data), ranked = [...data.battles].sort((a, b) => battleValue(b) - battleValue(a));
   ranked.slice(0, OTHER_BATTLES + 1).forEach((battle, index) => {
     const biggest = index === 0;
