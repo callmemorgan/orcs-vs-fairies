@@ -109,7 +109,7 @@ bars appear for damaged units, for units busy with something worth tracking and 
 selections of up to four. A thin second line shows that activity, such as construction,
 capture, low morale or a depleted shield, and chevrons show veteran ranks. In a crowd or
 when zoomed out, bars shrink or give way to more urgent ones. A pale silhouette marks a
-selected unit that a building or tree hides.
+selected unit that a building hides. A tree fades while a unit stands behind it.
 
 Point at one of your units to see its facing, the area behind its shield and nearby cover
 on the ground. Open the tactics panel to see them for the whole selection.

@@ -1,6 +1,6 @@
 # Regenerating game assets
 
-The [review gallery](evidence/model-review/README.md) covers 166 Blender scenes, one of which has since been removed. The runtime manifest contains 60 units, 52 buildings and 51 environment assets. The two order icons live outside it. Blender 5.3.1 and Cycles produced the reviewed export.
+The [review gallery](evidence/model-review/README.md) covers 166 Blender scenes, one of which has since been removed. The runtime manifest contains 60 units, 52 buildings, 46 field assets and 75 trees, stumps and deposits. The two order icons live outside it. Blender 5.3.1 and Cycles produced the reviewed export.
 
 ## Choose a source
 
@@ -217,9 +217,20 @@ The `--repair-actions` option removes unused actions left by older multi-asset e
 
 After those two reviews finish, `.venv/bin/python scripts/refinement_gallery.py` assembles the larger portraits and matching-scale before/after pairs into `docs/evidence/model-refinement/`. Run it again after any targeted re-export so the delivery images match the final models.
 
+## Scenery sheets
+
+`art/blender/scenery.py` builds the trees, stumps and deposits of every biome from Python, in the style of `scenery_forms.py`. Only the first oak, pine, ore, crystal and stump come from their saved scenes. All 75 models took under three minutes on an RTX 5090. `scripts/pack_scenery.py` then writes one sheet per biome, the close-up pictures and the manifest entries.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P art/blender/scenery.py -- --biome desert
+.venv/bin/python scripts/pack_scenery.py --biome desert
+```
+
+`--asset desert-palm` renders one model, `--draft` writes quick previews to `work/scenery/draft/`, and `--save` also stores editable scenes in `work/scenery/scenes/`. Packing a biome needs the masters of all its models. A new model goes into `MODELS` in the generator and into [Scenery](../src/game/Scenery.ts); a test compares the list with the manifest.
+
 ## Terrain sheet
 
-`art/blender/dressing.py` renders the terrain tiles, boulders and the thicket's pine from their saved scenes at 4×. It also builds the 19 small ground details, whose scenes are saved as `dressing-*.blend`. This takes about 20 seconds. `scripts/pack_terrain.py` then writes `public/assets/terrain-sheet.webp`, a lossless sheet at 2×.
+`art/blender/dressing.py` renders the terrain tiles and boulders from their saved scenes at 4×. It also builds two more groups of boulders and the 33 small ground details, whose scenes are saved as `dressing-*.blend`. This takes about 20 seconds. `scripts/pack_terrain.py` then writes `public/assets/terrain-sheet.webp`, a lossless sheet at 2×. The forest thickets on it are put together from the scenery masters, so run `scenery.py` first.
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 -P art/blender/dressing.py
