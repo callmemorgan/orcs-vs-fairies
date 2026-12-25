@@ -161,8 +161,9 @@ export function awards(data: ChronicleData): Award[] {
   const lead = winnersShare(data).filter(item => item.time > data.startTime + (data.endTime - data.startTime) * .1);
   const lowest = lead.reduce<Lead | undefined>((worst, item) => !worst || item.share < worst.share ? item : worst, undefined);
   if (lowest && lowest.share <= .4) {
+    const winners = data.players.filter(player => player.team === data.winningTeam).length;
     give('Comeback', data.players.findIndex(player => player.team === data.winningTeam) as Side,
-      () => `Won after holding only ${Math.round(lowest.share * 100)}% of the fighting strength at ${matchDuration(lowest.time)}.`);
+      () => `${winners > 1 ? 'With allies, won' : 'Won'} after holding only ${Math.round(lowest.share * 100)}% of the fighting strength at ${matchDuration(lowest.time)}.`);
   }
   const ratio = (player: ChroniclePlayer) => player.destroyed / Math.max(1, player.lost);
   give('Best fighter', leader(players.map(player => player.destroyed >= 300 ? ratio(player) : undefined), 1.25),
