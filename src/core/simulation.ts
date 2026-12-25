@@ -19,7 +19,7 @@ import { planWall } from './wall-line';
 import type { WallPlan } from './wall-line';
 import type { SpecialistHooks } from './specialist-systems';
 import type { SpecialistSource } from './specialist-types';
-import { aiProfile, chooseAiRecruit, gentleSize, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from './ai-policy';
+import { aiProfile, DEFAULT_WORKERS, chooseAiRecruit, gentleSize, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from './ai-policy';
 import type { Drive, EnemyMemory, EnemyObservation } from './ai-policy';
 import { buildingAgeRequired, canCompleteResearch, playerAge, researchRequirement, upgradeAppliesTo } from './progression';
 import { isPlayerCommand } from './commands';
@@ -1492,7 +1492,7 @@ export function runAI(s:GameState,side:Side=1):void{
   if(builder)issueCommand(s,side,{type:'repair',ids:[builder.id],target:site.id});
  }
  const recruitDefinitions=aiRecruitDefinitions(s,side),workerDefinition=recruitDefinitions.find(d=>d.role==='worker');
- if(workerDefinition&&workers.length+ hq.queue.filter(r=>r==='worker').length<(drive?drive.workers[age-1]:age===1?profile.workerTarget:age===2?profile.workerTarget+6:profile.workerTarget+11)&&hq.queue.length<profile.trainingQueue)issueCommand(s,side,{type:'train',id:hq.id,role:'worker',...(workerDefinition.id===f.units.worker.id?{}:{definitionId:workerDefinition.id})});
+ if(workerDefinition&&workers.length+ hq.queue.filter(r=>r==='worker').length<(drive?drive.workers[age-1]+profile.workerTarget-DEFAULT_WORKERS:age===1?profile.workerTarget:age===2?profile.workerTarget+6:profile.workerTarget+11)&&hq.queue.length<profile.trainingQueue)issueCommand(s,side,{type:'train',id:hq.id,role:'worker',...(workerDefinition.id===f.units.worker.id?{}:{definitionId:workerDefinition.id})});
  const researchPlan:UpgradeId[]=config.opening==='cavalry-raids'?['town-age','worker-harvest','worker-speed','citadel-age']:['worker-harvest','worker-speed','town-age','citadel-age'];
  // Buildings come after the ages, except for a commander that relies on them.
  const fortifying=config.personality==='fortify'||buildings.filter(b=>b.role==='tower').length>=2;

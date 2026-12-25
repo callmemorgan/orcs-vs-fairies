@@ -29,7 +29,7 @@ export interface AiProfile {
  drive?:Drive;
 }
 export interface Drive {
- /** Workers wanted in each age, most barracks, and foundations that may be under construction at once. */
+ /** Workers that a balanced commander wants in each age, most barracks, and foundations that may be under construction at once. */
  workers:readonly [number,number,number]; barracks:number; sites:number;
  /** Seconds until the first tower, and how much larger than usual an attack is. */
  towerAt:number; wave:number; waveInterval:number;
@@ -59,8 +59,10 @@ const AI_DIFFICULTY_PROFILES:Record<AiDifficulty,Pick<AiProfile,'decisionInterva
  // A third troop in the queue ties up money that the economy needs sooner.
  hard:{decisionInterval:.55,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12,drive:Object.freeze({workers:[14,20,26],barracks:5,sites:1,towerAt:120,wave:1.15,waveInterval:1} as const)},
 };
+/** Workers of a balanced commander in the first age. Other personalities want more or fewer at every level. */
+export const DEFAULT_WORKERS=13;
 const AI_PERSONALITY_PROFILES:Record<AiPersonality,Pick<AiProfile,'workerTarget'|'attackSizeFactor'|'waveIntervalFactor'|'expansionWorkers'|'scoutAt'>> = {
- balanced:{workerTarget:13,attackSizeFactor:1,waveIntervalFactor:1,expansionWorkers:13,scoutAt:65},
+ balanced:{workerTarget:DEFAULT_WORKERS,attackSizeFactor:1,waveIntervalFactor:1,expansionWorkers:13,scoutAt:65},
  rush:{workerTarget:9,attackSizeFactor:.65,waveIntervalFactor:.55,expansionWorkers:16,scoutAt:35},
  fortify:{workerTarget:13,attackSizeFactor:1.4,waveIntervalFactor:1.4,expansionWorkers:15,scoutAt:80},
  expand:{workerTarget:17,attackSizeFactor:1.2,waveIntervalFactor:1.2,expansionWorkers:10,scoutAt:45},

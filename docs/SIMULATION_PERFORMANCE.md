@@ -42,4 +42,14 @@ The matches themselves differ between the rules, so this compares similar games,
 
 Rules 4.3.0 add gates that admit one team, allied marches and new choices for commanders. Average CPU time of a step in the first seven minutes, old and new rules taking turns twice on a busy machine: 0.58 ms before and 0.59 ms after over four medium 1v1 matches, and 1.23 ms before and 1.13 ms after over two large 2v2 matches. A second navigation grid is kept only for a team that owns a finished gate.
 
+Rules 4.4.0 leave the 100-unit benchmark where it was: the fastest of six runs took 478 to 517 ms of CPU time under 4.3.0 and 488 to 536 ms under 4.4.0, taking turns three times. Hard and brutal commanders have more troops, so their matches cost more. CPU time per step in the first 7,000 ticks of a large 2v2 (seed 4127), each measured once on a busy machine:
+
+| Level | Average 4.3.0 | Average 4.4.0 | 99.9% 4.3.0 | 99.9% 4.4.0 | Longest 4.3.0 | Longest 4.4.0 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Normal | 1.10 ms | 1.16 ms | 23 ms | 27 ms | 62 ms | 54 ms |
+| Hard | 1.30 ms | 1.49 ms | 24 ms | 22 ms | 58 ms | 59 ms |
+| Brutal | | 2.01 ms | | 38 ms | | 54 ms |
+
+A commander that decides twice a second looks for building sites only in every second decision, because testing whether a site would wall something in is the slowest part of its turn.
+
 To check that a change keeps results, compare the `hash` of `npm run --silent lab -- match` across factions, sizes and seeds before and after. `tests/navigation-grid.test.ts` compares updated grids with new ones.
