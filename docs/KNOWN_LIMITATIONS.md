@@ -13,6 +13,7 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 
 ## Rules and balance
 
+- Last Stand is tuned with computer defenders, not with people. It is not played online, and a best result also counts when the match was loaded from a save.
 - The factions are close, not equal. In 1,080 games between computer players under rules 4.3.0 their share of wins ran from 46% to 54%, but Ironclad won 68% on large maps, and Wild Court 38% there. The second player won 56%. A hard commander beat a normal one in only 64 of 120 games. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
 - Pikes, cavalry and siege engines share their base statistics across factions. They differ in name, artwork, cavalry and siege abilities, and the Automata cavalry's shield.
 - Only two technology choices exclude each other: one for ranged troops and one for pikes.

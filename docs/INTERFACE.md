@@ -25,6 +25,7 @@ The first script holds only this screen: `src/main.ts`, `src/ui/StartMenu.ts` an
 | `online-match.ts`, `cosmetic-loadouts.ts` | Server connection, account and cosmetics |
 | `hud-callbacks.ts`, `session-tools-host.ts` | What the HUD and the session dialog can read and ask |
 | `toolbar-panels.ts`, `battle-panels.ts` | The tools in the rail and those that arrive with the engine |
+| `last-stand.ts`, `last-stand-records.ts` | The Last Stand dialog, wave strip, horns, result and best results. See [Last Stand](LAST_STAND.md). |
 | `modals.ts` | Which dialog is open, and the pause that goes with it |
 | `benchmark.ts`, `diagnostics.ts`, `development-match.ts` | `?benchmark=1`, `window.rts`, `?qa` and `?lab=1` |
 
