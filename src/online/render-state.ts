@@ -124,7 +124,7 @@ export function observationToRenderState(view:PlayerObservation,role:'player'|'s
     // Using an allowlist also discards accidental private fields in hostile records.
     const entity:Entity={
       tactics:copyTactics(source.tactics,false),factionState:copyFactionState(source.factionState,false),id:source.id,side:source.side,kind:source.kind,role:source.role,x:source.x,y:source.y,...(source.level===undefined?{}:{level:source.level}),definitionId:source.definitionId,definitionFaction:source.definitionFaction,
-      hp:source.hp,maxHp:source.maxHp,progress:source.progress,gateOpen:source.gateOpen,
+      hp:source.hp,maxHp:source.maxHp,progress:source.progress,gateOpen:source.gateOpen,...(source.gateBarred?{gateBarred:true}:{}),
       shield:source.shield,maxShield:source.maxShield,raised:source.raised,
       entrenchedAt:source.entrenchedAt,surgeUntil:source.surgeUntil,
       facing:source.facing,animation:['idle','walk','attack','death'].includes(source.animation)?source.animation as Entity['animation']:'idle',animTime:source.animTime,

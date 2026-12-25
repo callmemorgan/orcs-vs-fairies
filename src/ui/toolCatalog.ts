@@ -20,6 +20,7 @@ export const TOOL_CATALOG: Readonly<Record<string, ToolEntry>> = {
   'Photo mode': { group: 'session', icon: 'M4 8h4l2-3h4l2 3h4v11H4zM12 10a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6' },
   'Controls': { group: 'session', icon: 'M3 7h18v10H3zM7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17.5 10.5h.01M8 14h8' },
   'Display settings': { group: 'session', icon: 'M3 5h18v11H3zM9 20h6M12 16v4M7 9h4M7 12h7' },
+  'Sound settings': { group: 'session', icon: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10' },
   'Report a bug': { group: 'session', icon: 'M8 9V8a4 4 0 0 1 8 0v1M7 10h10v5a5 5 0 0 1-10 0zM3 9l4 3M3 16h4M21 9l-4 3M21 16h-4M12 11v8' },
   'Missions and realms': { group: 'play', icon: 'M9 4L4 6v14l5-2 6 2 5-2V4l-5 2zM9 4v14M15 6v14' },
   'Online': { group: 'play', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18' },

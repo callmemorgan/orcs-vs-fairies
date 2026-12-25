@@ -140,6 +140,8 @@ def pack(source:Path,out:Path,kinds=('units','buildings','environment'),asset_id
         data=json.loads(env.read_text());entries=data.get('assets',data) if isinstance(data,dict) else data
         if isinstance(entries,dict):entries=[dict(v,id=k) for k,v in entries.items()]
         for item in entries:
+            # These five are the first models of the classic plains, on the sheet of pack_scenery.py.
+            if item['id'] in ('tree-oak','tree-pine','ore','crystal','stump'):continue
             path=env.parent/item['file'];filename=f"{item['id']}.webp"
             asset={**item,'kind':'environment','image':f'/assets/{filename}'}
             size=(item['width'],item['height'])

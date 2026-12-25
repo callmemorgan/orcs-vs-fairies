@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONTROL_ACTIONS, displayBinding } from '../src/game/Controls';
-import { isTouchOnly, mountDeviceNotice } from '../src/ui/DeviceNotice';
-import { LOADING_TIPS, loadingTip } from '../src/ui/LoadingScreen';
+import { LOADING_TIPS, loadingTip, TOUCH_TIPS } from '../src/ui/LoadingScreen';
+import { inputWords, isTouchOnly, setInput, touchInput, watchInput } from '../src/ui/touch-mode';
 import { matchDuration, summarizeMatch } from '../src/ui/MatchResult';
 import { mountSeedField, PLAYED_STORAGE_KEY } from '../src/ui/SeedField';
 
@@ -48,14 +48,24 @@ it('summarizes a match with the local player first', () => {
   expect([matchDuration(59.9), matchDuration(754), matchDuration(3671)]).toEqual(['0:59', '12:34', '1:01:11']);
 });
 
-describe('touch notice', () => {
+describe('input kind', () => {
   const pointers = (coarse: boolean, fine: boolean) => vi.spyOn(window, 'matchMedia').mockImplementation(query =>
     ({ matches: query.includes('coarse') ? coarse : fine }) as MediaQueryList);
-  it('appears only without a mouse, and once per visit', () => {
-    pointers(true, true); expect(isTouchOnly(window)).toBe(false); expect(mountDeviceNotice(document.body)).toBeNull();
-    pointers(true, false); const notice = mountDeviceNotice(document.body)!;
-    expect(notice.textContent).toContain('needs a mouse and keyboard');
-    notice.querySelector<HTMLButtonElement>('[data-device-continue]')!.click();
-    expect(document.querySelector('.device-notice')).toBeNull(); expect(mountDeviceNotice(document.body)).toBeNull();
+  it('starts with the device and then follows the last pointer', () => {
+    pointers(true, true); expect(isTouchOnly(window)).toBe(false);
+    pointers(true, false); const stop = watchInput(), page = document.documentElement;
+    expect(page.dataset.input).toBe('touch');
+    window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse' })); expect(page.dataset.input).toBe('mouse');
+    window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'pen' })); expect(touchInput.active).toBe(true);
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', movementX: 9 })); expect(touchInput.active).toBe(true);
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', movementX: 9 })); expect(touchInput.active).toBe(false);
+    stop(); setInput('mouse');
+  });
+  it('talks about taps only while a finger is in use', () => {
+    const text = 'Right-click to give orders'; expect(inputWords(text)).toBe(text);
+    setInput('touch');
+    expect(inputWords(text)).toBe('Tap to give orders'); expect(inputWords('Ability: click a visible target or ground. Esc cancels.')).toBe('Ability: tap a visible target or ground.');
+    for (let index = 0; index < TOUCH_TIPS.length; index++) expect(loadingTip(index)).not.toMatch(/press|click|key|\{/i);
+    setInput('mouse');
   });
 });

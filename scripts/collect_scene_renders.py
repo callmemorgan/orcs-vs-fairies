@@ -55,6 +55,9 @@ def collect():
     entries = []
     total = 0
     for aid, asset in assets.items():
+        if "biome" in asset:
+            # Built by art/blender/scenery.py, which writes its own masters.
+            continue
         slug = aid.replace(":", "-")
         kind = asset["kind"]
         size = (asset["width"], asset["height"])

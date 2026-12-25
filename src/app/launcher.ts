@@ -7,6 +7,7 @@ import type { SessionPlanning } from '../core/session-storage';
 import { ArtPrefetcher, battleArtUrls } from '../game/ArtPrefetch';
 import type { OnlineMatchConnection } from '../online/client';
 import type { OnlineRenderState } from '../online/render-state';
+import type { ChronicleData } from '../report/chronicle';
 import { awaitsBriefing } from './active-match';
 import type { App } from './app';
 import { mountBattlePanels } from './battle-panels';
@@ -16,6 +17,8 @@ export interface LaunchRequest {
   state: GameState;
   /** The recording so far, when a save continues it. */
   history?: ReplayArchive;
+  /** The record behind the battle report, up to this state. For a replay, of the whole recording. */
+  chronicle?: ChronicleData;
   /** Opens the state as a replay. */
   playback?: ReplayPlayer;
   /** Opens the state as a view of a match on the server. */
@@ -23,6 +26,8 @@ export interface LaunchRequest {
   planning?: SessionPlanning;
   /** Why this state can be looked at but not played. */
   inspectionReason?: string;
+  /** Shown once the battlefield is on screen. A mission briefing shows the campaign's own message instead. */
+  message?: string;
   /** From `ActiveMatch.supersede`. A newer token cancels this launch. */
   token?: number;
 }
@@ -73,6 +78,7 @@ export class Launcher {
     match.recorder?.dispose();
     match.recorder = undefined;
     replay.close();
+    this.app.reports.close();
     this.retire();
     shell.showMenu();
     seedField.offer();
@@ -88,7 +94,7 @@ export class Launcher {
 
   async warmArt() {
     const { menu } = this.app, manifest = await loadManifest();
-    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent]));
+    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent], this.app.skirmish.land));
   }
 
   private panels() { return this.app.battlePanels ??= mountBattlePanels(this.app, loadedEngine()!.panels); }
@@ -117,7 +123,7 @@ export class Launcher {
 
   private open(request: LaunchRequest, side: Side, { runtime }: Engine) {
     const { app } = this, { match, modals, replay, online, saves, campaign, shell } = app;
-    const { state, playback, remote, inspectionReason } = request;
+    const { state, playback, remote, inspectionReason, message } = request;
     const panels = this.panels(), briefing = !remote && awaitsBriefing(state);
     online.adopt(remote);
     panels.tactics.close();
@@ -143,8 +149,10 @@ export class Launcher {
         shell.ready();
         if (briefing) match.refreshHud();
         replay.ready();
+        app.camera.ready();
         if (match.scene && scenarioSessionForState(match.scene.state)) match.overlay = new runtime.ScenarioOverlay(match.scene, runtime.project);
         if (inspectionReason) shell.notice(inspectionReason);
+        else if (message && !briefing) shell.notice(message);
       },
       onStep: () => { campaign.step(); this.updatePlanning(); saves.autosave(); },
       onPhotoMode: enabled => { app.photo.show(enabled); campaign.update({ photo: enabled }); this.updatePlanning(); },
@@ -152,6 +160,7 @@ export class Launcher {
       onActionSlot: slot => { shell.activateActionSlot(slot); },
       viewBounds: () => { const { top, bottom } = shell.battlefieldBounds(); return { top: top * density, bottom: bottom * density }; },
     });
+    app.reports.begin({ previous: request.chronicle, replay: !!playback, remote: remote?.render });
     scene.inputBlocked = modals.blocksInput;
     scene.paused = !!playback || !!inspectionReason || modals.active || briefing;
     app.packages.update();
@@ -171,15 +180,21 @@ export class Launcher {
       type: Phaser.AUTO, parent: 'game-canvas', backgroundColor: '#14201e', roundPixels: false, transparent: false,
       scale: { mode: Phaser.Scale.FIT, width: Math.round(innerWidth * density), height: Math.round(innerHeight * density) },
       scene: [match.scene!],
+      // src/game/TouchControl.ts reads fingers itself. Phaser would also treat them as a left mouse button.
+      input: { touch: false },
       render: { antialias: true, antialiasGL: density === 1, pixelArt: false, smoothPixelArt: false, powerPreference: 'high-performance' },
       fps: { target: 144, smoothStep: false },
     });
+    let kept: { x: number; y: number; scrollX: number; scrollY: number } | undefined;
     const resize = () => {
       const camera = match.game === game ? match.scene?.cameras?.main : undefined;
-      const width = camera?.width ?? 0, height = camera?.height ?? 0;
+      // The edge of the map can push the view aside in the new shape. A tablet that is turned back finds its old place.
+      const place = camera && (kept && kept.scrollX === camera.scrollX && kept.scrollY === camera.scrollY ? kept : { x: camera.scrollX + camera.width / 2, y: camera.scrollY + camera.height / 2 });
       game.scale.setGameSize(Math.round(innerWidth * density), Math.round(innerHeight * density));
+      if (!camera || !place) return;
       // Keep the same ground in the middle of the window.
-      camera?.setScroll(camera.scrollX + (width - camera.width) / 2, camera.scrollY + (height - camera.height) / 2);
+      camera.setScroll(place.x - camera.width / 2, place.y - camera.height / 2);
+      kept = { x: place.x, y: place.y, scrollX: camera.clampX(camera.scrollX), scrollY: camera.clampY(camera.scrollY) };
     };
     window.addEventListener('resize', resize);
     game.events.once(Phaser.Core.Events.DESTROY, () => window.removeEventListener('resize', resize));

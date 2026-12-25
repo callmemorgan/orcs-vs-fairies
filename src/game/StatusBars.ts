@@ -1,4 +1,5 @@
 import { isCrewless, TACTICS } from '../core/tactics';
+import { emplaced, emplaceTime } from '../core/simulation';
 import type { Entity, GameState } from '../core/types';
 
 /** One line under the health bar. Only the most urgent activity is shown. */
@@ -15,7 +16,7 @@ export function activityOf(state: GameState, e: Entity, own: boolean, selected: 
   if (own && t?.capture) return { value: t.capture.progress, color: COLORS.capture };
   if (own && f?.tunnel) return { value: f.tunnel.progress, color: COLORS.progress };
   if (own && f?.corpseOrder) return { value: f.corpseOrder.progress, color: COLORS.corpses };
-  if (e.entrenchedAt !== undefined && state.time - e.entrenchedAt < 3) return { value: (state.time - e.entrenchedAt) / 3, color: COLORS.progress };
+  if (e.entrenchedAt !== undefined && !emplaced(state, e)) return { value: (state.time - e.entrenchedAt) / emplaceTime(state, e), color: COLORS.progress };
   if (own && t && t.morale < SHAKEN) return { value: t.morale / 100, color: t.morale < ROUTING ? COLORS.routing : COLORS.shaken };
   if (own && selected && t?.charge && t.charge.distance > 0.4) return { value: Math.min(1, t.charge.distance / TACTICS.chargeDistance), color: COLORS.charge };
   if (selected && t?.siegeCrew && !isCrewless(e) && t.siegeCrew.hp < t.siegeCrew.maxHp) return { value: t.siegeCrew.hp / t.siegeCrew.maxHp, color: COLORS.crew };

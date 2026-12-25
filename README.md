@@ -2,7 +2,7 @@
 
 A real-time strategy game that runs in the browser. Pick one of six factions, build a settlement, gather wood, ore and crystal, advance through three ages and destroy every enemy stronghold. Fight computer players, play missions and a conquest campaign, or meet other people online.
 
-**[Play it now](https://orcs-v-fairies.morganafaye.dev)** on a computer with a mouse, a keyboard and a screen of at least 1280 × 720.
+**[Play it now](https://orcs-v-fairies.morganafaye.dev)** on a computer, best with a screen of at least 1280 × 720, on a tablet, or on a phone held sideways.
 
 ![An Ironclad settlement under attack](docs/battlefield.webp)
 
@@ -26,12 +26,15 @@ A seed reproduces the terrain and resources of a map. Maps are 36, 48, 64 or 88 
 | Attack-move, hold, cancel orders, ability | A then click, H, X, Q |
 | Queue orders | Hold Shift |
 | Build and recruit | Z, C, B, V, N, M, or click the pictures |
+| Wall | Choose the wall, then drag from one end to the other. Hold Shift to add more lines |
 | Control groups | Ctrl+number saves, number recalls, twice centers |
 | Whole army, next idle worker | F2, period |
 | Camera | Arrows, W/S/D, middle-drag, mouse wheel, minimap |
 | Headquarters, last alert | Space, E |
 
-Every key can be changed under **Controls**. Right-click with a headquarters or barracks selected to set its rally point; new workers start gathering when it is on a deposit. Hover any command for its cost, shortcut and the reason it is unavailable. **Technologies** shows the three ages, explained in [three ages](docs/THREE_AGES.md). The [interface guide](docs/INTERFACE.md) covers the start screen, the tool rail, replays and online matches.
+On a touch screen, drag to move the view and pinch to zoom. Tap a unit to select it, tap twice for all of its kind, and tap the ground or a target to give the order that fits. Hold a finger still and then drag to select everyone in a box. A strip of buttons holds the rest, and holding any button explains it. The [interface guide](docs/INTERFACE.md#touch) has the details.
+
+Every key can be changed under **Controls**. Right-click with a headquarters or barracks selected to set its rally point; new workers start gathering when it is on a deposit. Hover any command for its cost, shortcut and the reason it is unavailable. **Technologies** shows the three ages, explained in [three ages](docs/THREE_AGES.md). After a battle, the report shows what decided it, and a click on any moment plays it again. In replays, **Director** moves the camera to the action. The [interface guide](docs/INTERFACE.md) covers the start screen, the tool rail, replays and online matches.
 
 ## Run it locally
 
@@ -46,7 +49,7 @@ Open [127.0.0.1:5173](http://127.0.0.1:5173). For the production build, use `npm
 
 ## Develop
 
-The simulation in `src/core` steps 20 times a second and knows nothing about rendering. Browser players, the computer player, the server and terminal agents all give it the same validated commands. `src/game` draws it with Phaser, `src/ui` and `src/app` hold the interface, and `src/server` runs online matches.
+The simulation in `src/core` steps 20 times a second and knows nothing about rendering. Browser players, the computer player, the server and terminal agents all give it the same validated commands. `src/game` draws it with Phaser, `src/audio` composes and plays its sound, `src/ui` and `src/app` hold the interface, and `src/server` runs online matches.
 
 | Command | Use |
 | --- | --- |
@@ -108,6 +111,7 @@ Merges to `master` are tested, built and released automatically to a k3s cluster
 | Interface | [Interface guide](docs/INTERFACE.md), [controls and settings](docs/CONTROLS_SETTINGS.md) |
 | Saves, replays and mods | [Save format](docs/SESSION_FORMAT.md), [content packages](docs/MOD_PACKAGES.md) |
 | Online matches | [Server deployment](docs/SERVER_DEPLOYMENT.md), [hosted team proof](docs/hosted-team-proof.md) |
+| Sound | [Music, effects and ambience](docs/SOUND.md) |
 | Rendering | [Runtime artwork](docs/ASSET_RUNTIME.md), [browser benchmark](docs/PERFORMANCE_PROTOCOL.md) |
 | Feature list with evidence | [Hundred features](docs/features/README.md) |
 | Records of earlier work | [Expansion to six factions](docs/EXPANSION_DAY.md), [Dwarves and Undead](docs/FACTION_EXPANSION.md), [interface overhaul](docs/UI_OVERHAUL.md), [rendering investigation](docs/PERFORMANCE_INVESTIGATION.md), [first requirements](docs/REQUIREMENTS.md), [first code contract](docs/CONTRACT.md), [art plan](docs/ART_PIPELINE.md), [hundred-feature design](docs/HUNDRED_FEATURE_ARCHITECTURE.md) |

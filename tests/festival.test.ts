@@ -91,7 +91,7 @@ describe('festival art', () => {
   });
 
   it('keeps the canvas of snowed scenery, so clicks still match', () => {
-    for (const id of ['tree-oak', 'tree-pine', 'stump', 'sapling']) {
+    for (const id of ['sapling']) {
       const { width, height, anchor } = manifest[id];
       expect(index[id]).toEqual({ width, height, anchor });
     }

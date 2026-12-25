@@ -221,7 +221,7 @@ def run():
     except TypeError:
         pass
     manifest = json.loads((ROOT / "public/assets/manifest.json").read_text())
-    targets = {k: v["kind"] for k, v in manifest["assets"].items()}
+    targets = {k: v["kind"] for k, v in manifest["assets"].items() if "biome" not in v}
     targets.update({"ui-halt": "ui", "ui-hold": "ui"})
     names = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else list(targets)
     names = [a for a in names if a not in ("--check-only", "--full")] or list(targets)

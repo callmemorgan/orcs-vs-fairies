@@ -7,11 +7,11 @@ import type { FactionId, MapSize } from './core/types';
 import { festival } from './festival/season';
 import { ControlProfiles } from './game/Controls';
 import { savesData } from './game/data-saver';
-import { mountDeviceNotice } from './ui/DeviceNotice';
 import { mountMenuSidebar } from './ui/MenuSidebar';
 import { mountSeedField } from './ui/SeedField';
 import { SkirmishOptions } from './ui/SkirmishOptions';
 import { mountStartMenu } from './ui/StartMenu';
+import { watchInput } from './ui/touch-mode';
 import { mountWorldBiome } from './ui/WorldBiome';
 
 // This file and what it imports are the first download, so none of it may reach the
@@ -20,6 +20,7 @@ import { mountWorldBiome } from './ui/WorldBiome';
 const root = document.querySelector<HTMLElement>('#app')!;
 const browserStorage = () => { try { return window.localStorage; } catch { return null; } };
 
+watchInput();
 const menu = mountStartMenu(root, (...setup) => void begin(...setup));
 const seedField = mountSeedField(menu.seedInput, menu.randomSeedButton, location.search, browserStorage());
 const biome = mountWorldBiome(menu.mapSettings);
@@ -82,7 +83,6 @@ function warmUp() {
   loadApplication().then(app => app.warm()).catch(() => {});
 }
 
-if (!pageOptions.benchmark && !pageOptions.lab) mountDeviceNotice(root);
 if (pageOptions.benchmark) void loadApplication().then(app => app.startBenchmark());
 else if (pageOptions.lab) void loadApplication().then(app => app.startDevelopmentMatch());
 else if (pageOptions.editor) void loadApplication().then(app => { void app.openEditor(); return app.warm(); });

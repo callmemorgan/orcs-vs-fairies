@@ -1,6 +1,8 @@
 import type { Cost, Side, TeamId, UnitRole, Vec } from './types';
 import { length2D } from './geometry';
 import { levelOf, sameLevel } from './world-map';
+import { MAX_TEAM_MARCHES } from './team-march';
+import type { TeamMarch } from './team-march';
 
 export const TEAM_ATTACK_MIN_FIGHTERS=4;
 export const TEAM_ATTACK_MIN_PARTICIPANTS=2;
@@ -42,7 +44,7 @@ export interface AllyDirective {
 export interface TeamAiTransfer {id:number;sender:Side;recipient:Side;resources:Cost;time:number}
 export interface TeamAiState {
  coordinator:TeamAiCoordinator;directives:AllyDirective[];nextDirectiveId:number;
- nextTransferId:number;transfers:TeamAiTransfer[];
+ nextTransferId:number;transfers:TeamAiTransfer[];marches?:TeamMarch[];
 }
 export interface TeamAiAssignment {
  side:Side;role:'defend'|'scout'|'expand'|'attack';ids:number[];destination:Vec;
@@ -56,7 +58,7 @@ export function emptyTeamAiState():TeamAiState {
 }
 export function hasTeamAiMemory(state:TeamAiState):boolean {
  return state.nextDirectiveId!==1||state.nextTransferId!==1||state.coordinator.nextWaveId!==1||
-  state.directives.length>0||state.transfers.length>0||state.coordinator.reservations.length>0||state.coordinator.waves.length>0;
+  state.directives.length>0||state.transfers.length>0||state.coordinator.reservations.length>0||state.coordinator.waves.length>0||!!state.marches?.length;
 }
 const point=(v:Vec):Vec=>({x:v.x,y:v.y,...(v.level===undefined?{}:{level:v.level})});
 const distance=(a:Vec,b:Vec)=>sameLevel(a,b)?length2D(a.x-b.x,a.y-b.y):Infinity;
@@ -210,7 +212,7 @@ export function validateTeamAiState(value:unknown,context:TeamAiValidationContex
  const assignedLevel=(ids:number[],destination:Vec,path:string,active=true)=>{if(active&&context.entityLevels&&ids.some(id=>context.entityLevels!.get(id)!==levelOf(destination)))fail(path,'assigned entity is on a different or missing level');};
  const cost=(v:unknown,path:string):Cost=>{const c=object(v,path,['wood','ore','crystal']);const result={wood:number(c.wood,`${path}.wood`,0,1e9),ore:number(c.ore,`${path}.ore`,0,1e9),crystal:number(c.crystal,`${path}.crystal`,0,1e9)};if(!result.wood&&!result.ore&&!result.crystal)fail(path,'empty resources');return result;};
  const allies=(a:Side,b:Side,path:string)=>{if(a===b||context.teams[a]!==context.teams[b])fail(path,'expected distinct allies');};
- const root=object(value,'state',['coordinator','directives','nextDirectiveId','nextTransferId','transfers']);
+ const root=object(value,'state',['coordinator','directives','nextDirectiveId','nextTransferId','transfers'],['marches']);
  const saved=object(root.coordinator,'coordinator',['nextWaveId','reservations','waves']);
  const nextWaveId=number(saved.nextWaveId,'coordinator.nextWaveId',1,1e12,true),nextDirectiveId=number(root.nextDirectiveId,'nextDirectiveId',1,1e12,true),nextTransferId=number(root.nextTransferId,'nextTransferId',1,1e12,true);
  const reservationKeys=new Set<string>();
@@ -253,5 +255,19 @@ export function validateTeamAiState(value:unknown,context:TeamAiValidationContex
  });
  const transferIds=new Set<number>();
  const transfers=list(root.transfers,'transfers',MAX_TEAM_TRANSFERS).map((v,i):TeamAiTransfer=>{const path=`transfers[${i}]`,t=object(v,path,['id','sender','recipient','resources','time']),transferId=number(t.id,`${path}.id`,1,nextTransferId-1,true);if(transferIds.has(transferId))fail(path,'duplicate transfer ID');transferIds.add(transferId);const sender=side(t.sender,`${path}.sender`),recipient=side(t.recipient,`${path}.recipient`);allies(sender,recipient,path);return {id:transferId,sender,recipient,resources:cost(t.resources,`${path}.resources`),time:when(t.time,`${path}.time`)};});
- return {coordinator:{nextWaveId,reservations,waves},nextDirectiveId,directives,nextTransferId,transfers};
+ if(root.marches===undefined)return {coordinator:{nextWaveId,reservations,waves},nextDirectiveId,directives,nextTransferId,transfers};
+ const marchIds=new Set<number>(),marchers=new Set<number>();
+ const marches=list(root.marches,'marches',MAX_TEAM_MARCHES).map((v,i):TeamMarch=>{
+  const path=`marches[${i}]`,m=object(v,path,['id','teamId','target','staging','phase','startedAt','participants'],['leader','raid']),marchId=number(m.id,`${path}.id`,1,nextWaveId-1,true),teamId=number(m.teamId,`${path}.teamId`,0,7,true) as TeamId;
+  if(m.raid!==undefined&&m.raid!==true)fail(path,'invalid raid flag');
+  if(marchIds.has(marchId))fail(path,'duplicate march ID');marchIds.add(marchId);
+  const target=position(m.target,`${path}.target`),staging=position(m.staging,`${path}.staging`),owners=new Set<Side>();
+  const member=(v:unknown,p:string):Side=>{const owner=side(v,p);if(context.teams[owner]!==teamId||owners.has(owner))fail(p,'duplicate or hostile participant');owners.add(owner);return owner;};
+  const leader=m.leader===undefined?undefined:member(m.leader,`${path}.leader`);
+  const participants=list(m.participants,`${path}.participants`,8).map((v,j)=>{const ppath=`${path}.participants[${j}]`,p=object(v,ppath,['side','ids']),owner=member(p.side,`${ppath}.side`);const ids=unique(list(p.ids,`${ppath}.ids`,500),`${ppath}.ids`,id);if(!ids.length)fail(ppath,'empty participant');for(const n of ids){if(marchers.has(n)||context.entitySides&&context.entitySides.get(n)!==owner)fail(ppath,'marching entity is shared, missing or owned by somebody else');marchers.add(n);}assignedLevel(ids,target,`${ppath}.ids`);return {side:owner,ids};});
+  if(!participants.length)fail(path,'empty march');
+  return {id:marchId,teamId,target,staging,phase:choice(m.phase,`${path}.phase`,['gather','assault']),startedAt:when(m.startedAt,`${path}.startedAt`),...(leader===undefined?{}:{leader}),...(m.raid?{raid:true as const}:{}),participants};
+ });
+ if(!marches.length)fail('marches','empty list');
+ return {coordinator:{nextWaveId,reservations,waves},nextDirectiveId,directives,nextTransferId,transfers,marches};
 }

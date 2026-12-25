@@ -1,4 +1,5 @@
 import { availableUnits, contentFactions, upgradesFor, type ContentBundle } from './content-registry';
+import { SPECIALIST_TECH } from './content';
 import { levelOf } from './world-map';
 import type { Age, Cost, GameState, MatchPlayerConfig, Side, TeamId, FactionId } from './types';
 
@@ -96,10 +97,14 @@ export function validateModeRoster(state:GameState):void {
  if(state.draft.status==='complete'&&state.players.some((_player,side)=>state.teams[side]!==state.rules.survival.defenderTeam&&!availableUnits(state,side as Side).some(unit=>unit.role!=='worker'&&definitionAllowed(state,side as Side,unit.id))))throw new Error('Every wave slot needs an enabled combat unit.');
 }
 
+const NEW_IN_4_3:ReadonlySet<string>=new Set(['core:braced-pikes','core:pike-drill','core:masonry','core:tower-crews',...Object.values(SPECIALIST_TECH)]);
 /** Validate the stored turn history by replaying every legal choice from the rules. */
 export function validateDraftState(value:unknown,players:Pick<MatchPlayerConfig,'id'|'factionId'>[],rules:MatchRules,content?:ContentBundle):DraftState {
  const d=fields(value,['status','turn','remainingTicks','order','banned','picks','pool'],'draft state'),expected=createDraft(players,rules,content);
  const turn=num(d.turn,0,expected.order.length,'draft turn',true);
+ // A match from before rules 4.3.0 keeps the pool it was drafted from.
+ const earlier=expected.pool.filter(id=>!NEW_IN_4_3.has(id));
+ if(JSON.stringify(d.pool)===JSON.stringify(earlier))expected.pool=earlier;
  if(JSON.stringify(d.order)!==JSON.stringify(expected.order)||JSON.stringify(d.pool)!==JSON.stringify(expected.pool))throw new Error('Draft order or pool differs from the match rules.');
  if(!Array.isArray(d.banned)||!Array.isArray(d.picks)||d.picks.length!==players.length||d.picks.some(p=>!Array.isArray(p)||p.length>rules.draft.pickRounds||p.some(id=>typeof id!=='string')))throw new Error('Invalid saved draft choices.');
  const choices=d.picks as string[][];

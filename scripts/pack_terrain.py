@@ -13,10 +13,11 @@ from sprite_sampling import sample
 
 ROOT = Path(__file__).resolve().parent.parent
 MASTERS = ROOT / "art/blender/raw/terrain"
+SCENERY = ROOT / "art/blender/raw/scenery"
 OUTPUT = ROOT / "public/assets/terrain-sheet.webp"
 
 # World pixels, as in SHEET. MASTER and DENSITY are texels per world pixel.
-CELL, COLUMNS, WIDTH, HEIGHT, CENTER = 72, 8, 576, 296, (36, 48)
+CELL, COLUMNS, WIDTH, HEIGHT, CENTER = 72, 8, 576, 328, (36, 48)
 MEAN_Y, MEAN_SIZE = 216, 12
 DRESSING_Y, DRESSING_CELL, DRESSING_COLUMNS = 230, (48, 32), 12
 MASTER, DENSITY = 4, 2
@@ -30,13 +31,21 @@ TILES = [
 DRESSING = [
     "tuft", "tall-grass", "dry-grass", "frost-grass", "clover", "fern", "daisies", "bluebells", "buttercups", "mushrooms",
     "glowcaps", "pebbles", "beach-stones", "shells", "leaves", "twigs", "driftwood", "bones", "skull",
+    "prickly-pear", "barrel-cactus", "tumbleweed", "dry-shrub", "snowy-shrub", "snow-mound", "winter-berries",
+    "cattails", "marigolds", "mossy-log", "toadstools", "foxgloves", "seedling", "stalagmites",
 ]
 # Average color of the slab under the rock artwork, which the boulders hide.
 SLAB = (139, 155, 160)
-# The visible part of the pine, down to the foot of its trunk, in world pixels.
-PINE = (38, 53, 147, 208)
-# Small conifers, back to front as (x, foot y, height) around the tile center. They mark forest as impassable.
-THICKET = [(-3, -5, 25), (12, -1, 23), (-15, 1, 24), (1, 5, 26), (16, 6, 19), (-9, 10, 21), (7, 12, 20)]
+# The foot of a tree on its canvas, and the last row that belongs to its trunk rather than the plants around it.
+FOOT = (96, 211)
+# Small forest trees, back to front as (model, x, foot y, height) around the tile center. They mark forest as
+# impassable, and four mixtures keep a large wood from repeating one stamp.
+THICKETS = [
+    [("spruce", -4, -6, 39), ("pine", 13, -2, 32), ("cedar", -17, 1, 34), ("pine", 2, 5, 34), ("spruce", 17, 7, 28), ("alder", -9, 11, 25), ("pine", 7, 13, 24)],
+    [("cedar", 5, -6, 40), ("alder", -12, -2, 31), ("spruce", 18, 1, 33), ("elder-oak", -3, 5, 30), ("pine", -18, 7, 29), ("spruce", 10, 11, 29), ("pine", -6, 13, 23)],
+    [("pine", -9, -6, 35), ("spruce", 7, -4, 38), ("alder", 19, 3, 28), ("elder-oak", -13, 5, 27), ("cedar", 4, 7, 34), ("pine", 14, 12, 25), ("spruce", -5, 13, 27)],
+    [("elder-oak", 4, -4, 31), ("spruce", -15, -2, 36), ("cedar", 17, 3, 33), ("spruce", -3, 6, 37), ("alder", 9, 11, 25), ("pine", -13, 11, 27), ("pine", 19, 11, 21)],
+]
 
 
 def master(name):
@@ -59,18 +68,31 @@ def tile(name):
     return result
 
 
-def thicket():
-    pine, cell = master("pine").crop([v * MASTER for v in PINE]), Image.new("RGBA", (CELL * MASTER, CELL * MASTER))
-    for x, foot, height in THICKET:
-        size = (round(height * MASTER * pine.width / pine.height), height * MASTER)
-        tree = pine.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
-        cell.alpha_composite(tree, (round((CENTER[0] + x) * MASTER - size[0] / 2), (CENTER[1] + foot - height) * MASTER))
+def thicket(trees):
+    cell = Image.new("RGBA", (CELL * MASTER, CELL * MASTER))
+    for name, x, foot, height in trees:
+        path = SCENERY / ("temperate-pine.png" if name == "pine" else f"forest-{name}.png")
+        with Image.open(path) as image:
+            tree = image.convert("RGBA")
+        top = tree.getbbox()[1]
+        reach = height * MASTER / (FOOT[1] * MASTER - top)
+        tree = tree.crop((0, top, tree.width, FOOT[1] * MASTER))
+        size = (round(tree.width * reach), height * MASTER)
+        tree = tree.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
+        left, up = round((CENTER[0] + x) * MASTER - FOOT[0] * MASTER * reach), (CENTER[1] + foot - height) * MASTER
+        # A crown may lean out of the cell only through its transparent border.
+        if min(left + tree.getbbox()[0], up, cell.width - left - tree.getbbox()[2]) < MASTER:
+            raise ValueError(f"{name} does not fit its thicket")
+        layer = Image.new("RGBA", cell.size)
+        layer.paste(tree, (left, up))
+        cell.alpha_composite(layer)
     return cell
 
 
 def main():
     sheet = Image.new("RGBA", (WIDTH * DENSITY, HEIGHT * DENSITY))
-    cells = [tile(name) for name in TILES] + [placed(master("boulders")), thicket()]
+    cells = [tile(name) for name in TILES] + [placed(master("boulders"))]
+    cells += [thicket(trees) for trees in THICKETS] + [placed(master(f"boulders-{i}")) for i in (1, 2)]
     for slot, cell in enumerate(cells):
         small = sample(cell, (CELL * DENSITY, CELL * DENSITY))
         sheet.paste(small, (slot % COLUMNS * CELL * DENSITY, slot // COLUMNS * CELL * DENSITY))

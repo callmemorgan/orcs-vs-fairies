@@ -1,0 +1,9 @@
+.recorded-battle { margin: 14px 0; padding: 4px 14px 14px; border: 1px solid var(--edge); border-left: 4px solid var(--accent); border-radius: var(--radius-control); background: var(--surface-sunken); }
+.recorded-battle p { line-height: 1.5; color: var(--ink-soft); }
+.recorded-battle dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0; }
+.recorded-battle dt { color: var(--accent); }
+.recorded-battle dd { margin: 0; overflow-wrap: anywhere; }
+.recorded-battle summary { cursor: pointer; margin: 10px 0; }
+.recorded-battle ol { margin: 0; padding-left: 22px; columns: 2; line-height: 1.6; }
+.recorded-battle-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+@media (max-width: 600px) { .recorded-battle ol { columns: 1; } }

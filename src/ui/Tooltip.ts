@@ -1,3 +1,5 @@
+import { inputWords, touchInput } from './touch-mode';
+
 /** One tooltip for pointer and keyboard users, including unavailable actions. */
 export function createTooltip(root: HTMLElement) {
   const tip = document.createElement('aside');
@@ -19,6 +21,8 @@ export function createTooltip(root: HTMLElement) {
   let pointerY = NaN;
   /** Something with a tooltip appeared under a pointer at rest. It waits for the pointer to move. */
   let resting = false;
+  /** The last press was a key. A tap also moves the focus, but asks for no explanation. */
+  let keyed = false;
   /** Heading of the last tooltip shown for the pointer. A rebuilt panel keeps explaining the same order. */
   let explained: string | undefined;
   const heading = (element: HTMLElement) => element.dataset.tooltip!.split('</h3>')[0];
@@ -61,7 +65,7 @@ export function createTooltip(root: HTMLElement) {
     let markupChanged = false;
     if (target.dataset.tooltip !== markup) {
       markup = target.dataset.tooltip!;
-      tip.innerHTML = markup;
+      tip.innerHTML = inputWords(markup);
       markupChanged = true;
     }
     const wasHidden = tip.hidden;
@@ -91,6 +95,8 @@ export function createTooltip(root: HTMLElement) {
   root.addEventListener(
     'pointerover',
     (e) => {
+      // A finger has no rest position. The touch strip shows the tooltip after a long press.
+      if (touchInput.active) return;
       const next = owner(e.target);
       // The browser also sends this event when the page changes below a pointer at rest.
       const moved = e.clientX !== pointerX || e.clientY !== pointerY;
@@ -134,6 +140,7 @@ export function createTooltip(root: HTMLElement) {
   root.addEventListener(
     'focusin',
     (e) => {
+      if (touchInput.active && !keyed) return;
       focused = owner(e.target);
       hovered = null;
       refresh();
@@ -143,15 +150,16 @@ export function createTooltip(root: HTMLElement) {
   root.addEventListener(
     'focusout',
     (e) => {
-      focused = owner(e.relatedTarget);
+      focused = touchInput.active && !keyed ? null : owner(e.relatedTarget);
       refresh();
     },
     options,
   );
-  root.addEventListener('pointerdown', hide, options);
+  root.addEventListener('pointerdown', () => { keyed = false; hide(); }, options);
   window.addEventListener(
     'keydown',
     (e) => {
+      keyed = true;
       if (e.key === 'Escape') hide();
     },
     options,
@@ -160,6 +168,14 @@ export function createTooltip(root: HTMLElement) {
   return {
     refresh,
     hide,
+    /** Explains one element until `hide` or the next press. Returns false when it has nothing to say. */
+    show(element: Element): boolean {
+      const next = eligible(owner(element));
+      if (!next) return false;
+      hovered = next;
+      refresh();
+      return true;
+    },
     destroy() {
       listeners.abort();
       hide();

@@ -7,7 +7,7 @@ type BaseFaction=Omit<FactionDef,'units'|'buildings'> & {units:Record<'worker'|'
 const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  orcs:{id:'orcs',name:'Ironclad',subtitle:'Strength in the struggle',color:0xd07745,accent:'#dba35d',description:'Armored warbands gather fury as they fight. Hold the line, build momentum, and break the enemy stronghold.',ai:{aggression:1,armySize:9,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:unit('orc-worker','Scrapper','worker',50,0,85,5,1,1.3,2.1,1.4,12,undefined,'Harvest timber, ore and crystal. Raise and repair your settlement.'),
- melee:unit('orc-melee','Ironjaw','melee',70,25,175,15,3,1.4,1.8,1.15,36,'momentum','Armored front line. Sustained attacks build Fury, granting up to 40% damage and 15% attack speed.'),
+ melee:unit('orc-melee','Ironjaw','melee',70,25,175,15,3,1.4,1.8,1.15,36,'momentum','Armored front line. Sustained attacks build Fury, granting up to 25% damage and 10% attack speed.'),
  ranged:unit('orc-ranged','Boltspitter','ranged',85,35,100,15,1,6.5,2,1.5,40,'momentum','Crossbow volleys punish exposed enemies. Builds Fury with each hit.'),
  special:unit('orc-special','Wardrum','special',120,70,190,21,3,1.6,1.65,1.65,56,'momentum','Heavy shock infantry. Fury makes prolonged brawls devastating.')},buildings:{
  hq:building('orc-hq','Iron Hall','hq',240,120,1800,3,55,'Your stronghold. Trains Scrappers and supports 12 population.'),
@@ -26,7 +26,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  dwarves:{id:'dwarves',name:'Deepforge',subtitle:'Choose the ground. Hold it.',color:0xe7b551,accent:'#edc675',description:'Engineers prepare firing positions. Emplace your troops for protection and cannon range, then pack up to advance.',ai:{aggression:1,armySize:9,composition:{melee:.40,ranged:.35,special:.25}},units:{
  worker:unit('dwarf-worker','Mason','worker',50,0,80,5,1,1.3,2.1,1.4,12,undefined,'Gather wood, ore and crystal. Construct and repair the Deepforge settlement.'),
  melee:unit('dwarf-melee','Shieldguard','melee',70,30,170,15,3,1.4,1.9,1.15,35,'entrench','Protect the gun line. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
- ranged:unit('dwarf-ranged','Thunderlock','ranged',85,40,95,20,1,6.5,2,1.7,40,'entrench','Musket infantry. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
+ ranged:unit('dwarf-ranged','Thunderlock','ranged',85,40,95,20,1,6.5,2,1.45,40,'entrench','Musket infantry. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
  special:{...unit('dwarf-special','Siege Cannon','special',130,85,145,32,2,6,1.45,2.6,58,'entrench','Long-range artillery deals 80% bonus damage to buildings. Q emplaces: after 3 seconds, gain 3 range, 2 armor and 15% damage. Movement packs up.'),sight:11,buildingDamageMultiplier:1.8}},buildings:{
  hq:building('dwarf-hq','Mountain Keep','hq',240,120,1800,3,55,'Your stronghold. Trains Masons and supports 12 population.'),
  depot:building('dwarf-depot','Supply Vault','depot',100,0,620,2,22,'Resource drop-off. Adds 10 population capacity.'),
@@ -44,7 +44,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  tideborn:{id:'tideborn',terrainSpeeds:{mud:1.1,shallows:1.1},name:'Tideborn',subtitle:'Follow the returning tide',color:0x57a7a3,accent:'#e2b897',description:'Amphibious defenders cross mud and shallows at full speed. Tidecallers heal their formation and send it forward in a surge.',ai:{aggression:1,armySize:9,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:unit('tideborn-worker','Reef Tender','worker',50,0,70,4,0,1.3,2.3,1.3,12,undefined,'Gather wood, ore and crystal. Cross mud and shallows without slowing.'),
  melee:unit('tideborn-melee','Shellguard','melee',70,25,170,16,3,1.4,2.15,1.15,35,undefined,'Shell-armored infantry. Wet ground gives this steady formation a route around slower enemies.'),
- ranged:unit('tideborn-ranged','Harpooner','ranged',80,35,90,20,0,6.5,2.3,1.45,38,undefined,'Harpoons strike from behind the Shellguard line. Moves freely through mud and shallows.'),
+ ranged:unit('tideborn-ranged','Harpooner','ranged',80,35,90,19,0,6.5,2.3,1.5,38,undefined,'Harpoons strike from behind the Shellguard line. Moves freely through mud and shallows.'),
  special:unit('tideborn-special','Tidecaller','special',110,75,115,11,1,5.5,2.2,1.6,54,'surge','Q restores 35 HP to nearby allies and grants 25% movement speed for 6 seconds. 20s cooldown. Casts automatically when nearby allies are wounded in combat.')},buildings:{
  hq:building('tideborn-hq','Coral Hold','hq',240,120,1700,3,55,'Trains Reef Tenders and supports 12 population.'),
  depot:building('tideborn-depot','Tidal Basin','depot',100,0,560,2,22,'Resource drop-off for wood, ore and crystal. Adds 10 population capacity.'),
@@ -53,7 +53,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  automata:{id:'automata',name:'Automata',subtitle:'Repair. Recharge. Return.',color:0xb69ae9,accent:'#d8cbb0',description:'Ceramic machines carry shields that recharge after six seconds without damage. Ward Engines restore shields to sustain the formation.',ai:{aggression:.95,armySize:8,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:{...unit('automata-worker','Assembler','worker',50,0,55,4,0,1.3,2.15,1.4,12,undefined,'Gather wood, ore and crystal. Carries a 12-point rechargeable shield.'),shield:12},
  melee:{...unit('automata-melee','Sentinel','melee',70,25,135,15,2,1.4,1.95,1.2,35,undefined,'A 45-point shield absorbs damage before ceramic armor takes harm. Shields recharge at 4/s after 6 seconds without damage.'),shield:45},
- ranged:{...unit('automata-ranged','Prism Archer','ranged',85,40,75,19,0,7,2.1,1.6,42,undefined,'Crystal beams reach across the front line. Carries a 35-point rechargeable shield.'),shield:35},
+ ranged:{...unit('automata-ranged','Prism Archer','ranged',85,40,75,19,0,7,2.1,1.5,42,undefined,'Crystal beams reach across the front line. Carries a 35-point rechargeable shield.'),shield:35},
  special:{...unit('automata-special','Ward Engine','special',120,80,135,12,2,5,1.8,1.7,56,'ward','Q restores 24 shield to nearby friendly machines. Casts automatically when shields are damaged. 20s cooldown. Carries a 45-point shield.'),shield:45}},buildings:{
  hq:building('automata-hq','Core Foundry','hq',240,120,1750,3,55,'Trains Assemblers and supports 12 population.'),
  depot:building('automata-depot','Crystal Depot','depot',100,0,580,2,22,'Resource drop-off for wood, ore and crystal. Adds 10 population capacity.'),
@@ -71,11 +71,25 @@ const expansionNames:Record<BuiltinFactionId,[string,string,string]>={
 };
 const cavalryAbilities:Record<BuiltinFactionId,import('./specialist-types').CavalryAbility>={orcs:'impact-fury',fairies:'forest-leap',dwarves:'armored-brace',undead:'terror',tideborn:'wet-surge',automata:'shield-dash'};
 const siegeAbilities:Record<BuiltinFactionId,import('./specialist-types').SiegeAbility>={orcs:'incendiary-shell',fairies:'rooting-shell',dwarves:'ammunition-cannon',undead:'corpse-shell',tideborn:'flood-shell',automata:'powered-beam'};
+/** One technology for each faction's specialist. Their effects are part of the abilities, see useAbility(). */
+const specialistResearch=(faction:string,id:string,name:string,description:string,effects:UpgradeDef['effects']={}):UpgradeDef=>({id:`core:${faction}-${id}`,name,description,cost:{wood:140,ore:160,crystal:30},researchTime:45,building:'barracks',appliesTo:'special',appliesToDefinitions:[SPECIALISTS[faction as BuiltinFactionId]],age:3,requires:['citadel-age'],effects});
+const SPECIALISTS=Object.fromEntries(Object.entries(BASE_FACTIONS).map(([id,base])=>[id,base.units.special.id])) as Record<BuiltinFactionId,string>;
+export const SPECIALIST_TECH={
+ 'war-drums':'core:orcs-war-drums','deep-veil':'core:fairies-deep-veil','gun-carriages':'core:dwarves-gun-carriages','grave-oath':'core:undead-grave-oath','spring-tide':'core:tideborn-spring-tide','twin-coils':'core:automata-twin-coils',
+} as const satisfies Record<string,UpgradeDef['id']>;
+const factionResearch:Record<BuiltinFactionId,UpgradeDef>={
+ orcs:specialistResearch('orcs','war-drums','War Drums','Wardrums gain Fury twice as fast and move 20% faster.',{speed:1.2}),
+ fairies:specialistResearch('fairies','deep-veil','Deep Veil','Veil doubles have 60% of the original health instead of 30%, and last 10 seconds longer.'),
+ dwarves:specialistResearch('dwarves','gun-carriages','Gun Carriages','Siege Cannons move 40% faster and emplace in 1 second instead of 3.',{speed:1.4}),
+ undead:specialistResearch('undead','grave-oath','Grave Oath','Gravecallers raise the fallen at full health, and they serve for 60 seconds.'),
+ tideborn:specialistResearch('tideborn','spring-tide','Spring Tide','Returning Tide reaches 5 tiles instead of 3.5 and heals 50 health instead of 35.'),
+ automata:specialistResearch('automata','twin-coils','Twin Coils','Ward Engines restore 40 shield instead of 24.'),
+};
 export const FACTIONS:Record<FactionId,FactionDef>=Object.fromEntries(Object.entries(BASE_FACTIONS).map(([id,base])=>{
  const faction=id as BuiltinFactionId,prefix=base.units.worker.id.split('-')[0],names=expansionNames[faction];
- return [id,{...base,buildings:{...base.buildings,
+ return [id,{...base,research:[factionResearch[faction]],buildings:{...base.buildings,
   wall:{...building(`${prefix}-wall`,'Stone Wall','wall',30,25,1100,1,15,'A durable barrier. Siege engines break walls quickly.'),age:2},
-  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Open to let armies pass. An open gate also admits enemies. Cannot close on a unit.'),age:2},
+  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Opens for you and your allies and closes behind them. Keeps enemies out.'),age:2},
  },units:{...base.units,special:{...base.units.special,age:2},
   cavalry:{...unit(`${prefix}-cavalry`,names[0],'cavalry',100,65,210,18,2,1.5,3.5,1.3,42,undefined,'Fast raider. Strong against ranged troops; vulnerable to pikes.'),age:2,ability:cavalryAbilities[faction],...(faction==='automata'?{shield:60}:{}),bonusAgainst:{ranged:1.7}},
   spear:{...unit(`${prefix}-spear`,names[1],'spear',55,25,125,11,1,1.9,2.1,1.25,28,undefined,'Long pike infantry. Deals triple damage to cavalry.'),age:1,bonusAgainst:{cavalry:3}},
@@ -123,6 +137,11 @@ export const UPGRADES:Record<UpgradeDef['id'],UpgradeDef>={
  'core:siege-gears':{id:'core:siege-gears',name:'Siege Gears',description:'Siege engines move 30% faster.',cost:{wood:150,ore:160,crystal:25},researchTime:45,building:'barracks',appliesTo:'siege',age:3,requires:['citadel-age'],effects:{speed:1.3}},
  'core:ranged-focus':{id:'core:ranged-focus',name:'Focused Volleys',description:'Ranged troops deal another 25% damage. Locks Skirmish Drills.',cost:{wood:140,ore:180,crystal:25},researchTime:45,building:'barracks',appliesTo:'ranged',age:3,requires:['core:ranged-arms'],exclusiveGroup:'core:ranged-doctrine',effects:{damage:1.25}},
  'core:ranged-mobility':{id:'core:ranged-mobility',name:'Skirmish Drills',description:'Ranged troops move 25% faster. Locks Focused Volleys.',cost:{wood:120,ore:160,crystal:25},researchTime:40,building:'barracks',appliesTo:'ranged',age:3,requires:['core:ranged-arms'],exclusiveGroup:'core:ranged-doctrine',effects:{speed:1.25}},
+
+ 'core:braced-pikes':{id:'core:braced-pikes',name:'Braced Pikes',description:'Pikes gain 3 armor. Locks Pike Drill.',cost:{wood:80,ore:110,crystal:0},researchTime:35,building:'barracks',appliesTo:'spear',age:2,requires:['town-age'],exclusiveGroup:'core:pike-doctrine',effects:{armor:3}},
+ 'core:pike-drill':{id:'core:pike-drill',name:'Pike Drill',description:'Pikes deal 30% more damage and move 15% faster. Locks Braced Pikes.',cost:{wood:90,ore:100,crystal:0},researchTime:35,building:'barracks',appliesTo:'spear',age:2,requires:['town-age'],exclusiveGroup:'core:pike-doctrine',effects:{damage:1.3,speed:1.15}},
+ 'core:masonry':{id:'core:masonry',name:'Masonry',description:'All your buildings gain 3 armor.',cost:{wood:160,ore:120,crystal:0},researchTime:40,building:'hq',appliesTo:'worker',appliesToBuildings:['hq','depot','barracks','tower','wall','gate'],age:2,requires:['town-age'],effects:{armor:3}},
+ 'core:tower-crews':{id:'core:tower-crews',name:'Tower Crews',description:'Towers deal 40% more damage.',cost:{wood:140,ore:160,crystal:20},researchTime:40,building:'hq',appliesTo:'worker',appliesToBuildings:['tower'],age:3,requires:['core:masonry'],effects:{damage:1.4}},
 
  'worker-harvest':{id:'worker-harvest',name:'Harvest Drills',description:'Workers gather 30% faster.',cost:{wood:100,ore:50,crystal:0},researchTime:30,building:'hq',appliesTo:'worker',effects:{gather:1.3}},
  'worker-speed':{id:'worker-speed',name:'Courier Training',description:'Workers move 20% faster.',cost:{wood:75,ore:50,crystal:0},researchTime:25,building:'hq',appliesTo:'worker',effects:{speed:1.2}},

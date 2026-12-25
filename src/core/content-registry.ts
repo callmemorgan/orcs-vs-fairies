@@ -147,6 +147,11 @@ const PINNED_BASE_FACTIONS=freeze(JSON.parse(JSON.stringify(Object.fromEntries(O
 const PINNED_BASE_RESEARCH=freeze(JSON.parse(JSON.stringify(UPGRADES))) as typeof UPGRADES;
 const CURRENT_BASE:Registry=indexRegistry(PINNED_BASE_FACTIONS,BUILTIN_EXTRA_ART,PINNED_BASE_RESEARCH,false);
 const DEFAULT_REGISTRY:Registry=indexRegistry(FACTIONS,BUILTIN_EXTRA_ART,UPGRADES,true);
+/**
+ * Built-in content of earlier releases that differs from today's only in balance and in technologies that were added.
+ * A match pinned to it continues under the present rules, like a match without mods.
+ */
+const SUPERSEDED_BASE_CONTENT_HASHES:ReadonlySet<unknown>=new Set(['b94a68becfa84de014b063df4f553c3dba5d780089f8e60a329d0c6cd9c0af10']); // 4.1.0 and 4.2.0
 /** The SAVE3 content snapshot is admitted separately from current publications. */
 export const LEGACY_BASE_CONTENT_HASH=contentHash({FACTIONS:LEGACY_FACTIONS,UPGRADES:LEGACY_UPGRADES,ECONOMY:LEGACY_ECONOMY,ABILITIES:LEGACY_ABILITIES});
 const LEGACY_BASE:Registry=freeze(indexRegistry(JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(LEGACY_FACTIONS).map(([id,f])=>[id,{...f,unitDefinitions:Object.values(f.units),buildingDefinitions:Object.values(f.buildings)}])))),{},JSON.parse(JSON.stringify(LEGACY_UPGRADES)),false));
@@ -171,12 +176,12 @@ export function createContentBundle(inputs:unknown[]):ContentBundle {
   const body={format:'orcs-vs-fairies-content' as const,schemaVersion:1 as const,engineVersion:CONTENT_ENGINE_VERSION,baseHash:BASE_CONTENT_HASH,packages};if(new TextEncoder().encode(canonicalContent(body)).length>MAX_BUNDLE_BYTES)fail('bundle','pinned package closure exceeds 4 MiB');const bundle=freeze({...body,hash:contentHash(body)}) as ContentBundle;caches.set(bundle,registry);return bundle;
 }
 export function decodeContentBundle(input:unknown):ContentBundle {
-  const value=obj(input,'bundle',['format','schemaVersion','engineVersion','baseHash','packages','hash']);if(value.format!=='orcs-vs-fairies-content'||value.schemaVersion!==1||value.engineVersion!==CONTENT_ENGINE_VERSION)fail('bundle','unsupported content version');if(value.baseHash!==BASE_CONTENT_HASH)fail('bundle.baseHash','built-in content differs from this build');const bundle=createContentBundle(arr(value.packages,'bundle.packages',32));if(value.hash!==bundle.hash)fail('bundle.hash','SHA-256 does not match admitted packages');return bundle;
+  const value=obj(input,'bundle',['format','schemaVersion','engineVersion','baseHash','packages','hash']);if(value.format!=='orcs-vs-fairies-content'||value.schemaVersion!==1||value.engineVersion!==CONTENT_ENGINE_VERSION)fail('bundle','unsupported content version');const superseded=SUPERSEDED_BASE_CONTENT_HASHES.has(value.baseHash);if(value.baseHash!==BASE_CONTENT_HASH&&!superseded)fail('bundle.baseHash','built-in content differs from this build');const bundle=createContentBundle(arr(value.packages,'bundle.packages',32)),{hash:_,...body}=bundle;if(value.hash!==(superseded?contentHash({...body,baseHash:value.baseHash}):bundle.hash))fail('bundle.hash','SHA-256 does not match admitted packages');return bundle;
 }
 /** Authenticate the supplied historical bundle before admitting its old definitions. */
 export function decodeHistoricalContentBundle(input:unknown):ContentBundle {
   const value=obj(input,'bundle',['format','schemaVersion','engineVersion','baseHash','packages','hash']);
-  if(value.baseHash===BASE_CONTENT_HASH)return decodeContentBundle(input);
+  if(value.baseHash===BASE_CONTENT_HASH||SUPERSEDED_BASE_CONTENT_HASHES.has(value.baseHash))return decodeContentBundle(input);
   if(value.format!=='orcs-vs-fairies-content'||value.schemaVersion!==1||value.engineVersion!==CONTENT_ENGINE_VERSION)fail('bundle','unsupported content version');
   if(value.baseHash!==LEGACY_BASE_CONTENT_HASH)fail('bundle.baseHash','unrecognized historical built-in content');
   const packages=arr(value.packages,'bundle.packages',32).map(decodeContentPackage).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);

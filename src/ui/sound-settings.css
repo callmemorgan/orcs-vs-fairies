@@ -1,0 +1,32 @@
+.sound-settings {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 20px;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.4;
+  box-shadow: var(--shadow-panel);
+}
+.sound-settings::backdrop { background: #060d0b66; }
+.sound-settings header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.sound-settings h2 { margin: 0; font-size: 24px; line-height: 1.25; }
+.sound-settings button { min-height: 40px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--control); color: var(--ink); cursor: pointer; }
+.sound-settings button:hover { border-color: var(--accent); background: var(--control-hover); }
+.sound-mute { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
+.sound-mute input { width: 20px; height: 20px; margin: 0; cursor: pointer; }
+.sound-level { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--edge-soft); }
+.sound-level label { font-weight: 600; }
+.sound-level output { color: var(--accent); font-variant-numeric: tabular-nums; }
+.sound-level small { grid-column: 1 / -1; color: var(--ink-soft); font-size: 13px; }
+.sound-level input { grid-column: 1 / -1; width: 100%; height: 28px; margin: 0; cursor: pointer; }
+.sound-settings.muted .sound-level input { filter: grayscale(1); opacity: .6; }
+.sound-settings footer { padding-top: 14px; border-top: 1px solid var(--edge-soft); }
+
+/* A narrow neighbour of the mute button. */
+.resource-bar #sound-settings-button { align-self: center; padding: 6px 7px; }
+#sound-settings-button::before { content: ''; display: block; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--tool-icon) center / contain no-repeat; mask: var(--tool-icon) center / contain no-repeat; }

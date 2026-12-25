@@ -18,7 +18,10 @@ export interface ReplayArchive {
   finalTick:number;finalChecksum:string;checksumVersion?:number;simulationRevision?:string;
   analysis:AnalysisSample[];
   technologies:TechnologyTiming[];
+  /** How the match ended, so a later release that cannot play the recording can still say who won. */
+  result?:ReplayResult;
 }
+export interface ReplayResult {winningTeam:number|null;draw:boolean}
 const FORMAT='orcs-vs-fairies/replay';
 const MAX_TICKS=432_000;
 const MAX_ACTIONS=100_000;
@@ -46,6 +49,8 @@ function armySample(s:GameState,side:Side,losses:number,gathered:number,building
   const armyValue=living.filter(e=>e.kind==='unit'&&e.role!=='worker').reduce((sum,e)=>sum+entityValue(s,e),0);
   return {wood:p.wood,ore:p.ore,crystal:p.crystal,units:living.filter(e=>e.kind==='unit').length,buildings:living.filter(e=>e.kind==='building'&&e.progress===1).length,losses,gathered,armyValue,buildingLosses,lostValue,upgrades:[...p.upgrades]};
 }
+
+const replayResult=(state:GameState):ReplayResult=>({winningTeam:state.winningTeam,draw:state.draw});
 
 export class MatchRecorder {
   private initial:SaveEnvelope|OriginalSaveEnvelope;
@@ -121,14 +126,14 @@ export class MatchRecorder {
   get technologyTimings(){return structuredClone(this.technologies);}
   export(knownSave?:SaveEnvelope):ReplayArchive {
     if(this.error)throw new Error(this.error);
-    return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial:structuredClone(this.initial),actions:structuredClone(this.actions),finalTick:this.state.tick,finalChecksum:knownSave?hashEnvelope(knownSave):replayChecksum(this.state),analysis:this.analysis,technologies:this.technologyTimings};
+    return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial:structuredClone(this.initial),actions:structuredClone(this.actions),finalTick:this.state.tick,finalChecksum:knownSave?hashEnvelope(knownSave):replayChecksum(this.state),analysis:this.analysis,technologies:this.technologyTimings,...(isGameOver(this.state)?{result:replayResult(this.state)}:{})};
   }
   dispose(){this.unsubscribe();}
 }
 
 export function decodeReplay(input:unknown):ReplayArchive {
   if(typeof input==='string'){if(input.length>20*1024*1024)throw new Error('Replay exceeds 20 MiB.');try{input=JSON.parse(input);}catch{throw new Error('Invalid replay JSON.');}}
-  if(!record(input)||!exactKeys(input,['format','version','initial','actions','finalTick','finalChecksum','analysis','technologies','checksumVersion','simulationRevision'])||input.format!==FORMAT||input.version!==1)throw new Error('Unsupported replay format or version.');
+  if(!record(input)||!exactKeys(input,['format','version','initial','actions','finalTick','finalChecksum','analysis','technologies','checksumVersion','simulationRevision','result'])||input.format!==FORMAT||input.version!==1)throw new Error('Unsupported replay format or version.');
   const initial=decodeOriginalSaveEnvelope(input.initial).state;
   if(!record(input.initial)||!integer(input.initial.version)||![1,2,3,4].includes(input.initial.version)||input.checksumVersion!==undefined&&input.checksumVersion!==input.initial.version)throw new Error('Replay checksum version must match its original save version.');
   if(input.simulationRevision!==undefined&&(typeof input.simulationRevision!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(input.simulationRevision)))throw new Error('Invalid simulation rules revision.');
@@ -158,6 +163,8 @@ export function decodeReplay(input:unknown):ReplayArchive {
   for(const tech of input.technologies){
     if(!record(tech)||!exactKeys(tech,['side','upgrade','tick','time'])||!validSide(tech.side)||typeof tech.upgrade!=='string'||tech.upgrade.length>80||!integer(tech.tick)||tech.tick<initial.tick||tech.tick>input.finalTick||typeof tech.time!=='number'||!Number.isFinite(tech.time)||tech.time<initial.time)throw new Error('Invalid technology timing.');
   }
+  const {result}=input;
+  if(result!==undefined&&(!record(result)||!exactKeys(result,['winningTeam','draw'])||typeof result.draw!=='boolean'||(result.draw?result.winningTeam!==null:!(initial.teams as unknown[]|undefined)?.includes(result.winningTeam))))throw new Error('Invalid replay result.');
   const decoded=structuredClone(input) as unknown as ReplayArchive;
   decoded.checksumVersion=input.initial.version;
   decoded.simulationRevision=input.simulationRevision as string|undefined??LEGACY_SIMULATION_REVISIONS[input.initial.version];
@@ -166,13 +173,16 @@ export function decodeReplay(input:unknown):ReplayArchive {
 
 export function replayRulesCompatible(archive:ReplayArchive):boolean {return archive.initial.version===SAVE_VERSION&&(archive.simulationRevision??LEGACY_SIMULATION_REVISIONS[archive.initial.version])===SIMULATION_REVISION;}
 
+interface Checkpoint {save:ReturnType<typeof saveGame>;history:ReplayArchive;cursor:number;offset:number}
+const MAX_CHECKPOINTS=16;
+
 export class ReplayPlayer {
   readonly archive:ReplayArchive;
   state:GameState;
   private cursor=0;
   private stepOffset=0;
   private recorder:MatchRecorder;
-  private checkpoints:Array<{save:ReturnType<typeof saveGame>;history:ReplayArchive;cursor:number;offset:number}>=[];
+  private checkpoints:Checkpoint[]=[];
   constructor(input:unknown){this.archive=decodeReplay(input);if(!replayRulesCompatible(this.archive))throw new Error(`This replay uses simulation version ${this.archive.initial.version}, rules ${this.archive.simulationRevision}. This build plays version ${SAVE_VERSION}, rules ${SIMULATION_REVISION}. Its saved match can be loaded with new replay history.`);this.state=loadGame(this.archive.initial);this.recorder=new MatchRecorder(this.state);this.settleCommands();}
   get finished(){return this.cursor===this.archive.actions.length;}
   /** Recompute charts from playback rather than trusting imported chart values. */
@@ -186,6 +196,7 @@ export class ReplayPlayer {
       this.cursor++;
     }
     if(this.finished&&replayChecksum(this.state,this.archive.checksumVersion??this.archive.initial.version)!==this.archive.finalChecksum)throw new Error('Replay final state diverged.');
+    const {result}=this.archive;if(this.finished&&result&&(result.winningTeam!==this.state.winningTeam||result.draw!==this.state.draw))throw new Error('Replay result does not match its match.');
   }
   /** Advance bounded work; callers can yield between batches to keep the UI responsive. */
   advance(ticks:number):number {
@@ -199,11 +210,31 @@ export class ReplayPlayer {
       if(this.stepOffset===action.ticks){this.cursor++;this.stepOffset=0;this.settleCommands();}
       if((this.state.tick-this.archive.initial.state.tick)%600===0&&!this.checkpoints.some(c=>c.save.state.tick===this.state.tick)){
         const save=saveGame(this.state);
-        this.checkpoints.push({save,history:this.recorder.export(save),cursor:this.cursor,offset:this.stepOffset});
-        if(this.checkpoints.length>16)this.checkpoints.shift();
+        this.keepCheckpoint({save,history:this.recorder.export(save),cursor:this.cursor,offset:this.stepOffset});
       }
     }
     return advanced;
+  }
+  /** Past the limit, drops the one with the closest neighbors, so any time stays within reach. */
+  private keepCheckpoint(checkpoint:Checkpoint){
+    const list=this.checkpoints,tick=(c:Checkpoint|undefined)=>c?.save.state.tick;
+    list.push(checkpoint);list.sort((a,b)=>tick(a)!-tick(b)!);
+    if(list.length<=MAX_CHECKPOINTS)return;
+    let closest=0,smallest=Infinity;
+    for(let i=0;i<list.length-1;i++){const gap=tick(list[i+1])!-(tick(list[i-1])??this.archive.initial.state.tick);if(gap<smallest){smallest=gap;closest=i;}}
+    list.splice(closest,1);
+  }
+  /** Adds a save made while this same match was played, with the recording up to it, as a place to seek from. */
+  addCheckpoint(save:ReturnType<typeof saveGame>,history:ReplayArchive):boolean {
+    const {actions}=this.archive,last=history.actions.length-1,own=history.actions[last],recorded=actions[last];
+    if(save.state.tick!==history.finalTick||history.finalTick>this.archive.finalTick||last<0||!recorded||recorded.type!==own.type)return false;
+    if(this.checkpoints.some(c=>c.save.state.tick===save.state.tick))return false;
+    if(own.type==='advance'){
+      const whole=(recorded as {ticks:number}).ticks;
+      if(own.ticks>whole)return false;
+      this.keepCheckpoint({save,history,cursor:own.ticks===whole?last+1:last,offset:own.ticks===whole?0:own.ticks});
+    }else this.keepCheckpoint({save,history,cursor:last+1,offset:0});
+    return true;
   }
   reset(){this.recorder.dispose();this.state=loadGame(this.archive.initial);this.recorder=new MatchRecorder(this.state);this.cursor=0;this.stepOffset=0;this.settleCommands();}
   dispose(){this.recorder.dispose();}

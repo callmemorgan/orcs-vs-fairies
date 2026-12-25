@@ -75,12 +75,13 @@ describe('remote-friendly asset loading', () => {
         textures.set(key, Array.from({ length: count }, (_, i) => String(i)));
       }),
       start: vi.fn(),
+      isLoading: () => false,
     });
     let lastFrame = '';
     const sprite = {
       setTexture(_key: string, frame: string) { lastFrame = frame; },
       setOrigin() {}, setPosition() {}, setDepth() {}, setAlpha() {},
-      setTint() {}, setScale() {}, setVisible: vi.fn().mockReturnThis(), setActive() {}, destroy() {},
+      setTint() {}, setScale() {}, setRotation: vi.fn(), setVisible: vi.fn().mockReturnThis(), setActive() {}, destroy() {},
     };
     const scene = {
       load,
@@ -88,7 +89,10 @@ describe('remote-friendly asset loading', () => {
       cache: { json: { get: () => undefined } },
       textures: {
         exists: (key: string) => textures.has(key),
-        get: (key: string) => ({ source: [], getFrameNames: () => textures.get(key) }),
+        get: (key: string) => ({
+          source: [], getFrameNames: () => textures.get(key), has: (name: string) => !!textures.get(key)?.includes(name),
+          add: (name: string) => { textures.get(key)!.push(name); return { setTrim() {} }; },
+        }),
         remove: vi.fn(),
       },
       add: { image(_x: number, _y: number, key: string, frame: string) { sprite.setTexture(key, frame); return sprite; } },
@@ -100,6 +104,7 @@ describe('remote-friendly asset loading', () => {
       queuedAtlases,
       /** The streamed sheets arrive, or fail with an error. */
       settle,
+      sprite,
       lastFrame: () => lastFrame,
     };
   }
@@ -147,6 +152,31 @@ describe('remote-friendly asset loading', () => {
     expect(h.lastFrame()).toMatch(/^core:orcs-commander\/idle\/0\//);
     expect(images.length).toBeGreaterThan(0);
 
+    art.dispose();
+  });
+
+  it('loads the trees and deposits of its own land, and the cavern after the start', () => {
+    const h = createHarness(), art = new ArtRuntime(h.scene);
+    const lands = () => h.load.image.mock.calls.map(([key]) => key).filter(key => key.startsWith('scenery:'));
+    art.preload(['orcs', 'fairies'], undefined, { manifest, deferSupplemental: true, immediateIds: new Set(['orc-hq']), scenery: ['desert', 'cavern'] });
+    expect(lands()).toEqual(['scenery:desert']);
+    art.ready();
+    expect(art.loaded).toBe(true);
+    art.loadDeferred();
+    expect(lands()).toEqual(['scenery:desert', 'scenery:cavern']);
+    art.begin();
+    // Until the names on the sheet are known, a deposit keeps its plain shape.
+    expect(art.environment('resource:1', 'cavern-gloomwood', 40, 40)).toBe(false);
+    h.load.emit('filecomplete-image-scenery:cavern');
+    expect(art.environment('resource:1', 'cavern-gloomwood', 40, 40)).toBe(true);
+    expect(h.lastFrame()).toBe('cavern-gloomwood');
+    // A felled tree stops swaying, although its stump lies on the same sheet.
+    art.environment('resource:2', 'desert-palm', 90, 90);
+    art.lean('resource:2', 0.01);
+    expect(h.sprite.setRotation).toHaveBeenLastCalledWith(0.01);
+    art.environment('resource:2', 'desert-stump-palm', 90, 90);
+    expect(h.lastFrame()).toBe('desert-stump-palm');
+    expect(h.sprite.setRotation).toHaveBeenLastCalledWith(0);
     art.dispose();
   });
 

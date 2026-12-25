@@ -11,8 +11,8 @@ const UNIT_CLEARANCE = .27;
 const POCKET_CELLS = 300;
 
 /** Recruits must not appear in a sealed gap between buildings, where they would stay for good. */
-export function isPocket(state: GameState, at: Vec): boolean {
-  const open = groundTester(state, levelOf(at)), seen = new Set<number>(), queue: [number, number][] = [];
+export function isPocket(state: GameState, at: Vec, side?: Side): boolean {
+  const open = groundTester(state, levelOf(at), side), seen = new Set<number>(), queue: [number, number][] = [];
   const visit = (column: number, row: number) => {
     const key = row * 4096 + column;
     if (seen.has(key)) return;
@@ -48,7 +48,7 @@ export class BaseLayout {
     this.top = Math.max(0, Math.floor(center.y) - REACH);
     this.columns = Math.round((right - this.left) / CELL);
     this.rows = Math.round((bottom - this.top) / CELL);
-    this.open = openCells(state, level, this.left, this.top, right, bottom);
+    this.open = openCells(state, level, this.left, this.top, right, bottom, side);
     for (let row = 0; row < this.rows; row++) for (let column = 0; column < this.columns; column++) {
       const cell = row * this.columns + column;
       if (!this.open[cell]) continue;

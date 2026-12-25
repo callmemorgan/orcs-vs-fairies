@@ -15,16 +15,22 @@ import { DIRECTIONS_24, DIRECTIONS_32, facing8, length2D } from './geometry';
 import { commanderArtifact, creditCombat, dropArtifact, dropArtifacts, equipArtifact, promote, progressionStats, recordCombatExposure, recoverArtifact, stepVeterans, unequipArtifact } from './unit-progression';
 import { commanderDied, engineerBuild, fieldRepair, heroRecruitmentReason, launchSpecialistShot, specialistShotReady, resolveSpecialistShots, runSpecialistAI, specialistAbility, stepSpecialists, updateBeacons } from './specialist-systems';
 import { BaseLayout, isPocket } from './base-layout';
+import { planWall } from './wall-line';
+import type { WallPlan } from './wall-line';
 import type { SpecialistHooks } from './specialist-systems';
 import type { SpecialistSource } from './specialist-types';
-import { aiProfile, chooseAiRecruit, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from './ai-policy';
+import { aiProfile, chooseAiRecruit, gentleSize, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from './ai-policy';
 import type { EnemyMemory, EnemyObservation } from './ai-policy';
 import { buildingAgeRequired, canCompleteResearch, playerAge, researchRequirement, upgradeAppliesTo } from './progression';
 import { isPlayerCommand } from './commands';
 import { coordinateTeamAi, emptyTeamAiState, hasTeamAiMemory } from './team-ai';
-import type { TeamAiReport, TeamAiState } from './team-ai';
+import { mainBody, nextLeg, offCourse } from './army-march';
+import { allyAttack, MAX_TEAM_MARCHES, startMarch, stepMarch } from './team-march';
+import type { MarchHooks } from './team-march';
+import { militaryResearch, outpostDefense, trophyStandard, warChant } from './ai-tactics';
+import type { TeamAiLaunch, TeamAiReport, TeamAiState } from './team-ai';
 import { alliedAiObservation, applyAlliedPlayerCommand, processAllyDirectives } from './ally-directives';
-import { ECONOMY, FACTIONS, UPGRADES } from './content';
+import { ECONOMY, FACTIONS, SPECIALIST_TECH, UPGRADES } from './content';
 import { availableBuildings, availableUnits, buildingFor, contentFactions, decodeContentBundle, factionFor, isNormalBuildingDefinition, queuedUnitFor, unitFor, upgradeFor } from './content-registry';
 import { hasRoute, routeEnds, approachRoute, walkable, segmentWalkable, openDestination, route } from './navigation';
 import { generateMatchMap, terrainAt, TERRAIN } from './maps';
@@ -322,13 +328,13 @@ function shovePoint(s:GameState,site:Pick<Entity,'side'|'role'|'definitionId'>,x
  // Judge pockets as if the building already stood, so nobody is pushed into the gap it closes.
  const built={...s,entities:[...s.entities,{...site,id:-1,kind:'building',hp:1,x,y,level} as Entity]};let fallback:Vec|undefined;
  // The building is not spawned yet; exclude its collision box, including navigation's .27 unit clearance.
- for(let ring=size/2+1;ring<size/2+5;ring+=.5)for(const [dx,dy] of DIRECTIONS_32){const px=x+dx*ring,py=y+dy*ring;if((Math.abs(px-x)>=size/2+.27||Math.abs(py-y)>=size/2+.27)&&walkable(s,px,py,level)){const point={x:px,y:py,...(level?{level}:{})};fallback??=point;if(!isPocket(built,point))return point;}}
+ for(let ring=size/2+1;ring<size/2+5;ring+=.5)for(const [dx,dy] of DIRECTIONS_32){const px=x+dx*ring,py=y+dy*ring;if((Math.abs(px-x)>=size/2+.27||Math.abs(py-y)>=size/2+.27)&&walkable(s,px,py,level)){const point={x:px,y:py,...(level?{level}:{})};fallback??=point;if(!isPocket(built,point,site.side))return point;}}
  return fallback;
 }
 function rallyWalkable(s:GameState,side:Side,x:number,y:number,level=0):boolean{
  const fogged=new Set<Entity>();for(const e of s.entities)if(e.kind==='building'&&alive(e)&&isHostile(s,e.side,side)&&!isVisible(s,side,e.x,e.y,levelOf(e)))fogged.add(e);
- if(!fogged.size)return walkable(s,x,y,level);
- return walkable({...s,entities:s.entities.filter(e=>!fogged.has(e))},x,y,level);
+ if(!fogged.size)return walkable(s,x,y,level,side);
+ return walkable({...s,entities:s.entities.filter(e=>!fogged.has(e))},x,y,level,side);
 }
 const RALLY_DEPOSIT_REACH=1.3,RETALIATE_SECONDS=3,DEPOT_GATHER_RADIUS=8;
 /** Live deposits the owner can currently see, nearest first with a stable tie-break. */
@@ -345,12 +351,12 @@ function observedCommandState(s:GameState,side:Side):GameState{
  return {...s,entities:s.entities.filter(e=>canObserveTacticalEntity(s,side,e)),resources:s.resources.filter(r=>isVisible(s,side,r.x,r.y,levelOf(r)))};
 }
 function commandDestination(s:GameState,side:Side,to:Vec,from:Vec,observed?:GameState):Vec|undefined{
- return openDestination(observed??observedCommandState(s,side),to,from);
+ return openDestination(observed??observedCommandState(s,side),to,from,side);
 }
 function movementOrder(s:GameState,e:Entity,order:Vec,dt:number,reach:number):boolean{
  // Keep pathfinding against physical obstacles private; an unseen obstacle must
  // not change the destination visible in the accepted command.
- const destination=openDestination(s,order,e);return destination?move(s,e,destination,dt,reach):false;
+ const destination=openDestination(s,order,e,e.side);return destination?move(s,e,destination,dt,reach):false;
 }
 function refundCost(s:GameState,side:Side,role:UnitRole,id?:string,paid?:Cost):void{const cost=paid??unitFor(s,side,role,id).cost,p=s.players[side];p.wood+=cost.wood;p.ore+=cost.ore;p.crystal+=cost.crystal;}
 function refundQueue(s:GameState,e:Entity):void{if(!e.queue.length)return;for(const [index,role] of e.queue.entries())refundCost(s,e.side,role,e.queueDefinitionIds?.[index],e.queuePaidCosts?.[index]);e.queue=[];delete e.queueDefinitionIds;delete e.queuePaidCosts;e.trainProgress=0;}
@@ -392,6 +398,19 @@ export function issueCommand(s:GameState,side:Side,c:Command):boolean{
 }
 /** Fractions of the full group spacing to try when something stands between a unit's place and the ordered point. */
 const GROUP_SHARES=[1,.7,.4,.2];
+/** Harvesting has no end of its own, so queued construction interrupts it instead of waiting for the deposit to run out. */
+const finishesFirst=(e:Entity)=>e.order.type!=='gather'||!!e.orderQueue?.length;
+/** Length, cost and state of every segment of a wall between two points. */
+export function wallPlan(s:GameState,side:Side,from:Vec,to:Vec):WallPlan {return planWall(s,side,from,to,at=>canPlace(s,side,'wall',at.x,at.y,undefined,levelOf(at)));}
+/** Charge for a building and lay its foundation. Friends in the way step aside; without room for them nothing happens. */
+function placeFoundation(s:GameState,side:Side,def:BuildingDef,at:Vec,level:number,definitionId?:string):Entity|undefined {
+ const p=s.players[side],overlapping=s.entities.filter(e=>e.kind==='unit'&&alive(e)&&levelOf(e)===level&&isAllied(s,e.side,side)&&footprintOverlap(e,at.x,at.y,def.size));
+ const shoves:{e:Entity;x:number;y:number}[]=[];
+ for(const u of overlapping){const dest=shovePoint(s,{side,role:def.role,definitionId},at.x,at.y,def.size,level);if(!dest)return undefined;shoves.push({e:u,...dest});}
+ p.wood-=def.cost.wood;p.ore-=def.cost.ore;p.crystal-=def.cost.crystal;const b=spawnEntity(s,side,'building',def.role,at.x,at.y,0,definitionId,level);recordEconomyPaid(s,b,def.cost);
+ for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;invalidateNavigation(s,shove.e);}
+ return b;
+}
 function applyCommand(s:GameState,side:Side,c:Command):boolean{
  if(!validateCommand(c)||isGameOver(s)||!s.players[side]||s.eliminated[side])return false;
  if(c.type==='draftChoice'){const accepted=applyDraftChoice(s.draft,s.rules,draftPlayers(s),side,c.definitionId,s.content);if(accepted&&s.draft.status==='complete')finalizeDraft(s);return accepted;}
@@ -411,8 +430,9 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  if(c.type==='toggleGate'){
   let changed=false;
   for(const gate of s.entities.filter(e=>c.ids.includes(e.id)&&e.side===side&&alive(e)&&e.role==='gate'&&e.progress===1)){
-   if(gate.gateOpen&&s.entities.some(e=>alive(e)&&sameLevel(e,gate)&&e.kind==='unit'&&footprintOverlap(e,gate.x,gate.y,buildingDef(s,gate).size)))continue;
-   gate.gateOpen=!gate.gateOpen;changed=true;
+   // A bar cannot fall on somebody who stands in the doorway.
+   if(!gate.gateBarred&&s.entities.some(e=>alive(e)&&sameLevel(e,gate)&&e.kind==='unit'&&footprintOverlap(e,gate.x,gate.y,buildingDef(s,gate).size)))continue;
+   if(gate.gateBarred)delete gate.gateBarred;else{gate.gateBarred=true;delete gate.gateOpen;}changed=true;
   }
   return changed;
  }
@@ -474,10 +494,23 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  }
  if(c.type==='build'){
  const level=c.level??0,workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&levelOf(e)===level);const d=c.definitionId?availableBuildings(s,side).find(d=>d.id===c.definitionId&&d.role===c.role):f.buildings[c.role];if(!workers.length||!d||!isNormalBuildingDefinition(d)||playerAge(p)<buildingAgeRequired(d)||p.wood<d.cost.wood||p.ore<d.cost.ore||p.crystal<d.cost.crystal||!canPlace(s,side,c.role,c.x,c.y,c.definitionId,level))return false;
- const overlapping=s.entities.filter(e=>e.kind==='unit'&&alive(e)&&levelOf(e)===level&&isAllied(s,e.side,side)&&footprintOverlap(e,c.x,c.y,d.size));
- const shoves:{e:Entity;x:number;y:number}[]=[];
- for(const u of overlapping){const dest=shovePoint(s,{side,role:c.role,definitionId:c.definitionId},c.x,c.y,d.size,level);if(!dest)return false;shoves.push({e:u,...dest});}
- p.wood-=d.cost.wood;p.ore-=d.cost.ore;p.crystal-=d.cost.crystal;const b=spawnEntity(s,side,'building',c.role,c.x,c.y,0,c.definitionId,level);recordEconomyPaid(s,b,d.cost);for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;invalidateNavigation(s,shove.e);}for(const e of workers)commandOrder(s,e,{type:'build',target:b.id});emit(s,'build',b);return true;
+ if(c.queued&&workers.every(e=>(e.orderQueue?.length??0)>=MAX_ORDER_QUEUE))return false;
+ const b=placeFoundation(s,side,d,c,level,c.definitionId);if(!b)return false;
+ for(const e of workers)commandOrder(s,e,{type:'build',target:b.id},c.queued&&finishesFirst(e));emit(s,'build',b);return true;
+ }
+ if(c.type==='buildWall'){
+  const level=c.level??0,def=f.buildings.wall,workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&levelOf(e)===level);
+  if(!workers.length||playerAge(p)<buildingAgeRequired(def))return false;
+  // One worker's list of orders is limited, so a line that would not fit is refused as a whole.
+  const waits=(e:Entity)=>!!c.queued&&finishesFirst(e);
+  const waiting=Math.max(...workers.map(e=>waits(e)?e.orderQueue?.length??0:0));
+  const at={level},plan=wallPlan(s,side,{x:c.x,y:c.y,...at},{x:c.toX,y:c.toY,...at});
+  if(!plan.segments||plan.tooLong||waiting+plan.segments>MAX_ORDER_QUEUE||p.wood<plan.cost.wood||p.ore<plan.cost.ore||p.crystal<plan.cost.crystal)return false;
+  // Start at the end that is closer to the builders.
+  const cells=plan.cells.filter(cell=>cell.state==='free'),last=cells[cells.length-1];if(distance(workers[0],last)<distance(workers[0],cells[0]))cells.reverse();
+  const sites=cells.flatMap(cell=>{const site=canPlace(s,side,'wall',cell.x,cell.y,undefined,level)?placeFoundation(s,side,def,cell,level):undefined;return site?[site]:[];});if(!sites.length)return false;
+  for(const e of workers){const queued=waits(e);sites.forEach((site,i)=>commandOrder(s,e,{type:'build',target:site.id},i>0||queued));}
+  emit(s,'build',sites[0]);return true;
  }
  if(c.type==='ability'){let success=false;for(const e of units){const special=specialistAbility(s,e,c,specialistHooks(s));if(special??useAbility(s,e))success=true;}return success;}
  if(c.type==='move'||c.type==='attackMove'){
@@ -486,11 +519,11 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  const observed=observedCommandState(s,side),level=c.level===undefined?{}:{level:c.level};
  const offsets=fitOffsets(groupOffsets(units,c,s.starts[side].y<s.height/2?1:-1),c,s.width,s.height,.6);
  const slot=(offset:Vec,share:number):Vec=>({x:clamp(c.x+offset.x*share,.6,s.width-.6),y:clamp(c.y+offset.y*share,.6,s.height-.6),...level});
- const centerOpen=units.length>1&&walkable(observed,c.x,c.y,c.level??0);
+ const centerOpen=units.length>1&&walkable(observed,c.x,c.y,c.level??0,side);
  const destinations=units.map((e,i)=>{
   if(e.tactics?.formation&&!c.queued)return commandDestination(s,side,formationDestination(e.tactics.formation,s),e,observed);
   // Close ranks beside a wall, shore or building instead of sending part of the group round to its far side.
-  const share=centerOpen?GROUP_SHARES.find(share=>segmentWalkable(observed,{x:c.x,y:c.y,...level},slot(offsets[i],share)))??0:1;
+  const share=centerOpen?GROUP_SHARES.find(share=>segmentWalkable(observed,{x:c.x,y:c.y,...level},slot(offsets[i],share),side))??0:1;
   return commandDestination(s,side,slot(offsets[i],share),e,observed);
  });
  for(const e of units)if(e.tactics){delete e.tactics.ambush;delete e.tactics.capture;}
@@ -507,13 +540,15 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
 }
 /** Tiles within which a Tidecaller heals and speeds up allies. */
 const SURGE_RADIUS=3.5;
+const surgeRadius=(s:GameState,e:Entity)=>knows(s,e,'spring-tide')?5:SURGE_RADIUS;
 const WARD_SHIELD=24,WARD_RADIUS=5;
+const wardShield=(s:GameState,e:Entity)=>knows(s,e,'twin-coils')?40:WARD_SHIELD;
 /** Ward Engines cast once half of the shielded troops nearby (three at most) can take a full charge, not at the first scratch. */
 function wardWorthwhile(s:GameState,e:Entity):boolean{
  if((runtime(s).abilities.get(e.id)??0)>s.time)return false;
- let shielded=0,missing=0;
- for(const ally of s.entities)if(ally.maxShield&&ally.kind==='unit'&&alive(ally)&&!ally.illusion&&isAllied(s,ally.side,e.side)&&distance(e,ally)<WARD_RADIUS){shielded++;missing+=Math.min(WARD_SHIELD,ally.maxShield-(ally.shield??0));}
- return missing>0&&missing>=WARD_SHIELD*Math.min(3,Math.ceil(shielded/2));
+ const charge=wardShield(s,e);let shielded=0,missing=0;
+ for(const ally of s.entities)if(ally.maxShield&&ally.kind==='unit'&&alive(ally)&&!ally.illusion&&isAllied(s,ally.side,e.side)&&distance(e,ally)<WARD_RADIUS){shielded++;missing+=Math.min(charge,ally.maxShield-(ally.shield??0));}
+ return missing>0&&missing>=charge*Math.min(3,Math.ceil(shielded/2));
 }
 function useAbility(s:GameState,e:Entity):boolean{
  if((runtime(s).abilities.get(e.id)??0)>s.time)return false;const definition=unitDef(s,e),ability=definition.ability;if(!ability)return false;
@@ -527,7 +562,7 @@ function useAbility(s:GameState,e:Entity):boolean{
  if(count>=2||s.players[e.side].population+reserved(s,e.side)>=s.players[e.side].cap)break;
  const cached=delivered.includes(corpse),point=cached?openDestination(s,{x:e.x+.7,y:e.y+.7,level:levelOf(e)},e):corpse;
  if(corpse.expires<=s.time||!point||!cached&&(distance(e,corpse)>6||!isVisible(s,e.side,corpse.x,corpse.y,levelOf(corpse)))||!walkable(s,point.x,point.y,levelOf(point)))continue;
- const raised=spawnEntity(s,e.side,'unit','melee',point.x,point.y,1,raisedDefinition.id,levelOf(point),e.definitionFaction);raised.hp=raised.maxHp*.5;raised.raised=true;raised.expires=s.time+35;raised.order={type:'attackMove',x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})};s.corpses=s.corpses.filter(c=>c.id!==corpse.id);if(e.factionState?.deliveredCorpses)e.factionState.deliveredCorpses=e.factionState.deliveredCorpses.filter(c=>c.id!==corpse.id);count++;updatePopulation(s);
+ const raised=spawnEntity(s,e.side,'unit','melee',point.x,point.y,1,raisedDefinition.id,levelOf(point),e.definitionFaction);raised.hp=raised.maxHp*(knows(s,e,'grave-oath')?1:.5);raised.raised=true;raised.expires=s.time+(knows(s,e,'grave-oath')?60:35);raised.order={type:'attackMove',x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})};s.corpses=s.corpses.filter(c=>c.id!==corpse.id);if(e.factionState?.deliveredCorpses)e.factionState.deliveredCorpses=e.factionState.deliveredCorpses.filter(c=>c.id!==corpse.id);count++;updatePopulation(s);
  }
  if(!count)return false;runtime(s).abilities.set(e.id,s.time+22);
  }else if(ability==='illusion'){
@@ -536,13 +571,13 @@ function useAbility(s:GameState,e:Entity):boolean{
  for(const offset of [-.6,.6]){
   const desired={x:clamp(e.x+offset,.5,s.width-.5),y:clamp(e.y-offset,.5,s.height-.5),...(e.level===undefined?{}:{level:e.level})};
   const point=walkable(s,desired.x,desired.y,levelOf(e))?desired:openDestination(s,desired,e);if(!point)continue;
-  const clone=spawnEntity(s,e.side,'unit',e.role,point.x,point.y,1,definition.id,levelOf(e),e.definitionFaction);clone.illusion=true;clone.hp=Math.round(clone.maxHp*.3);clone.maxHp=clone.hp;clone.expires=s.time+18;clone.order={...e.order};placed++;
+  const clone=spawnEntity(s,e.side,'unit',e.role,point.x,point.y,1,definition.id,levelOf(e),e.definitionFaction);clone.illusion=true;clone.hp=Math.round(clone.maxHp*(knows(s,e,'deep-veil')?.6:.3));clone.maxHp=clone.hp;clone.expires=s.time+(knows(s,e,'deep-veil')?28:18);clone.order={...e.order};placed++;
  }
  if(!placed)return false;runtime(s).abilities.set(e.id,s.time+35);
  }else if(ability==='surge'){
- let affected=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<SURGE_RADIUS){ally.hp=Math.min(ally.maxHp,ally.hp+35);ally.surgeUntil=s.time+6;affected=true;}if(!affected)return false;runtime(s).abilities.set(e.id,s.time+20);
+ const reach=surgeRadius(s,e),healing=knows(s,e,'spring-tide')?50:35;let affected=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<reach){ally.hp=Math.min(ally.maxHp,ally.hp+healing);ally.surgeUntil=s.time+6;affected=true;}if(!affected)return false;runtime(s).abilities.set(e.id,s.time+20);
  }else if(ability==='ward'){
- let restored=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<WARD_RADIUS&&(ally.shield??0)<(ally.maxShield??0)){ally.shield=Math.min(ally.maxShield!,(ally.shield??0)+WARD_SHIELD);restored=true;}if(!restored)return false;runtime(s).abilities.set(e.id,s.time+20);
+ let restored=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<WARD_RADIUS&&(ally.shield??0)<(ally.maxShield??0)){ally.shield=Math.min(ally.maxShield!,(ally.shield??0)+wardShield(s,e));restored=true;}if(!restored)return false;runtime(s).abilities.set(e.id,s.time+20);
  }else if(ability==='heal'){
  let healed=false;for(const ally of s.entities)if(isAllied(s,ally.side,e.side)&&alive(ally)&&ally.kind==='unit'&&!ally.illusion&&distance(e,ally)<5&&ally.hp<ally.maxHp){ally.hp=Math.min(ally.maxHp,ally.hp+35);healed=true;}if(!healed)return false;runtime(s).abilities.set(e.id,s.time+18);
  }else {e.momentum=Math.min(1,e.momentum+.5);runtime(s).abilities.set(e.id,s.time+25);}
@@ -565,13 +600,22 @@ function finishResearch(s:GameState,e:Entity):void {
  }
  e.research=undefined;delete e.researchPaidCost;e.researchProgress=0;
 }
-function upgradeFactor(s:GameState,e:Entity,effect:'gather'|'speed'|'damage'):number{
- const upgrades=s.players[e.side].upgrades;
- if(!upgrades.length)return 1;
+type UpgradeEffect='gather'|'speed'|'damage';
+/** What a player's research does to each definition. Asked for every unit in every step; research only ever adds to the list. */
+const upgradeFactors=new WeakMap<readonly string[],{count:number;factors:Map<UnitDef,Record<UpgradeEffect,number>>}>();
+function upgradeFactor(s:GameState,e:Entity,effect:UpgradeEffect):number{
+ const upgrades=s.players[e.side].upgrades,count=upgrades.length;
+ if(!count)return 1;
+ let known=upgradeFactors.get(upgrades);
+ if(known?.count!==count)upgradeFactors.set(upgrades,known={count,factors:new Map()});
  const def=unitDef(s,e);
- let factor=1;
- for(let i=0;i<upgrades.length;i++){const u=upgradeFor(s,e.side,upgrades[i]);if(upgradeAppliesTo(u,def))factor*=u.effects[effect]??1;}
- return factor;
+ let factors=known.factors.get(def);
+ if(!factors){
+  factors={gather:1,speed:1,damage:1};
+  for(const id of upgrades){const u=upgradeFor(s,e.side,id);if(upgradeAppliesTo(u,def)){factors.gather*=u.effects.gather??1;factors.speed*=u.effects.speed??1;factors.damage*=u.effects.damage??1;}}
+  known.factors.set(def,factors);
+ }
+ return factors[effect];
 }
 function movementSpeed(s:GameState,e:Entity):number{
  const terrain=terrainAt(s,e.x,e.y,levelOf(e));
@@ -582,33 +626,42 @@ function move(s:GameState,e:Entity,to:Vec,dt:number,reach=.45):boolean{
  if(!sameLevel(e,to))return false;
  const distTo=length2D(e.x-to.x,e.y-to.y);
  if(distTo<=reach){e.path=[];return true;}
- if(distTo<reach+.85){const amount=Math.min(distTo-reach+.02,movementSpeed(s,e)*dt),x=e.x+(to.x-e.x)/distTo*amount,y=e.y+(to.y-e.y)/distTo*amount;if(segmentWalkable(s,e,{x,y,level:levelOf(e)})){walkTo(e,x,y);return length2D(e.x-to.x,e.y-to.y)<=reach;}}
+ if(distTo<reach+.85){const amount=Math.min(distTo-reach+.02,movementSpeed(s,e)*dt),x=e.x+(to.x-e.x)/distTo*amount,y=e.y+(to.y-e.y)/distTo*amount;if(segmentWalkable(s,e,{x,y,level:levelOf(e)},e.side)){walkTo(e,x,y);return length2D(e.x-to.x,e.y-to.y)<=reach;}}
  const rt=runtime(s),key=`${s.world?.revision??0},${levelOf(to)},${Math.floor(to.x*2)},${Math.floor(to.y*2)},${reach.toFixed(1)}`,cache=rt.routes.get(e.id);
  if(!cache||cache.key!==key||(!e.path.length&&s.time-cache.at>1.3)||s.time-cache.at>5){e.path=approachRoute(s,e,to,reach,e.side);rt.routes.set(e.id,{key,at:s.time});}
  // Nearby troops may converge on the same grid center. Skip a nearby waypoint
  // when the following segment is already clear, rather than requiring exact arrival.
- while(e.path.length>1&&distance(e,e.path[0])<.6&&segmentWalkable(s,e,e.path[1]))e.path.shift();
+ while(e.path.length>1&&distance(e,e.path[0])<.6&&segmentWalkable(s,e,e.path[1],e.side))e.path.shift();
  if(!e.path.length)return false;const p=e.path[0],d=length2D(e.x-p.x,e.y-p.y),speed=movementSpeed(s,e),amount=Math.min(d,speed*dt);
  if(d<.09){e.path.shift();return false;}const nx=e.x+(p.x-e.x)/d*amount,ny=e.y+(p.y-e.y)/d*amount;
  const level=levelOf(e);
- if(segmentWalkable(s,e,{x:nx,y:ny,level})){walkTo(e,nx,ny);}else if(segmentWalkable(s,e,{x:nx,y:e.y,level})&&Math.abs(nx-e.x)>.001){walkTo(e,nx,e.y);}else if(segmentWalkable(s,e,{x:e.x,y:ny,level})&&Math.abs(ny-e.y)>.001){walkTo(e,e.x,ny);}else{e.path=[];rt.routes.delete(e.id);}
+ if(segmentWalkable(s,e,{x:nx,y:ny,level},e.side)){walkTo(e,nx,ny);}else if(segmentWalkable(s,e,{x:nx,y:e.y,level},e.side)&&Math.abs(nx-e.x)>.001){walkTo(e,nx,e.y);}else if(segmentWalkable(s,e,{x:e.x,y:ny,level},e.side)&&Math.abs(ny-e.y)>.001){walkTo(e,e.x,ny);}else{e.path=[];rt.routes.delete(e.id);}
  if(d<=amount+.06)e.path.shift();return length2D(e.x-to.x,e.y-to.y)<=reach;
 }
-function emplaced(s:GameState,e:Entity):boolean{return e.entrenchedAt!==undefined&&s.time-e.entrenchedAt>=3;}
+/** Emplacing takes 3 seconds, or 1 for Siege Cannons with Gun Carriages. */
+export const emplaceTime=(s:GameState,e:Entity):number=>e.role==='special'&&knows(s,e,'gun-carriages')?1:3;
+export function emplaced(s:GameState,e:Entity):boolean{return e.entrenchedAt!==undefined&&s.time-e.entrenchedAt>=emplaceTime(s,e);}
 function weaponRange(s:GameState,e:Entity):number{const range=e.kind==='building'?7:unitDef(s,e).range+progressionStats(s,e).range+(emplaced(s,e)&&e.role==='special'?3:0);return range+(range>2?highGroundRangeBonus(s,e):0);}
 function targetRadius(s:GameState,target:CombatTarget):number{return isEntityTarget(target)?radius(s,target):0;}
 function targetDistance(s:GameState,at:Vec,target:CombatTarget):number {return isBridgeTarget(target)?Math.min(...target.tiles.map(tile=>distance(at,{x:tile%s.width+.5,y:Math.floor(tile/s.width)+.5,level:target.level}))):distance(at,target);}
 function targetPoint(s:GameState,source:Vec,target:CombatTarget):Vec {return isBridgeTarget(target)?target.tiles.map(tile=>({x:tile%s.width+.5,y:Math.floor(tile/s.width)+.5,level:target.level})).sort((a,b)=>distance(source,a)-distance(source,b))[0]:target;}
 function queueWeaponHit(s:GameState,a:Pick<Entity,'id'|'side'> & Vec & {elevation?:number;furyEligible?:boolean},b:CombatTarget,raw:number,ranged:boolean,crew=false,armorPiercing=false,weapon=true):void {
  const entity=isEntityTarget(b),def=entity&&b.kind==='unit'?unitDef(s,b):undefined;
- const armor=!entity||armorPiercing?0:(def?.armor??3)+progressionStats(s,b).armor+factionArmorBonus(s,b)+(emplaced(s,b)?2:0)+s.players[b.side].upgrades.reduce((sum,id)=>{const u=upgradeFor(s,b.side,id);return sum+(def&&upgradeAppliesTo(u,def)?u.effects.armor??0:0);},0);
+ const armor=!entity||armorPiercing?0:(def?.armor??3+buildingUpgrade(s,b,'armor'))+progressionStats(s,b).armor+factionArmorBonus(s,b)+(emplaced(s,b)?2:0)+s.players[b.side].upgrades.reduce((sum,id)=>{const u=upgradeFor(s,b.side,id);return sum+(def&&upgradeAppliesTo(u,def)?u.effects.armor??0:0);},0);
  const point=targetPoint(s,a,b),height=a.elevation===undefined?highGroundDamageFactor(s,a,point):1+.12*Math.max(0,Math.min(3,a.elevation-elevationAt(s,point))),environment=ranged?projectileEnvironment(s,a,point).damageFactor*height:1;
  const flank=entity&&weapon?facingDamageFactor(a,b):1,cover=entity&&ranged&&weapon?rangedCoverFactor(s,a,b):1,event=emit(s,'attack',a,b.id),hit=Math.max(1,raw*environment*flank*cover-armor);
  runtime(s).hits.push({source:{id:a.id,side:a.side,x:a.x,y:a.y,furyEligible:a.furyEligible??('kind' in a?(a as Entity).kind==='unit'&&!(a as Entity).illusion:'definitionId' in a),...(a.level===undefined?{}:{level:a.level})},target:b,amount:hit,event,crew,ranged});
 }
+/** Researched armor, or the factor on damage, of a building. */
+function buildingUpgrade(s:GameState,e:Entity,effect:'armor'|'damage'):number {
+ let sum=0;
+ for(const id of s.players[e.side].upgrades){const u=upgradeFor(s,e.side,id);if(u.appliesToBuildings?.includes(e.role as BuildingRole))sum+=effect==='armor'?u.effects.armor??0:(u.effects.damage??1)-1;}
+ return effect==='armor'?sum:1+sum;
+}
+const knows=(s:GameState,e:Entity,tech:keyof typeof SPECIALIST_TECH)=>s.players[e.side].upgrades.includes(SPECIALIST_TECH[tech]);
 function damage(s:GameState,a:Entity,b:CombatTarget):void {
  if(!factionCanFire(s,a)||isCrewless(a)||!sameLevel(a,b))return;
- const d=a.kind==='unit'?unitDef(s,a):null,base=(d?d.damage*upgradeFactor(s,a,'damage')*progressionStats(s,a).damageFactor:19)*(1+relicBonus(s,a.side,a)),bonus=d?.ability==='momentum'?1+a.momentum*.40:emplaced(s,a)?1.15:1;
+ const d=a.kind==='unit'?unitDef(s,a):null,base=(d?d.damage*upgradeFactor(s,a,'damage')*progressionStats(s,a).damageFactor:TOWER_DAMAGE*buildingUpgrade(s,a,'damage'))*(1+relicBonus(s,a.side,a)),bonus=d?.ability==='momentum'?1+a.momentum*.25:emplaced(s,a)?1.15:1;
  const shelling=!a.illusion&&(a.role==='siege'||a.role==='special'&&d?.ability==='entrench'&&!!a.factionState?.artillery),raw=base*bonus*factionDamageFactor(s,a)*(a.illusion?.25:1),modification=a.factionState?.artillery,point=targetPoint(s,a,b);
  if(shelling){
   if(!specialistShotReady(s,a))return;
@@ -621,7 +674,7 @@ function damage(s:GameState,a:Entity,b:CombatTarget):void {
   queueWeaponHit(s,a,b,raw*multiplier*impact.factor*(modification==='stone'&&building?1.25:modification==='grapeshot'&&!building?1.5:1),(d?.range??7)>2.2,crew);
   if(impact.pikeDamage>0&&entity){queueWeaponHit(s,b,a,impact.pikeDamage,false);emit(s,'message',a,b.id,'Charge stopped by braced pikes');}
  }
- a.cooldown=(d?.cooldown??1.4)/(d?.ability==='momentum'?1+a.momentum*.15:1);if(d?.ability==='momentum')a.momentum=Math.min(1,a.momentum+FURY_PER_ATTACK);a.animation='attack';a.animTime=0;
+ a.cooldown=(d?.cooldown??1.4)/(d?.ability==='momentum'?1+a.momentum*.10:1);if(d?.ability==='momentum')a.momentum=Math.min(1,a.momentum+FURY_PER_ATTACK*(a.role==='special'&&knows(s,a,'war-drums')?2:1));a.animation='attack';a.animTime=0;
 }
 function resolveProjectiles(s:GameState):void {
  const list=s.projectiles;if(!list||!list.length)return;
@@ -713,7 +766,7 @@ function production(s:GameState,e:Entity,dt:number):void{
  for(let ring=radius(s,e)+1;ring<=radius(s,e)+6&&!point;ring+=.5)for(const [dx,dy] of DIRECTIONS_24){
   const p={x:e.x+dx*ring*direction,y:e.y+dy*ring*direction,...(e.level===undefined?{}:{level:e.level})};
   if(!walkable(s,p.x,p.y,levelOf(e)))continue;
-  fallback??=p;if(!isPocket(s,p)){point=p;break;}
+  fallback??=p;if(!isPocket(s,p,e.side)){point=p;break;}
  }
  point??=fallback;
  if(!point){refundCost(s,e.side,role,e.queueDefinitionIds?.[0],e.queuePaidCosts?.[0]);e.queue.shift();e.queueDefinitionIds?.shift();e.queuePaidCosts?.shift();e.trainProgress=0;return;}
@@ -745,7 +798,7 @@ function spreadSpace(e:Entity,mode:Spread):number{return mode===Spread.Standing?
 function spreadBy(s:GameState,e:Entity,dx:number,dy:number,around?:ResourceNode):boolean{
  let x=e.x+dx,y=e.y+dy;
  if(around){const from=length2D(e.x-around.x,e.y-around.y),to=length2D(x-around.x,y-around.y);if(to<.001)return false;x=around.x+(x-around.x)/to*from;y=around.y+(y-around.y)/to*from;}
- if(!walkable(s,x,y,e.level??0))return false;
+ if(!walkable(s,x,y,e.level??0,e.side))return false;
  e.x=x;e.y=y;return true;
 }
 function separateUnits(s:GameState):void{
@@ -780,8 +833,8 @@ function separateUnits(s:GameState):void{
   const dx=d>.001?(a.x-b.x)/d:(a.id%2?1:-1),dy=d>.001?(a.y-b.y)/d:.3,push=(.58-d)*.22;
   const ax=a.x+dx*push,ay=a.y+dy*push,bx=b.x-dx*push,by=b.y-dy*push;
   let moved=false;
-  if(!isCrewless(a)&&walkable(s,ax,ay,a.level??0)){a.x=ax;a.y=ay;moved=true;}
-  if(!isCrewless(b)&&walkable(s,bx,by,b.level??0)){b.x=bx;b.y=by;moved=true;}
+  if(!isCrewless(a)&&walkable(s,ax,ay,a.level??0,a.side)){a.x=ax;a.y=ay;moved=true;}
+  if(!isCrewless(b)&&walkable(s,bx,by,b.level??0,b.side)){b.x=bx;b.y=by;moved=true;}
   return moved||spread;
  };
  if(n<=36){
@@ -900,6 +953,11 @@ function resolveHits(s:GameState):void{
   else if(livingTeamCount===1&&multiTeam){s.winningTeam=livingTeam as Side;s.winner=s.teams.indexOf(s.winningTeam) as Side;}
  }
 }
+/** An engine that changes hands inside a gate would be stuck there. */
+function leaveGate(s:GameState,e:Entity):void {
+ if(walkable(s,e.x,e.y,levelOf(e),e.side))return;
+ const free=openDestination(s,e,e,e.side);if(free){e.x=free.x;e.y=free.y;invalidateNavigation(s,e);}
+}
 function moveNeutral(s:GameState,actor:Entity|NeutralCreature,to:Vec,dt:number,reach:number):boolean {
  if('side' in actor)return move(s,actor,to,dt,reach);if(!sameLevel(actor,to))return false;
  const d=distance(actor,to);if(d<=reach){actor.path=[];return true;}
@@ -918,8 +976,10 @@ export function stepGame(s:GameState,dt:number):void{
  if(s.tick!==before){const scenario=scenarioSessionForState(s);if(scenario)afterScenarioStep(scenario,Math.min(dt,.25));}
  if(s.tick!==before)notifyStep(s,Math.min(dt,.25));
 }
+/** Damage of a shot from a tower. */
+const TOWER_DAMAGE=19;
 /** Damage that one point of a unit's shield stops. */
-const SHIELD_STRENGTH=1.25;
+const SHIELD_STRENGTH=1.4;
 /** Machines repair themselves at this many hit points a second, once their shield is full again. */
 const SHIELDED_REPAIR=4;
 /** Full Fury fades in about 29 seconds without attacking, so it rewards one long fight rather than a whole campaign. */
@@ -938,12 +998,28 @@ function nextAiDecision(s:GameState):Side|undefined{
  }
  return next;
 }
-/** Allied plans are remade once per round of decisions, and in every step while an attack is planned. */
+/** Allied plans are remade once per round of decisions, and in every step while an attack waits for its launch. */
 function teamCoordinationDue(s:GameState,decided:Side|undefined):boolean{
- if(runtime(s).teamAI.coordinator.waves.length)return true;
+ if(runtime(s).teamAI.coordinator.waves.some(wave=>!wave.launched))return true;
  if(decided===undefined)return false;
  const interval=(side:Side)=>aiProfile(s.aiConfigs[side]).decisionInterval;
  return playerSides(s).every(side=>s.controllers[side]!=='ai'||s.eliminated[side]||interval(decided)<interval(side)||interval(decided)===interval(side)&&decided<=side);
+}
+/** Gates open for friends on the move and close behind them. Only the picture changes: who may pass is up to gateAdmits(). */
+const GATE_OPENS=2.4,GATE_CLOSES=2.9,GATE_TICKS=4;
+function stepGates(s:GameState,gates:readonly Entity[]):void {
+ for(const gate of gates){
+  if(gate.hp<=0||gate.progress<1)continue;
+  if(gate.gateBarred){delete gate.gateOpen;continue;}
+  const reach=gate.gateOpen?GATE_CLOSES:GATE_OPENS;let open=false;
+  for(const e of s.entities){
+   if(e.kind!=='unit'||e.hp<=0||!isAllied(s,e.side,gate.side))continue;
+   const dx=Math.abs(e.x-gate.x),dy=Math.abs(e.y-gate.y);
+   if(dx>reach||dy>reach||!sameLevel(e,gate))continue;
+   if(e.animation==='walk'||dx<1.3&&dy<1.3){open=true;break;}
+  }
+  if(open)gate.gateOpen=true;else delete gate.gateOpen;
+ }
 }
 function applyStep(s:GameState,dt:number):void{
  if(isGameOver(s)||!Number.isFinite(dt)||dt<=0)return;s.events=[];
@@ -1024,11 +1100,11 @@ function applyStep(s:GameState,dt:number):void{
    if(stepFactionActor(s,e,dt,hooks.faction))continue;
    if(isCavalry)ageCharge(s,e,dt);
    const previousSide=e.side,tactics=updateTactics(s,e,dt,hooks.interrupt);
-   if(e.side!==previousSide)dropArtifacts(s,e);
+   if(e.side!==previousSide){dropArtifacts(s,e);leaveGate(s,e);}
    if(tactics.retreat){movementOrder(s,e,tactics.retreat,dt,1);if(isCavalry)updateCharge(s,e,beforePos,dt);continue;}
    if(tactics.skipCombat)continue;
    const capture=updateSiegeCapture(s,e,dt,hooks.interrupt);
-   if(capture.complete&&capture.target)dropArtifacts(s,capture.target);
+   if(capture.complete&&capture.target){dropArtifacts(s,capture.target);leaveGate(s,capture.target);}
    if(capture.target&&!capture.complete){if(distance(e,capture.target)>1.3)move(s,e,capture.target,dt,1.2);if(isCavalry)updateCharge(s,e,beforePos,dt);continue;}
    if(e.maxShield&&s.time-(e.lastDamagedAt??-6)>=6){
     if((e.shield??0)<e.maxShield)e.shield=Math.min(e.maxShield,(e.shield??0)+4*dt);
@@ -1051,7 +1127,7 @@ function applyStep(s:GameState,dt:number):void{
    // Holding units defend within weapon range without pursuing beyond their position.
    if(o.type==='hold'){
     const wr=weaponRange(s,e),b=enemy(s,e,wr,true);
-    if(b&&near(s,e,b,wr)){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<SURGE_RADIUS)))useAbility(s,e);}
+    if(b&&near(s,e,b,wr)){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<surgeRadius(s,e))))useAbility(s,e);}
     continue;
    }
    if(o.type==='gather'){gather(s,e,o.target,dt);continue;}
@@ -1067,7 +1143,7 @@ function applyStep(s:GameState,dt:number):void{
     fight(s,e,b,dt);if(isCavalry)updateCharge(s,e,beforePos,dt);continue;
    }
    const b=enemy(s,e,d.role==='worker'?2:Math.min(d.sight,7))??recentAttacker(s,e);
-   if(b){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<SURGE_RADIUS)))useAbility(s,e);}
+   if(b){fight(s,e,b,dt);if(!e.illusion&&(d.ability==='illusion'||d.ability==='heal'||d.ability==='surge'&&s.entities.some(a=>isAllied(s,a.side,e.side)&&alive(a)&&a.kind==='unit'&&a.hp<=a.maxHp-15&&distance(e,a)<surgeRadius(s,e))))useAbility(s,e);}
    else if(o.type==='attackMove'&&movementOrder(s,e,o,dt,.65))finishOrder(s,e);
    if(isCavalry)updateCharge(s,e,beforePos,dt);
   }
@@ -1079,6 +1155,7 @@ function applyStep(s:GameState,dt:number):void{
    if(expired)s.corpses=s.corpses.filter(c=>c.expires>s.time);
   }
   separateUnits(s);
+  const {gates}=getActiveIndex(s)!;if(gates.length&&s.tick%GATE_TICKS===0)stepGates(s,gates);
  }finally{endActiveIndex(s);}
  {
   let dropDead=false;
@@ -1089,7 +1166,7 @@ function applyStep(s:GameState,dt:number):void{
 }
 function pruneTeamAssignments(s:GameState):void {
  const state=runtime(s).teamAI;
- if(!state.directives.length&&!state.coordinator.reservations.length&&!state.coordinator.waves.length)return;
+ if(!state.directives.length&&!state.coordinator.reservations.length&&!state.coordinator.waves.length&&!state.marches)return;
  const live=new Map(s.entities.filter(e=>alive(e)&&e.kind==='unit'&&e.role!=='worker'&&!e.illusion).map(e=>[e.id,e]));
  for(const d of state.directives)if(d.status==='accepted'||d.status==='active'){
   d.assigned=d.assigned.filter(id=>{const e=live.get(id);return e?.side===d.recipient&&!!d.destination&&sameLevel(e,d.destination);});
@@ -1100,6 +1177,17 @@ function pruneTeamAssignments(s:GameState):void {
  state.coordinator.waves=state.coordinator.waves.flatMap(w=>{
   w.participants=w.participants.flatMap(p=>{const ids=p.ids.filter(id=>{const e=live.get(id);return e?.side===p.side&&!s.eliminated[p.side]&&sameLevel(e,w.target);});return ids.length?[{side:p.side,ids}]:[];});return w.participants.length?[w]:[];
  });
+ if(state.marches)setMarches(state,state.marches.flatMap(m=>{
+  const requested=new Set(state.directives.filter(d=>d.status==='accepted'||d.status==='active').flatMap(d=>d.assigned));
+  m.participants=m.participants.flatMap(p=>{const ids=p.ids.filter(id=>{const e=live.get(id);return e?.side===p.side&&!s.eliminated[p.side]&&s.controllers[p.side]==='ai'&&!runtime(s).retreating[p.side].has(id)&&sameLevel(e,m.target)&&!requested.has(id);});return ids.length?[{side:p.side,ids}]:[];});
+  if(m.leader!==undefined&&s.eliminated[m.leader])delete m.leader;
+  return m.participants.length?[m]:[];
+ }));
+}
+function setMarches(state:TeamAiState,marches:NonNullable<TeamAiState['marches']>):void {if(marches.length)state.marches=marches;else delete state.marches;}
+/** Troops of one player that march with allies. Their owner's ordinary attack orders leave them alone. */
+function marchingTroops(s:GameState,side:Side):Set<number> {
+ return new Set((runtime(s).teamAI.marches??[]).flatMap(m=>m.participants.filter(p=>p.side===side).flatMap(p=>p.ids)));
 }
 export function alliedAiStatus(s:GameState,side:Side){return alliedAiObservation(s,side,runtimes.get(s)?.teamAI??emptyTeamAiState());}
 /** Keep the faction's default recruits unless a draft or exclusion requires an admitted alternative. */
@@ -1117,7 +1205,7 @@ function hasRecoverableAiIncome(s:GameState,side:Side,owned=s.entities.filter(e=
  // Commands in this batch can charge banks/queues, add buildings, or open gates.
  // Terrain, worker positions, cargo, resources and visibility stay fixed until
  // the batch ends. Include every command-mutable route or budget dependency.
- const key=JSON.stringify([p.wood,p.ore,p.crystal,p.population,p.cap,playerAge(p),s.nextId,owned.map(e=>[e.id,e.role,e.hp,e.progress,e.queue,e.order,runtime(s).returning.has(e.id)]),s.entities.filter(e=>e.kind==='building'&&(e.side===side||isVisible(s,side,e.x,e.y,levelOf(e)))).map(e=>[e.id,e.gateOpen])]);
+ const key=JSON.stringify([p.wood,p.ore,p.crystal,p.population,p.cap,playerAge(p),s.nextId,owned.map(e=>[e.id,e.role,e.hp,e.progress,e.queue,e.order,runtime(s).returning.has(e.id)]),s.entities.filter(e=>e.kind==='building'&&(e.side===side||isVisible(s,side,e.x,e.y,levelOf(e)))).map(e=>[e.id,e.gateBarred,e.progress===1])]);
  const cached=scope.get(side);if(cached?.key===key)return cached.value;
  const value=computeRecoverableAiIncome(s,side,owned);scope.set(side,{key,value});return value;
 }
@@ -1185,24 +1273,24 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   const reach=radius(s,depot)+1,d=distance(from,depot);
   if(d<=reach)return true;
   const approach={x:depot.x+(from.x-depot.x)/d*reach,y:depot.y+(from.y-depot.y)/d*reach,...(from.level===undefined?{}:{level:from.level})};
-  return segmentWalkable(view,from,approach)||hasRoute(view,from,depot,reach,side);
+  return segmentWalkable(view,from,approach,side)||hasRoute(view,from,depot,reach,side);
  };
  const cargo:Cost={wood:0,ore:0,crystal:0};
  const harvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
   if(!sameLevel(from,node))return undefined;
-  const d=distance(from,node);if(d<=1.2&&walkable(view,from.x,from.y,levelOf(from)))return from;
+  const d=distance(from,node);if(d<=1.2&&walkable(view,from.x,from.y,levelOf(from),side))return from;
   const approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
-  if(segmentWalkable(view,from,approach))return approach;
+  if(segmentWalkable(view,from,approach,side))return approach;
   const endpoint=route(view,from,node,1.1,side).at(-1);if(!endpoint)return undefined;
   if(distance(endpoint,node)<=1.2)return endpoint;
   return route(view,from,node,1,side).at(-1);
  };
  // Most often every place to stand at a deposit can deliver, so no search is needed to pick one.
  const canHarvest=(from:Vec,node:ResourceNode):boolean=>{
-  const ends=distance(from,node)>1.2?routeEnds(view,from,node,1.1):undefined;
+  const ends=distance(from,node)>1.2?routeEnds(view,from,node,1.1,side):undefined;
   if(ends?.some(end=>distance(end,node)<=1.2)&&ends.every(delivery)){
    const d=distance(from,node),approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
-   return !segmentWalkable(view,from,approach)||delivery(approach);
+   return !segmentWalkable(view,from,approach,side)||delivery(approach);
   }
   const point=harvestPoint(from,node);return !!point&&delivery(point);
  };
@@ -1235,10 +1323,12 @@ function coordinatedAiTeam(s:GameState,side:Side):boolean {
 }
 function runTeamCoordination(s:GameState):void {
  const rt=runtime(s),reports:TeamAiReport[]=[];
+ // One army at a time gathers. Later troops wait at home and form the next one.
+ const meeting=new Set((rt.teamAI.marches??[]).filter(m=>m.phase==='gather').map(m=>m.teamId));
  for(const side of playerSides(s).filter(side=>s.controllers[side]==='ai'&&!s.eliminated[side])){
   const owned=s.entities.filter(e=>e.side===side&&alive(e)),hq=owned.find(e=>e.role==='hq'&&e.progress===1);if(!hq||!hasRecoverableAiIncome(s,side,owned))continue;
   const requested=new Set(rt.teamAI.directives.filter(d=>d.recipient===side&&(d.status==='accepted'||d.status==='active')).flatMap(d=>d.assigned));
-  const army=owned.filter(e=>e.kind==='unit'&&e.role!=='worker'&&!e.illusion&&!rt.retreating[side].has(e.id)&&!requested.has(e.id)&&e.entrenchedAt===undefined&&sameLevel(e,hq));
+  const marching=marchingTroops(s,side),army=owned.filter(e=>e.kind==='unit'&&e.role!=='worker'&&!e.illusion&&!rt.retreating[side].has(e.id)&&!requested.has(e.id)&&!marching.has(e.id)&&e.entrenchedAt===undefined&&sameLevel(e,hq));
   const seen=s.entities.filter(e=>alive(e)&&isHostile(s,side,e.side)&&isVisible(s,side,e.x,e.y,levelOf(e)));
   const enemies=playerSides(s).filter(other=>isHostile(s,side,other)&&!s.eliminated[other]);
   const targets:TeamAiReport['targets']=[...rt.knownEnemyBuildings[side]].map(([id,point])=>({key:`entity:${id}`,kind:point.role==='hq'?'hq':'building',x:point.x,y:point.y,...(point.level===undefined?{}:{level:point.level}),observer:side,seenAt:0}));
@@ -1256,9 +1346,11 @@ function runTeamCoordination(s:GameState):void {
   const scoutingNeeded=s.time>profile.scoutAt&&(!rt.initialScoutDispatched[side]||!!reservedScout&&distance(reservedScout,reservation!.destination)>2);
   const p=s.players[side],config=s.aiConfigs[side];
   const expansion=playerAge(p)>=2&&workers.length>=profile.expansionWorkers&&owned.filter(e=>e.role==='hq').length<2&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)?available.filter(n=>sameLevel(n,hq)&&distance(n,hq)>14&&!s.entities.some(b=>(b.role==='hq'||b.role==='depot')&&alive(b)&&distance(b,n)<8&&isAllied(s,side,b.side)&&(b.side===side||isVisible(s,side,b.x,b.y,levelOf(b))))).sort((a,b)=>distance(a,hq)-distance(b,hq))[0]:undefined;
-  const waveReadyAt=rt.aiWave[side]+Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor);
+  const waveInterval=Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor),waveReadyAt=rt.aiWave[side]+waveInterval,ordinary=Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor));
+  // Two halves make a proper army. After WAVE_PATIENCE intervals a pair of soldiers may join too.
+  const joining=s.time-rt.aiWave[side]>waveInterval*WAVE_PATIENCE?2:Math.max(2,Math.ceil(ordinary*ALLIED_SHARE));
   reports.push({side,teamId:s.teams[side],time:s.time,hq:{x:hq.x,y:hq.y,...(hq.level===undefined?{}:{level:hq.level})},fighters:army.map(e=>({id:e.id,role:e.role as Exclude<UnitRole,'worker'>,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})})),
-   threats:seen.filter(e=>distance(e,hq)<12).map(e=>({id:e.id,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})})),targets,readyToAttack:army.length>=2,soloReadyToAttack:army.length>=Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)),soloAttackSize:Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor)),waveReadyAt,scoutingNeeded,...(expansion?{expansion:{x:expansion.x,y:expansion.y,...(expansion.level===undefined?{}:{level:expansion.level})}}:{})});
+   threats:seen.filter(e=>distance(e,hq)<12).map(e=>({id:e.id,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})})),targets,readyToAttack:!meeting.has(s.teams[side])&&s.time>=(profile.gentle?.peaceUntil??0)&&army.length>=joining,soloReadyToAttack:!meeting.has(s.teams[side])&&s.time>=(profile.gentle?.peaceUntil??0)&&army.length>=ordinary,soloAttackSize:ordinary,waveReadyAt,scoutingNeeded,...(expansion?{expansion:{x:expansion.x,y:expansion.y,...(expansion.level===undefined?{}:{level:expansion.level})}}:{})});
  }
  const plan=coordinateTeamAi(rt.teamAI.coordinator,reports,s.time);rt.teamAI.coordinator=plan.coordinator;
  for(const assignment of plan.assignments){
@@ -1272,15 +1364,69 @@ function runTeamCoordination(s:GameState):void {
   }
  }
  // Apply all approved owners in the same step, regardless of their AI cadence.
- for(const launch of plan.launches)if(issueCommand(s,launch.side,{type:'attackMove',ids:launch.ids,...launch.destination})){
+ for(const launch of plan.launches){
   rt.aiWave[launch.side]=s.time;
   if(plan.assignments.some(a=>a.waveId===launch.waveId&&a.targetKey?.startsWith('search:')))rt.searched[launch.side].add(fogKey(s,launch.destination));
  }
+ runMarches(s,plan.launches);
+}
+/** Start the marches of this step's launches, follow attacks of allied players, and move every march on by one round. */
+function runMarches(s:GameState,launches:readonly TeamAiLaunch[]):void {
+ const rt=runtime(s),state=rt.teamAI,marches=[...state.marches??[]];
+ const visible=new Map<Side,Entity[]>(),known=new Map<Side,(Vec & {role:string})[]>();
+ const seen=(side:Side)=>{let list=visible.get(side);if(!list)visible.set(side,list=s.entities.filter(e=>alive(e)&&isHostile(s,side,e.side)&&!isCrewless(e)&&isVisible(s,side,e.x,e.y,levelOf(e))));return list;};
+ const hooks:MarchHooks={
+  seen,speed:e=>unitDef(s,e).speed,visible:(side,at)=>isVisible(s,side,at.x,at.y,levelOf(at)),
+  known:side=>{let list=known.get(side);if(!list){list=[...rt.knownEnemyBuildings[side].values(),...seen(side).filter(e=>e.kind==='building')];for(const other of playerSides(s))if(isHostile(s,side,other)&&!s.eliminated[other]&&!rt.clearedEnemyStarts[side].has(other))list.push({...s.starts[other],role:'hq'});known.set(side,list);}return list;},
+  attackMove:(side,ids,to)=>{issueCommand(s,side,{type:'attackMove',ids,x:to.x,y:to.y,...(to.level===undefined?{}:{level:to.level})});},
+  goHome:(side,ids)=>{const at=s.entities.find(e=>e.side===side&&alive(e)&&e.role==='barracks'&&e.rally)?.rally??s.starts[side];if(ids.length)issueCommand(s,side,{type:'move',ids,...at});}
+ };
+ const homes=(teamId:Side)=>s.entities.filter(e=>alive(e)&&e.role==='hq'&&s.teams[e.side]===teamId);
+ const begin=(plan:Parameters<typeof startMarch>[2])=>{
+  if(marches.length>=MAX_TEAM_MARCHES)return false;
+  // Troops from an earlier attack that join a new one leave the old march.
+  const ids=new Set(plan.participants.flatMap(p=>p.ids));for(const m of marches)for(const p of m.participants)p.ids=p.ids.filter(id=>!ids.has(id));
+  marches.push(startMarch(s,hooks,plan));return true;
+ };
+ for(const waveId of new Set(launches.map(l=>l.waveId))){
+  const parts=launches.filter(l=>l.waveId===waveId),participants:{side:Side;ids:number[]}[]=[];
+  for(const part of parts){const known=participants.find(p=>p.side===part.side);if(known)known.ids.push(...part.ids);else participants.push({side:part.side,ids:[...part.ids]});}
+  begin({id:waveId,teamId:s.teams[parts[0].side],target:parts[0].destination,participants});
+ }
+ for(const leader of playerSides(s)){
+  if(s.controllers[leader]==='ai'||s.eliminated[leader]||marches.some(m=>m.leader===leader))continue;
+  const helpers=playerSides(s).filter(side=>s.controllers[side]==='ai'&&!s.eliminated[side]&&isAllied(s,side,leader)&&s.time-rt.aiWave[side]>ALLY_ATTACK_PAUSE);if(!helpers.length)continue;
+  const attack=allyAttack(s,leader,helpers[0],homes(s.teams[leader]),hooks);if(!attack)continue;
+  const participants=helpers.flatMap(side=>{
+   const hq=s.entities.find(e=>e.side===side&&alive(e)&&e.role==='hq');if(!hq||!sameLevel(hq,attack.target)||seen(side).some(e=>distance(e,hq)<12))return [];
+   const busy=new Set([...marchingTroops(s,side),...state.directives.filter(d=>d.recipient===side&&(d.status==='accepted'||d.status==='active')).flatMap(d=>d.assigned),...state.coordinator.reservations.filter(r=>r.side===side).flatMap(r=>r.ids)]);
+   const ids=s.entities.filter(e=>e.side===side&&alive(e)&&e.kind==='unit'&&e.role!=='worker'&&!e.illusion&&!isCrewless(e)&&!rt.retreating[side].has(e.id)&&!busy.has(e.id)&&e.id!==rt.expansionScout[side]&&e.entrenchedAt===undefined&&sameLevel(e,hq)).map(e=>e.id);
+   return ids.length>=3?[{side,ids}]:[];
+  });
+  if(!participants.length||!begin({id:state.coordinator.nextWaveId,teamId:s.teams[leader],target:attack.target,leader,participants}))continue;
+  state.coordinator.nextWaveId++;
+  state.coordinator.waves=state.coordinator.waves.filter(w=>w.teamId!==s.teams[leader]);
+  for(const {side} of participants){
+   rt.aiWave[side]=s.time;const hq=s.entities.find(e=>e.side===side&&alive(e)&&e.role==='hq')!;
+   const event=emit(s,'message',{side:leader,x:hq.x,y:hq.y,level:hq.level,id:hq.id},undefined,`${factionFor(s,side).name} joins your attack.`);if(hq.level===undefined)delete event.level;
+  }
+ }
+ setMarches(state,marches.filter(m=>m.participants.some(p=>p.ids.length)&&stepMarch(s,m,hooks,homes(m.teamId))));
 }
 
 /** Seconds a regrouped soldier waits for reinforcements before fighting on without them. */
 const RETREAT_LIMIT=45;
 const MUSTER_DISTANCE=9;
+/** Seconds after one attack before a commander joins an attack of another player. */
+const ALLY_ATTACK_PAUSE=20;
+/** Soldiers below HURT of their health go to a healing building, and leave it above HEALED. */
+const HURT=.55,HEALED=.85,HEAL_REACH=5.5;
+/** A hard commander considers a raid once in this many decisions, with at most so many riders. */
+const RAID_DECISIONS=110,RAIDERS=5;
+/** The share of its ordinary army that each commander brings to an allied attack. */
+const ALLIED_SHARE=.6;
+/** Troops on an allied march turn back for a threat at home only from this close, unless the base is badly outnumbered. */
+const MARCH_RECALL=22,MARCH_RECALL_ODDS=3;
 /** A long walk home under fire kills more troops than the fight does, so only troops near their rally point withdraw.
  * Troops already standing there defend it, except shielded ones, which recover their shields by stepping back. */
 const WITHDRAW_DISTANCE=16,AT_RALLY=7;
@@ -1295,47 +1441,15 @@ function waveSize(s:GameState,army:readonly Entity[],ordinary:number,travel:numb
  const speeds=army.map(e=>unitDef(s,e).speed).sort((a,b)=>a-b),seconds=travel/speeds[Math.floor(speeds.length/2)];
  return Math.ceil(Math.max(ordinary*(1+Math.max(0,seconds-WAVE_FREE_TRAVEL)/WAVE_TRAVEL_SCALE),Math.min(ordinary*WAVE_LIMIT,knownEnemies*WAVE_SUPERIORITY)));
 }
-/** A marching army looks this far ahead of its main body, and closes up before it goes further. */
-const MARCH_LEG=9,MARCH_CREEP=2.5,MARCH_CONTACT=8.5,MARCH_COMMIT=13;
-/** Within this distance of the target the legs are short and the ranks close, because defenders can appear at any moment. */
-const MARCH_CAREFUL=30,MARCH_SHORT_LEG=4;
-/**
- * Units walk at very different speeds, so an army sent straight at a distant base arrives one unit at a time and
- * loses each of them. Advance in short legs measured from the main body instead: fast troops wait at the end of a
- * leg until most of the others have caught up. On contact, or close to the target, everyone attacks at once.
- */
+/** Move an army on by one short leg, see nextLeg(). */
 function marchTogether(s:GameState,side:Side,marchers:Entity[],target:Vec,seen:readonly Entity[]):void {
- const spread=groupRadius(marchers.length),body=mainBody(marchers,spread+2);
- const leg=():Vec=>{
-  if(distance(body,target)<=MARCH_COMMIT||seen.some(e=>marchers.some(m=>distance(e,m)<MARCH_CONTACT)))return target;
-  const careful=distance(body,target)<=MARCH_CAREFUL;
-  const close=marchers.filter(m=>distance(m,body)<=spread+(careful?1:2)).length>=marchers.length*(careful?.8:.7);
-  return pointAlong(body,route(s,body,target,3,side),!close?MARCH_CREEP:careful?MARCH_SHORT_LEG:MARCH_LEG)??target;
- };
- const to=leg();
- const astray=marchers.filter(e=>e.order.type!=='attackMove'&&distance(e,to)>spread||e.order.type==='attackMove'&&distance(e.order,to)>spread+1.5);
- if(astray.length)issueCommand(s,side,{type:'attackMove',ids:(to===target?astray:marchers).map(e=>e.id),x:to.x,y:to.y,...(to.level===undefined?{}:{level:to.level})});
-}
-/** The unit with most of the army around it. */
-function mainBody(units:readonly Entity[],reach:number):Entity {
- let best=units[0],most=-1;
- for(const unit of units){let near=0;for(const other of units)if(distance(unit,other)<=reach)near++;if(near>most){most=near;best=unit;}}
- return best;
-}
-/** The point this many tiles along a path, or undefined when the path ends sooner. */
-function pointAlong(from:Vec,path:readonly Vec[],length:number):Vec|undefined {
- let at=from;
- for(const next of path){
-  const step=distance(at,next);
-  if(step>=length){const share=length/step;return {x:at.x+(next.x-at.x)*share,y:at.y+(next.y-at.y)*share,...(from.level===undefined?{}:{level:from.level})};}
-  length-=step;at=next;
- }
- return undefined;
+ const to=nextLeg(s,side,marchers,target,seen),moving=offCourse(marchers,to,marchers.length,to===target);
+ if(moving.length)issueCommand(s,side,{type:'attackMove',ids:moving.map(e=>e.id),x:to.x,y:to.y,...(to.level===undefined?{}:{level:to.level})});
 }
 /** AI issues exactly the commands accepted for humans, using current visibility only. */
 export function runAI(s:GameState,side:Side=1):void{
  if(isGameOver(s)||!s.players[side]||s.eliminated[side])return;const owned=s.entities.filter(e=>e.side===side&&alive(e)),workers=owned.filter(e=>e.kind==='unit'&&e.role==='worker'&&!economyUnitDefinition(s,e)),buildings=owned.filter(e=>e.kind==='building'),hq=buildings.find(e=>e.role==='hq');if(!hq)return;
- const f=factionFor(s,side),p=s.players[side],age=playerAge(p),config=s.aiConfigs[side],profile=aiProfile(config),rt=runtime(s);
+ const f=factionFor(s,side),p=s.players[side],age=playerAge(p),config=s.aiConfigs[side],profile=aiProfile(config),{gentle}=profile,rt=runtime(s);
  if(skipsAiDecision(config,++rt.aiDecisionTurns[side])){emit(s,'message',hq,undefined,'Easy commander hesitates before issuing orders.');return;}
  const available=s.resources.filter(n=>n.amount>0&&isVisible(s,side,n.x,n.y,levelOf(n)));
  const wantCrystal=(config.opening==='tower-defense'||buildings.some(b=>b.role==='barracks'))&&available.some(n=>n.kind==='crystal')?(p.crystal<40?2:p.crystal<100?1:0):0;
@@ -1365,7 +1479,10 @@ export function runAI(s:GameState,side:Side=1):void{
  const recruitDefinitions=aiRecruitDefinitions(s,side),workerDefinition=recruitDefinitions.find(d=>d.role==='worker');
  if(workerDefinition&&workers.length+ hq.queue.filter(r=>r==='worker').length<(age===1?profile.workerTarget:age===2?profile.workerTarget+6:profile.workerTarget+11)&&hq.queue.length<profile.trainingQueue)issueCommand(s,side,{type:'train',id:hq.id,role:'worker',...(workerDefinition.id===f.units.worker.id?{}:{definitionId:workerDefinition.id})});
  const researchPlan:UpgradeId[]=config.opening==='cavalry-raids'?['town-age','worker-harvest','worker-speed','citadel-age']:['worker-harvest','worker-speed','town-age','citadel-age'];
- if(hq.progress===1&&!hq.research&&workers.length>=7&&(config.personality!=='rush'||s.time>100))for(const id of researchPlan){const u=UPGRADES[id];if(u.building==='hq'&&!researchRequirement(s,side,id)&&p.wood>=u.cost.wood+120&&p.ore>=u.cost.ore+80&&p.crystal>=u.cost.crystal){issueCommand(s,side,{type:'research',id:hq.id,upgrade:id});break;}}
+ // Buildings come after the ages, except for a commander that relies on them.
+ const fortifying=config.personality==='fortify'||buildings.filter(b=>b.role==='tower').length>=2;
+ if(fortifying)researchPlan.splice(3,0,'core:masonry');researchPlan.push('core:masonry');if(fortifying)researchPlan.push('core:tower-crews');
+ if(hq.progress===1&&!hq.research&&workers.length>=7&&(config.personality!=='rush'||s.time>100))for(const id of researchPlan){const u=UPGRADES[id],spare=u.appliesToBuildings&&!fortifying?200:0;if(gentle&&(id==='town-age'&&s.time<gentle.townAgeAt||id==='citadel-age'&&s.time<gentle.citadelAgeAt))continue;if(u.building==='hq'&&!researchRequirement(s,side,id)&&p.wood>=u.cost.wood+120+spare&&p.ore>=u.cost.ore+80+spare&&p.crystal>=u.cost.crystal){issueCommand(s,side,{type:'research',id:hq.id,upgrade:id});break;}}
  // Claim an observed outer deposit with a new production/drop-off center.
  if(age>=2&&workers.length>=profile.expansionWorkers&&buildings.filter(b=>b.role==='hq').length<2&&!workers.some(w=>w.order.type==='build')&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)&&(!coordinatedAiTeam(s,side)||rt.teamAI.coordinator.reservations.some(r=>r.side===side&&r.role==='expand'))){
   const deposit=available.filter(n=>n.amount>300&&distance(n,hq)>14&&!s.entities.some(b=>alive(b)&&isAllied(s,side,b.side)&&(b.side===side||isVisible(s,side,b.x,b.y))&&(b.role==='hq'||b.role==='depot'&&b.definitionId!==TROPHY_STANDARD.id)&&distance(b,n)<8)).sort((a,b)=>distance(a,hq)-distance(b,hq))[0];
@@ -1388,10 +1505,6 @@ export function runAI(s:GameState,side:Side=1):void{
    for(const [role,dx,dy] of slots){const x=tower.x+dx*dir,y=tower.y+dy*dir;if(buildings.some(b=>length2D(b.x-x,b.y-y)<.4))continue;if(canPlace(s,side,role,x,y)&&(role==='gate'||new BaseLayout(s,side,hq).keepsPassage(x,y,1))&&issueCommand(s,side,{type:'build',ids:[builder.id],role,x,y}))break;}
   }
  }
- for(const gate of buildings.filter(b=>b.role==='gate'&&b.progress===1)){
-  const danger=s.entities.some(e=>isHostile(s,e.side,side)&&alive(e)&&isVisible(s,side,e.x,e.y,levelOf(e))&&distance(e,gate)<9);
-  if(!!gate.gateOpen===danger)issueCommand(s,side,{type:'toggleGate',ids:[gate.id]});
- }
  const army=owned.filter(e=>e.kind==='unit'&&e.role!=='worker'&&!e.illusion&&!isCrewless(e));
  const visibleEnemy=s.entities.filter(e=>isHostile(s,e.side,side)&&alive(e)&&e.kind==='unit'&&isVisible(s,side,e.x,e.y,levelOf(e)));
  const planned=[...army.filter(e=>!e.raised).map(e=>e.role),...buildings.flatMap(e=>e.queue).filter(r=>r!=='worker')];
@@ -1399,9 +1512,9 @@ export function runAI(s:GameState,side:Side=1):void{
  const weights=counterWeights(f,config,rt.knownEnemyUnits[side].values());
  const roles=recruitDefinitions.filter(d=>d.role!=='worker').map(d=>d.role);
  for(const b of buildings.filter(e=>e.role==='barracks'&&e.progress===1)){
-  if(age>=2&&!b.research&&army.length>=5)for(const id of ['forged-weapons','tempered-armor','veteran-arms'] as UpgradeId[]){const d=UPGRADES[id];if(!researchRequirement(s,side,id)&&p.wood>d.cost.wood+180&&p.ore>d.cost.ore+120){issueCommand(s,side,{type:'research',id:b.id,upgrade:id});break;}}
-  if(b.queue.length>=profile.trainingQueue)continue;
-  const commander=availableUnits(s,side).find(d=>d.tags?.includes('hero'));if(commander&&age>=2&&army.length>=5&&!heroRecruitmentReason(s,side,commander.id)&&p.wood>commander.cost.wood+220&&p.ore>commander.cost.ore+160&&p.crystal>=commander.cost.crystal&&issueCommand(s,side,{type:'train',id:b.id,role:commander.role,definitionId:commander.id}))continue;
+  if(age>=2&&!b.research&&army.length>=5)for(const d of militaryResearch(s,side,'barracks',army,config))if(p.wood>d.cost.wood+180&&p.ore>d.cost.ore+120&&p.crystal>=d.cost.crystal&&issueCommand(s,side,{type:'research',id:b.id,upgrade:d.id}))break;
+  if(b.queue.length>=profile.trainingQueue||gentle&&planned.length>=gentleSize(gentle.army,gentle.armyGrowth,s.time))continue;
+  const commander=availableUnits(s,side).find(d=>d.tags?.includes('hero'));if(commander&&!gentle&&age>=2&&army.length>=5&&!heroRecruitmentReason(s,side,commander.id)&&p.wood>commander.cost.wood+220&&p.ore>commander.cost.ore+160&&p.crystal>=commander.cost.crystal&&issueCommand(s,side,{type:'train',id:b.id,role:commander.role,definitionId:commander.id}))continue;
   // Maintain a small defensive force, then save enough to advance.
   const nextAge:UpgradeId|undefined=age===1?'town-age':age===2?'citadel-age':undefined;
   if(nextAge&&army.length>=7&&!hq.research&&s.time>(age===1?150:380)&&!visibleEnemy.some(e=>distance(e,hq)<14)&&p.wood<UPGRADES[nextAge].cost.wood+120)continue;
@@ -1433,7 +1546,7 @@ export function runAI(s:GameState,side:Side=1):void{
  const forward={x:hq.x+(enemyStart.x-hq.x)*muster,y:hq.y+(enemyStart.y-hq.y)*muster};
  const rally=commandDestination(s,side,forward,hq)??{x:hq.x+4,y:hq.y};
  // Production buildings usually share one flag, so judge each flag once.
- const flags=new Map<string,boolean>(),sealed=(at:Vec)=>{const key=`${at.x},${at.y},${levelOf(at)}`;let pocket=flags.get(key);if(pocket===undefined)flags.set(key,pocket=isPocket(s,at));return pocket;};
+ const flags=new Map<string,boolean>(),sealed=(at:Vec)=>{const key=`${at.x},${at.y},${levelOf(at)}`;let pocket=flags.get(key);if(pocket===undefined)flags.set(key,pocket=isPocket(s,at,side));return pocket;};
  for(const producer of buildings.filter(e=>e.role==='barracks'&&e.progress===1&&(!e.rally||sealed(e.rally))))issueCommand(s,side,{type:'setRally',ids:[producer.id],...rally});
  const retreats=rt.retreating[side];
  for(const [id,record] of retreats){const soldier=army.find(e=>e.id===id);if(!soldier){retreats.delete(id);continue;}if(s.time>=record.until&&(!incomeRecoverable||s.time>=record.until+RETREAT_LIMIT||rt.producedFighters[side]>record.produced&&distance(soldier,rally)<9&&army.some(reinforcement=>!reinforcement.raised&&reinforcement.id>record.afterId&&distance(reinforcement,rally)<6&&!retreats.has(reinforcement.id))))retreats.delete(id);}
@@ -1445,10 +1558,20 @@ export function runAI(s:GameState,side:Side=1):void{
  }
  const tacticalArmy=army.filter(e=>!retreats.has(e.id));
  const directiveIds=processAllyDirectives(s,side,rt.teamAI,tacticalArmy.filter(e=>e.entrenchedAt===undefined),!!threat,(viewer,x,y,level)=>isVisible(s,viewer,x,y,level),(owner,command)=>issueCommand(s,owner,command));
- const readyArmy=tacticalArmy.filter(e=>!directiveIds.has(e.id));if(isVisible(s,side,enemyStart.x,enemyStart.y,levelOf(enemyStart))&&!seen.some(e=>e.role==='hq'&&distance(e,enemyStart)<4))rt.clearedEnemyStarts[side].add(enemySide);rt.enemyStartCleared[side]=rt.clearedEnemyStarts[side].has(enemySide);
+ // An allied march keeps its troops, unless the base needs them.
+ const marching=marchingTroops(s,side);
+ if(threat&&marching.size){
+  const raiders=seen.filter(e=>e.kind==='unit'&&e.role!=='worker'&&distance(e,hq)<16).length,guards=tacticalArmy.filter(e=>!marching.has(e.id)&&distance(e,hq)<20).length;
+  for(const e of tacticalArmy)if(marching.has(e.id)&&(distance(e,hq)<MARCH_RECALL||raiders>=guards+MARCH_RECALL_ODDS))marching.delete(e.id);
+  for(const march of rt.teamAI.marches??[])for(const p of march.participants)if(p.side===side)p.ids=p.ids.filter(id=>marching.has(id));
+ }
+ const healing=threat||!incomeRecoverable||config.difficulty==='easy'?new Set<number>():sendToHeal();
+ const readyArmy=tacticalArmy.filter(e=>!directiveIds.has(e.id)&&!marching.has(e.id)&&!healing.has(e.id));if(isVisible(s,side,enemyStart.x,enemyStart.y,levelOf(enemyStart))&&!seen.some(e=>e.role==='hq'&&distance(e,enemyStart)<4))rt.clearedEnemyStarts[side].add(enemySide);rt.enemyStartCleared[side]=rt.clearedEnemyStarts[side].has(enemySide);
 
  if(coordinatedAiTeam(s,side)&&incomeRecoverable){
-  if(threat){const defenders=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined);if(defenders.length)issueCommand(s,side,{type:'attackMove',ids:defenders.map(e=>e.id),x:threat.x,y:threat.y,...(threat.level===undefined?{}:{level:threat.level})});}
+  if(threat){const defenders=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined&&!marching.has(e.id));if(defenders.length)issueCommand(s,side,{type:'attackMove',ids:defenders.map(e=>e.id),x:threat.x,y:threat.y,...(threat.level===undefined?{}:{level:threat.level})});}
+  else defendOutposts();
+  fieldTactics();
   return;
  }
 
@@ -1472,8 +1595,10 @@ export function runAI(s:GameState,side:Side=1):void{
  else if(!threat&&advance&&rejoining.length)issueCommand(s,side,{type:'attackMove',ids:rejoining.map(e=>e.id),x:advance.x,y:advance.y});
 
  const waveInterval=Math.max(15,65/f.ai.aggression*profile.waveIntervalFactor),ordinaryWave=Math.max(3,Math.ceil(f.ai.armySize*profile.attackSizeFactor));
- if(threat){const ready=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined);if(ready.length)issueCommand(s,side,{type:'attackMove',ids:ready.map(e=>e.id),x:threat.x,y:threat.y});}
- else if(s.time-rt.aiWave[side]>waveInterval&&readyArmy.length>=(!incomeRecoverable?1:s.time-Math.max(FIRST_WAVE_AT,rt.aiWave[side])>waveInterval*WAVE_PATIENCE?ordinaryWave:waveSize(s,readyArmy,ordinaryWave,enemyDistance,rt.knownEnemyUnits[side].size))){
+ const party=gentle?gentleSize(gentle.party,gentle.partyGrowth,s.time,gentle.peaceUntil):Infinity;
+ if(threat){const ready=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined&&!marching.has(e.id));if(ready.length)issueCommand(s,side,{type:'attackMove',ids:ready.map(e=>e.id),x:threat.x,y:threat.y});}
+ else if(defendOutposts()){} else if(gentle&&incomeRecoverable&&s.time<gentle.peaceUntil){}
+ else if(s.time-rt.aiWave[side]>waveInterval&&readyArmy.length>=(!incomeRecoverable?1:gentle?party:s.time-Math.max(FIRST_WAVE_AT,rt.aiWave[side])>waveInterval*WAVE_PATIENCE?ordinaryWave:waveSize(s,readyArmy,ordinaryWave,enemyDistance,rt.knownEnemyUnits[side].size))){
  let destination:Vec=target??enemyStart;
  if(!target&&rt.enemyStartCleared[side]){
   // Search the fog after clearing the known enemy base. Never inspect hidden HQs.
@@ -1481,9 +1606,37 @@ export function runAI(s:GameState,side:Side=1):void{
   for(let y=4.5;y<s.height-3;y+=6)for(let x=4.5;x<s.width-3;x+=6)if(!isVisible(s,side,x,y)&&!rt.searched[side].has(Math.floor(y)*s.width+Math.floor(x)))candidates.push({x,y});
   if(candidates.length){destination=candidates.sort((a,b)=>distance(origin,a)-distance(origin,b))[0];rt.searched[side].add(Math.floor(destination.y)*s.width+Math.floor(destination.x));}else rt.searched[side].clear();
  }
-issueCommand(s,side,{type:'attackMove',ids:readyArmy.filter(e=>e.entrenchedAt===undefined&&(!incomeRecoverable||e.id!==rt.expansionScout[side])).map(e=>e.id),x:destination.x,y:destination.y});rt.aiWave[side]=s.time;
- }else if(!rt.initialScoutDispatched[side]&&s.time>profile.scoutAt&&readyArmy.length&&readyArmy.every(e=>e.order.type==='idle')){const scout=readyArmy[0];if(issueCommand(s,side,{type:'attackMove',ids:[scout.id],x:hq.x+(enemyStart.x-hq.x)*.7,y:hq.y+(enemyStart.y-hq.y)*.7}))rt.initialScoutDispatched[side]=true;}
- runSpecialistAI(s,side,c=>issueCommand(s,side,c));
+issueCommand(s,side,{type:'attackMove',ids:readyArmy.filter(e=>e.entrenchedAt===undefined&&(!incomeRecoverable||e.id!==rt.expansionScout[side])).slice(0,incomeRecoverable?party:Infinity).map(e=>e.id),x:destination.x,y:destination.y});rt.aiWave[side]=s.time;
+ }else if(!rt.initialScoutDispatched[side]&&s.time>(gentle?gentle.peaceUntil:profile.scoutAt)&&readyArmy.length&&readyArmy.every(e=>e.order.type==='idle')){const scout=readyArmy[0];if(issueCommand(s,side,{type:'attackMove',ids:[scout.id],x:hq.x+(enemyStart.x-hq.x)*.7,y:hq.y+(enemyStart.y-hq.y)*.7}))rt.initialScoutDispatched[side]=true;}
+ fieldTactics();
+ startRaid();
+ /** Badly hurt soldiers at home rest beside a building that heals, and miss the next attack until they are fit. */
+ function sendToHeal():Set<number> {
+  const resting=new Set<number>(),places=buildings.filter(b=>b.progress===1&&buildingDef(s,b).ability==='heal');if(!places.length)return resting;
+  for(const e of tacticalArmy){
+   if(e.hp>=e.maxHp*HEALED||e.maxShield||e.order.type!=='idle'&&e.order.type!=='move'||e.entrenchedAt!==undefined||directiveIds.has(e.id)||marching.has(e.id)||distance(e,hq!)>20)continue;
+   const place=places.reduce((best,b)=>distance(e,b)<distance(e,best)?b:best),away=distance(e,place);
+   if(away<HEAL_REACH)resting.add(e.id);
+   else if(away<22&&e.hp<e.maxHp*HURT&&(e.order.type==='move'&&distance(e.order,place)<HEAL_REACH||issueCommand(s,side,{type:'move',ids:[e.id],x:place.x+(e.x-place.x)/away*3,y:place.y+(e.y-place.y)/away*3,...(e.level===undefined?{}:{level:e.level})})))resting.add(e.id);
+  }
+  return resting;
+ }
+ function defendOutposts():boolean {
+  const idle=readyArmy.filter(e=>e.entrenchedAt===undefined&&e.id!==rt.expansionScout[side]&&distance(e,hq!)<20&&!(e.order.type==='attackMove'&&distance(e.order,hq!)>20&&distance(e,hq!)>14));
+  const defense=outpostDefense(s,hq!,owned,idle,seen);
+  return !!defense&&issueCommand(s,side,{type:'attackMove',ids:defense.ids,x:defense.target.x,y:defense.target.y,...(defense.target.level===undefined?{}:{level:defense.target.level})});
+ }
+ /** Hard commanders send riders that have nothing to do against outer depots and the workers around them. */
+ function startRaid():void {
+  if(config.difficulty!=='hard'||threat||s.rules.mode!=='annihilation'||rt.aiDecisionTurns[side]%RAID_DECISIONS||(rt.teamAI.marches?.length??0)>=MAX_TEAM_MARCHES)return;
+  const riders=readyArmy.filter(e=>e.role==='cavalry'&&e.order.type==='idle'&&distance(e,hq!)<20&&sameLevel(e,hq!)).slice(0,RAIDERS);if(riders.length<3)return;
+  const base=[...remembered.values()].filter(b=>b.role==='hq'),goal=[...remembered.values()].filter(b=>b.role==='depot'&&base.every(b2=>distance(b,b2)>5)&&sameLevel(b,hq!)).sort((a,b)=>distance(a,hq!)-distance(b,hq!))[0]??seen.find(e=>e.role==='worker'&&sameLevel(e,hq!)&&base.every(b=>distance(b,e)>5));if(!goal)return;
+  const state=rt.teamAI;(state.marches??=[]).push(startMarch(s,{speed:e=>unitDef(s,e).speed} as MarchHooks,{id:state.coordinator.nextWaveId++,teamId:s.teams[side],target:goal,raid:true,participants:[{side,ids:riders.map(e=>e.id)}]}));
+ }
+ function fieldTactics():void {
+  if(config.difficulty!=='easy')for(const command of [warChant(s,side,army,seen),trophyStandard(s,side,army,seen)])if(command)issueCommand(s,side,command);
+  runSpecialistAI(s,side,c=>issueCommand(s,side,c));
+ }
 }
 
 /** Scripted attacks share shields, combat credit and the ordinary death cleanup. */

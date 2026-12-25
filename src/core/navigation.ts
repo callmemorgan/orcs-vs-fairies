@@ -13,6 +13,15 @@ const buildingRadius = (s: GameState, e: Entity) => buildingFor(s, e).size / 2 +
 const NEIGHBOR_DX = [1, -1, 0, 0, 1, 1, -1, -1];
 const NEIGHBOR_DY = [0, 0, 1, -1, 1, -1, 1, -1];
 
+/** The team that a mover belongs to, for the gates it may pass. Everything else, like a creature, belongs to nobody. */
+type Mover = number | undefined;
+const moverOf = (s: GameState, side?: Side): Mover => side === undefined ? undefined : s.teams[side];
+
+/** A finished gate lets its owner's whole team through and stops everybody else, open or shut. A barred gate stops all. */
+export function gateAdmits(s: GameState, gate: Entity, team: Mover): boolean {
+  return team !== undefined && gate.role === 'gate' && gate.progress === 1 && !gate.gateBarred && s.teams[gate.side] === team;
+}
+
 /** A solid thing on the ground. Hit points, amounts and gates are read live, so a step may change them. */
 interface Solid { level: number; x: number; y: number; r: number; building?: Entity; node?: ResourceNode }
 
@@ -64,11 +73,11 @@ function activeSolids(s: GameState): SolidMap | undefined {
   return map;
 }
 
-function solidCovers(solid: Solid, x: number, y: number, level: number): boolean {
+function solidCovers(s: GameState, solid: Solid, x: number, y: number, level: number, team: Mover): boolean {
   if (solid.level !== level) return false;
   const dx = Math.abs(solid.x - x), dy = Math.abs(solid.y - y);
   if (dx >= solid.r || dy >= solid.r) return false;
-  return solid.building ? solid.building.hp > 0 && !solid.building.gateOpen : solid.node!.amount > 0 && length2D(dx, dy) < solid.r;
+  return solid.building ? solid.building.hp > 0 && !gateAdmits(s, solid.building, team) : solid.node!.amount > 0 && length2D(dx, dy) < solid.r;
 }
 
 function terrainOpen(s: GameState, x: number, y: number, level: number): boolean {
@@ -82,23 +91,24 @@ function terrainOpen(s: GameState, x: number, y: number, level: number): boolean
   return true;
 }
 
-function openInMap(s: GameState, map: SolidMap, x: number, y: number, level: number): boolean {
+function openInMap(s: GameState, map: SolidMap, x: number, y: number, level: number, team: Mover): boolean {
   if (!terrainOpen(s, x, y, level)) return false;
   const near = map.tiles[Math.floor(y) * s.width + Math.floor(x)];
-  if (near) for (let i = 0; i < near.length; i++) if (solidCovers(near[i], x, y, level)) return false;
+  if (near) for (let i = 0; i < near.length; i++) if (solidCovers(s, near[i], x, y, level, team)) return false;
   return true;
 }
 
-export function walkable(s: GameState, x: number, y: number, level = 0): boolean {
-  const map = activeSolids(s);
-  if (map) return openInMap(s, map, x, y, level);
+/** Whether a unit can stand here. Without a side every gate counts as shut. */
+export function walkable(s: GameState, x: number, y: number, level = 0, side?: Side): boolean {
+  const map = activeSolids(s), team = moverOf(s, side);
+  if (map) return openInMap(s, map, x, y, level, team);
   if (!terrainOpen(s, x, y, level)) return false;
   const entities = s.entities;
   for (let i = 0; i < entities.length; i++) {
     const b = entities[i];
-    if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
+    if (b.hp <= 0 || b.kind !== 'building' || (b.level ?? 0) !== level) continue;
     const r = buildingRadius(s, b);
-    if (Math.abs(b.x - x) < r && Math.abs(b.y - y) < r) return false;
+    if (Math.abs(b.x - x) < r && Math.abs(b.y - y) < r && !gateAdmits(s, b, team)) return false;
   }
   const resources = s.resources;
   for (let i = 0; i < resources.length; i++) {
@@ -110,9 +120,10 @@ export function walkable(s: GameState, x: number, y: number, level = 0): boolean
 }
 
 /** walkable() for many points of a state that does not change in between. */
-export function groundTester(s: GameState, level: number): (x: number, y: number) => boolean {
+export function groundTester(s: GameState, level: number, side?: Side): (x: number, y: number) => boolean {
   const map = activeSolids(s) ?? buildSolidMap(s, s.entities, s.resources);
-  return (x, y) => openInMap(s, map, x, y, level);
+  const team = moverOf(s, side);
+  return (x, y) => openInMap(s, map, x, y, level, team);
 }
 
 /** Whether no step along a line climbs or drops more than one level of height. */
@@ -157,8 +168,8 @@ function segmentHitsBox(ax: number, ay: number, dx: number, dy: number, x: numbe
   return enter < leave;
 }
 
-function segmentWalkableCoords(s: GameState, ax: number, ay: number, bx: number, by: number, level: number): boolean {
-  if (!walkable(s, ax, ay, level) || !walkable(s, bx, by, level)) return false;
+function segmentWalkableCoords(s: GameState, ax: number, ay: number, bx: number, by: number, level: number, side?: Side): boolean {
+  if (!walkable(s, ax, ay, level, side) || !walkable(s, bx, by, level, side)) return false;
   const dx = bx - ax, dy = by - ay;
   const elevation = s.world?.levels[level]?.elevation;
   if (elevation && !slopeWalkable(s, elevation, ax, ay, bx, by)) return false;
@@ -176,19 +187,19 @@ function segmentWalkableCoords(s: GameState, ax: number, ay: number, bx: number,
     }
   }
 
-  const map = activeSolids(s);
+  const map = activeSolids(s), team = moverOf(s, side);
   if (!map) {
     for (const node of s.resources) {
       if (node.amount > 0 && (node.level ?? 0) === level && segmentHitsDisc(ax, ay, dx, dy, lengthSquared, node.x, node.y)) return false;
     }
     for (const b of s.entities) {
-      if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
+      if (b.hp <= 0 || b.kind !== 'building' || (b.level ?? 0) !== level || gateAdmits(s, b, team)) continue;
       if (segmentHitsBox(ax, ay, dx, dy, b.x, b.y, buildingRadius(s, b))) return false;
     }
     return true;
   }
   const hits = (solid: Solid) => solid.level === level && (solid.building
-    ? solid.building.hp > 0 && !solid.building.gateOpen && segmentHitsBox(ax, ay, dx, dy, solid.x, solid.y, solid.r)
+    ? solid.building.hp > 0 && segmentHitsBox(ax, ay, dx, dy, solid.x, solid.y, solid.r) && !gateAdmits(s, solid.building, team)
     : solid.node!.amount > 0 && segmentHitsDisc(ax, ay, dx, dy, lengthSquared, solid.x, solid.y));
   // A solid that touches the line also touches a tile under it. A long line is cheaper to test against everything.
   const tx0 = Math.floor(minX), tx1 = Math.floor(maxX), ty0 = Math.floor(minY), ty1 = Math.floor(maxY);
@@ -202,16 +213,16 @@ function segmentWalkableCoords(s: GameState, ax: number, ay: number, bx: number,
   return true;
 }
 
-export function segmentWalkable(s: GameState, a: Vec, b: Vec): boolean {
+export function segmentWalkable(s: GameState, a: Vec, b: Vec, side?: Side): boolean {
   const level = levelOf(a);
   if (!sameLevel(a, b)) return false;
-  return segmentWalkableCoords(s, a.x, a.y, b.x, b.y, level);
+  return segmentWalkableCoords(s, a.x, a.y, b.x, b.y, level, side);
 }
 
-export function openDestination(s: GameState, to: Vec, from: Vec): Vec | undefined {
+export function openDestination(s: GameState, to: Vec, from: Vec, side?: Side): Vec | undefined {
   const level = to.level ?? levelOf(from);
   if (level !== levelOf(from)) return undefined;
-  if (walkable(s, to.x, to.y, level)) return level ? { ...to, level } : { ...to };
+  if (walkable(s, to.x, to.y, level, side)) return level ? { ...to, level } : { ...to };
   const dx = from.x - to.x, dy = from.y - to.y, length = length2D(dx, dy), ux = length ? dx / length : 1, uy = length ? dy / length : 0;
   // Visit mirror pairs in stable index order instead of sorting rounded near-ties.
   for (let r = 0.25; r <= 6; r += 0.25) {
@@ -219,7 +230,7 @@ export function openDestination(s: GameState, to: Vec, from: Vec): Vec | undefin
       const dir = DIRECTIONS_32[NEAREST_DIRECTION_INDICES_32[idx]];
       const px = to.x + (ux * dir[0] - uy * dir[1]) * r;
       const py = to.y + (uy * dir[0] + ux * dir[1]) * r;
-      if (walkable(s, px, py, level)) return level ? { x: px, y: py, level } : { x: px, y: py };
+      if (walkable(s, px, py, level, side)) return level ? { x: px, y: py, level } : { x: px, y: py };
     }
   }
   return undefined;
@@ -252,6 +263,8 @@ interface Obstacle { id: number; x: number; y: number; r: number }
 interface Grid {
   cell: number;
   level: number;
+  /** The team whose gates count as open ground, or undefined when all gates are shut. */
+  team: Mover;
   width: number;
   height: number;
   sWidth: number;
@@ -279,10 +292,10 @@ interface Grid {
 
 const grids = new WeakMap<GameState, Map<number, Grid>>();
 
-function currentObstacles(s: GameState, level: number): Obstacle[] {
+function currentObstacles(s: GameState, level: number, team: Mover): Obstacle[] {
   const result: Obstacle[] = [], idx = getActiveIndex(s);
   for (const b of idx ? idx.buildings : s.entities) {
-    if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
+    if (b.hp <= 0 || b.kind !== 'building' || (b.level ?? 0) !== level || gateAdmits(s, b, team)) continue;
     result.push({ id: b.id, x: b.x, y: b.y, r: buildingRadius(s, b) });
   }
   for (const r of idx ? idx.liveResources : s.resources) {
@@ -292,12 +305,12 @@ function currentObstacles(s: GameState, level: number): Obstacle[] {
   return result;
 }
 
-function matchesObstacles(s: GameState, level: number, known: Obstacle[]): boolean {
+function matchesObstacles(s: GameState, level: number, known: Obstacle[], team: Mover): boolean {
   const idx = getActiveIndex(s), buildings = idx ? idx.buildings : s.entities;
   let pos = 0;
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
-    if (b.hp <= 0 || b.kind !== 'building' || b.gateOpen || (b.level ?? 0) !== level) continue;
+    if (b.hp <= 0 || b.kind !== 'building' || (b.level ?? 0) !== level || gateAdmits(s, b, team)) continue;
     const o = known[pos++];
     if (!o || o.id !== b.id || o.x !== b.x || o.y !== b.y || o.r !== buildingRadius(s, b)) return false;
   }
@@ -400,10 +413,10 @@ function refreshAround(s: GameState, grid: Grid, o: Obstacle): void {
   refreshCells(s, grid, o.x - r, o.y - r, o.x + r, o.y + r);
 }
 
-function createGrid(s: GameState, cell: number, level: number): Grid {
+function createGrid(s: GameState, cell: number, level: number, team: Mover): Grid {
   const width = Math.round(s.width / cell), height = Math.round(s.height / cell), cells = width * height;
   return {
-    cell, level, width, height, sWidth: s.width, sHeight: s.height,
+    cell, level, team, width, height, sWidth: s.width, sHeight: s.height,
     terrain: [], terrainCopy: [], tileCodes: new Uint8Array(0), elevationCopy: undefined, obstacles: [],
     checkedStepId: -1, checkedTerrainRev: -1,
     blocked: new Uint8Array(cells), ground: new Uint8Array(cells), exits: new Uint8Array(cells),
@@ -411,14 +424,24 @@ function createGrid(s: GameState, cell: number, level: number): Grid {
   };
 }
 
-function gridFor(s: GameState, cell: number, level: number): Grid {
+/** Teams without a usable gate share one grid. A team with gates gets its own, in which they are open ground. */
+function gridTeam(s: GameState, level: number, side?: Side): Mover {
+  const team = moverOf(s, side);
+  if (team === undefined) return undefined;
+  const idx = getActiveIndex(s);
+  for (const b of idx ? idx.gates : s.entities) if (b.hp > 0 && (b.level ?? 0) === level && gateAdmits(s, b, team)) return team;
+  return undefined;
+}
+
+function gridFor(s: GameState, cell: number, level: number, side?: Side): Grid {
+  const team = gridTeam(s, level, side);
   const terrain = level === 0 ? s.terrain : s.world?.levels[level]?.terrain ?? [];
   const elevation = s.world?.levels[level]?.elevation;
   let caches = grids.get(s);
   if (!caches) grids.set(s, caches = new Map());
-  const cacheKey = cell + level * 100;
+  const cacheKey = cell + level * 100 + (team === undefined ? 0 : (team + 1) * 1000);
   let grid = caches.get(cacheKey);
-  if (!grid || grid.sWidth !== s.width || grid.sHeight !== s.height) caches.set(cacheKey, grid = createGrid(s, cell, level));
+  if (!grid || grid.sWidth !== s.width || grid.sHeight !== s.height) caches.set(cacheKey, grid = createGrid(s, cell, level, team));
 
   // Within one step only a revision bump can change the terrain. Between steps compare it.
   const idx = getActiveIndex(s), revision = terrainRevision(s);
@@ -439,10 +462,10 @@ function gridFor(s: GameState, cell: number, level: number): Grid {
     grid.checkedTerrainRev = revision;
   }
 
-  const obstaclesMatch = matchesObstacles(s, level, grid.obstacles);
+  const obstaclesMatch = matchesObstacles(s, level, grid.obstacles, team);
   if (obstaclesMatch && !refreshAll && !tiles.length) return grid;
   const previous = grid.obstacles;
-  if (!obstaclesMatch) grid.obstacles = currentObstacles(s, level);
+  if (!obstaclesMatch) grid.obstacles = currentObstacles(s, level, team);
   if (refreshAll) {
     refreshCells(s, grid, 0, 0, s.width, s.height);
     return grid;
@@ -463,8 +486,8 @@ function gridFor(s: GameState, cell: number, level: number): Grid {
 }
 
 /** Which quarter-tile cells of a rectangle of whole tiles are walkable, row by row. */
-export function openCells(s: GameState, level: number, left: number, top: number, right: number, bottom: number): Uint8Array {
-  const { cell, width, blocked } = gridFor(s, 0.25, level), perTile = 1 / cell;
+export function openCells(s: GameState, level: number, left: number, top: number, right: number, bottom: number, side?: Side): Uint8Array {
+  const { cell, width, blocked } = gridFor(s, 0.25, level, side), perTile = 1 / cell;
   const columns = (right - left) * perTile, rows = (bottom - top) * perTile, open = new Uint8Array(columns * rows);
   for (let row = 0; row < rows; row++) {
     const from = (top * perTile + row) * width + left * perTile;
@@ -561,11 +584,11 @@ function stepCosts(cell: number, speeds?: Partial<Record<TerrainKind, number>>):
 }
 
 /** Open cells that a unit standing at a point can step onto directly. */
-function startCells(s: GameState, grid: Grid, from: Vec): number[] {
+function startCells(s: GameState, grid: Grid, from: Vec, side?: Side): number[] {
   const { cell, level, width, height, blocked } = grid;
   const sx = Math.floor(from.x / cell), sy = Math.floor(from.y / cell), start = sy * width + sx;
   const starts: number[] = [];
-  if (!blocked[start] && segmentWalkableCoords(s, from.x, from.y, (sx + 0.5) * cell, (sy + 0.5) * cell, level)) {
+  if (!blocked[start] && segmentWalkableCoords(s, from.x, from.y, (sx + 0.5) * cell, (sy + 0.5) * cell, level, side)) {
     starts.push(start);
   } else {
     for (let ring = 1; ring <= 4 && !starts.length; ring++) {
@@ -575,7 +598,7 @@ function startCells(s: GameState, grid: Grid, from: Vec): number[] {
         const py = (y + 0.5) * cell, rowOff = y * width;
         for (let x = x0; x <= x1; x++) {
           const k = rowOff + x;
-          if (!blocked[k] && segmentWalkableCoords(s, from.x, from.y, (x + 0.5) * cell, py, level)) starts.push(k);
+          if (!blocked[k] && segmentWalkableCoords(s, from.x, from.y, (x + 0.5) * cell, py, level, side)) starts.push(k);
         }
       }
     }
@@ -603,8 +626,8 @@ const goalReach = (reach: number) => Math.max(reach + 0.2, 0.4);
 export function hasRoute(s: GameState, from: Vec, to: Vec, reach: number, side?: Side): boolean {
   if (!searchable(from, to, reach)) return false;
   for (const cell of [0.5, 0.25]) {
-    const grid = gridFor(s, cell, levelOf(from)), regions = regionsOf(grid);
-    const starts = startCells(s, grid, from), goals = goalCells(grid, to, goalReach(reach));
+    const grid = gridFor(s, cell, levelOf(from), side), regions = regionsOf(grid);
+    const starts = startCells(s, grid, from, side), goals = goalCells(grid, to, goalReach(reach));
     // A unit that already stands on a goal cell may get an empty route.
     if (goals.some(k => starts.includes(k))) return route(s, from, to, reach, side).length > 0;
     if (goals.some(goal => starts.some(start => regions[start] === regions[goal]))) return true;
@@ -616,10 +639,10 @@ export function hasRoute(s: GameState, from: Vec, to: Vec, reach: number, side?:
  * Every place where the first half-tile search of route() may end, or undefined when that is not
  * certain: the way needs the finer grid, or the unit already stands within reach.
  */
-export function routeEnds(s: GameState, from: Vec, to: Vec, reach: number): Vec[] | undefined {
+export function routeEnds(s: GameState, from: Vec, to: Vec, reach: number, side?: Side): Vec[] | undefined {
   if (!searchable(from, to, reach)) return undefined;
-  const level = levelOf(from), grid = gridFor(s, 0.5, level), { cell, width } = grid, regions = regionsOf(grid);
-  const starts = startCells(s, grid, from), goals = goalCells(grid, to, goalReach(reach));
+  const level = levelOf(from), grid = gridFor(s, 0.5, level, side), { cell, width } = grid, regions = regionsOf(grid);
+  const starts = startCells(s, grid, from, side), goals = goalCells(grid, to, goalReach(reach));
   if (!starts.length || goals.some(k => starts.includes(k)) || starts.some(k => regions[k] !== regions[starts[0]])) return undefined;
   const ends = goals.filter(k => regions[k] === regions[starts[0]]);
   if (!ends.length) return undefined;
@@ -628,7 +651,7 @@ export function routeEnds(s: GameState, from: Vec, to: Vec, reach: number): Vec[
 
 // Refine only failed searches: legal one-tile building gaps can fall between coarse centers.
 function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, cell: number, side?: Side, settle = false): Vec[] {
-  const level = levelOf(from), grid = gridFor(s, cell, level);
+  const level = levelOf(from), grid = gridFor(s, cell, level, side);
   const key = `${from.x},${from.y},${to.x},${to.y},${reach},${side},${settle}`;
   let path = grid.paths.get(key);
   if (!path) {
@@ -642,7 +665,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, cell: numb
 
 function searchGrid(s: GameState, grid: Grid, from: Vec, to: Vec, reach: number, side: Side | undefined, settle: boolean): Vec[] {
   const { cell, level, width } = grid, fromX = from.x, fromY = from.y, toX = to.x, toY = to.y;
-  const starts = startCells(s, grid, from);
+  const starts = startCells(s, grid, from, side);
   if (!starts.length) return [];
 
   const regions = regionsOf(grid), search = searchBuffers(grid);

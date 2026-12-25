@@ -3,6 +3,7 @@ import EventEmitter from 'eventemitter3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GameScene, { project } from '../src/game/GameScene';
 import ArtRuntime from '../src/game/ArtRuntime';
+import { soundscape } from '../src/audio/soundscape';
 import GameAudio from '../src/game/GameAudio';
 import { FrameCollector } from '../src/qa/performance';
 import { createGame, issueCommand, refreshVisibility } from '../src/core/simulation';
@@ -101,7 +102,7 @@ describe('scene rendering and lifecycle', () => {
 
   it('bakes and restores the ground, and releases DOM/audio resources on direct destruction', () => {
     const { scene, events, renderer, texture, canvas, layers } = sceneHarness();
-    const remove = vi.spyOn(document, 'removeEventListener');
+    const release = vi.spyOn(soundscape, 'reset');
     scene.preload();
     scene.create();
     expect(texture.draw).toHaveBeenCalledWith(layers[0], expect.any(Number), 80);
@@ -118,8 +119,8 @@ describe('scene rendering and lifecycle', () => {
     expect(texture.destroy).toHaveBeenCalledTimes(2);
     expect(renderer.listenerCount('restorewebgl')).toBe(0);
     expect(events.listenerCount('shutdown')).toBe(0);
-    expect(remove).toHaveBeenCalledWith('pointerdown', expect.any(Function), true);
-    remove.mockRestore();
+    expect(release).toHaveBeenCalledOnce();
+    release.mockRestore();
   });
 
   it('retains the placeholder ground if render texture baking fails', () => {
@@ -200,56 +201,21 @@ describe('scene rendering and lifecycle', () => {
 });
 
 describe('audio lifecycle', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    globalThis.localStorage?.clear?.();
-  });
-
-  it('retries a failed resume and releases each voice even while suspended', async () => {
-    const parameter = () => ({
-      value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(),
-    });
-    const oscillator = {
-      frequency: parameter(), connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), onended: null,
-    };
-    const node = () => ({ gain: parameter(), connect: vi.fn(), disconnect: vi.fn() });
-    const graph = {
-      state: 'suspended', currentTime: 1, destination: {},
-      resume: vi.fn().mockRejectedValueOnce(new Error('Gesture blocked')).mockImplementation(async () => { graph.state = 'running'; }),
-      createGain: vi.fn(node), createAnalyser: vi.fn(() => ({ ...node(), getFloatTimeDomainData: vi.fn() })),
-      createOscillator: vi.fn(() => oscillator), close: vi.fn().mockResolvedValue(undefined),
-    };
-    vi.stubGlobal('AudioContext', function () { return graph; });
-    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 17));
-    const cancel = vi.fn();
-    vi.stubGlobal('cancelAnimationFrame', cancel);
-    const trustedInput = () => {
-      const event = new Event('pointerdown');
-      Object.defineProperty(event, 'isTrusted', { value: true });
-      document.dispatchEvent(event);
-    };
-    const audio = new GameAudio();
-    try {
-      trustedInput();
-      trustedInput();
-      expect(graph.resume).toHaveBeenCalledTimes(1);
-      await Promise.resolve();
-      await Promise.resolve();
-      trustedInput();
-      expect(graph.resume).toHaveBeenCalledTimes(2);
-      audio.play('selection');
-      expect(audio.status.activeVoices).toBe(1);
-      graph.state = 'suspended';
-      audio.reset();
-      expect(audio.status.activeVoices).toBe(0);
-      expect(oscillator.disconnect).toHaveBeenCalledOnce();
-      expect(graph.createGain.mock.results[1].value.disconnect).toHaveBeenCalledOnce();
-      expect(cancel).toHaveBeenCalledWith(17);
-    } finally {
-      audio.dispose();
-    }
-    expect(graph.close).toHaveBeenCalledOnce();
-    expect(audio.status.state).toBe('closed');
+  it('shares one audio device between matches and hands it back to the start screen', () => {
+    const sound = { settings: { value: { muted: false } }, install: vi.fn(() => false), dispose: vi.fn(), play: vi.fn(), reset: vi.fn(), setMood: vi.fn(), setPlace: vi.fn(), setPaused: vi.fn(), setStyle: vi.fn() };
+    const audio = new GameAudio(sound as never);
+    expect(sound.install).toHaveBeenCalledOnce();
+    audio.play('selection');
+    expect(sound.play).toHaveBeenCalledWith('select');
+    audio.dispose();
+    expect(sound.reset).toHaveBeenCalledOnce();
+    expect(sound.setPlace).toHaveBeenLastCalledWith(undefined);
+    expect(sound.setStyle).toHaveBeenLastCalledWith('menu');
+    expect(sound.dispose).not.toHaveBeenCalled();
+    // A page without the application leaves nothing behind.
+    sound.install.mockReturnValue(true);
+    new GameAudio(sound as never).dispose();
+    expect(sound.dispose).toHaveBeenCalledOnce();
   });
 });
 

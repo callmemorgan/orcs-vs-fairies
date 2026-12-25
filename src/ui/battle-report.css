@@ -1,0 +1,87 @@
+/* The story of a finished match: on the result card, and in its own dialog during a replay. */
+.battle-report { text-align: left; font: 13px/1.4 var(--font-body); color: var(--ink); }
+.battle-report[hidden] { display: none; }
+.battle-report[aria-busy] { min-height: 330px; }
+.battle-report :is(h3, p, ol, ul) { margin: 0; padding: 0; }
+.battle-report p { font: inherit; }
+.battle-report :is(ol, ul) { list-style: none; }
+.battle-report h3 { font: 600 15px var(--font-display); color: var(--accent); letter-spacing: .01em; }
+.battle-report small { display: block; font-size: 12px; line-height: 1.35; color: var(--ink-soft); }
+.battle-report button { margin: 0; font: inherit; letter-spacing: normal; text-transform: none; color: inherit; cursor: pointer; }
+.report-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.report-tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-control); background: var(--surface-sunken); }
+.battle-report .report-tabs button { min-width: 0; min-height: 0; padding: 4px 12px; border: 0; border-radius: 3px; background: none; color: var(--ink-soft); }
+.battle-report .report-tabs button:hover { color: var(--ink); background: var(--control); }
+.battle-report .report-tabs button[aria-pressed='true'] { background: var(--control-active); color: var(--accent); }
+.battle-report .report-description { font-size: 12px; color: var(--ink-soft); }
+.report-chip { flex: none; width: 13px; height: 13px; }
+.report-chip polygon { stroke: #0008; stroke-width: .16; }
+
+.report-readout { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
+.report-time { min-width: 44px; font-size: 15px; }
+.report-player { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.report-player b { min-width: 42px; }
+.report-dash { width: 26px; height: 4px; }
+.report-dash line { stroke-width: 2.4; }
+
+.report-chart { display: grid; grid-template: auto 168px 18px / 46px minmax(0, 1fr); column-gap: 8px; }
+.report-strip { grid-column: 2; position: relative; height: calc(var(--rows) * 24px + 4px); }
+.battle-report .report-marker { position: absolute; top: calc(var(--row) * 24px); display: grid; place-items: center; width: 22px; height: 22px; min-width: 0; min-height: 0; padding: 0; translate: -50% 0; border: 1px solid var(--player, var(--edge)); border-radius: 50%; background: var(--surface-sunken); color: var(--player, var(--ink)); }
+.battle-report .report-marker svg { width: 14px; height: 14px; }
+.battle-report svg path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.battle-report .report-marker[data-kind='turningPoint'] { border-color: var(--accent); background: var(--accent); color: #1a1608; }
+.battle-report .report-marker[data-kind='biggestBattle'] { border-color: var(--accent); color: var(--accent); }
+.battle-report :is(button.report-marker:hover, .report-marker.lit) { z-index: 2; outline: 2px solid var(--ink); outline-offset: 1px; }
+.report-scale { grid-area: 2 / 1; display: flex; flex-direction: column; justify-content: space-between; margin: -7px 0; text-align: right; font-size: 11px; line-height: 14px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.report-plot { grid-area: 2 / 2; position: relative; background: linear-gradient(#0000, #0003); border-radius: 2px; }
+.report-plot.seekable { cursor: pointer; }
+.report-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.report-plot line { stroke: color-mix(in srgb, var(--edge-soft) 70%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.report-lines polyline { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.report-lines polyline.own { stroke-width: 3; }
+.report-crosshair { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); opacity: .55; pointer-events: none; }
+.report-dot { position: absolute; width: 9px; height: 9px; border: 2px solid var(--surface-sunken); border-radius: 50%; translate: -50% -50%; box-sizing: content-box; pointer-events: none; }
+.report-axis { grid-area: 3 / 2; position: relative; font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.report-axis span { position: absolute; top: 4px; translate: -50% 0; }
+.report-axis span:first-child { translate: 0 0; }
+.report-axis span:last-child { translate: -100% 0; }
+.report-words { margin-top: 6px; font-size: 12px; color: var(--ink-soft); }
+.report-words summary { width: max-content; cursor: pointer; }
+.report-words summary:hover { color: var(--ink); }
+
+.battle-report table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.battle-report :is(th, td) { padding: 4px 6px; text-align: right; font-weight: 400; border-top: 1px solid color-mix(in srgb, var(--edge) 40%, transparent); }
+.battle-report tr > :first-child { text-align: left; }
+.battle-report tr:first-child th { position: sticky; top: 0; border: 0; background: var(--surface); font-size: 11.5px; font-weight: 600; color: var(--ink-soft); }
+
+.report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 22px; margin-top: 16px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--edge) 55%, transparent); }
+.report-moments ol, .report-scroll { max-height: 292px; margin-top: 8px; overflow: auto; scrollbar-width: thin; }
+.battle-report .report-moment { display: grid; grid-template-columns: 38px 18px minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; min-height: 0; padding: 6px; box-sizing: border-box; border: 0; border-radius: var(--radius-control); background: none; text-align: left; }
+.battle-report button.report-moment:hover, .report-moment.lit { background: var(--control); }
+.report-moment time { padding-top: 1px; text-align: right; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.report-moment svg { width: 18px; height: 18px; color: var(--player, var(--accent)); }
+.report-moment b { font-weight: 600; }
+.battle-report .report-hint { margin-top: 6px; padding-left: 6px; font-size: 12px; color: var(--ink-soft); }
+
+.report-honours { display: flex; flex-direction: column; gap: 12px; }
+.report-soldier { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px 10px 8px 8px; border: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); border-radius: var(--radius-panel); background: var(--surface-sunken); }
+.report-soldier img { width: 78px; height: 78px; object-fit: contain; filter: drop-shadow(0 5px 6px #0009); }
+.report-soldier-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.report-soldier-name span { font-size: 12px; color: var(--ink-soft); }
+.report-awards { display: grid; gap: 8px; }
+.report-awards li { display: flex; gap: 9px; }
+.report-awards .report-chip { margin-top: 3px; }
+.report-awards b { font-weight: 600; color: var(--accent); }
+.report-award-name::before { content: ' · '; }
+.report-units th img { width: 26px; height: 26px; margin: -3px 7px -3px 0; object-fit: contain; vertical-align: middle; }
+.report-units tr:not(:first-child) th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+.report-units select { min-width: 0; max-width: 60%; padding: 4px 8px; font: 12.5px var(--font-body); border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--control); color: var(--ink); }
+.battle-report .report-note { margin-top: 12px; font-size: 12px; color: var(--ink-soft); }
+@media (max-width: 1000px) { .report-columns { grid-template-columns: minmax(0, 1fr); } .report-moments ol, .report-scroll { max-height: none; } }
+
+/* The dialog that holds the report during a replay. */
+.report-dialog { width: min(1120px, 100vw - 48px); max-height: calc(100dvh - 48px); padding: 18px 26px 22px; box-sizing: border-box; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--shadow-panel); color: var(--ink); overflow: auto; scrollbar-width: thin; }
+.report-dialog::backdrop { background: var(--scrim); }
+.report-dialog > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.report-dialog h2 { margin: 0; font: 600 22px var(--font-display); }
+.report-dialog > header button { padding: 6px 14px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--control); color: var(--ink); font: 13px var(--font-body); cursor: pointer; }

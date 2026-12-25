@@ -6,6 +6,8 @@ import { sampleNoise } from './TerrainNoise';
 export const DRESSING = [
   'tuft', 'tall-grass', 'dry-grass', 'frost-grass', 'clover', 'fern', 'daisies', 'bluebells', 'buttercups', 'mushrooms',
   'glowcaps', 'pebbles', 'beach-stones', 'shells', 'leaves', 'twigs', 'driftwood', 'bones', 'skull',
+  'prickly-pear', 'barrel-cactus', 'tumbleweed', 'dry-shrub', 'snowy-shrub', 'snow-mound', 'winter-berries',
+  'cattails', 'marigolds', 'mossy-log', 'toadstools', 'foxgloves', 'seedling', 'stalagmites',
 ] as const;
 export type Dressing = typeof DRESSING[number];
 type Mix = Partial<Record<Dressing, number>>;
@@ -25,13 +27,13 @@ const COVER: Partial<Record<TerrainKind, number>> = { grass: 0.46, sand: 0.3, mu
 const CAVERN_COVER: typeof COVER = { road: 0.3, mud: 0.3 };
 const GROUND: Partial<Record<TerrainKind, Mix>> = {
   grass: { tuft: 6, 'tall-grass': 2, clover: 3, pebbles: 1 },
-  sand: { 'dry-grass': 5, 'beach-stones': 3 },
-  mud: { 'tall-grass': 3, 'dry-grass': 2, pebbles: 2, twigs: 1 },
-  snow: { 'frost-grass': 6, pebbles: 1, twigs: 1 },
+  sand: { 'dry-grass': 5, 'beach-stones': 3, 'dry-shrub': 4, 'prickly-pear': 2, 'barrel-cactus': 2, tumbleweed: 1.5 },
+  mud: { 'tall-grass': 3, 'dry-grass': 2, pebbles: 1.5, twigs: 1, cattails: 3, marigolds: 1.5, 'mossy-log': 1 },
+  snow: { 'frost-grass': 6, pebbles: 1, twigs: 1, 'snowy-shrub': 2.5, 'snow-mound': 3, 'winter-berries': 1.2 },
 };
 const SHORE: Mix = { 'beach-stones': 5, shells: 2, driftwood: 2, 'tall-grass': 1 };
-const WOODS: Mix = { fern: 5, leaves: 4, mushrooms: 2, twigs: 2 };
-const CAVERN: Mix = { pebbles: 6, glowcaps: 4, mushrooms: 1, bones: 1 };
+const WOODS: Mix = { fern: 5, leaves: 4, mushrooms: 2, twigs: 2, seedling: 3, foxgloves: 2, toadstools: 1.5, 'mossy-log': 1.5 };
+const CAVERN: Mix = { pebbles: 5, glowcaps: 4, stalagmites: 4, mushrooms: 1, bones: 1 };
 const FLOWERS = ['daisies', 'bluebells', 'buttercups'] as const;
 /** Added near a faction's starting place. */
 const HOMES: Partial<Record<FactionId, Mix>> = {

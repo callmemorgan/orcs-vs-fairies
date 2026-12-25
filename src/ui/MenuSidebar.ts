@@ -6,7 +6,7 @@ import './session-tools.css';
 const DESTINATIONS = [
   'Missions and realms', 'Online', 'Competitions', 'Tournaments',
   'Map and scenario editor', 'Community packages', 'Cosmetics',
-  'Saves', 'Replay', 'Controls', 'Display settings', 'Report a bug',
+  'Saves', 'Replay', 'Controls', 'Display settings', 'Sound settings', 'Report a bug',
 ];
 
 /**

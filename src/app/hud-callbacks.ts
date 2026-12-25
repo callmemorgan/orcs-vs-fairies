@@ -3,6 +3,7 @@ import type { Entity } from '../core/types';
 import { displayBinding } from '../game/Controls';
 import type { ControlAction } from '../game/Controls';
 import type { HudCallbacks } from '../ui/Hud';
+import { touchInput } from '../ui/touch-mode';
 import { summarizeMatch } from '../ui/MatchResult';
 import type { App } from './app';
 import { loadedEngine } from './engine';
@@ -21,10 +22,12 @@ export function createHudCallbacks(app: App): HudCallbacks {
     isPaused: () => match.scene?.paused ?? false,
     isMuted: () => match.scene?.muted ?? false,
     isReplay: () => !!replay.player,
+    showsAlerts: () => !replay.player || !replay.everyone,
     isInspection: () => !!replay.player || !!match.scene?.readOnly,
     canCommand: () => !!match.scene && !match.scene.readOnly && !match.scene.photoMode && !match.isEliminated && !match.isOver,
     canPause: () => !online.connection,
     showsSeed: () => !online.connection,
+    missionNote: () => app.campaign?.message,
     resourceMemory: () => online.render?.resourceMemory,
     economyReserved: () => online.render?.economy?.recruits.length ?? match.scene?.state.economy?.recruits.filter(recruit => recruit.side === match.side).length ?? 0,
     cosmetics: () => match.scene?.getCosmetics(match.side) ?? {},
@@ -42,7 +45,8 @@ export function createHudCallbacks(app: App): HudCallbacks {
 
     build: (role, definitionId) => {
       match.scene?.setBuildRole(role, definitionId);
-      shell.notice('Choose a clear location on explored ground. Right-click to cancel.');
+      // By touch, the bar with the Build here button says it.
+      if (!touchInput.active) shell.notice(role === 'wall' ? 'Drag to draw a wall, or click for one segment. Hold Shift to add more lines.' : 'Choose a clear location on explored ground. Right-click to cancel.');
     },
     train: (role, definitionId) => {
       if (!match.scene) return;
@@ -66,8 +70,8 @@ export function createHudCallbacks(app: App): HudCallbacks {
       const scene = running();
       if (!scene) return;
       const gates = scene.state.entities.filter(entity => scene.selected.includes(entity.id) && entity.side === match.side && entity.role === 'gate' && entity.hp > 0 && entity.progress === 1);
-      const closing = gates.some(gate => gate.gateOpen), ids = gates.filter(gate => !!gate.gateOpen === closing).map(gate => gate.id);
-      if (!match.command({ type: 'toggleGate', ids })) shell.notice('Clear the doorway before closing the gate.');
+      const barring = gates.some(gate => !gate.gateBarred), ids = gates.filter(gate => !gate.gateBarred === barring).map(gate => gate.id);
+      if (!match.command({ type: 'toggleGate', ids })) shell.notice('Clear the doorway before you bar the gate.');
       match.refreshHud();
     },
     clearRally: () => { if (running() && match.command({ type: 'clearRally', ids: match.selected })) match.refreshHud(); },
@@ -92,6 +96,8 @@ export function createHudCallbacks(app: App): HudCallbacks {
     rematch: () => match.scene && app.skirmish.rematch(match.scene.state),
     watchReplay: () => match.scene && match.recorder && !match.recorder.failure ? () => replay.watchRecording() : undefined,
     matchResult: () => match.scene && match.recorder ? summarizeMatch(recordedAnalysis(app), match.side) : [],
-    openAnalysis: () => root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(),
+    showReport: host => { void app.reports.show(host); },
+    // The result of this match, even if a recording from other rules is still open.
+    openAnalysis: () => { replay.recorded = undefined; root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(); },
   };
 }

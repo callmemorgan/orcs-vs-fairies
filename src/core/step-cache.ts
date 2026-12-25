@@ -16,7 +16,7 @@ export interface ActiveEntityIndex {
   necropolises: Entity[];
   beacons: Entity[];
   buildings: Entity[];
-  closedBuildings: Array<{ e: Entity; level: number; r: number }>;
+  gates: Entity[];
   liveResources: ResourceNode[];
   shieldBearers: Entity[];
 }
@@ -68,7 +68,7 @@ export function beginActiveIndex(s: GameState): ActiveEntityIndex {
   const necropolises: Entity[] = [];
   const beacons: Entity[] = [];
   const buildings: Entity[] = [];
-  const closedBuildings: Array<{ e: Entity; level: number; r: number }> = [];
+  const gates: Entity[] = [];
   const liveResources: ResourceNode[] = [];
   const shieldBearers: Entity[] = [];
 
@@ -79,8 +79,8 @@ export function beginActiveIndex(s: GameState): ActiveEntityIndex {
     if (e.hp <= 0) continue;
     if (e.kind === 'building') {
       buildings.push(e);
+      if (e.role === 'gate') gates.push(e);
       const def = buildingFor(s, e);
-      if (!e.gateOpen) closedBuildings.push({ e, level: e.level ?? 0, r: def.size / 2 + 0.27 });
       if (def.tags?.includes('beacon')) beacons.push(e);
       const defId = e.definitionId;
       if (defId === ENCHANTED_GROVE_ID) enchantedGroves.push(e);
@@ -111,7 +111,7 @@ export function beginActiveIndex(s: GameState): ActiveEntityIndex {
     necropolises,
     beacons,
     buildings,
-    closedBuildings,
+    gates,
     liveResources,
     shieldBearers,
   };
@@ -126,8 +126,8 @@ export function indexSpawnedEntity(s: GameState, e: Entity): void {
   if (e.hp <= 0) return;
   if (e.kind === 'building') {
     index.buildings.push(e);
+    if (e.role === 'gate') index.gates.push(e);
     const def = buildingFor(s, e);
-    if (!e.gateOpen) index.closedBuildings.push({ e, level: e.level ?? 0, r: def.size / 2 + 0.27 });
     if (def.tags?.includes('beacon')) index.beacons.push(e);
     const defId = e.definitionId;
     if (defId === ENCHANTED_GROVE_ID) index.enchantedGroves.push(e);

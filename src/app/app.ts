@@ -8,6 +8,7 @@ import type { mountSessionTools } from '../ui/SessionTools';
 import type { StartMenu } from '../ui/StartMenu';
 import type { ActiveMatch } from './active-match';
 import type { BattlePanels } from './battle-panels';
+import type { BattleReports } from './battle-reports';
 import type { Benchmark } from './benchmark';
 import type { CosmeticLoadouts } from './cosmetic-loadouts';
 import type { Launcher } from './launcher';
@@ -18,6 +19,7 @@ import type { PhotoControls } from './photo-controls';
 import type { ReplayControl } from './replay-control';
 import type { SaveControl } from './save-control';
 import type { SkirmishSetup } from './skirmish-setup';
+import type { SpectatorCamera } from './spectator-camera';
 
 /**
  * The parts of the running application. `mountApplication` creates them in page order and
@@ -36,6 +38,8 @@ export interface App {
   launcher: Launcher;
   skirmish: SkirmishSetup;
   replay: ReplayControl;
+  reports: BattleReports;
+  camera: SpectatorCamera;
   saves: SaveControl;
   online: OnlineMatch;
   loadouts: CosmeticLoadouts;

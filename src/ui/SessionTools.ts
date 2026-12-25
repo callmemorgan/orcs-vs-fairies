@@ -1,17 +1,19 @@
 import { availableUnits, entityDefinition, factionFor, productionQueueKey, queuedUnitFor, unitFor } from '../core/content-registry';
 import { AGE_NAMES, playerAge } from '../core/progression';
+import type { RecordedBattle } from '../core/recorded-battle';
 import type { Entity, GameState, Side, UnitRole } from '../core/types';
 import './theme.css';
 import './session-tools.css';
+import { mountRecordedBattle } from './RecordedBattle';
 import { mountToolRail } from './ToolRail';
 
 type MaybePromise<T> = T | Promise<T>;
 type ActionResult = MaybePromise<void | boolean>;
 export interface SessionSave { id:string; name:string; savedAt:string | number; tick?:number; autosave?:boolean }
 export interface SessionAutosave { enabled:boolean; intervalSeconds:number }
-export type ReplaySpeed = .25 | .5 | 1 | 2 | 4;
+export type ReplaySpeed = .25 | .5 | 1 | 2 | 4 | 8;
 export interface SessionReplayPlayer { id:Side; name?:string }
-export interface SessionReplayStatus { tick:number; initialTick:number; totalTicks:number; playing:boolean; speed:ReplaySpeed; perspective:Side; roster?:ReadonlyArray<SessionReplayPlayer>; playerNames?:string[] }
+export interface SessionReplayStatus { tick:number; initialTick:number; totalTicks:number; playing:boolean; speed:ReplaySpeed; perspective:Side; everyone?:boolean; jump?:number; roster?:ReadonlyArray<SessionReplayPlayer>; playerNames?:string[] }
 export interface SessionAnalysisPlayer { wood:number; ore:number; crystal:number; army:number; losses:number; gathered?:number; buildings?:number; armyValue?:number; buildingLosses?:number; lostValue?:number }
 export interface SessionAnalysisSample { tick:number; time:number; players:SessionAnalysisPlayer[] }
 export interface SessionTechnologyTiming { side:Side; tick:number; time:number; name:string }
@@ -30,6 +32,10 @@ export interface SessionToolsCallbacks {
   setAutosave:(settings:SessionAutosave)=>ActionResult;
   getReplay:()=>SessionReplayStatus | null;
   importReplay:(value:unknown)=>ActionResult;
+  /** A recording that this build cannot play, with what it says about its match. */
+  getRecordedBattle?:()=>RecordedBattle | null;
+  playRecordedOpening?:()=>ActionResult;
+  closeRecordedBattle?:()=>void;
   exportReplay:()=>MaybePromise<unknown>;
   seekReplay:(tick:number)=>ActionResult;
   setReplayPlaying:(playing:boolean)=>ActionResult;
@@ -113,11 +119,11 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const rail=mountToolRail(toolbar,action=>callbacks.getBindings().find(binding=>binding.action===action)?.key.split(' or ').filter(Boolean));
   const showMessage=(text:string,failed=false)=>{notice.textContent=text;notice.hidden=!text;notice.classList.toggle('session-error',failed);};
   const showError=(error:unknown)=>showMessage(errorText(error),true);
-  async function run(operation:()=>MaybePromise<unknown>,success?:string,control?:HTMLButtonElement) {
+  async function run(operation:()=>MaybePromise<unknown>,success?:string|(()=>string),control?:HTMLButtonElement) {
     if(disposed)return;
     if(control?.dataset.busy==='true')return;
     if(control){control.dataset.busy='true';control.disabled=true;}
-    try{if(await operation()===false)throw new Error('The action could not be applied. Refresh the panel and try again.');if(!disposed&&success)showMessage(success);}
+    try{if(await operation()===false)throw new Error('The action could not be applied. Refresh the panel and try again.');if(!disposed&&success)showMessage(typeof success==='string'?success:success());}
     catch(error){if(!disposed)showError(error);}
     finally{if(control){delete control.dataset.busy;control.disabled=false;}if(!disposed)refreshActive();}
   }
@@ -139,7 +145,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
       try{value=jsonInput(await file.text());}catch(error){throw new Error(`Could not read ${kind}: ${errorText(error)}`);}
       if(await action(value)===false)throw new Error(`The ${kind} could not be loaded. Your current match has been kept.`);
       if(disposed)return;input.value='';if(kind==='save')void refreshSaves();
-    },`${kind==='save'?'Save loaded':'Replay loaded'}.`,submit);});
+    },kind==='save'?'Save loaded.':()=>callbacks.getRecordedBattle?.()?'Recording opened. It cannot be played back.':'Replay loaded.',submit);});
     container.append(field(`Import ${kind} JSON`,input),submit);return container;
   }
 
@@ -172,7 +178,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const replayPanel=panels.get('replay')!,replayDetails=create('p'),play=button('Play replay',()=>{const current=callbacks.getReplay();if(current)void run(()=>callbacks.setReplayPlaying(!current.playing),undefined,play);});
   const seek=create('input');seek.type='range';seek.min='0';seek.step='1';seek.setAttribute('aria-label','Replay tick');
   seek.addEventListener('change',()=>{const current=callbacks.getReplay();if(current){const target=Number(seek.value);if(Number.isInteger(target)&&target>=current.initialTick&&target<=current.totalTicks)void run(()=>callbacks.seekReplay(target));}});
-  const speed=create('select');speed.setAttribute('aria-label','Replay speed');for(const n of [.25,.5,1,2,4]){const option=create('option',`${n}×`);option.value=String(n);speed.append(option);}speed.addEventListener('change',()=>{if(callbacks.getReplay())void run(()=>callbacks.setReplaySpeed(Number(speed.value) as ReplaySpeed));});
+  const speed=create('select');speed.setAttribute('aria-label','Replay speed');for(const n of [.25,.5,1,2,4,8]){const option=create('option',`${n}×`);option.value=String(n);speed.append(option);}speed.addEventListener('change',()=>{if(callbacks.getReplay())void run(()=>callbacks.setReplaySpeed(Number(speed.value) as ReplaySpeed));});
   const perspective=create('select');perspective.setAttribute('aria-label','Replay perspective');
   let perspectiveKey='',replayBoundsKey='';
   function replayRoster(replay:SessionReplayStatus):SessionReplayPlayer[] {
@@ -182,8 +188,10 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   }
   perspective.addEventListener('change',()=>{const current=callbacks.getReplay();if(!current||!perspective.value)return;const chosen=replayRoster(current).find(player=>String(player.id)===perspective.value);if(chosen)void run(()=>callbacks.setReplayPerspective(chosen.id));});
   const replayExport=button('Export replay',()=>{void run(async()=>download('orcs-vs-fairies-replay.json',await callbacks.exportReplay()),'Replay downloaded.',replayExport);});
-  replayPanel.append(create('p','Load a replay to seek through the match and view each player’s fog of war.'),importControl('replay',value=>callbacks.importReplay(value)),replayExport,replayDetails,play,field('Replay tick',seek),field('Replay speed',speed),field('Replay perspective',perspective));
+  const recorded=mountRecordedBattle({play:()=>{void run(async()=>{if(await callbacks.playRecordedOpening?.()===false)throw new Error('The opening could not be started.');close();});},charts:()=>switchTab('analysis'),close:()=>{callbacks.closeRecordedBattle?.();showMessage('');refreshReplay();}});
+  replayPanel.append(create('p','Load a replay to seek through the match and view each player’s fog of war.'),importControl('replay',value=>callbacks.importReplay(value)),recorded.element,replayExport,replayDetails,play,field('Replay tick',seek),field('Replay speed',speed),field('Replay perspective',perspective));
   function refreshReplay(){
+    recorded.update(callbacks.getRecordedBattle?.()??null);
     const replay=callbacks.getReplay();replayDetails.textContent=replay?`Tick ${replay.tick} of ${replay.totalTicks}`:'Import a replay to enable playback controls.';
     play.disabled=!replay||play.dataset.busy==='true';play.textContent=replay?.playing?'Pause replay':'Play replay';seek.disabled=speed.disabled=perspective.disabled=!replay;
     const roster=replay?replayRoster(replay):[],rosterKey=JSON.stringify(roster),rosterChanged=rosterKey!==perspectiveKey;
@@ -197,7 +205,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const analysisPanel=panels.get('analysis')!;
   function refreshAnalysis(){
     const analysis=callbacks.getAnalysis();
-    const permitted=!!status.replaySpectator||!!state&&(state.winner!==null||state.draw)||!state&&!!analysis?.complete;
+    const permitted=!!callbacks.getRecordedBattle?.()||!!status.replaySpectator||!!state&&(state.winner!==null||state.draw)||!state&&!!analysis?.complete;
     if(!permitted){if(analysisKey!=='private'){analysisKey='private';analysisPanel.replaceChildren(create('p','Full match analysis is available when the match ends or while spectating a replay. Enemy economy and technology remain private during play.'));}return;}
     if(!analysis||!analysis.samples.length){if(analysisKey!=='empty'){analysisKey='empty';analysisPanel.replaceChildren(create('p','No recorded analysis samples are available for this match.'));}return;}
     const replay=callbacks.getReplay(),key=JSON.stringify([analysis,replay?{initialTick:replay.initialTick,totalTicks:replay.totalTicks}:null]);if(key===analysisKey)return;analysisKey=key;analysisPanel.replaceChildren();
@@ -323,7 +331,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const stop=(event:Event)=>event.stopPropagation();for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','contextmenu','wheel'])host.addEventListener(type,stop);
   host.addEventListener('keydown',event=>{if(opened||event.target instanceof HTMLButtonElement&&['Enter',' ','Spacebar'].includes(event.key))event.stopPropagation();});
   return {
-    toolbar,
+    toolbar,close,
     update(nextState:GameState|null,nextStatus:SessionToolsStatus={}){if(disposed)return;state=nextState;status=nextStatus;host.classList.toggle('session-in-match',!!state);rail.setInMatch(!!state);photoButton.disabled=!state;try{for(const tab of ['production','analysis'] as Tab[]){const disabled=tab==='production'?!state:!state&&!callbacks.getAnalysis();toolbarButtons.get(tab)!.disabled=disabled;}}catch(error){showError(error);}if(nextStatus.notice&&nextStatus.notice!==statusNotice)showMessage(nextStatus.notice);statusNotice=nextStatus.notice??'';refreshActive();},
     dispose(){if(disposed)return;close();disposed=true;++saveRequest;document.removeEventListener('keydown',keyboard,true);rail.dispose();host.remove();}
   };

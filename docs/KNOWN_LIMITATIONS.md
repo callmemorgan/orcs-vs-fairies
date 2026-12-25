@@ -1,35 +1,43 @@
 # Known limitations
 
-What the game does not do, or does not do well, as of December 2026 and rules revision 4.2.0. The documents listed as records in the [README](../README.md#documentation) describe the limits of earlier versions.
+What the game does not do, or does not do well, as of December 2026 and rules revision 4.3.0. The documents listed as records in the [README](../README.md#documentation) describe the limits of earlier versions.
 
 ## Devices and browsers
 
-- Battles need a mouse and a keyboard. A touch-only visitor gets a notice and can look around, but there are no touch controls.
-- The interface is made for 1280 × 720 and larger. Narrower windows keep every control reachable, but little of the battlefield.
+- Touch was tested in Chrome with imitated fingers at the sizes of two tablets and two phones, never on a real device. How warm a phone gets, or how smoothly it draws a large battle, is not known.
+- A phone has to be held sideways. The map and scenario editor, the settlement and economy dialogs and the online lobby open by touch, but were laid out for a larger screen.
+- With a mouse, the interface is made for 1280 × 720 and larger. Narrower windows keep every control reachable, but little of the battlefield.
 - The browser checks and screenshots all use Chrome or Chromium. Firefox and Safari are not tested.
 - The sharpness of the picture, up to 2×, is chosen when a match starts. After moving to a display with another scale, start a new match.
-- Tall trees and roofs can hide units. Marks and silhouettes help, but clicking a unit in a crowd behind them is harder.
+- Roofs can hide units. Marks and silhouettes help, but clicking a unit in a crowd behind them is harder. Trees fade in front of a unit, except for workers who are gathering.
 
 ## Rules and balance
 
-- The factions are not equal. In the latest computer-player sample, under the final 4.2.0 rules, their share of wins ran from 36% (Ironclad) to 61% (Tideborn), and it differs by map size. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
+- The factions are close, not equal. In 1,080 games between computer players under rules 4.3.0 their share of wins ran from 46% to 54%, but Ironclad won 68% on large maps, and Wild Court 38% there. The second player won 56%. A hard commander beat a normal one in only 64 of 120 games. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
 - Pikes, cavalry and siege engines share their base statistics across factions. They differ in name, artwork, cavalry and siege abilities, and the Automata cavalry's shield.
-- Pikes, faction specialists and buildings have no technologies of their own. The only exclusive choice is between Focused Volleys and Skirmish Drills for ranged troops.
-- An open gate lets both sides through.
-- Walls are placed one segment at a time.
+- Only two technology choices exclude each other: one for ranged troops and one for pikes.
+- A wall line holds at most 24 segments, and a gate needs an opening; it cannot replace a finished wall.
 - There are no ships.
 
 ## Saves, replays and online matches
 
 - Saves live in the browser's local storage: 12 named slots and three autosaves, for that browser only. Clearing site data removes them, so export the ones that matter.
-- A replay plays only under the rules revision that recorded it.
+- A replay plays only under the rules revision that recorded it. Under any other, the Replay page shows its players, length, statistics and result instead. Recordings from before 4.3.0 do not name the winner.
+- Campaigns and realms carry on after a rules update, but a battle in progress starts again, and the server gives the campaign cosmetic only for four chapters won under its own rules. Missions saved outside a campaign can only be looked at after an update.
 - A release can change the server's engine fingerprint. Unfinished online matches from the earlier build are then set aside and cannot resume. Each release also disconnects players briefly.
+- The battle report of an online match covers only the player's own side and what that side saw, from the moment the page joined. A report cannot be saved on its own: it is rebuilt from the recording.
 - One server process runs every online match, at most 24 at once. The [other limits](SERVER_DEPLOYMENT.md#limits-and-retention) are listed with the deployment.
 
 ## Speed
 
 - The simulation shares the browser's main thread with the interface. On large maps with many computer players a single step can still take more than 25 ms, which shows as a brief stutter. See [the measurements](SIMULATION_PERFORMANCE.md#measurements).
 - The [browser benchmark](PERFORMANCE_PROTOCOL.md) measures one 100-unit scene on the computer that runs it. It does not predict other hardware.
+
+## Sound
+
+- Everything is synthesised, without recorded instruments or voices. Units do not speak.
+- Levels, tuning and clashes were measured. Nobody has yet judged the sound by ear on different loudspeakers.
+- There is no choice of tunes, and factions from mods borrow the music of a built-in one.
 
 ## Artwork
 

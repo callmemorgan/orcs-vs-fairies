@@ -8,6 +8,7 @@ import { normalizeAiConfig } from './ai-policy';
 import { validateScenarioBinding } from './scenarios';
 import { validateSpecialists } from './specialist-validation';
 import { availableUnits, contentFactions, decodeContentBundle, decodeHistoricalContentBundle, migrateHistoricalContentBundle, entityDefinition, upgradesFor } from './content-registry';
+import { SPECIALIST_TECH } from './content';
 import type { Entity, Side, UnitDef } from './types';
 import { MAP_VERSION, TERRAIN } from './maps';
 import { validateWorldState } from './world-validation';
@@ -65,7 +66,7 @@ function fog(value:unknown,path:string,c:Context):Set<number>[] {
  return list(value,path,c.playerCount,c.playerCount).map((v,i)=>uniqueIds(list(v,`${path}[${i}]`,c.cells),`${path}[${i}]`,c.cells-1));
 }
 function validateEntity(value:unknown,path:string,c:Context):void {
- const e=object(value,path,['id','side','kind','role','x','y','hp','maxHp','order','cooldown','progress','queue','trainProgress','researchProgress','facing','animation','animTime','momentum','illusion','expires','carried','carriedKind','path'],['tactics','factionState','level','definitionId','definitionFaction','queueDefinitionIds','queuePaidCosts','orderQueue','research','researchPaidCost','rally','gateOpen','lastAttacker','abilityReadyAt','entrenchedAt','raised','shield','maxShield','lastDamagedAt','surgeUntil','veteran','equipment','specialistBuffs','siegeMode','burning','beacon']);
+ const e=object(value,path,['id','side','kind','role','x','y','hp','maxHp','order','cooldown','progress','queue','trainProgress','researchProgress','facing','animation','animTime','momentum','illusion','expires','carried','carriedKind','path'],['tactics','factionState','level','definitionId','definitionFaction','queueDefinitionIds','queuePaidCosts','orderQueue','research','researchPaidCost','rally','gateOpen','gateBarred','lastAttacker','abilityReadyAt','entrenchedAt','raised','shield','maxShield','lastDamagedAt','surgeUntil','veteran','equipment','specialistBuffs','siegeMode','burning','beacon']);
  const entityId=id(e.id,`${path}.id`,c);if(c.entityIds.has(entityId))bad(`${path}.id`,'duplicate entity or resource id');c.entityIds.add(entityId);c.entities.set(entityId,e);
  number(e.side,`${path}.side`,0,c.playerCount-1,true);choice(e.kind,`${path}.kind`,['unit','building']);choice(e.role,`${path}.role`,e.kind==='unit'?UNIT_ROLES:BUILDING_ROLES);coordinates(e,path,c);
  const maxHp=number(e.maxHp,`${path}.maxHp`,Number.MIN_VALUE,1e9);number(e.hp,`${path}.hp`,0,maxHp);order(e.order,`${path}.order`,c);
@@ -86,11 +87,11 @@ function validateEntity(value:unknown,path:string,c:Context):void {
  if(e.research!==undefined&&upgradesFor(c.state,e.side as Side)[e.research as keyof ReturnType<typeof upgradesFor>].exclusiveGroup&&e.researchPaidCost===undefined)bad(`${path}.researchPaidCost`,'exclusive research requires the original charged cost');
  if(e.researchPaidCost!==undefined){if(e.research===undefined)bad(`${path}.researchPaidCost`,'charged research cost requires pending research');const paid=object(e.researchPaidCost,`${path}.researchPaidCost`,['wood','ore','crystal']),expected=upgradesFor(c.state,e.side as Side)[e.research as keyof ReturnType<typeof upgradesFor>].cost;for(const key of RESOURCE_KINDS){number(paid[key],`${path}.researchPaidCost.${key}`,0,100000);if(paid[key]!==expected[key as keyof typeof expected])bad(`${path}.researchPaidCost`,'charged cost differs from pinned research');}}
  if(e.rally!==undefined)point(e.rally,`${path}.rally`,c);
- for(const key of ['gateOpen','raised'])optionalFlag(e,key,path);
+ for(const key of ['gateOpen','gateBarred','raised'])optionalFlag(e,key,path);
  if(e.raised===true){
   const original=contentFactions(c.state.content)[(e.definitionFaction??c.state.players[e.side as Side].faction) as string],definition=entityDefinition(c.state,e as unknown as Entity);
   // Grove decoys inherit the template's raised flag, with scaled health and expiry.
-  const healthFactor=e.illusion ? .4 : 1,lifetime=e.illusion?15:35;
+  const healthFactor=e.illusion ? .4 : 1,lifetime=e.illusion?15:c.state.players[e.side as Side].upgrades.includes(SPECIALIST_TECH['grave-oath'])?60:35;
   if(e.kind!=='unit'||e.role!=='melee'||c.version===4&&!(original.unitDefinitions??Object.values(original.units)).some(d=>d.ability==='raise')||!(original.unitDefinitions??Object.values(original.units)).some(d=>d.role==='melee'&&d.id===definition.id)||e.maxHp!==definition.hp*healthFactor||(e.expires as number)<=0||(e.expires as number)>c.time+lifetime+1e-8)bad(`${path}.raised`,'raised troops require an admitted raising faction melee definition and their summon lifetime');
  }
  if(e.lastAttacker!==undefined)id(e.lastAttacker,`${path}.lastAttacker`,c);

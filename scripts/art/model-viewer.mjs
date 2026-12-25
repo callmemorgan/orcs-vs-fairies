@@ -44,11 +44,14 @@ for (const [id, asset] of Object.entries(manifest.assets)) {
   const slug = id.replace(':','-');
   const model = {
     id, kind: asset.kind, name: names.get(id) ?? title(id),
-    scene: 'art/blender/scenes/'+asset.kind+'-'+slug+'.blend', anchor: asset.anchor,
+    // The biome scenery is built from Python. Its scenes exist after scenery.py ran with --save.
+    scene: asset.biome ? 'work/scenery/scenes/'+id+'.blend' : 'art/blender/scenes/'+asset.kind+'-'+slug+'.blend', anchor: asset.anchor,
     width:asset.width, height:asset.height,
     clips: {},
   };
-  if (asset.image) {
+  if (asset.crop) {
+    model.clips.idle = { fps: 1, loop: true, rows: [[[basename(asset.image), ...asset.crop]]] };
+  } else if (asset.image) {
     model.clips.idle = { fps: asset.fps ?? 1, loop: true,
       rows: [Array.from({ length: asset.frames ?? 1 }, (_,i) => [
         basename(asset.image), i*asset.width, 0, asset.width, asset.height, 0, 0,

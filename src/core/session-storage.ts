@@ -11,7 +11,7 @@ import type { CampaignProfile } from './campaign';
 import { decodeConquestProfile } from './conquest';
 import type { ConquestProfile } from './conquest-types';
 import { restoreScenario, scenarioSessionForState } from './scenarios';
-import { scenarioStateEquals, verifyScenarioRecording } from './scenario-recordings';
+import { scenarioRecordingRulesCompatible, scenarioStateEquals, verifyScenarioRecording } from './scenario-recordings';
 import { scenarioJson } from './scenario-validation';
 
 export interface StoragePort {getItem(key:string):string|null;setItem(key:string,value:string):void;removeItem(key:string):void}
@@ -43,6 +43,12 @@ export function decodeSessionScenarioProfile(input:unknown,state:GameState):Sess
   const session=scenarioSessionForState(state);
   const checkpoint=owner.profile.active?.checkpoint??(owner.kind==='campaign'?owner.profile.history.at(-1)?.checkpoint:undefined);
   const battle=owner.kind==='conquest'?[...owner.profile.history].reverse().find(action=>action.type==='battle'):undefined;
+  if(!checkpoint&&battle?.type==='battle'&&!scenarioRecordingRulesCompatible(battle.recording)){
+    // The battle that ended here ran under other rules, so its replay cannot produce the final state again.
+    const {initial,finalTick}=battle.recording;
+    if(!session||session.runtime.outcome==='playing'||state.tick!==finalTick||session.simulationRevision!==initial.simulationRevision||session.definition.id!==initial.definition.id||state.seed!==initial.definition.seed)throw new Error('Saved scenario profile does not match this battlefield.');
+    return owner;
+  }
   const expected=checkpoint?restoreScenario(checkpoint):battle?.type==='battle'?verifyScenarioRecording(battle.recording):null;
   if(!session||!expected||!scenarioStateEquals(session,expected))throw new Error('Saved scenario profile does not match this battlefield.');
   return owner;
