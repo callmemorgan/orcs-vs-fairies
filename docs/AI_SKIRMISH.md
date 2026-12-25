@@ -75,12 +75,16 @@ Normal, balanced commanders played 360 games under rules 4.4.0, four for every o
 
 Overall figures rest on 120 games and map figures on 40, so differences below about 9 and 15 points mean little. In the last 180 games, under the final rules, the overall shares ran from 43% to 57%. Every game finished, the longest in 18 minutes. The first player won 196 of the 360, and 100 of another 216 between two commanders of the same faction: 296 of 576 together (51%). Automata on medium maps, and Ashen Host and Wild Court on large ones, are the weakest spots.
 
+A second sample by a reviewer, on seeds 910000 to 910085 and 940001 to 940060, gave Ashen Host 36 of 91 games (40%). Over both samples it won 41% of 211, so it stays the weakest faction between normal commanders. Among 60 of those games, played again with sturdier troops or with healthier raised bodies, it won exactly as often. With the raising of 4.3.0 it won 43% instead of 50%. Another 108 games between two commanders of the same faction, on small and medium maps, gave the first player 53 (49%).
+
 The levels on seeds of their own, on small, medium and large maps with factions and seats swapped:
 
 | Match | Games | Won by the stronger |
 | --- | --- | --- |
 | Hard against normal | 48 | 45 (94%) |
 | Brutal against hard | 48 | 39 (81%) |
+
+The reviewer let hard and normal play 60 more games, on small and medium maps: hard won 56 (93%).
 
 On small maps the first fights come before a larger economy pays: there brutal won 8 of 16 against hard, and 31 of 32 on the other two sizes.
 

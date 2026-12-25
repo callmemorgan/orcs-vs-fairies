@@ -50,6 +50,8 @@ Rules 4.4.0 leave the 100-unit benchmark where it was: the fastest of six runs t
 | Hard | 1.30 ms | 1.49 ms | 24 ms | 22 ms | 58 ms | 59 ms |
 | Brutal | | 2.01 ms | | 38 ms | | 54 ms |
 
+Eight computer players on a large map, over the first 8,400 ticks and also measured once: 3.4 ms on average with normal commanders, 3.9 with hard and 6.2 with brutal ones. The slowest 0.1% took 60, 53 and 62 ms, and the longest steps 76, 72 and 114 ms.
+
 A commander that decides twice a second looks for building sites only in every second decision, because testing whether a site would wall something in is the slowest part of its turn.
 
 To check that a change keeps results, compare the `hash` of `npm run --silent lab -- match` across factions, sizes and seeds before and after. `tests/navigation-grid.test.ts` compares updated grids with new ones.
