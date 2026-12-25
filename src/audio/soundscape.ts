@@ -29,9 +29,9 @@ export class Soundscape {
 
   constructor(readonly settings: SoundSettings = soundSettings, private readonly load: Load = () => import('./sound-engine')) {}
 
-  /** Starts listening for the first gesture. Safe to call again. */
-  install() {
-    if (this.installed || typeof document === 'undefined') return;
+  /** Starts listening for the first gesture. True for the caller that did it, who should also `dispose`. */
+  install(): boolean {
+    if (this.installed || typeof document === 'undefined') return false;
     this.installed = true;
     document.addEventListener('pointerdown', this.gesture, true);
     document.addEventListener('keydown', this.gesture, true);
@@ -44,6 +44,7 @@ export class Soundscape {
     });
     // A click that came before this code did counts too.
     if (navigator.userActivation?.hasBeenActive) this.open();
+    return true;
   }
 
   private readonly gesture = (event: Event) => { if (event.isTrusted) this.open(); };

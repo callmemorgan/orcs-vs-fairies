@@ -202,7 +202,7 @@ describe('scene rendering and lifecycle', () => {
 
 describe('audio lifecycle', () => {
   it('shares one audio device between matches and hands it back to the start screen', () => {
-    const sound = { settings: { value: { muted: false } }, install: vi.fn(), play: vi.fn(), reset: vi.fn(), setMood: vi.fn(), setPlace: vi.fn(), setPaused: vi.fn(), setStyle: vi.fn() };
+    const sound = { settings: { value: { muted: false } }, install: vi.fn(() => false), dispose: vi.fn(), play: vi.fn(), reset: vi.fn(), setMood: vi.fn(), setPlace: vi.fn(), setPaused: vi.fn(), setStyle: vi.fn() };
     const audio = new GameAudio(sound as never);
     expect(sound.install).toHaveBeenCalledOnce();
     audio.play('selection');
@@ -211,6 +211,11 @@ describe('audio lifecycle', () => {
     expect(sound.reset).toHaveBeenCalledOnce();
     expect(sound.setPlace).toHaveBeenLastCalledWith(undefined);
     expect(sound.setStyle).toHaveBeenLastCalledWith('menu');
+    expect(sound.dispose).not.toHaveBeenCalled();
+    // A page without the application leaves nothing behind.
+    sound.install.mockReturnValue(true);
+    new GameAudio(sound as never).dispose();
+    expect(sound.dispose).toHaveBeenCalledOnce();
   });
 });
 

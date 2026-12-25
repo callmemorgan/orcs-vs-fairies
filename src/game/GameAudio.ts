@@ -75,7 +75,10 @@ export default class GameAudio {
   private age = 0;
   private result?: 'victory' | 'defeat';
 
-  constructor(private readonly sound: Soundscape = shared) { sound.install(); }
+  /** True on a page with nothing but a battlefield. The application keeps its sound between matches. */
+  private readonly alone: boolean;
+
+  constructor(private readonly sound: Soundscape = shared) { this.alone = sound.install(); }
 
   get muted() { return this.sound.settings.value.muted; }
   toggleMuted() { this.sound.settings.set({ muted: !this.muted }); return this.muted; }
@@ -202,5 +205,5 @@ export default class GameAudio {
   /** Another match begins in the same scene. */
   reset() { this.mood.reset(); this.result = undefined; this.view = undefined; this.nextFollow = this.nextSurvey = this.nextGround = 0; this.sound.reset(); }
   /** The match closes and the start screen's music returns. */
-  dispose() { this.reset(); this.sound.setPlace(undefined); this.sound.setPaused(false); this.sound.setStyle('menu'); }
+  dispose() { this.reset(); this.sound.setPlace(undefined); this.sound.setPaused(false); this.sound.setStyle('menu'); if (this.alone) this.sound.dispose(); }
 }
