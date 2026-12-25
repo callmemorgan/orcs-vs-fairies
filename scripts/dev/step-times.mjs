@@ -34,6 +34,8 @@ function start(game, match) {
 
 /** The hash ignores the order of the fog, the checksum of a recording does not. */
 const identity = ({ stateHash, replayChecksum }, state) => stateHash(state) + replayChecksum(state);
+/** Milliseconds of CPU time of this thread. Linux only brings its count up to date when the whole process is asked. */
+function cpuTime() { process.cpuUsage(); const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; }
 const at = (sorted, share) => sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * share) - 1)];
 function report(label, times) {
   const sorted = [...times].sort((a, b) => a - b), over = limit => sorted.length - sorted.findIndex(ms => ms > limit), f = ms => ms.toFixed(2).padStart(7);
@@ -55,9 +57,9 @@ for (const match of matches) {
     const states = versions.map(({ game }) => start(game, match));
     for (let tick = 0; tick < ticks && !versions[0].game.isGameOver(states[0]); tick++) {
       for (let turn = 0; turn < versions.length; turn++) {
-        const v = (turn + tick) % versions.length, before = process.threadCpuUsage();
+        const v = (turn + tick) % versions.length, before = cpuTime();
         versions[v].game.stepGame(states[v], .05);
-        const used = process.threadCpuUsage(before), ms = (used.user + used.system) / 1000;
+        const ms = cpuTime() - before;
         if (!(best[v][tick] < ms)) best[v][tick] = ms;
       }
       if (versions.length > 1 && run === 0 && tick % 250 === 249 && identity(versions[0].game, states[0]) !== identity(versions[1].game, states[1])) throw new Error(`${match} differs by tick ${tick + 1}.`);
