@@ -3,13 +3,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { FACTIONS } from '../src/core/content';
 import { BIOMES } from '../src/core/world-map';
 import type { FactionId } from '../src/core/types';
-import { FESTIVAL_STORAGE_KEY, Festival, forcedFestival, inSeason } from '../src/festival/season';
+import { FESTIVAL_STORAGE_KEY, Festival, festival, forcedFestival, inSeason } from '../src/festival/season';
+import type Phaser from 'phaser';
+import type ArtRuntime from '../src/game/ArtRuntime';
+import { FestivalScenery } from '../src/game/FestivalScenery';
 import { battleArtUrls } from '../src/game/ArtPrefetch';
 import { PROPS, festivalPictures, roofSnow, type FestivalPicture } from '../src/game/FestivalArt';
 import { Settling, clusterCount, snowOnLevel, wrap } from '../src/game/FestivalSnow';
 import { SNOWED_GROUND, snowedBiome, snowedDetail, snowedSheet } from '../src/game/SnowedScenery';
 import { SHEET, SHEET_DENSITY, SNOWED_CELLS } from '../src/game/TerrainShader';
 import { onBack, treeCovers, treeSpot, type Obstacle } from '../src/game/FestivalTree';
+
+vi.mock('phaser', () => ({ default: { BlendModes: {} } }));
 
 const christmas = () => new Date(2026, 11, 24), summer = () => new Date(2026, 6, 1);
 const memory = (value: string | null = null) => {
@@ -157,6 +162,19 @@ describe('festival art', () => {
       expect(lights!.length, id).toBeGreaterThan(8);
     }
   });
+});
+
+it('dresses models once their picture is there, and nothing in a cavern', () => {
+  const ready = new Set(['snowed-forest-spruce', 'festival-village']);
+  const art = { enabled: true, hasEnvironment: (id: string) => ready.has(id) } as unknown as ArtRuntime;
+  const scenery = new FestivalScenery({} as Phaser.Scene, art, false, 1, () => {});
+  expect(scenery.dress('forest-spruce')).toBe('forest-spruce');
+  (festival as unknown as { shown: boolean }).shown = true;
+  expect(scenery.dress('forest-spruce')).toBe('snowed-forest-spruce');
+  expect(scenery.dress('forest-cedar')).toBe('forest-cedar');
+  expect(scenery.dress('village', 1)).toBe('village');
+  scenery.dispose();
+  (festival as unknown as { shown: boolean }).shown = false;
 });
 
 describe('snow', () => {

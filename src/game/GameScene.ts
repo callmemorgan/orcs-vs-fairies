@@ -1183,7 +1183,7 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,grove.x,grove.y,grove.level??0))continue;
         const wx=OX+(grove.x-grove.y)*32,wy=OY+(grove.x+grove.y)*16;
         if(!inView(wx,wy))continue;
-        if(this.art.environment(`grove:${grove.id}`,this.festival?.dress('sapling')??'sapling',wx,wy))continue;
+        if(this.art.environment(`grove:${grove.id}`,this.festival?.dress('sapling',this.viewLevel)??'sapling',wx,wy))continue;
         const eg=shape(`grove:${grove.id}`,wy);
         eg.lineStyle(3,0x987141).lineBetween(wx,wy,wx,wy-15);eg.fillStyle(0x92bf65).fillEllipse(wx-5,wy-14,13,7).fillEllipse(wx+5,wy-20,13,7);
       }
@@ -1193,7 +1193,7 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,market.x,market.y,market.level??0))continue;
         const wx=OX+(market.x-market.y)*32,wy=OY+(market.x+market.y)*16;
         if(!inView(wx,wy))continue;
-        if(this.art.environment(`market:${market.id}`,this.festival?.dress('market')??'market',wx,wy)){
+        if(this.art.environment(`market:${market.id}`,this.festival?.dress('market',this.viewLevel)??'market',wx,wy)){
           if(useSprites)this.sprites!.addShadow(wx,wy,94);
           continue;
         }
@@ -1355,7 +1355,7 @@ export default class GameScene extends Phaser.Scene {
       const p=project(site.x,site.y),color=site.owner===null?0xe6d38a:ownershipStyle(site.owner,this.viewSide,this.appearance.current,this.state.teams).color,ruin=ruinGeometry(site);
       if(ruin){
         const stone=project(ruin.x,ruin.y);
-        if(!this.art.environment(`ruin:${ruin.site}`,this.festival?.dress('ruin-pillar')??'ruin-pillar',stone.x,stone.y)){
+        if(!this.art.environment(`ruin:${ruin.site}`,this.festival?.dress('ruin-pillar',this.viewLevel)??'ruin-pillar',stone.x,stone.y)){
           g.fillStyle(0x696d68).fillEllipse(stone.x,stone.y-2,ruin.radius*TILE_W,16).fillRect(stone.x-10,stone.y-49,20,46);
           g.fillStyle(0x92978d).fillTriangle(stone.x-10,stone.y-49,stone.x-3,stone.y-58,stone.x+10,stone.y-47);
           g.lineStyle(2,0x424b48).lineBetween(stone.x+2,stone.y-43,stone.x-3,stone.y-32).lineBetween(stone.x-3,stone.y-32,stone.x+4,stone.y-24);
@@ -1364,7 +1364,7 @@ export default class GameScene extends Phaser.Scene {
           {depth:p.y+1,time:this.renderTime,tint:color})){
           g.fillStyle(color).fillTriangle(p.x-9,p.y-78,p.x,p.y-109,p.x+9,p.y-78);g.lineStyle(2,0xf1efd8).strokeCircle(p.x,p.y-91,8);
         }
-      }else if(this.art.environment(`site:${site.id}`,site.kind==='village'?this.festival?.dress('village')??'village':'monster-den',p.x,p.y)){
+      }else if(this.art.environment(`site:${site.id}`,site.kind==='village'?this.festival?.dress('village',this.viewLevel)??'village':'monster-den',p.x,p.y)){
         if(this.sprites?.enabled)this.sprites.addShadow(p.x,p.y,site.kind==='village'?118:99);
         if(site.kind==='village'&&!this.art.environment(`village-banner:${site.id}`,'objective-banner',
           p.x-12,p.y-39,true,{depth:p.y+1,time:this.renderTime,tint:color,scale:.61})){

@@ -86,9 +86,9 @@ export class FestivalScenery {
   /** For TerrainPainter. */
   get snow(): number { return festival.active ? 1 : 0; }
 
-  /** The art ID to draw for a piece of scenery. */
-  dress(id: string): string {
-    if (!festival.active) return id;
+  /** The art ID to draw for a piece of scenery. Props look the same in a cavern, where no snow falls. */
+  dress(id: string, level = 0): string {
+    if (!festival.active || level !== 0) return id;
     const known = this.snowed.get(id);
     if (known) return known;
     const prop = PROPS.includes(id), name = prop ? `festival-${id}` : snowedId(id);
