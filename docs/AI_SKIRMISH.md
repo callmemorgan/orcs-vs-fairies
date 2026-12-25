@@ -9,6 +9,16 @@ Each player has a difficulty, personality and opening. Set these through `MatchP
 | Easy | 2.8 seconds | Every fifth decision | 1 | Stays with its opening composition |
 | Normal | 1 second | None | 2 | Adjusts composition after scouting |
 | Hard | 0.55 seconds | None | 2 | Makes larger composition adjustments |
+| Brutal | 0.5 seconds | None | 2 | Makes larger composition adjustments |
+
+Hard and brutal commanders play better instead of receiving more. The `drive` profile in `src/core/ai-policy.ts` holds their numbers:
+
+- They raise housing before it runs out and add a barracks whenever every existing one is busy, so their income becomes troops. A normal commander often sits on 2,000 wood and ore.
+- They gather more of the material they are short of, research with a smaller reserve, build the first tower later and skip the wall beside it unless they fortify.
+- Archers and casters share out their targets (`volley()` in `src/core/ai-tactics.ts`). The weakest enemy in range falls first, and nobody shoots at somebody who is already doomed.
+- Their attacks are larger, and idle riders raid outer depots and workers.
+
+A brutal commander also trains more workers, keeps up to nine barracks and three foundations going, and lets its archers step back from an attacker while they reload.
 
 An easy commander is meant for a first match. It does not attack for five and a half minutes, and then sends three fighters at first and one more about every two minutes. Its whole army starts at four and grows by one each minute, it reaches Town Age after five minutes and Citadel Age after fourteen, and it hires no commander. The numbers are the `gentle` profile in `src/core/ai-policy.ts`.
 
@@ -40,9 +50,9 @@ Soldiers left idle in the field rejoin the attack instead of waiting for the nex
 
 Units differ widely in speed, so an army sent straight at a distant base arrives one unit at a time. Normal and hard commanders therefore march in short legs measured from the main body, and fast troops wait at the end of each leg. On contact, or within 13 tiles of the target, everyone attacks. Raiders and easy commanders go straight in. Allied armies march as described [below](#allied-armies).
 
-A wave grows with the travel time to the enemy, because reinforcements take as long to follow. It should also outnumber the fighters seen in the last 90 seconds. Both rules lapse after two wave intervals, so a commander never waits forever. Walls and distant expansions no longer hold up housing and barracks, a rich commander raises two buildings at once, a builder that cannot reach its enclosed site is released, and a barracks trains something else while crystal is short.
+A wave grows with the distance to the enemy, because reinforcements take long to follow. It counts tiles, not seconds: until rules 4.4.0 the slowest faction always struck with the largest army. It should also outnumber the fighters seen in the last 90 seconds. Both rules lapse after two wave intervals, so a commander never waits forever. Walls and distant expansions no longer hold up housing and barracks, a rich commander raises two buildings at once, a builder that cannot reach its enclosed site is released, and a barracks trains something else while crystal is short.
 
-At most one computer player decides in a simulation step; see `docs/SIMULATION_PERFORMANCE.md`.
+At most one computer player decides in a simulation step; see `docs/SIMULATION_PERFORMANCE.md`. Players of the same level come due together, and the first turn passes on with every round.
 
 ### Balance sample
 
@@ -122,9 +132,9 @@ A second check used seeds 901 and 5150, with 120 games under each set of rules. 
 
 Barracks research the technology that helps the most troops for its price. Exclusive choices follow the personality: rushers and raiders take the fast branch. Headquarters add Masonry and Tower Crews when a commander has two towers or a fortify personality, and otherwise only out of a surplus.
 
-Normal and hard commanders send idle troops at home to an expansion, outer depot or worker under attack, once enough of them are there to win. Badly hurt soldiers at home rest beside a Moonwell and miss the next attack until they are fit. Ironclad commanders spend shared Fury on war chants and raise trophy standards in a fight. Commander and cavalry abilities wait for a moment that is worth the cooldown: a heal for real wounds, a drain for the weakest soldier, a leap at archers and engines.
+Normal and hard commanders send idle troops at home to an expansion, outer depot or worker under attack, once enough of them are there to win. Badly hurt soldiers at home rest beside a Moonwell and miss the next attack until they are fit. Ashen Host commanders train more Gravecallers than others train specialists, because a single one seldom outlives the first bodies. Ironclad commanders spend shared Fury on war chants and raise trophy standards in a fight. Commander and cavalry abilities wait for a moment that is worth the cooldown: a heal for real wounds, a drain for the weakest soldier, a leap at archers and engines.
 
-A hard commander also sends up to five idle riders against outer depots and the workers around them. They look for workers first, turn back when as many soldiers appear, and come home.
+A hard or brutal commander also sends up to five idle riders against outer depots and the workers around them. They look for workers first, turn back when as many soldiers appear, and come home.
 
 ## Allied coordination
 

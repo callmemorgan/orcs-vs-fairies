@@ -98,7 +98,7 @@ describe('AI modes in the running simulation',()=>{
  });
  it('preserves legacy one-second global timers while players decide in different steps',()=>{
   const external=createGame('orcs',4127,'fairies',{controllers:['external','external']}),ai=createGame('orcs',4127,'fairies',{controllers:['ai','ai']});
-  advance(external,3);advance(ai,3);const a=captureRuntime(ai),b=captureRuntime(external);expect(a.ai).toBe(b.ai);expect(a.aiTurns).toBe(b.aiTurns);expect(b.aiBatchTurns).toBe(0);expect(a.aiBatchTurns).toBe(6);expect(a.aiDecisionTurns).toEqual([3,3]);
+  advance(external,2.9);advance(ai,2.9);const a=captureRuntime(ai),b=captureRuntime(external);expect(a.ai).toBe(b.ai);expect(a.aiTurns).toBe(b.aiTurns);expect(b.aiBatchTurns).toBe(0);expect(a.aiBatchTurns).toBe(6);expect(a.aiDecisionTurns).toEqual([3,3]);
  });
  it('preserves configured modes, observed armies, retreat decisions and future cadence through saving',()=>{
   const {s}=battle();const fighter=s.entities.find(e=>e.side===0&&e.role==='melee')!;fighter.x=23;fighter.y=20;fighter.hp=1;troop(s,1,'cavalry',25,20);refreshVisibility(s);runAI(s,0);

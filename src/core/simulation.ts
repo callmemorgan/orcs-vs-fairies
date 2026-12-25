@@ -1627,7 +1627,9 @@ issueCommand(s,side,{type:'attackMove',ids:readyArmy.filter(e=>e.entrenchedAt===
   const halls=of('barracks'),room=p.cap+rising('depot')*10-p.population-queued;
   if(room<4+halls.length*1.5&&p.cap+rising('depot')*10<s.populationLimits[side]&&rising('depot')<2)return 'depot';
   if(s.time>plan.towerAt&&!of('tower').length||config.personality==='fortify'&&of('tower').length<2&&s.time>150)return 'tower';
-  if(halls.length<plan.barracks&&rising('barracks')<2&&halls.every(b=>b.progress<1||b.queue.length>0))return 'barracks';
+  // Three barracks can use what comes in before Town Age. After that every spare coin should become another one.
+  const enough=age===1&&!hq!.research?Math.min(3,plan.barracks):plan.barracks;
+  if(halls.length<enough&&rising('barracks')<(p.wood>500?3:2)&&halls.every(b=>b.progress<1||b.queue.length>0))return 'barracks';
   return undefined;
  }
  /** Badly hurt soldiers at home rest beside a building that heals, and miss the next attack until they are fit. */
@@ -1655,9 +1657,9 @@ issueCommand(s,side,{type:'attackMove',ids:readyArmy.filter(e=>e.entrenchedAt===
  }
  function fieldTactics():void {
   if(config.difficulty!=='easy')for(const command of [warChant(s,side,army,seen),trophyStandard(s,side,army,seen)])if(command)issueCommand(s,side,command);
-  if(drive?.micro){
+  if(drive){
    const shooters=army.flatMap(unit=>{const def=unitDef(s,unit);return def.range>2.2&&def.role!=='siege'&&!retreats.has(unit.id)&&!directiveIds.has(unit.id)?[{unit,range:weaponRange(s,unit),damage:def.damage}]:[];});
-   for(const order of volley(shooters,seen,true))issueCommand(s,side,order);
+   for(const order of volley(shooters,seen,!!drive.kite))issueCommand(s,side,order);
   }
   runSpecialistAI(s,side,c=>issueCommand(s,side,c));
  }

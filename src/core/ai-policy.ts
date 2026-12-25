@@ -33,8 +33,8 @@ export interface Drive {
  workers:readonly [number,number,number]; barracks:number; sites:number;
  /** Seconds until the first tower, and how much larger than usual an attack is. */
  towerAt:number; wave:number; waveInterval:number;
- /** Archers step back between shots from anybody who gets too close. */
- micro?:boolean;
+ /** Archers and casters share out their targets. `kite`: they also step back between shots from anybody too close. */
+ kite?:boolean;
 }
 export interface GentlePace {
  /** Seconds until the first attack, and until each age may be researched. */
@@ -55,9 +55,9 @@ export function normalizeAiConfig(input?:Partial<AiConfig>):AiConfig {
 const AI_DIFFICULTY_PROFILES:Record<AiDifficulty,Pick<AiProfile,'decisionInterval'|'mistakeEvery'|'counterStrength'|'trainingQueue'|'retreatHealth'|'retreatRatio'|'regroupSeconds'|'gentle'|'drive'>> = {
  easy:{decisionInterval:2.8,mistakeEvery:5,counterStrength:0,trainingQueue:1,retreatHealth:.18,retreatRatio:2.5,regroupSeconds:24,gentle:Object.freeze({peaceUntil:330,townAgeAt:300,citadelAgeAt:840,party:3,partyGrowth:110,army:4,armyGrowth:55})},
  normal:{decisionInterval:1,mistakeEvery:0,counterStrength:.65,trainingQueue:2,retreatHealth:.3,retreatRatio:1.65,regroupSeconds:18},
- brutal:{decisionInterval:.5,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12,drive:Object.freeze({workers:[20,30,34],barracks:9,sites:3,towerAt:240,wave:1.4,waveInterval:.75,micro:true} as const)},
+ brutal:{decisionInterval:.5,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12,drive:Object.freeze({workers:[20,30,34],barracks:9,sites:3,towerAt:240,wave:1.4,waveInterval:.75,kite:true} as const)},
  // A third troop in the queue ties up money that the economy needs sooner.
- hard:{decisionInterval:.55,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12,drive:Object.freeze({workers:[20,30,34],barracks:9,sites:3,towerAt:240,wave:1.4,waveInterval:.75} as const)},
+ hard:{decisionInterval:.55,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12,drive:Object.freeze({workers:[14,20,26],barracks:5,sites:1,towerAt:120,wave:1.15,waveInterval:1} as const)},
 };
 const AI_PERSONALITY_PROFILES:Record<AiPersonality,Pick<AiProfile,'workerTarget'|'attackSizeFactor'|'waveIntervalFactor'|'expansionWorkers'|'scoutAt'>> = {
  balanced:{workerTarget:13,attackSizeFactor:1,waveIntervalFactor:1,expansionWorkers:13,scoutAt:65},
