@@ -10,6 +10,8 @@ Each player has a difficulty, personality and opening. Set these through `MatchP
 | Normal | 1 second | None | 2 | Adjusts composition after scouting |
 | Hard | 0.55 seconds | None | 3 | Makes larger composition adjustments |
 
+An easy commander is meant for a first match. It does not attack for five and a half minutes, and then sends three fighters at first and one more about every two minutes. Its whole army starts at four and grows by one each minute, it reaches Town Age after five minutes and Citadel Age after fourteen, and it hires no commander. The numbers are the `gentle` profile in `src/core/ai-policy.ts`.
+
 Difficulty does not change starting resources, gathering rates, costs, damage, health or population limits. Explicit match handicaps remain separate. Easy hesitation emits a message in the match events. Every AI order passes the same command validation as a human order.
 
 ## Personalities and openings

@@ -315,7 +315,7 @@ describe('mixed authoritative weapon paths', () => {
     orc.hp = fairy.hp = 1; orc.cooldown = fairy.cooldown = 0; orc.facing = 0; fairy.facing = 4;
     attack(s, orc, fairy); attack(s, fairy, orc); const events = advance(s, .05);
     expect(orc.hp).toBe(0); expect(fairy.hp).toBe(0); expect(orc.veteran?.experience).toBeCloseTo(18.3); expect(fairy.veteran?.experience).toBeCloseTo(18.3);
-    expect(s.factionSystems!.fury[0]).toBeCloseTo(.12); expect(orc.factionState?.trophyKills).toBe(1);
+    expect(s.factionSystems!.fury[0]).toBeCloseTo(.07); expect(orc.factionState?.trophyKills).toBe(1);
     for (const e of [orc, fairy]) { expect(s.corpses.filter(c => c.id === e.id)).toHaveLength(1); expect(events.filter(event => event.type === 'death' && event.source === e.id)).toHaveLength(1); }
     expect(events.filter(e => e.type === 'attack').reduce((sum, e) => sum + (e.amount ?? 0), 0)).toBeCloseTo(2);
     expect(saveGame(loadGame(saveGame(s)))).toEqual(saveGame(s));

@@ -50,7 +50,7 @@ describe('technologies for pikes, buildings and specialists', () => {
   });
   it('strengthens each specialist as described', () => {
     const cast = (faction: BuiltinFactionId, tech: boolean, scene: (s: GameState, caster: Entity) => unknown) => { const s = field(faction); if (tech) know(s, 0, Object.values(SPECIALIST_TECH).find(id => id.startsWith(`core:${faction}-`))!); const caster = spawnEntity(s, 0, 'unit', 'special', 24, 24); refreshVisibility(s); return scene(s, caster); };
-    const ability = (s: GameState, e: Entity) => expect(issueCommand(s, 0, { type: 'ability', ids: [e.id] })).toBe(true);
+    const ability = (s: GameState, e: Entity) => { expect(issueCommand(s, 0, { type: 'ability', ids: [e.id] })).toBe(true); expect(saveGame(loadGame(saveGame(s)))).toEqual(saveGame(s)); };
     const both = (faction: BuiltinFactionId, scene: (s: GameState, caster: Entity) => unknown) => [cast(faction, false, scene), cast(faction, true, scene)];
     expect(both('fairies', (s, e) => { ability(s, e); return s.entities.find(c => c.illusion)!.hp; })).toEqual([32, 63]);
     expect(both('undead', (s, e) => { s.corpses.push({ id: 900, x: 25, y: 25, expires: 100 }); s.players[0].cap = 12; ability(s, e); const raised = s.entities.find(c => c.raised)!; return [raised.hp / raised.maxHp, raised.expires]; })).toEqual([[.5, 35], [1, 60]]);
@@ -99,5 +99,13 @@ describe('content of earlier releases', () => {
     const pinned = { ...old, hash: contentHash(old) };
     expect(decodeContentBundle(pinned)).toEqual(createContentBundle([exampleMod()]));
     expect(() => decodeContentBundle({ ...pinned, hash: '0'.repeat(64) })).toThrow(/SHA-256/);
+  });
+  it('continues a match whose draft offered only the technologies of that time', () => {
+    const fresh = createMatch({ map: { seed: 5, size: 'small' }, rules: { draft: { enabled: true } }, players: [0, 1].map(id => ({ id: id as Side, teamId: id as Side, factionId: 'orcs', controller: 'external' })) });
+    const added = ['core:braced-pikes', 'core:pike-drill', 'core:masonry', 'core:tower-crews', 'core:orcs-war-drums'], saved = saveGame(fresh) as any;
+    expect(fresh.draft.pool).toEqual(expect.arrayContaining(added));
+    saved.state.draft.pool = saved.state.draft.pool.filter((id: string) => !added.includes(id));
+    expect(loadGame(saved).draft.pool).not.toContain('core:masonry');
+    saved.state.draft.pool.pop(); expect(() => loadGame(saved)).toThrow(/pool/);
   });
 });

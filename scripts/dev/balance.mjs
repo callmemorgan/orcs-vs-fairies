@@ -3,6 +3,8 @@
 //   node scripts/dev/balance.mjs --seeds 5,11 --sizes small,medium --jobs 4 --out work/balance.json
 //
 // Every ordered pairing of different factions is played on every seed and size. An unfinished game counts as half.
+// One map can suit one faction, so a few seeds say little. --from 5000 --games 3 gives every game a map of its own:
+// three for each pairing and size, on seeds counted from 5000.
 // --pairs orcs:fairies,fairies:orcs limits the pairings. --difficulty hard:easy sets the first and second player.
 import { fork } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -28,7 +30,9 @@ if (process.env.BALANCE_WORKER) {
   for (let i = 2; i < process.argv.length; i += 2) options[process.argv[i].slice(2)] = process.argv[i + 1];
   const seeds = (options.seeds ?? '5').split(',').map(Number), sizes = (options.sizes ?? 'small,medium').split(',');
   const pairs = options.pairs?.split(',').map(pair => pair.split(':')) ?? FACTIONS.flatMap(a => FACTIONS.filter(b => b !== a).map(b => [a, b]));
-  const games = seeds.flatMap(seed => sizes.flatMap(size => pairs.map(([faction, opponent]) => ({ seed, size, faction, opponent, difficulty: options.difficulty }))));
+  const rounds = options.games ? Array(Number(options.games)).fill(0) : seeds;
+  const games = rounds.flatMap(seed => sizes.flatMap(size => pairs.map(([faction, opponent]) => ({ seed, size, faction, opponent, difficulty: options.difficulty }))));
+  if (options.games) games.forEach((game, index) => { game.seed = Number(options.from ?? 5000) + index; });
   const out = resolve(options.out ?? 'work/balance.json'), bundle = `${out}.bundle.mjs`;
   mkdirSync(dirname(out), { recursive: true });
   // The bundle keeps the rules of this moment, so the source may change while the sample runs.

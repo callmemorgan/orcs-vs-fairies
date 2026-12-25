@@ -26,7 +26,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  dwarves:{id:'dwarves',name:'Deepforge',subtitle:'Choose the ground. Hold it.',color:0xe7b551,accent:'#edc675',description:'Engineers prepare firing positions. Emplace your troops for protection and cannon range, then pack up to advance.',ai:{aggression:1,armySize:9,composition:{melee:.40,ranged:.35,special:.25}},units:{
  worker:unit('dwarf-worker','Mason','worker',50,0,80,5,1,1.3,2.1,1.4,12,undefined,'Gather wood, ore and crystal. Construct and repair the Deepforge settlement.'),
  melee:unit('dwarf-melee','Shieldguard','melee',70,30,170,15,3,1.4,1.9,1.15,35,'entrench','Protect the gun line. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
- ranged:unit('dwarf-ranged','Thunderlock','ranged',85,40,95,20,1,6.5,2,1.55,40,'entrench','Musket infantry. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
+ ranged:unit('dwarf-ranged','Thunderlock','ranged',85,40,95,20,1,6.5,2,1.5,40,'entrench','Musket infantry. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
  special:{...unit('dwarf-special','Siege Cannon','special',130,85,145,32,2,6,1.45,2.6,58,'entrench','Long-range artillery deals 80% bonus damage to buildings. Q emplaces: after 3 seconds, gain 3 range, 2 armor and 15% damage. Movement packs up.'),sight:11,buildingDamageMultiplier:1.8}},buildings:{
  hq:building('dwarf-hq','Mountain Keep','hq',240,120,1800,3,55,'Your stronghold. Trains Masons and supports 12 population.'),
  depot:building('dwarf-depot','Supply Vault','depot',100,0,620,2,22,'Resource drop-off. Adds 10 population capacity.'),

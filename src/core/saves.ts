@@ -8,6 +8,7 @@ import { normalizeAiConfig } from './ai-policy';
 import { validateScenarioBinding } from './scenarios';
 import { validateSpecialists } from './specialist-validation';
 import { availableUnits, contentFactions, decodeContentBundle, decodeHistoricalContentBundle, migrateHistoricalContentBundle, entityDefinition, upgradesFor } from './content-registry';
+import { SPECIALIST_TECH } from './content';
 import type { Entity, Side, UnitDef } from './types';
 import { MAP_VERSION, TERRAIN } from './maps';
 import { validateWorldState } from './world-validation';
@@ -90,7 +91,7 @@ function validateEntity(value:unknown,path:string,c:Context):void {
  if(e.raised===true){
   const original=contentFactions(c.state.content)[(e.definitionFaction??c.state.players[e.side as Side].faction) as string],definition=entityDefinition(c.state,e as unknown as Entity);
   // Grove decoys inherit the template's raised flag, with scaled health and expiry.
-  const healthFactor=e.illusion ? .4 : 1,lifetime=e.illusion?15:35;
+  const healthFactor=e.illusion ? .4 : 1,lifetime=e.illusion?15:c.state.players[e.side as Side].upgrades.includes(SPECIALIST_TECH['grave-oath'])?60:35;
   if(e.kind!=='unit'||e.role!=='melee'||c.version===4&&!(original.unitDefinitions??Object.values(original.units)).some(d=>d.ability==='raise')||!(original.unitDefinitions??Object.values(original.units)).some(d=>d.role==='melee'&&d.id===definition.id)||e.maxHp!==definition.hp*healthFactor||(e.expires as number)<=0||(e.expires as number)>c.time+lifetime+1e-8)bad(`${path}.raised`,'raised troops require an admitted raising faction melee definition and their summon lifetime');
  }
  if(e.lastAttacker!==undefined)id(e.lastAttacker,`${path}.lastAttacker`,c);
