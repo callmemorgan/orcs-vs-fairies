@@ -89,7 +89,7 @@ export const FACTIONS:Record<FactionId,FactionDef>=Object.fromEntries(Object.ent
  const faction=id as BuiltinFactionId,prefix=base.units.worker.id.split('-')[0],names=expansionNames[faction];
  return [id,{...base,research:[factionResearch[faction]],buildings:{...base.buildings,
   wall:{...building(`${prefix}-wall`,'Stone Wall','wall',30,25,1100,1,15,'A durable barrier. Siege engines break walls quickly.'),age:2},
-  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Opens for you and your allies and closes behind them. Keeps enemies out.'),age:2},
+  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Opens for you and your allies and closes behind them. Keeps enemies out. May take the place of finished walls.'),age:2},
  },units:{...base.units,special:{...base.units.special,age:2},
   cavalry:{...unit(`${prefix}-cavalry`,names[0],'cavalry',100,65,210,18,2,1.5,3.5,1.3,42,undefined,'Fast raider. Strong against ranged troops; vulnerable to pikes.'),age:2,ability:cavalryAbilities[faction],...(faction==='automata'?{shield:60}:{}),bonusAgainst:{ranged:1.7}},
   spear:{...unit(`${prefix}-spear`,names[1],'spear',55,25,125,11,1,1.9,2.1,1.25,28,undefined,'Long pike infantry. Deals triple damage to cavalry.'),age:1,bonusAgainst:{cavalry:3}},
