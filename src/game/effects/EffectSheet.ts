@@ -280,4 +280,8 @@ export function effectSheet(scene: Phaser.Scene): boolean {
   texture.refresh();
   return true;
 }
+/** The painted canvas survives a lost WebGL context, but has to be sent to the graphics card again. */
+export function restoreEffectSheet(scene: Phaser.Scene): void {
+  if (scene.textures.exists(EFFECT_SHEET)) (scene.textures.get(EFFECT_SHEET) as Phaser.Textures.CanvasTexture).refresh();
+}
 export const SHEET_SCALE = 1 / FINE;

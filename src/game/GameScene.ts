@@ -30,6 +30,7 @@ import { Spectacle } from './effects/Spectacle';
 import { effectPreferences } from './effects/EffectQuality';
 import { drawAbilityAim } from './AbilityAim';
 import { DayLight } from './effects/DayLight';
+import { restoreEffectSheet } from './effects/EffectSheet';
 import { LivingWater } from './effects/LivingWater';
 import { DoubleTap, boxBetween, boxTouchesUnit, centralMember, nextInCycle, preferMilitary, toggleSelection } from './Selection';
 import { economyEntityBusy } from '../core/economy';
@@ -388,7 +389,7 @@ export default class GameScene extends Phaser.Scene {
     });
     const trackEdge=(event:MouseEvent)=>{this.edgePointer={x:event.clientX,y:event.clientY};},leaveWindow=()=>{this.edgePointer=null;};
     window.addEventListener('mousemove',trackEdge);document.documentElement.addEventListener('mouseleave',leaveWindow);window.addEventListener('blur',leaveWindow);
-    const restoreGround=()=>{this.livingWater?.dispose();this.terrainPainter?.restore();this.drawGround();this.sprites?.onRestoreWebGL(this.state,this.viewSide,this.viewLevel);};
+    const restoreGround=()=>{restoreEffectSheet(this);this.livingWater?.dispose();this.terrainPainter?.restore();this.drawGround();this.sprites?.onRestoreWebGL(this.state,this.viewSide,this.viewLevel);};
     this.game.renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL,restoreGround);
     this.touch=this.createTouch();
     let cleaned=false;
