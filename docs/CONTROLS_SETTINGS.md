@@ -52,7 +52,8 @@ commands while paused, in photo mode, input-blocked, read-only, or after the mat
 ends. Mouse and gamepad commands use this same route. Shift with a mouse order,
 or holding the controller's left-stick click, adds `queued: true` to movement,
 attack move, attack, gathering, repair, building and wall orders. The keyboard modifier itself is configurable as `queueModifier`; its
-default bindings are `ShiftLeft` and `ShiftRight`.
+default bindings are `ShiftLeft` and `ShiftRight`. A gamepad draws a wall with two presses of A, one at each end; with the
+left stick held down, the next line starts at the end of the last.
 
 Set `scene.inputBlocked = true` while an application modal is open. The scene also
 detects native dialogs, visible ARIA modal dialogs, and editable form controls.
