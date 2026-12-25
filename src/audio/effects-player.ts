@@ -1,4 +1,4 @@
-import { EFFECTS, type EffectId } from './effects';
+import type { EffectId } from './effects';
 import type { Mixer } from './mixer';
 import type { SoundBank } from './sound-bank';
 
@@ -112,5 +112,3 @@ export class EffectsPlayer {
   }
   dispose() { this.reset(); this.far.disconnect(); }
 }
-
-export const isLoop = (id: EffectId) => !!EFFECTS[id].loop;

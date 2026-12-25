@@ -42,4 +42,4 @@ OVF_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/audio/render.mj
 
 `balance` plays every part of every score alone, `effects` plays each effect, and a JSON file describes other scenes. The second argument saves each as WAV.
 
-In December 2026, at the default volumes, calm music measured −31 to −28 LUFS, tension −27 to −25 and battle −25 to −24. The loudest scene, at full volume with 120 blows a second, peaked at −4 dB. `tests/audio` checks bars, clashes, tuning, loop seams, voice limits and settings.
+In December 2026, at the default volumes, calm music measured −31 to −28 LUFS, tension −27 to −25 and battle −25 to −24. The loudest scene, at full volume with 120 blows a second, peaked at −5 dB. `tests/audio` checks bars, clashes, tuning, loop seams, voice limits and settings.

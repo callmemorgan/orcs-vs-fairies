@@ -65,7 +65,8 @@ export class Soundscape {
         const Constructor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!Constructor) { this.unavailable = true; return; }
         // The device opens inside the gesture itself. Some browsers accept nothing later.
-        this.context = new Constructor({ latencyHint: 'interactive' });
+        // A slightly larger buffer costs less and holds out better while the match is busy.
+        this.context = new Constructor({ latencyHint: 'balanced' });
       }
       this.resume();
       this.fetch();
