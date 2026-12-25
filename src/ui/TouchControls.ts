@@ -1,5 +1,6 @@
 import type { ControlAction } from '../game/Controls';
 import type GameScene from '../game/GameScene';
+import { GUIDE_STORAGE_KEY } from './FirstMatchGuide';
 import { iconMask } from './toolCatalog';
 import { onInputChange, touchInput } from './touch-mode';
 import './touch.css';
@@ -19,8 +20,8 @@ export interface TouchControlsOptions {
   /** Shows the tooltip of an element, if it has one. */
   explain: (element: Element) => boolean;
   hideTooltip: () => void;
-  /** Pauses the battle while the help is open. */
-  onHelp: (open: boolean) => void;
+  /** Pauses the battle while one of these dialogs is open. */
+  onDialog: (name: 'touch-help' | 'touch-leave', open: boolean) => void;
   storage?: Storage | null;
 }
 
@@ -85,8 +86,9 @@ export function mountTouchControls(options: TouchControlsOptions) {
   const taskText = make('span', 'touch-task-text'); taskText.setAttribute('role', 'status');
   const confirm = button(null, 'Build here', 'Confirm the place', 'Drag the outline first if it should stand somewhere else.', () => { scene()?.touch?.confirm(); update(); });
   confirm.classList.add('confirm');
+  const more = button(null, 'Add line', 'Build and draw another line', 'Orders this wall. The next one starts where it ends.', () => { scene()?.touch?.confirm(true); update(); });
   const cancel = button(null, 'Cancel', 'Cancel', 'Leaves everything as it was.', run('cancel'));
-  tasks.append(taskText, confirm, cancel);
+  tasks.append(taskText, confirm, more, cancel);
 
   // Control groups
   const drawer = make('div', 'touch-groups'); drawer.hidden = true; drawer.setAttribute('role', 'group'); drawer.setAttribute('aria-label', 'Control groups');
@@ -118,7 +120,7 @@ export function mountTouchControls(options: TouchControlsOptions) {
   extra('Home', run('centerHQ'));
   extra('Last alert', run('lastAlert'));
   extra('Touch help', () => openHelp());
-  extra('Leave battle', press_('#restart-button'));
+  extra('Leave battle', () => askToLeave());
   options.toolbar.prepend(extras);
   full.hidden = !document.fullscreenEnabled;
   function openMenu(open: boolean) { root.classList.toggle('touch-menu', open); menu.setAttribute('aria-expanded', String(open)); if (open) options.hideTooltip(); }
@@ -151,11 +153,25 @@ export function mountTouchControls(options: TouchControlsOptions) {
     <div><dt>Hold, then drag</dt><dd>Select everyone in a box</dd></div><div><dt>Hold a button</dt><dd>Read what it does and costs</dd></div></dl>
     <button type="button" class="primary">To battle</button>`;
   help.querySelector('button')!.addEventListener('click', () => help.close());
-  help.addEventListener('close', () => { try { storage?.setItem(TOUCH_HELP_KEY, 'seen'); } catch { /* Shown again next time. */ } options.onHelp(false); });
+  help.addEventListener('close', () => { try { storage?.setItem(TOUCH_HELP_KEY, 'seen'); } catch { /* Shown again next time. */ } options.onDialog('touch-help', false); });
   const turn = make('div', 'touch-turn'); turn.innerHTML = '<div><i></i><strong>Turn your phone sideways</strong><p>The battlefield needs the width.</p></div>';
-  root.append(help, turn);
-  function openHelp() { if (help.open || !scene()) return; options.onHelp(true); help.showModal(); }
-  function helpSeen() { try { return !!storage?.getItem(TOUCH_HELP_KEY); } catch { return true; } }
+  // The menu's buttons are close together, and a battle cannot be brought back.
+  const leaving = document.createElement('dialog'); leaving.className = 'touch-leave'; leaving.setAttribute('aria-labelledby', 'touch-leave-title');
+  leaving.innerHTML = '<h2 id="touch-leave-title">Leave this battle?</h2><p></p><footer><button type="button" class="primary" autofocus>Stay</button><button type="button" class="small-button">Leave</button></footer>';
+  const [stay, leave] = Array.from(leaving.querySelectorAll('button'));
+  stay.addEventListener('click', () => leaving.close());
+  leave.addEventListener('click', () => { leaving.close(); press_('#restart-button')(); });
+  leaving.addEventListener('close', () => options.onDialog('touch-leave', false));
+  function askToLeave() {
+    const battle = scene();
+    if (!battle || leaving.open) return;
+    if (battle.readOnly || battle.state.winner !== null || battle.state.draw || battle.state.eliminated[battle.viewSide]) { press_('#restart-button')(); return; }
+    leaving.querySelector('p')!.textContent = options.canPause() ? 'You can go on with it later only from a save.' : 'The match goes on without you. Join it again from Online.';
+    options.onDialog('touch-leave', true); leaving.showModal();
+  }
+  root.append(help, leaving, turn);
+  function openHelp() { if (help.open || !scene()) return; options.onDialog('touch-help', true); help.showModal(); }
+  function stored(key: string) { try { return !!storage?.getItem(key); } catch { return true; } }
 
   // A phone held upright pauses the battle behind the note.
   const upright = typeof matchMedia === 'function' ? matchMedia('(orientation: portrait) and (max-width: 600px)') : undefined;
@@ -219,9 +235,9 @@ export function mountTouchControls(options: TouchControlsOptions) {
     if (task) drawer.hidden = true;
     if (console_.dataset.touchTask !== (task ?? '')) console_.dataset.touchTask = task ?? '';
     if (!task) return;
-    write(taskText, task === 'attack' ? 'Tap where to attack, or the small map' : task === 'target' ? 'Tap a target' : outline?.valid === false ? 'Not here. Drag the outline to open ground.' : 'Drag the outline to move it');
-    show(confirm, task === 'place');
-    if (confirm.getAttribute('aria-disabled') !== String(!outline?.valid)) confirm.setAttribute('aria-disabled', String(!outline?.valid));
+    write(taskText, task === 'attack' ? 'Tap where to attack, or the small map' : task === 'target' ? 'Tap a target' : outline?.line ? `Drag to draw. ${outline.line.replace('\n', '. ')}` : outline?.valid === false ? 'Not here. Drag the outline to open ground.' : 'Drag the outline to move it');
+    show(confirm, task === 'place'); show(more, !!outline?.line);
+    for (const node of [confirm, more]) if (node.getAttribute('aria-disabled') !== String(!outline?.valid)) node.setAttribute('aria-disabled', String(!outline?.valid));
   }
 
   let shownFor: GameScene | undefined, introduced = false;
@@ -231,8 +247,8 @@ export function mountTouchControls(options: TouchControlsOptions) {
     if (!touchInput.active) return;
     if (hud.inert || !battle.touch) return;
     if (shownFor !== battle) {
-      shownFor = battle; touchInput.adding = false; introduced = helpSeen() || battle.readOnly;
-      root.classList.toggle('coach-folded', innerHeight < 600 && helpSeen());
+      shownFor = battle; touchInput.adding = false; introduced = stored(TOUCH_HELP_KEY) || battle.readOnly;
+      root.classList.toggle('coach-folded', innerHeight < 600 && stored(GUIDE_STORAGE_KEY));
       pauseUpright();
     }
     if (!introduced && !battle.paused) { introduced = true; openHelp(); }
@@ -254,5 +270,5 @@ export function mountTouchControls(options: TouchControlsOptions) {
     write(sound, battle.muted ? 'Sound on' : 'Mute sound');
   }
   const stopListening = onInputChange(kind => { if (kind === 'mouse') { openMenu(false); drawer.hidden = true; options.hideTooltip(); if (scene()?.touch) scene()!.touch!.selecting = false; } update(); });
-  return { update, openHelp, destroy() { stop.abort(); stopListening(); release(); strip.remove(); help.remove(); turn.remove(); extras.remove(); panels.remove(); menu.remove(); } };
+  return { update, openHelp, destroy() { stop.abort(); stopListening(); release(); strip.remove(); help.remove(); leaving.remove(); turn.remove(); extras.remove(); panels.remove(); menu.remove(); } };
 }

@@ -85,7 +85,9 @@ The strip at the bottom has Box, Add, Army, Idle, Groups, Attack, Hold and Clear
 
 A new building starts as an outline on open ground near the middle of the view. Drag it, or tap where it should stand, then press **Build here** or **Cancel**. While an attack-move or an ability waits for its target, the strip shows what to tap and a Cancel button.
 
-**Menu** in the resource bar opens the tool rail as a list with names, together with sound, display, full screen, home, last alert and the touch help. **Panels** hides the console and the coach. The coach folds when its title is tapped, and starts folded on a phone after the first battle. Panels with nothing to show stay out of the way. A phone held upright pauses the battle and asks to be turned.
+A wall is drawn instead: drag one finger along the ground, or tap both ends. The strip counts the segments and their price. Drag a ring to move that end, drag elsewhere to start over, and use two fingers to move the view. **Build here** orders the wall, and **Add line** orders it and goes on from its end.
+
+**Menu** in the resource bar opens the tool rail as a list with names, together with sound, display, full screen, home, last alert and the touch help. **Panels** hides the console and the coach. The coach folds when its title is tapped, and starts folded on a phone once the first battle guide is finished or skipped. **Leave battle** asks first. Panels with nothing to show stay out of the way. A phone held upright pauses the battle and asks to be turned. In a replay the strip goes away, and a phone has playback along the top and the director along the bottom.
 
 `src/game/TouchGestures.ts` turns contacts into gestures and knows nothing about the game. `src/game/TouchControl.ts` gives them meaning on the battlefield, and `src/ui/TouchControls.ts` holds the strip, the menu and the long press. Phaser's own touch input is off. Contacts wider than 70 pixels count as a resting palm. Text that names the mouse goes through `inputWords`, so write instructions for the mouse and check how they read by touch.
 

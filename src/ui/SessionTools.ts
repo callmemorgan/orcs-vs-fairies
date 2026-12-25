@@ -66,7 +66,7 @@ export const SESSION_IMPORT_MAX_BYTES = 20 * 1024 * 1024;
 type Tab = 'saves' | 'replay' | 'analysis' | 'production' | 'controls' | 'report';
 const defaultGamepadHelp = [
   ['Left stick','Move camera'],['Right stick','Move cursor'],['LT / RT','Zoom out / in'],
-  ['LB / RB','Select previous / next unit'],['A','Select at cursor'],['X','Order at cursor'],
+  ['LB / RB','Select previous / next unit'],['A','Select at cursor. For a wall, press at both ends'],['X','Order at cursor'],
   ['Y','Attack mode'],['B','Cancel'],['D-pad up','Use ability'],['D-pad down','Hold position'],
   ['D-pad left','Stop'],['D-pad right','Center headquarters'],['Left stick click (hold)','Queue orders'],
   ['Right stick click (hold) + A/B/X/Y/LB/RB','Action slots 1–6'],['Start / Menu','Pause'],['Select / View','Photo mode'],

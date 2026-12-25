@@ -142,7 +142,7 @@ function mountMatchTouchControls({ root, match, modals, online, sessionTools, sh
     scene: () => match.scene,
     canPause: () => !online.connection,
     notice: shell.notice, explain: shell.explain, hideTooltip: shell.hideTooltip,
-    onHelp: open => modals.set('touch-help', open),
+    onDialog: (name, open) => modals.set(name, open),
   });
 }
 

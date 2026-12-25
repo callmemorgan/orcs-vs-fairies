@@ -126,10 +126,14 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] .photo-controls { left: calc(12px + var(--safe-left)); bottom: calc(12px + var(--safe-bottom)); }
 [data-input='touch'] :is(.session-overlay, .economy-overlay, .display-settings-overlay, .objective-overlay) { padding: max(8px, var(--safe-top)) max(8px, var(--safe-right)) max(8px, var(--safe-bottom)) max(8px, var(--safe-left)); }
 [data-input='touch'] .command-tooltip { z-index: 130; }
+[data-input='touch'] .overlay-actions button { min-height: 44px; }
 [data-input='touch'] [data-screen='match'] .notice { top: calc(var(--hud-top) + 4px); bottom: auto; }
 
 [data-input='touch'] [data-replay] .replay-bar { top: var(--hud-top); }
-[data-input='touch'] [data-replay] .notice { top: calc(var(--hud-top) + 64px) !important; }
+[data-input='touch'] [data-replay] .notice { top: calc(var(--hud-top) + var(--replay-room, 118px)) !important; }
+/* Watching needs no orders. The strip keeps its height, so the panels above it stay where they are. */
+[data-input='touch'] [data-replay] .touch-strip { height: 48px; pointer-events: none; }
+[data-input='touch'] [data-replay] :is(.touch-keys, .objective-tag) { display: none; }
 
 /* Start screen */
 [data-input='touch'] .menu-guide:not(.touch-guide) { display: none; }
@@ -141,14 +145,18 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] [data-screen='menu'] .session-toolbar .tool-group > button { min-height: 44px; }
 
 /* Help, and the note for a phone held upright */
-.touch-help { box-sizing: border-box; width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 16px); padding: 18px 22px; overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-panel); }
-.touch-help::backdrop { background: var(--scrim); }
-.touch-help h2 { margin: 0 0 10px; font-size: 25px; color: var(--ink); }
-.touch-help dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 22px; margin: 0 0 14px; }
-.touch-help dl > div { padding: 8px 0; border-top: 1px solid var(--edge-soft); }
-.touch-help dt { font: 600 14px var(--font-body); color: var(--accent); }
-.touch-help dd { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--ink-soft); }
-.touch-help .primary { width: 100%; min-height: 48px; padding: 10px; }
+:is(.touch-help, .touch-leave) { box-sizing: border-box; width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 16px); padding: 18px 22px; overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-panel); }
+:is(.touch-help, .touch-leave)::backdrop { background: var(--scrim); }
+:is(.touch-help, .touch-leave) h2 { margin: 0 0 10px; font-size: 25px; color: var(--ink); }
+:is(.touch-help, .touch-leave) dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 22px; margin: 0 0 14px; }
+:is(.touch-help, .touch-leave) dl > div { padding: 8px 0; border-top: 1px solid var(--edge-soft); }
+:is(.touch-help, .touch-leave) dt { font: 600 14px var(--font-body); color: var(--accent); }
+:is(.touch-help, .touch-leave) dd { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--ink-soft); }
+:is(.touch-help, .touch-leave) .primary { width: 100%; min-height: 48px; padding: 10px; }
+.touch-leave { width: min(420px, calc(100vw - 24px)); }
+.touch-leave p { margin: 0 0 16px; color: var(--ink-soft); }
+.touch-leave footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.touch-leave button.small-button { width: 100%; min-height: 48px; }
 .touch-turn { display: none; }
 
 /* A tablet held upright, and phones that are not very wide */
@@ -213,7 +221,12 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   [data-input='touch'] .guiding .practice-coach-list { display: none; }
   [data-input='touch'] .practice-guide p { font-size: 12px; line-height: 1.35; }
   [data-input='touch'] :is(.tactics-panel, .faction-panel) { max-height: calc(100dvh - var(--hud-top) - 8px); }
-  [data-input='touch'] .replay-bar { width: min(560px, 90vw); }
+  /* Playback along the top and watching along the bottom, beside the small map, leave the middle free. */
+  [data-input='touch'] [data-replay] { --replay-room: 60px; }
+  [data-input='touch'] [data-replay] .replay-bar { position: fixed; inset: 0; translate: none; width: 100% !important; padding: 0; border: 0; background: none; box-shadow: none; pointer-events: none; }
+  [data-input='touch'] .replay-bar-row { position: absolute; box-sizing: border-box; padding: 3px 5px; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--shadow-float); pointer-events: auto; }
+  [data-input='touch'] .replay-bar-playback { top: var(--hud-top); right: calc(204px + var(--safe-right)); left: calc(8px + var(--safe-left)); }
+  [data-input='touch'] .replay-bar-watch { bottom: calc(var(--touch-pad) + var(--safe-bottom)); left: calc(var(--touch-pad) + var(--safe-left) + var(--touch-map) + 6px); max-width: calc(100vw - var(--touch-map) - 24px - var(--safe-left) - var(--safe-right)); }
 
   /* Start screen */
   [data-input='touch'] .menu-title .eyebrow { display: none; }
@@ -238,7 +251,7 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   [data-input='touch'] .overlay-card { max-height: calc(100dvh - 16px); padding: 14px 24px; overflow: auto; }
   [data-input='touch'] .overlay-card h2 { margin: 2px 0; font-size: 32px; }
   [data-input='touch'] .overlay-card p { margin: 4px 0 8px; font-size: 14px; }
-  [data-input='touch'] .overlay-card button { min-height: 44px; margin: 8px auto; padding: 8px 20px; }
+  [data-input='touch'] .overlay-card button:not(.battle-report button) { min-height: 44px; margin: 8px auto; padding: 8px 20px; }
   [data-input='touch'] .overlay-portrait { display: none; }
   [data-input='touch'] .overlay-card[data-result] .overlay-actions, [data-input='touch'] .overlay-stats { margin-top: 10px; }
   [data-input='touch'] .overlay-stats :is(th, td) { padding: 5px 8px; }
@@ -246,13 +259,18 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   [data-input='touch'] .session-tabs { flex-shrink: 0; flex-wrap: nowrap; overflow-x: auto; padding: 6px 0; }
   [data-input='touch'] .session-tabs button { flex: 0 0 auto; }
   [data-input='touch'] .technology-tree { width: calc(100vw - 16px - var(--safe-left) - var(--safe-right)); max-height: calc(100dvh - 12px); padding: 10px 14px; }
-  .touch-help { padding: 10px 16px; }
-  .touch-help h2 { margin-bottom: 4px; font-size: 20px; }
-  .touch-help dl { margin-bottom: 8px; }
-  .touch-help dl > div { padding: 5px 0; }
+  :is(.touch-help, .touch-leave) { padding: 10px 16px; }
+  :is(.touch-help, .touch-leave) h2 { margin-bottom: 4px; font-size: 20px; }
+  :is(.touch-help, .touch-leave) dl { margin-bottom: 8px; }
+  :is(.touch-help, .touch-leave) dl > div { padding: 5px 0; }
 }
 @media (max-height: 599px) and (max-width: 760px) {
   [data-input='touch'] { --touch-map: 92px; --touch-commands: 196px; }
+  /* Four-digit stores must not push the menu off the screen. */
+  [data-input='touch'] .resource-bar { gap: 7px; }
+  [data-input='touch'] .resource b { font-size: 14px; }
+  [data-input='touch'] .resource-bar .small-button { margin-left: -3px; padding: 0 6px; font-size: 11px; }
+  [data-input='touch'] .resource-bar #technology-button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* The small map is lower than the panel beside it, which would cover the alerts. */
   [data-input='touch'] .minimap-alert-list { bottom: calc(100% + 27px); }
 }
