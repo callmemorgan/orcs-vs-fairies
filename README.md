@@ -112,6 +112,6 @@ Merges to `master` are tested, built and released automatically to a k3s cluster
 | Saves, replays and mods | [Save format](docs/SESSION_FORMAT.md), [content packages](docs/MOD_PACKAGES.md) |
 | Online matches | [Server deployment](docs/SERVER_DEPLOYMENT.md), [hosted team proof](docs/hosted-team-proof.md) |
 | Sound | [Music, effects and ambience](docs/SOUND.md) |
-| Rendering | [Runtime artwork](docs/ASSET_RUNTIME.md), [browser benchmark](docs/PERFORMANCE_PROTOCOL.md) |
+| Rendering | [Runtime artwork](docs/ASSET_RUNTIME.md), [browser benchmark](docs/PERFORMANCE_PROTOCOL.md), [simulation speed](docs/SIMULATION_PERFORMANCE.md) |
 | Feature list with evidence | [Hundred features](docs/features/README.md) |
 | Records of earlier work | [Expansion to six factions](docs/EXPANSION_DAY.md), [Dwarves and Undead](docs/FACTION_EXPANSION.md), [interface overhaul](docs/UI_OVERHAUL.md), [rendering investigation](docs/PERFORMANCE_INVESTIGATION.md), [first requirements](docs/REQUIREMENTS.md), [first code contract](docs/CONTRACT.md), [art plan](docs/ART_PIPELINE.md), [hundred-feature design](docs/HUNDRED_FEATURE_ARCHITECTURE.md) |

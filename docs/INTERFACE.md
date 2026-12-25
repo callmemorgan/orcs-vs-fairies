@@ -22,6 +22,7 @@ The first script holds only this screen: `src/main.ts`, `src/ui/StartMenu.ts` an
 | `launcher.ts`, `engine.ts` | Opening and closing a battle, and downloading the engine and artwork |
 | `skirmish-setup.ts` | Teams, rules, mods and rematches |
 | `save-control.ts`, `replay-control.ts` | Save files, autosaves, and playback |
+| `background-save.ts`, `autosave.worker.ts` | Autosaves on another thread, see [speed](SIMULATION_PERFORMANCE.md#autosaves) |
 | `online-match.ts`, `cosmetic-loadouts.ts` | Server connection, account and cosmetics |
 | `hud-callbacks.ts`, `session-tools-host.ts` | What the HUD and the session dialog can read and ask |
 | `toolbar-panels.ts`, `battle-panels.ts` | The tools in the rail and those that arrive with the engine |
