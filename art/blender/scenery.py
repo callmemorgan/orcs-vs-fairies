@@ -476,7 +476,7 @@ def willow(m, biome):
         a = k * 2.399
         r = R.uniform(0.86, 1.04) if k % 3 else R.uniform(0.6, 0.8)
         x, y = math.cos(a) * r, math.sin(a) * r
-        front = (x - y) / 1.42 * 0 + max(0, (math.cos(a) * 0.5 - math.sin(a) * 0.5))
+        front = max(0, (math.cos(a) - math.sin(a)) * 0.5)
         z = 2.62 + 0.1 * math.sin(k)
         length = R.uniform(1.25, 1.75) - front * 1.0
         steps = max(4, round(length / 0.13))
