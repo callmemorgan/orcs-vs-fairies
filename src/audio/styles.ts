@@ -65,7 +65,7 @@ const wildCourt: Style = {
   parts: {
     strings: { instrument: 'strings', mix: { calm: .14, tension: .22, battle: .17 }, room: .45, steady: true, play: { kind: 'pad', low: 55, voices: 4 } },
     ground: { instrument: 'cello', mix: { calm: .38, tension: .44 }, room: .3, pan: .2, steady: true, play: { kind: 'bass', low: 38, rhythms: ['6.....', '6..d..', '6...5.'], close: ['6..5..', '6..e.5'] } },
-    spur: { instrument: 'cello', mix: { battle: .95 }, room: .25, pan: .2, steady: true, play: { kind: 'riff', low: 38, hold: 1.5, figures: ['1..1.0', '1..1..', '1..3.1', '1..5..'] } },
+    spur: { instrument: 'cello', mix: { battle: .84 }, room: .25, pan: .2, steady: true, play: { kind: 'riff', low: 38, hold: 1.5, figures: ['1..1.0', '1..1..', '1..3.1', '1..5..'] } },
     harp: { instrument: 'harp', mix: { calm: .42, tension: .34 }, room: .4, pan: -.25, steady: true, rests: .14, play: { kind: 'arp', low: 55, roam: 5, hold: 2.5, shapes: [[0, 2, 3, 5, 3, 2], [0, 2, 4, 5, 4, 2], [0, 1, 3, 4, 6, 4], [0, 3, 5, -1, 4, 2]] } },
     thicket: { instrument: 'harp', mix: { battle: .34 }, room: .35, pan: -.25, rests: .25, play: { kind: 'arp', low: 50, hold: 2, roam: 5, shapes: [[0, 2, 3, 4, 3, 2], [0, 1, 3, 4, 3, 1], [0, 2, 4, 3, 2, -1]] } },
     /** Breath above the chase, so that it stays a hunt by moonlight and never a dance. */
@@ -102,7 +102,7 @@ const deepforge: Style = {
   parts: {
     halls: { instrument: 'choir', mix: { calm: .13, tension: .2, battle: .16, victory: .1 }, room: .6, steady: true, play: { kind: 'pad', low: 52, voices: 3 } },
     ground: { instrument: 'cello', mix: { calm: .5, tension: .5 }, room: .3, pan: .18, steady: true, play: { kind: 'bass', low: 36, rhythms: ['7...5...6...e...', '7.....5.6.......', '7...d...6...5...', '7.......6...d...'], close: ['7...e...8.......', '7.......6.5.4...'] } },
-    delve: { instrument: 'cello', mix: { battle: 1.1 }, room: .2, pan: .18, steady: true, play: { kind: 'riff', low: 36, hold: .55, figures: ['1.1.1.1.', '1.110.1.', '1.5.3.1.', '1.1.1.01'] } },
+    delve: { instrument: 'cello', mix: { battle: .95 }, room: .2, pan: .18, steady: true, play: { kind: 'riff', low: 36, hold: .55, figures: ['1.1.1.1.', '1.110.1.', '1.5.3.1.', '1.1.1.01'] } },
     anvil: { instrument: 'anvil', rests: .4, mix: { calm: .15, tension: .15, battle: .25 }, room: .4, pan: .4, play: { kind: 'drum', rhythms: ['....6.......d...', '............6...', '................'], fill: '....d...6...7...', notes: [62, 55] } },
     hammer: { instrument: 'timpani', mix: { calm: .42, tension: .5, battle: .7 }, room: .35, pan: -.1, steady: true, play: { kind: 'bass', low: 40, rhythms: ['8.......6.......', '8.......5.....4.'] } },
     cellar: { instrument: 'horn', mix: { calm: .55 }, room: .45, pan: -.1, play: { kind: 'lead', octave: 1, turn: 0 } },
@@ -203,11 +203,12 @@ const automata: Style = {
     { chords: [3, 3, 5, 5, 1, 2, '1Ms', '7M'], melody: ['10:2 12:2 10:2 r:1', '7:2 5:2 7:2 r:1', '9:2 12:2 9:3', '7:4 r:3', '8:2 10:2 12:3', '11:2 9:2 6:2 r:1', '8:1 r:1 8:1 r:1 10:3', '9:3 r:4'], breaks: { 3: '8...8..', 7: '8..8.88' } },
     { chords: [1, 1, '1M', '1Ms', 5, '7M'], breaks: { 5: '8.88.8.' } },
   ],
-  victory: triumph(['5:2 5:2 8:3', '8:2 8:2 8:3', '9:2 8:2 9:3', '10:4 9:3', '8:2 10:2 13:3', '11:2 9:2 11:3', '12:4 10:1 9:2', '8:7']),
+  // The machine does not linger: it arrives, and the glass rings over the last chord.
+  victory: { scale: MAJOR, chords: ['0M', '8M', '10M', '0M', '5M', '7Ms', '0M'], melody: ['5:2 5:2 8:3', '8:2 8:2 8:3', '9:2 8:2 9:3', '10:4 9:3', '8:2 10:2 13:3', '11:2 10:2 9:3', '8:7'] },
   defeat: { chords: [1, 5, 3, '7M', '0m', '0m'], melody: ['8:4 5:3', '7:4 2:3', '5:4 3:3', '2:4 r:3', '3:4 2:3', '1:7'] },
   parts: {
     glass: { instrument: 'glasspad', mix: { calm: .21, tension: .26, battle: .22, victory: .12 }, room: .55, steady: true, play: { kind: 'pad', low: 57, voices: 3 } },
-    engine: { instrument: 'cello', mix: { calm: .42, tension: .42, victory: -.3 }, room: .15, pan: .1, steady: true, play: { kind: 'bass', low: 33, rhythms: ['7...5..', '7.5.6..', '7.5.6.5', '7...6.d'], close: ['7...e..', '7.5.7..'] } },
+    engine: { instrument: 'cello', mix: { calm: .42, tension: .42, victory: -.4 }, room: .15, pan: .1, steady: true, play: { kind: 'bass', low: 33, rhythms: ['7...5..', '7.5.6..', '7.5.6.5', '7...6.d'], close: ['7...e..', '7.5.7..'] } },
     crank: { instrument: 'cello', mix: { battle: .9 }, room: .15, pan: .1, steady: true, play: { kind: 'riff', low: 33, hold: .55, figures: ['1.1.131', '11.1.10', '1.10.1.', '1.1.5.0'] } },
     linkage: { instrument: 'marimba', mix: { battle: .5 }, room: .15, pan: -.3, steady: true, play: { kind: 'riff', low: 45, hold: .9, figures: ['1..15.3', '1.51..3', '1.5.1.3'] } },
     box: { instrument: 'musicbox', mix: { calm: .34, tension: .26 }, room: .35, pan: -.3, steady: true, rests: .3, play: { kind: 'arp', low: 64, roam: 5, hold: 1.5, shapes: [[0, -1, 2, -1, 3, 1, 2], [0, 1, 2, 3, 4, -1, 2], [3, -1, 1, -1, 2, 0, -1]] } },
@@ -215,7 +216,7 @@ const automata: Style = {
     singer: { instrument: 'glass', mix: { calm: .5 }, room: .55, pan: .12, play: { kind: 'lead', octave: 2, turn: 0 } },
     piper: { instrument: 'flute', mix: { calm: .4 }, room: .5, pan: -.1, play: { kind: 'lead', octave: 1, turn: 1 } },
     alarm: { instrument: 'horn', mix: { battle: .72 }, room: .3, play: { kind: 'lead', octave: 1 } },
-    prism: { instrument: 'glass', rests: .3, mix: { battle: .2 }, room: .4, pan: .2, play: { kind: 'lead', octave: 2 } },
+    prism: { instrument: 'glass', rests: .3, mix: { battle: .2, victory: .4 }, room: .4, pan: .2, play: { kind: 'lead', octave: 2 } },
     tick: { instrument: 'tick', rests: .15, mix: { calm: .16, tension: .22, battle: .13 }, room: .12, pan: .25, steady: true, play: { kind: 'drum', rhythms: ['7.5.6.5', '7.5.655'] } },
     tock: { instrument: 'tock', mix: { calm: .14, tension: .22 }, room: .15, pan: -.25, play: { kind: 'drum', rhythms: ['.4.4..4', '...5..4'] } },
     piston: { instrument: 'wardrum', mix: { tension: .4, battle: .78 }, room: .2, play: { kind: 'drum', rhythms: ['8...7..', '8...7.5', '8.4.7..'], fill: '8.7.777', notes: [63] } },

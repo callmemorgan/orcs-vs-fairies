@@ -27,7 +27,7 @@ const BEDS: readonly Bed[] = ['wind', 'coldwind', 'leaves', 'canopy', 'water', '
 
 const DAY: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls: readonly Call[] }>> = {
   temperate: { beds: { wind: .3, leaves: .1, canopy: .05 }, calls: [['rustle', 9, .3], ['finch', 9, .5], ['thrush', 13, .55], ['warbler', 24, .35]] },
-  forest: { beds: { wind: .21, leaves: .28, canopy: .17 }, calls: [['rustle', 5, .42], ['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
+  forest: { beds: { wind: .21, leaves: .2, canopy: .12 }, calls: [['rustle', 5, .42], ['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
   desert: { beds: { wind: .4 }, calls: [['dune', 11, .7]] },
   marsh: { beds: { wind: .2, crickets: .05, water: .14 }, calls: [['frog', 5, .5], ['drip', 7, .4], ['warbler', 26, .25]] },
   snow: { beds: { coldwind: .46 }, calls: [['ice', 17, .3]] },
@@ -120,8 +120,8 @@ export class AmbiencePlayer {
       const air = AIR[id];
       if (!air) bed.gain.gain.setTargetAtTime(target * (.55 + this.random() * .9), now, 1.1);
       else {
-        // Gusts rise faster than they die down, and every layer adds something of its own.
-        const [follow, open] = air, force = (.35 + this.air * 1.15) ** follow * (.6 + this.random() * .8), slow = .7 + this.random() * .9;
+        // Gusts rise faster than they die down, and every layer adds something of its own. The strongest stop short of a roar.
+        const [follow, open] = air, force = Math.min(1.7, (.35 + this.air * 1.15) ** follow * (.6 + this.random() * .8)), slow = .7 + this.random() * .9;
         bed.gain.gain.setTargetAtTime(target * force, now, slow);
         bed.tone!.frequency.setTargetAtTime(open * (.3 + .7 * this.air) * (.75 + this.random() * .35), now, slow);
       }
