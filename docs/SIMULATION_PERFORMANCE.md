@@ -40,4 +40,6 @@ Those runs still had one step above 60 ms: the first in which all computer playe
 
 The matches themselves differ between the rules, so this compares similar games, not identical ones. The average step costs about the same (4v4: 1.9 ms before, 2.2 ms after).
 
+Rules 4.3.0 add gates that admit one team, allied marches and new choices for commanders. Average CPU time of a step in the first seven minutes, old and new rules taking turns twice on a busy machine: 0.58 ms before and 0.59 ms after over four medium 1v1 matches, and 1.23 ms before and 1.13 ms after over two large 2v2 matches. A second navigation grid is kept only for a team that owns a finished gate.
+
 To check that a change keeps results, compare the `hash` of `npm run --silent lab -- match` across factions, sizes and seeds before and after. `tests/navigation-grid.test.ts` compares updated grids with new ones.

@@ -7,7 +7,7 @@ type BaseFaction=Omit<FactionDef,'units'|'buildings'> & {units:Record<'worker'|'
 const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  orcs:{id:'orcs',name:'Ironclad',subtitle:'Strength in the struggle',color:0xd07745,accent:'#dba35d',description:'Armored warbands gather fury as they fight. Hold the line, build momentum, and break the enemy stronghold.',ai:{aggression:1,armySize:9,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:unit('orc-worker','Scrapper','worker',50,0,85,5,1,1.3,2.1,1.4,12,undefined,'Harvest timber, ore and crystal. Raise and repair your settlement.'),
- melee:unit('orc-melee','Ironjaw','melee',70,25,175,15,3,1.4,1.8,1.15,36,'momentum','Armored front line. Sustained attacks build Fury, granting up to 28% damage and 10% attack speed.'),
+ melee:unit('orc-melee','Ironjaw','melee',70,25,175,15,3,1.4,1.8,1.15,36,'momentum','Armored front line. Sustained attacks build Fury, granting up to 25% damage and 10% attack speed.'),
  ranged:unit('orc-ranged','Boltspitter','ranged',85,35,100,15,1,6.5,2,1.5,40,'momentum','Crossbow volleys punish exposed enemies. Builds Fury with each hit.'),
  special:unit('orc-special','Wardrum','special',120,70,190,21,3,1.6,1.65,1.65,56,'momentum','Heavy shock infantry. Fury makes prolonged brawls devastating.')},buildings:{
  hq:building('orc-hq','Iron Hall','hq',240,120,1800,3,55,'Your stronghold. Trains Scrappers and supports 12 population.'),
@@ -26,7 +26,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  dwarves:{id:'dwarves',name:'Deepforge',subtitle:'Choose the ground. Hold it.',color:0xe7b551,accent:'#edc675',description:'Engineers prepare firing positions. Emplace your troops for protection and cannon range, then pack up to advance.',ai:{aggression:1,armySize:9,composition:{melee:.40,ranged:.35,special:.25}},units:{
  worker:unit('dwarf-worker','Mason','worker',50,0,80,5,1,1.3,2.1,1.4,12,undefined,'Gather wood, ore and crystal. Construct and repair the Deepforge settlement.'),
  melee:unit('dwarf-melee','Shieldguard','melee',70,30,170,15,3,1.4,1.9,1.15,35,'entrench','Protect the gun line. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
- ranged:unit('dwarf-ranged','Thunderlock','ranged',85,40,95,20,1,6.5,2,1.5,40,'entrench','Musket infantry. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
+ ranged:unit('dwarf-ranged','Thunderlock','ranged',85,40,95,20,1,6.5,2,1.45,40,'entrench','Musket infantry. Q emplaces: after 3 seconds, gain 2 armor and 15% damage. Movement packs up.'),
  special:{...unit('dwarf-special','Siege Cannon','special',130,85,145,32,2,6,1.45,2.6,58,'entrench','Long-range artillery deals 80% bonus damage to buildings. Q emplaces: after 3 seconds, gain 3 range, 2 armor and 15% damage. Movement packs up.'),sight:11,buildingDamageMultiplier:1.8}},buildings:{
  hq:building('dwarf-hq','Mountain Keep','hq',240,120,1800,3,55,'Your stronghold. Trains Masons and supports 12 population.'),
  depot:building('dwarf-depot','Supply Vault','depot',100,0,620,2,22,'Resource drop-off. Adds 10 population capacity.'),
@@ -44,7 +44,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  tideborn:{id:'tideborn',terrainSpeeds:{mud:1.1,shallows:1.1},name:'Tideborn',subtitle:'Follow the returning tide',color:0x57a7a3,accent:'#e2b897',description:'Amphibious defenders cross mud and shallows at full speed. Tidecallers heal their formation and send it forward in a surge.',ai:{aggression:1,armySize:9,composition:{melee:.45,ranged:.35,special:.20}},units:{
  worker:unit('tideborn-worker','Reef Tender','worker',50,0,70,4,0,1.3,2.3,1.3,12,undefined,'Gather wood, ore and crystal. Cross mud and shallows without slowing.'),
  melee:unit('tideborn-melee','Shellguard','melee',70,25,170,16,3,1.4,2.15,1.15,35,undefined,'Shell-armored infantry. Wet ground gives this steady formation a route around slower enemies.'),
- ranged:unit('tideborn-ranged','Harpooner','ranged',80,35,90,19,0,6.5,2.3,1.45,38,undefined,'Harpoons strike from behind the Shellguard line. Moves freely through mud and shallows.'),
+ ranged:unit('tideborn-ranged','Harpooner','ranged',80,35,90,19,0,6.5,2.3,1.5,38,undefined,'Harpoons strike from behind the Shellguard line. Moves freely through mud and shallows.'),
  special:unit('tideborn-special','Tidecaller','special',110,75,115,11,1,5.5,2.2,1.6,54,'surge','Q restores 35 HP to nearby allies and grants 25% movement speed for 6 seconds. 20s cooldown. Casts automatically when nearby allies are wounded in combat.')},buildings:{
  hq:building('tideborn-hq','Coral Hold','hq',240,120,1700,3,55,'Trains Reef Tenders and supports 12 population.'),
  depot:building('tideborn-depot','Tidal Basin','depot',100,0,560,2,22,'Resource drop-off for wood, ore and crystal. Adds 10 population capacity.'),

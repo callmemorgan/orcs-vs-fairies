@@ -26,6 +26,7 @@ A seed reproduces the terrain and resources of a map. Maps are 36, 48, 64 or 88 
 | Attack-move, hold, cancel orders, ability | A then click, H, X, Q |
 | Queue orders | Hold Shift |
 | Build and recruit | Z, C, B, V, N, M, or click the pictures |
+| Wall | Choose the wall, then drag from one end to the other. Hold Shift to add more lines |
 | Control groups | Ctrl+number saves, number recalls, twice centers |
 | Whole army, next idle worker | F2, period |
 | Camera | Arrows, W/S/D, middle-drag, mouse wheel, minimap |

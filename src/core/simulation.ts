@@ -596,13 +596,22 @@ function finishResearch(s:GameState,e:Entity):void {
  }
  e.research=undefined;delete e.researchPaidCost;e.researchProgress=0;
 }
-function upgradeFactor(s:GameState,e:Entity,effect:'gather'|'speed'|'damage'):number{
- const upgrades=s.players[e.side].upgrades;
- if(!upgrades.length)return 1;
+type UpgradeEffect='gather'|'speed'|'damage';
+/** What a player's research does to each definition. Asked for every unit in every step; research only ever adds to the list. */
+const upgradeFactors=new WeakMap<readonly string[],{count:number;factors:Map<UnitDef,Record<UpgradeEffect,number>>}>();
+function upgradeFactor(s:GameState,e:Entity,effect:UpgradeEffect):number{
+ const upgrades=s.players[e.side].upgrades,count=upgrades.length;
+ if(!count)return 1;
+ let known=upgradeFactors.get(upgrades);
+ if(known?.count!==count)upgradeFactors.set(upgrades,known={count,factors:new Map()});
  const def=unitDef(s,e);
- let factor=1;
- for(let i=0;i<upgrades.length;i++){const u=upgradeFor(s,e.side,upgrades[i]);if(upgradeAppliesTo(u,def))factor*=u.effects[effect]??1;}
- return factor;
+ let factors=known.factors.get(def);
+ if(!factors){
+  factors={gather:1,speed:1,damage:1};
+  for(const id of upgrades){const u=upgradeFor(s,e.side,id);if(upgradeAppliesTo(u,def)){factors.gather*=u.effects.gather??1;factors.speed*=u.effects.speed??1;factors.damage*=u.effects.damage??1;}}
+  known.factors.set(def,factors);
+ }
+ return factors[effect];
 }
 function movementSpeed(s:GameState,e:Entity):number{
  const terrain=terrainAt(s,e.x,e.y,levelOf(e));
@@ -648,7 +657,7 @@ function buildingUpgrade(s:GameState,e:Entity,effect:'armor'|'damage'):number {
 const knows=(s:GameState,e:Entity,tech:keyof typeof SPECIALIST_TECH)=>s.players[e.side].upgrades.includes(SPECIALIST_TECH[tech]);
 function damage(s:GameState,a:Entity,b:CombatTarget):void {
  if(!factionCanFire(s,a)||isCrewless(a)||!sameLevel(a,b))return;
- const d=a.kind==='unit'?unitDef(s,a):null,base=(d?d.damage*upgradeFactor(s,a,'damage')*progressionStats(s,a).damageFactor:TOWER_DAMAGE*buildingUpgrade(s,a,'damage'))*(1+relicBonus(s,a.side,a)),bonus=d?.ability==='momentum'?1+a.momentum*.28:emplaced(s,a)?1.15:1;
+ const d=a.kind==='unit'?unitDef(s,a):null,base=(d?d.damage*upgradeFactor(s,a,'damage')*progressionStats(s,a).damageFactor:TOWER_DAMAGE*buildingUpgrade(s,a,'damage'))*(1+relicBonus(s,a.side,a)),bonus=d?.ability==='momentum'?1+a.momentum*.25:emplaced(s,a)?1.15:1;
  const shelling=!a.illusion&&(a.role==='siege'||a.role==='special'&&d?.ability==='entrench'&&!!a.factionState?.artillery),raw=base*bonus*factionDamageFactor(s,a)*(a.illusion?.25:1),modification=a.factionState?.artillery,point=targetPoint(s,a,b);
  if(shelling){
   if(!specialistShotReady(s,a))return;
