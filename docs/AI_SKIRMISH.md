@@ -46,18 +46,18 @@ At most one computer player decides in a simulation step; see `docs/SIMULATION_P
 
 ### Balance sample
 
-Normal, balanced commanders played 540 games under the final 4.3.0 rules: six for every ordered pairing on small, medium and large maps, each on a seed of its own from 50000 to 50539. No seed was used while tuning, and nothing was changed afterwards.
+Normal, balanced commanders played 1,080 games under the final 4.3.0 rules, in two samples of 540: six for every ordered pairing on small, medium and large maps, each on a seed of its own (50000 to 50539, and 910000 to 910539). No seed was used while tuning, and nothing that affects normal commanders was changed afterwards.
 
 | Faction | Overall | Small | Medium | Large |
 | --- | --- | --- | --- | --- |
-| Ironclad | 54% | 47% | 43% | 72% |
-| Wild Court | 52% | 60% | 52% | 43% |
-| Deepforge | 50% | 50% | 43% | 57% |
-| Ashen Host | 49% | 53% | 50% | 43% |
-| Tideborn | 48% | 38% | 62% | 43% |
-| Automata | 48% | 52% | 50% | 42% |
+| Ironclad | 54% | 45% | 49% | 68% |
+| Wild Court | 52% | 60% | 58% | 38% |
+| Deepforge | 50% | 48% | 43% | 58% |
+| Ashen Host | 46% | 54% | 39% | 46% |
+| Tideborn | 50% | 42% | 58% | 49% |
+| Automata | 48% | 51% | 52% | 41% |
 
-Overall figures rest on 180 games and map figures on 60, so differences below about 7 and 13 points mean little. Every game finished, the longest in 22 minutes. Ironclad's advantage on large maps also showed in the tuning samples, so it is real. The first player won 232 games (43%), which is more than chance explains; an earlier sample of 270 gave 48%.
+Overall figures rest on 360 games and map figures on 120, so differences below about 5 and 9 points mean little. In a single sample one map figure can stray much further: Ashen Host won 50% and then 28% on medium maps. Every game finished, the longest in 22 minutes. Ironclad's advantage on large maps showed in both samples, so it is real. The first player won 479 games (44%), which is more than chance explains; the cause is not known.
 
 Tuning first used a few seeds for all pairings. That misled: Automata won 42% on one set of three seeds and about 65% on another, with only one point of melee damage added between them. Repeat the sample, or take another, with:
 
@@ -67,9 +67,9 @@ node scripts/dev/balance.mjs --from 50000 --games 6 --sizes small,medium,large -
 
 Strength changes in 4.3.0: Fury adds up to 25% damage and 10% attack speed (from 40% and 15%), and the shared Fury for chants builds at .035 for each point of damage (from .12), because commanders now use chants. A point of unit shield stops 1.4 damage (from 1.25). Thunderlocks reload in 1.45 seconds (from 1.7) and Prism Archers in 1.5 (from 1.6). Harpooners deal 19 damage (from 20) and reload in 1.5 seconds (from 1.45).
 
-Hard commanders used to queue three troops at each barracks, which tied up money the economy needed: against normal ones they won 15 of 49 games. With two in the queue they won 84 of 138, from both seats.
+Hard commanders used to queue three troops at each barracks, which tied up money the economy needed: against normal ones they won 15 of 49 games. With two in the queue they won 85 of 150 on maps that played no part in that choice, from both seats. The hard level is therefore only a little stronger than the normal one.
 
-A script that plays like a beginner, with slow orders and one late army, won 9 of 12 games against an easy commander. It won none of 12 against the easy commander of 4.2.0, and none of 12 against a normal one.
+A script that plays like a beginner, with slow orders and one late army, won 17 of 24 games against an easy commander. It won none of 12 against the easy commander of 4.2.0, and none of 12 against a normal one.
 
 #### Rules 4.2.0
 
