@@ -8,7 +8,7 @@ Each player has a difficulty, personality and opening. Set these through `MatchP
 | --- | --- | --- | --- | --- |
 | Easy | 2.8 seconds | Every fifth decision | 1 | Stays with its opening composition |
 | Normal | 1 second | None | 2 | Adjusts composition after scouting |
-| Hard | 0.55 seconds | None | 3 | Makes larger composition adjustments |
+| Hard | 0.55 seconds | None | 2 | Makes larger composition adjustments |
 
 An easy commander is meant for a first match. It does not attack for five and a half minutes, and then sends three fighters at first and one more about every two minutes. Its whole army starts at four and grows by one each minute, it reaches Town Age after five minutes and Citadel Age after fourteen, and it hires no commander. The numbers are the `gentle` profile in `src/core/ai-policy.ts`.
 
@@ -66,6 +66,8 @@ node scripts/dev/balance.mjs --from 50000 --games 6 --sizes small,medium,large -
 ```
 
 Strength changes in 4.3.0: Fury adds up to 25% damage and 10% attack speed (from 40% and 15%), and the shared Fury for chants builds at .035 for each point of damage (from .12), because commanders now use chants. A point of unit shield stops 1.4 damage (from 1.25). Thunderlocks reload in 1.45 seconds (from 1.7) and Prism Archers in 1.5 (from 1.6). Harpooners deal 19 damage (from 20) and reload in 1.5 seconds (from 1.45).
+
+Hard commanders used to queue three troops at each barracks, which tied up money the economy needed: against normal ones they won 15 of 49 games. With two in the queue they won 84 of 138, from both seats.
 
 A script that plays like a beginner, with slow orders and one late army, won 9 of 12 games against an easy commander. It won none of 12 against the easy commander of 4.2.0, and none of 12 against a normal one.
 
