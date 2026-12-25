@@ -41,6 +41,13 @@ const KEY_SECONDS: Record<string, number> = { ArrowLeft: -5, ArrowDown: -5, Arro
 const SPEEDS: ReadonlyArray<readonly [ReplaySpeed, string]> = [[.25, '¼×'], [.5, '½×'], [1, '1×'], [2, '2×'], [4, '4×'], [8, '8×']];
 const clock = (tick: number) => matchDuration(tick / TICKS_PER_SECOND);
 
+function option(text: string, value: string): HTMLOptionElement {
+  const node = document.createElement('option');
+  node.textContent = text;
+  node.value = value;
+  return node;
+}
+
 /** Playback controls over the battlefield. The Replay page has the same ones with more detail. */
 export function mountReplayBar(root: HTMLElement, options: ReplayBarOptions) {
   const bar = document.createElement('section');
@@ -154,9 +161,9 @@ export function mountReplayBar(root: HTMLElement, options: ReplayBarOptions) {
     const key = JSON.stringify([status.players, status.canViewEveryone]);
     if (key !== choices) {
       choices = key;
-      const list = status.players.map(({ id, name }) => new Option(name, String(id)));
-      follow.replaceChildren(new Option('Everyone', ''), ...list.map(option => option.cloneNode(true)));
-      view.replaceChildren(...(status.canViewEveryone ? [new Option('Everyone', 'everyone')] : []), ...list);
+      const list = status.players.map(({ id, name }) => option(name, String(id)));
+      follow.replaceChildren(option('Everyone', ''), ...list.map(item => item.cloneNode(true)));
+      view.replaceChildren(...(status.canViewEveryone ? [option('Everyone', 'everyone')] : []), ...list);
     }
     const pressed = String(status.director);
     if (director.getAttribute('aria-pressed') !== pressed) director.setAttribute('aria-pressed', pressed);
