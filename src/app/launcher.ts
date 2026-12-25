@@ -5,6 +5,7 @@ import { MatchRecorder } from '../core/replays';
 import { createScenario, scenarioSessionForState } from '../core/scenarios';
 import type { SessionPlanning } from '../core/session-storage';
 import { ArtPrefetcher, battleArtUrls } from '../game/ArtPrefetch';
+import { keepBufferOrder } from '../game/buffer-order';
 import type { OnlineMatchConnection } from '../online/client';
 import type { OnlineRenderState } from '../online/render-state';
 import type { ChronicleData } from '../report/chronicle';
@@ -185,6 +186,7 @@ export class Launcher {
       render: { antialias: true, antialiasGL: density === 1, pixelArt: false, smoothPixelArt: false, powerPreference: 'high-performance' },
       fps: { target: 144, smoothStep: false },
     });
+    game.events.once(Phaser.Core.Events.READY, () => { if ('gl' in game.renderer) keepBufferOrder(game.renderer.gl); });
     let kept: { x: number; y: number; scrollX: number; scrollY: number } | undefined;
     const resize = () => {
       const camera = match.game === game ? match.scene?.cameras?.main : undefined;

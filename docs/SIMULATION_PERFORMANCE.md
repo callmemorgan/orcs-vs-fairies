@@ -29,6 +29,8 @@ A search breaks ties by the order of its heap and neighbours. Changing that orde
 
 Phaser draws a circle with 100 corners whatever its size. `CombatEffects` uses 8 to 32 instead, which halved the cost of the effects in a fight of 100 units.
 
+`src/game/buffer-order.ts` works around NVIDIA's OpenGL driver on Linux, which mixed up Phaser's reused vertex buffer. In a zoomed fight of 100 units, most units were missing in 44 of 2,710 frames before and 2 of 2,497 after.
+
 ## Autosaves
 
 Every save is checked completely, together with the two before it and their recordings. That took 130 ms in a duel and 870 ms in a match of eight players, once a minute. The page now only takes a snapshot, and `src/app/autosave.worker.ts` checks and assembles the text of all saves. The page stores it, since a worker has no access to local storage. If the saves changed in between, the worker adds the match to the new text. Without a worker, and when the page closes, the save is made at once as before.
