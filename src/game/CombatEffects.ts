@@ -11,6 +11,10 @@ type Effect = { born: number; life: number } & (
 const MAX_EFFECTS = 180;
 const SPARK_LIFE = .2;
 
+/** Phaser draws every circle with 100 corners. A battle has hundreds of small ones, which look round with far fewer. */
+const corners = (radius: number) => Math.max(8, Math.min(32, Math.ceil(5 + radius * 1.1)));
+const disc = (g: Phaser.GameObjects.Graphics, x: number, y: number, radius: number) => g.fillEllipse(x, y, radius * 2, radius * 2, corners(radius));
+
 const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
 
 /**
@@ -85,27 +89,32 @@ function drawShot(g: Phaser.GameObjects.Graphics, shot: Extract<Effect, { kind: 
   }
   for (let step = 3; step > 0; step--) {
     const trail = point(Math.max(0, t - step * .07));
-    g.fillStyle(style === 'heavy' ? 0x6f675c : color, .32 - step * .07).fillCircle(trail.x, trail.y, style === 'heavy' ? 5 : 4);
+    disc(g.fillStyle(style === 'heavy' ? 0x6f675c : color, .32 - step * .07), trail.x, trail.y, style === 'heavy' ? 5 : 4);
   }
-  if (style === 'heavy') g.fillStyle(0x24211e, 1).fillCircle(head.x, head.y, 4.5).fillStyle(0xffb763, 1).fillCircle(head.x - 1, head.y - 1, 2);
-  else g.fillStyle(color, .45).fillCircle(head.x, head.y, 6).fillStyle(0xffffff, .95).fillCircle(head.x, head.y, 2.5);
+  if (style === 'heavy') {
+    disc(g.fillStyle(0x24211e, 1), head.x, head.y, 4.5);
+    disc(g.fillStyle(0xffb763, 1), head.x - 1, head.y - 1, 2);
+  } else {
+    disc(g.fillStyle(color, .45), head.x, head.y, 6);
+    disc(g.fillStyle(0xffffff, .95), head.x, head.y, 2.5);
+  }
 }
 
 function drawSpark(g: Phaser.GameObjects.Graphics, at: Vec, color: number, t: number, size: number, seed: number): void {
   const reach = (4 + easeOut(t) * 11) * size, fade = 1 - t;
-  if (t < .45) g.fillStyle(0xffffff, .75 * (1 - t / .45)).fillCircle(at.x, at.y, 5.5 * size);
+  if (t < .45) disc(g.fillStyle(0xffffff, .75 * (1 - t / .45)), at.x, at.y, 5.5 * size);
   g.lineStyle(2 * size, 0xfff3cf, fade);
   for (let i = 0; i < 5; i++) {
     const angle = seed + i * 1.257, x = Math.cos(angle), y = Math.sin(angle) * .8;
     g.lineBetween(at.x + x * reach * .5, at.y + y * reach * .5, at.x + x * reach, at.y + y * reach);
   }
-  g.lineStyle(1.5, color, fade * .8).strokeCircle(at.x, at.y, reach * .7);
+  g.lineStyle(1.5, color, fade * .8).strokeEllipse(at.x, at.y, reach * 1.4, reach * 1.4, corners(reach * .7));
 }
 
 function drawPuffs(g: Phaser.GameObjects.Graphics, at: Vec, color: number, t: number, count: number, spread: number, radius: number, seed: number): void {
   for (let i = 0; i < count; i++) {
     const angle = seed + i * 6.283 / count, out = spread * easeOut(t) * (.65 + (i * 37 + seed) % 10 / 28);
-    g.fillStyle(color, .4 * (1 - t)).fillCircle(at.x + Math.cos(angle) * out, at.y + Math.sin(angle) * out * .5 - t * radius * 1.4, radius * (.55 + t * .6));
+    disc(g.fillStyle(color, .4 * (1 - t)), at.x + Math.cos(angle) * out, at.y + Math.sin(angle) * out * .5 - t * radius * 1.4, radius * (.55 + t * .6));
   }
 }
 
@@ -128,7 +137,7 @@ function drawBurst(g: Phaser.GameObjects.Graphics, burst: Exclude<Effect, { kind
       g.lineStyle(3, color, 1 - t).strokeEllipse(at.x, at.y, width, width / 2);
       for (let i = 0; i < 9; i++) {
         const x = at.x + Math.cos(seed + i * .7) * size * 26, y = at.y + Math.sin(seed + i * .7) * size * 13 - easeOut(t) * (34 + i * 5);
-        g.fillStyle(0xfff0bd, .9 * (1 - t)).fillCircle(x, y, 2.2);
+        disc(g.fillStyle(0xfff0bd, .9 * (1 - t)), x, y, 2.2);
       }
       return;
     }

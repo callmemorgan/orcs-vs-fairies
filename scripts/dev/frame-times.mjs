@@ -4,6 +4,7 @@
 //     --seconds 20 --rounds 2 --shots work/frames old=http://127.0.0.1:4001 new=http://127.0.0.1:4002 \
 //     -- 'huge|/?lab=1&teams=4v4&mapSize=huge&seed=4127&ticks=6000|0|-2' 'fight|/?benchmark=1'
 //
+// --autosave 30 saves the match every 30 seconds, the shortest interval, so a sample of that length holds a save.
 // A scene is name|path|x,y or 0|wheel steps. Without a place the camera goes to the biggest crowd in sight. Serve
 // production builds: the development server's modules are slower. The numbers come from Chrome's trace, which gives the
 // CPU time of each task, so other programs on the machine disturb them little. "Frame" steps the simulation and draws.
@@ -13,7 +14,7 @@ import { mkdir } from 'node:fs/promises';
 const { chromium } = await import(process.env.OVF_PLAYWRIGHT_MODULE ?? 'playwright');
 const args = process.argv.slice(2), split = args.indexOf('--', args.findIndex(arg => arg.includes('=http')));
 const scenes = args.splice(split).slice(1).map(spec => spec.split('|'));
-const options = { seconds: '20', rounds: '2', shots: '' }, sites = [];
+const options = { seconds: '20', rounds: '2', shots: '', autosave: '' }, sites = [];
 while (args.length) { const arg = args.shift(); if (arg.startsWith('--')) options[arg.slice(2)] = args.shift(); else sites.push([arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]); }
 if (!sites.length || !scenes.length) throw new Error('Name an address and a scene; see the top of this file.');
 if (options.shots) await mkdir(options.shots, { recursive: true });
@@ -68,6 +69,7 @@ for (const [name, path, place = '0', wheel = '0'] of scenes) {
   for (let round = 0; round < Number(options.rounds); round++) for (const [site, origin] of round % 2 ? [...sites].reverse() : sites) {
     const context = await browser.newContext({ viewport: { width: 1600, height: 900 } }), page = await context.newPage();
     page.on('pageerror', error => { failed = true; console.error(site, name, error.message); });
+    if (options.autosave) await page.addInitScript(seconds => localStorage.setItem('orcs-vs-fairies:autosave:v1', JSON.stringify({ enabled: true, intervalSeconds: seconds })), Number(options.autosave));
     await page.goto(origin + path);
     await page.waitForFunction(() => window.rts?.art?.loaded, null, { timeout: 180_000 });
     await page.waitForTimeout(1500);
@@ -80,12 +82,13 @@ for (const [name, path, place = '0', wheel = '0'] of scenes) {
       return [best.x, best.y];
     }, place);
     if (!path.includes('benchmark')) {
+      // Lab matches open paused.
+      const resume = page.getByRole('button', { name: 'Return to battle' });
+      if (await resume.isVisible()) await resume.click();
       const map = await page.locator('canvas#minimap, .minimap canvas, canvas.minimap').first().boundingBox(), size = await page.evaluate(() => window.rts.state.width);
       if (map) await page.mouse.click(map.x + at[0] / size * map.width, map.y + at[1] / size * map.height);
       await page.mouse.move(800, 420);
       for (let step = 0; step < Math.abs(Number(wheel)); step++) { await page.mouse.wheel(0, Number(wheel) > 0 ? -100 : 100); await page.waitForTimeout(80); }
-      const resume = page.getByRole('button', { name: 'Return to battle' });
-      if (await resume.isVisible()) await resume.click();
     }
     await page.waitForTimeout(1500);
     const tick = await page.evaluate(() => window.rts.state.tick), cdp = await browser.newBrowserCDPSession();
@@ -93,6 +96,7 @@ for (const [name, path, place = '0', wheel = '0'] of scenes) {
     await cdp.detach();
     for (const [key, values] of Object.entries(result)) for (const value of values) totals.get(site)[key].push(value);
     notes.set(site, await page.evaluate(() => { const { state, art, paused } = window.rts; return `${state.entities.filter(e => e.hp > 0 && e.kind === 'unit').length} units, ${art.renderedUnits} drawn, tick ${state.tick}${paused ? ', PAUSED' : ''}`; }) + ` from ${tick}`);
+    if (options.autosave) notes.set(site, `${notes.get(site)}, ${await page.evaluate(() => JSON.parse(localStorage.getItem('orcs-vs-fairies:sessions:v1') ?? '{"slots":[]}').slots.length)} autosaves`);
     if (options.shots && !round) await page.screenshot({ path: `${options.shots}/${name}-${site}.png` });
     await context.close();
   }
