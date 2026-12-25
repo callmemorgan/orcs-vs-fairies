@@ -80,7 +80,7 @@ export class LastStand {
 
   /** What the result card says, once the stronghold has fallen. */
   outcome(): StandOutcome | undefined {
-    const { state, scene, recorder } = this.app.match, stand = state?.objectives.stand;
+    const { state, scene, recorder } = this.app.match, stand = state?.objectives?.stand;
     if (!state || !stand || stand.phase !== 'fallen') return undefined;
     const known = this.outcomes.get(state);
     if (known) return known;

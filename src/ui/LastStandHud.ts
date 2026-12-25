@@ -109,7 +109,7 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
   }
 
   function update(visible = true) {
-    const state = callbacks.state(), stand = visible ? state?.objectives.stand : undefined;
+    const state = callbacks.state(), stand = visible ? state?.objectives?.stand : undefined;
     if (!state || !stand || stand.phase === 'fallen') {
       setHidden(bar, true); setHidden(pointers, true); shown = pointed = current = leader = undefined; key = offerKey = '';
       return;

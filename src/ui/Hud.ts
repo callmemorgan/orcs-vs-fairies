@@ -454,7 +454,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         const ended=s.winner!==null||s.draw,mission=scenarioSessionForState(s);
         if(!ended)clearResult();
         setNodeText(overlayTitleEl,ended?s.draw?'Draw':s.winningTeam===s.teams[localSide]?'Victory':'Defeat':mission&&s.time===0?'Mission briefing':'Battle paused');
-        setNodeText(overlayEyebrowEl,ended?mission?mission.runtime.outcome==='won'?'MISSION COMPLETE':'MISSION FAILED':'THE BATTLE IS OVER':mission?'MISSION':s.rules.stand?'LAST STAND':'SKIRMISH');
+        setNodeText(overlayEyebrowEl,ended?mission?mission.runtime.outcome==='won'?'MISSION COMPLETE':'MISSION FAILED':'THE BATTLE IS OVER':mission?'MISSION':s.rules?.stand?'LAST STAND':'SKIRMISH');
         const description=mission&&ended?(mission.runtime.reason||(mission.runtime.outcome==='won'?mission.definition.successText:mission.definition.failureText)):
           ended?s.draw?'Both sides lost their last stronghold in the same exchange.':s.winningTeam===s.teams[localSide]?'The last enemy stronghold has fallen. The Elderwood is yours.':'Your team has lost its last stronghold. Raise your banner and try again.':mission?.definition.briefing||'Take a moment to plan your next move.';
         setNodeText(overlayDescEl,description);
