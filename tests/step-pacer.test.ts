@@ -16,6 +16,19 @@ it.each([[144, 1], [60, 1], [30, 1], [20, 1], [12, 2], [8, 3]])('keeps the pace 
   expect(Math.max(...steps)).toBe(most);
 });
 
+it.each([19.5, 19.1, 13.1, 9.7])('neither slows the match nor stays behind at %f frames a second', rate => {
+  const pacer = new StepPacer(), steps = run(pacer, Math.round(rate * 30), 1 / rate);
+  expect(Math.abs(total(steps) - 600)).toBeLessThanOrEqual(3);
+  expect(pacer.owed).toBeLessThan(.1);
+});
+
+it('loses no time when the frames suddenly become long', () => {
+  const pacer = new StepPacer();
+  run(pacer, 120, 1 / 60);
+  const before = pacer.owed, steps = run(pacer, 40, .14);
+  expect(total(steps) * .05 + pacer.owed).toBeCloseTo(before + 5.6, 6);
+});
+
 it('spreads the steps owed after a slow frame over the next ones, without losing any', () => {
   const pacer = new StepPacer();
   run(pacer, 60, 1 / 60);

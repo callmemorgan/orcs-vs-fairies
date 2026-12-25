@@ -2,6 +2,8 @@
 const STEP = .05;
 /** A longer pause than this, for example in a hidden tab, is not caught up. */
 const LONGEST_FRAME = .15;
+/** Steps that may wait for later frames. The longest frame owes one more. */
+const MOST_LEFT = 2;
 /** Share of the last frame in the usual frame time. */
 const SMOOTHING = .1;
 
@@ -19,7 +21,9 @@ export class StepPacer {
     const elapsed = Math.min(seconds, LONGEST_FRAME);
     this.owed = Math.min(this.owed + elapsed, 2 * LONGEST_FRAME);
     this.usual += (elapsed - this.usual) * SMOOTHING;
-    return Math.min(Math.floor(this.owed / STEP + 1e-9), Math.max(1, Math.ceil(this.usual / STEP - .05)));
+    const due = Math.floor(this.owed / STEP + 1e-9);
+    // When the frames suddenly become long, the usual length follows slowly. Never fall so far behind that time is lost.
+    return Math.min(due, Math.max(1, Math.ceil(this.usual / STEP - .001), due - MOST_LEFT));
   }
 
   /** Call for each step taken. */
