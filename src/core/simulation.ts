@@ -38,6 +38,7 @@ import { generateMatchMap, terrainAt, TERRAIN } from './maps';
 import { notifyCommand, notifyStep } from './history-hooks';
 import { validateCommand } from './commands';
 import { BIOMES, elevationAt, fogKey, generatedMapFromWorld, generateWorldMap, highGroundDamageFactor, highGroundRangeBonus, highGroundSightBonus, initializeWorld, levelOf, sameLevel, setWorldTerrain, terrainLineOfSight, terrainLineOfSightCoords, terrainRevision } from './world-map';
+import { beginNear, endNear, entitiesNear, noteMoved } from './near-index';
 import { beginActiveIndex, bumpVisibilityRevision, endActiveIndex, getActiveIndex, getEntityById, getResourceById, indexSpawnedEntity } from './step-cache';
 import { collapseBridge, issueWorldAction, processWorldAction, stepWorldActions } from './world-actions';
 import { environmentalMovementFactor, environmentalSightFactor, issueEnvironmentCommand, projectileEnvironment, stepEnvironment, igniteWorldAt } from './environment';
@@ -125,7 +126,7 @@ function stepHooksFor(s:GameState):StepHooks{
    assignOrder:(e,order)=>interruptWorldOrder(s,e,order),
    recordPaid:(e,cost)=>recordEconomyPaid(s,e,cost),
    canPlace:(side,p,id)=>{const d=factionSystemDefinition(id);return !!d&&!('trainTime' in d)&&canPlace(s,side,d.role,p.x,p.y,id,levelOf(p))&&s.entities.filter(e=>alive(e)&&e.kind==='unit'&&sameLevel(e,p)&&isAllied(s,e.side,side)&&footprintOverlap(e,p.x,p.y,d.size)).every(()=>!!shovePoint(s,{side,role:d.role,definitionId:id},p.x,p.y,d.size,levelOf(p)));},
-   spawnDefinition:(side,id,p,progress)=>{const d=factionSystemDefinition(id) as BuildingDef;if(progress===0)for(const e of s.entities.filter(e=>alive(e)&&e.kind==='unit'&&sameLevel(e,p)&&isAllied(s,e.side,side)&&footprintOverlap(e,p.x,p.y,d.size))){const point=shovePoint(s,{side,role:d.role,definitionId:id},p.x,p.y,d.size,levelOf(p))!;e.x=point.x;e.y=point.y;e.path=[];e.entrenchedAt=undefined;runtime(s).routes.delete(e.id);}return spawnFactionDefinition(s,side,id,p,progress);},
+   spawnDefinition:(side,id,p,progress)=>{const d=factionSystemDefinition(id) as BuildingDef;if(progress===0)for(const e of s.entities.filter(e=>alive(e)&&e.kind==='unit'&&sameLevel(e,p)&&isAllied(s,e.side,side)&&footprintOverlap(e,p.x,p.y,d.size))){const point=shovePoint(s,{side,role:d.role,definitionId:id},p.x,p.y,d.size,levelOf(p))!;e.x=point.x;e.y=point.y;noteMoved(e);e.path=[];e.entrenchedAt=undefined;runtime(s).routes.delete(e.id);}return spawnFactionDefinition(s,side,id,p,progress);},
    move:moveHook,openDestination:(to,from)=>openDestination(s,to,from),
    terrainAt:p=>terrainAt(s,p.x,p.y,levelOf(p)),setTerrain:(p,kind)=>setWorldTerrain(s,p,kind)
   },
@@ -209,19 +210,37 @@ function worldLevelLosHash(s:GameState,level:number):number{
  return h>>>0;
 }
 /** Every tile in any of the sets once, in first-seen order. The buffer holds one entry per tile. */
-function unionTiles(sets:readonly Set<number>[],buffer:Uint8Array):number[]{
+function unionTiles(sets:readonly Iterable<number>[],buffer:Uint8Array):number[]{
  const tiles:number[]=[];buffer.fill(0);
  for(const set of sets)for(const tile of set)if(!buffer[tile]){buffer[tile]=1;tiles.push(tile);}
  return tiles;
 }
+/**
+ * The explored sets as the last refresh left them, with one entry per tile, which is cheaper to ask than the set.
+ * Sets of one group hold the same ground.
+ */
+const exploredGround=new WeakMap<Set<number>,{size:number;group:object;tiles:Uint8Array}>();
+/** One entry per tile, not zero where the player has explored. Do not change it. */
+function exploredTiles(s:GameState,side:Side):Uint8Array {
+ const set=s.explored[side],known=exploredGround.get(set);if(known?.size===set.size)return known.tiles;
+ const tiles=new Uint8Array(s.width*s.height*(s.world?.levels.length??1));for(const tile of set)tiles[tile]=1;return tiles;
+}
+/** Allies who share vision see the same tiles, so they share one set. */
+function fillVisible(sets:Set<number>[],members:readonly Side[],tiles:readonly number[]):void{
+ const first=members[0];let set=sets[first];
+ for(let side=0;side<first;side++)if(sets[side]===set){set=new Set();break;}
+ set.clear();for(let i=0;i<tiles.length;i++)set.add(tiles[i]);
+ for(const side of members)sets[side]=set;
+}
 export function refreshVisibility(s:GameState):void{
  updateBeacons(s,false);
  const visSets=s.visible,expSets=s.explored,playerCount=s.players.length;
- for(let i=0;i<visSets.length;i++)visSets[i].clear();
  let tileCache=visibilityTileCaches.get(s);
  if(!tileCache){tileCache=new Map();visibilityTileCaches.set(s,tileCache);}
  const sw=s.width,sh=s.height,area=sw*sh,hasWorld=!!s.world;
  const seenBy=new Uint8Array(area*(s.world?.levels.length??1)); // One bit per side.
+ // The tiles each side sees, in the order they are found. Saves keep the order of the sets, so it must not change.
+ const found:number[][]=visSets.map(()=>[]);
  let levelHashes:number[]|undefined;
  if(hasWorld){
   const lvls=s.world!.levels;
@@ -271,16 +290,16 @@ export function refreshVisibility(s:GameState):void{
    for(let k=0;k<tiles.length;k++){
     const key=tiles[k];
     for(let other=0;other<playerCount;other++){
-     if(teams[other]===team){visSets[other].add(key);expSets[other].add(key);}
+     if(teams[other]===team&&!(seenBy[key]&(1<<other))){seenBy[key]|=1<<other;found[other].push(key);}
     }
    }
   }else{
-   const vis=visSets[side],exp=expSets[side];
-   // Neighbouring units see mostly the same tiles. Add each tile to the sets once per side.
+   // Neighbouring units see mostly the same tiles. Take each tile once per side.
+   const own=found[side],bit=1<<side;
    for(let k=0;k<tiles.length;k++){
     const key=tiles[k];
-    if(seenBy[key]&(1<<side))continue;
-    seenBy[key]|=1<<side;vis.add(key);exp.add(key);
+    if(seenBy[key]&bit)continue;
+    seenBy[key]|=bit;own.push(key);
    }
   }
  }
@@ -289,22 +308,33 @@ export function refreshVisibility(s:GameState):void{
   for(let i=0;i<entities.length;i++)if(entities[i].hp>0)liveIds.add(entities[i].id);
   for(const id of tileCache.keys())if(!liveIds.has(id))tileCache.delete(id);
  }
- if(s.sharedVision){
-  const seenTeams=new Set<number>();
-  for(let i=0;i<playerCount;i++){
-   const team=teams[i];
-   if(seenTeams.has(team))continue;
-   seenTeams.add(team);
-   const members:Side[]=[];
-   for(let side=0;side<playerCount;side++)if(teams[side]===team)members.push(side as Side);
-   if(members.length<=1)continue;
-   const visible=unionTiles(members.map(side=>visSets[side]),seenBy),explored=unionTiles(members.map(side=>expSets[side]),seenBy);
+ // Most tiles were explored before, so collect the few that were not.
+ const ground=expSets.map(set=>{
+  const known=exploredGround.get(set);if(known?.size===set.size&&known.tiles.length===seenBy.length)return known;
+  const tiles=new Uint8Array(seenBy.length);for(const tile of set)tiles[tile]=1;
+  const read={size:set.size,group:{},tiles};exploredGround.set(set,read);return read;
+ });
+ const explore=(side:number,tile:number)=>{const {tiles}=ground[side];if(tiles[tile])return false;tiles[tile]=1;expSets[side].add(tile);return true;};
+ const discovered=found.map((tiles,side)=>{const added:number[]=[];for(let k=0;k<tiles.length;k++)if(explore(side,tiles[k]))added.push(tiles[k]);return added;});
+ const seenTeams=new Set<number>();
+ for(let i=0;i<playerCount;i++){
+  const team=teams[i],members:Side[]=[];
+  if(seenTeams.has(team))continue;
+  if(s.sharedVision){seenTeams.add(team);for(let side=i;side<playerCount;side++)if(teams[side]===team)members.push(side as Side);}
+  if(members.length<=1){fillVisible(visSets,[i as Side],found[i]);ground[i].group={};continue;}
+  fillVisible(visSets,members,unionTiles(members.map(side=>found[side]),seenBy));
+  // Allies who already knew the same ground only need each other's discoveries.
+  if(members.every(side=>ground[side].group===ground[i].group)){
+   for(const side of members)for(const ally of members)if(ally!==side)for(const tile of discovered[ally])explore(side,tile);
+  }else{
+   const explored=unionTiles(members.map(side=>expSets[side]),seenBy),group={};
    for(const side of members){
-    visSets[side].clear();for(const tile of visible)visSets[side].add(tile);
-    if(expSets[side].size<explored.length)for(const tile of explored)expSets[side].add(tile);
+    if(expSets[side].size<explored.length)for(const tile of explored)explore(side,tile);
+    ground[side].group=group;
    }
   }
  }
+ for(let side=0;side<playerCount;side++)ground[side].size=expSets[side].size;
  bumpVisibilityRevision(s);
 }
 function updatePopulation(s:GameState):void{
@@ -409,7 +439,7 @@ function placeFoundation(s:GameState,side:Side,def:BuildingDef,at:Vec,level:numb
  const shoves:{e:Entity;x:number;y:number}[]=[];
  for(const u of overlapping){const dest=shovePoint(s,{side,role:def.role,definitionId},at.x,at.y,def.size,level);if(!dest)return undefined;shoves.push({e:u,...dest});}
  p.wood-=def.cost.wood;p.ore-=def.cost.ore;p.crystal-=def.cost.crystal;const b=spawnEntity(s,side,'building',def.role,at.x,at.y,0,definitionId,level);recordEconomyPaid(s,b,def.cost);
- for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;invalidateNavigation(s,shove.e);}
+ for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;noteMoved(shove.e);invalidateNavigation(s,shove.e);}
  return b;
 }
 function applyCommand(s:GameState,side:Side,c:Command):boolean{
@@ -693,9 +723,10 @@ function resolveProjectiles(s:GameState):void {
  s.projectiles=pending;
 }
 function die(s:GameState,e:Entity,text?:string,sourceSide?:Side):void{if(e.animation==='death')return;const carried=e.carried;onEconomyDeath(s,e,economyHooks);for(const body of [...e.factionState?.corpseCargo??[],...e.factionState?.deliveredCorpses??[]])if(body.expires>s.time)s.corpses.push({...body,x:e.x,y:e.y,level:e.level});if(e.factionState){delete e.factionState.corpseCargo;delete e.factionState.deliveredCorpses;}if(sourceSide!==undefined)recordFactionDeath(s,e,sourceSide);recordTacticsDeath(s,e);commanderDied(s,e);commanderArtifact(s,e);dropArtifacts(s,e);if(s.specialists)s.specialists.structures=s.specialists.structures.filter(item=>item.entityId!==e.id);if(e.kind==='building')refundQueue(s,e);if(e.kind==='unit'&&!e.illusion&&!e.raised)s.corpses.push({id:e.id,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level}),expires:s.time+45});e.hp=0;e.animation='death';e.animTime=0;e.order={type:'idle'};delete e.orderQueue;runtime(s).queuedGather.delete(e.id);e.path=[];const event=emit(s,'death',e,undefined,text);if(carried>0)event.amount=carried;}
+const nearEnemies:Entity[]=[];
 function enemy(s:GameState,e:Entity,max:number,onlyInRange=false):Entity|undefined{
  let best:Entity|undefined,bestDist=Infinity;
- const entities=s.entities,teams=s.teams,eTeam=teams[e.side],ex=e.x,ey=e.y,eLevel=e.level??0,eSide=e.side;
+ const entities=entitiesNear(s,e.x,e.y,max+3,nearEnemies),teams=s.teams,eTeam=teams[e.side],ex=e.x,ey=e.y,eLevel=e.level??0,eSide=e.side;
  const aabbMax=max+3;
  for(let i=0;i<entities.length;i++){
   const b=entities[i];
@@ -959,7 +990,7 @@ function resolveHits(s:GameState):void{
 /** An engine that changes hands inside a gate would be stuck there. */
 function leaveGate(s:GameState,e:Entity):void {
  if(walkable(s,e.x,e.y,levelOf(e),e.side))return;
- const free=openDestination(s,e,e,e.side);if(free){e.x=free.x;e.y=free.y;invalidateNavigation(s,e);}
+ const free=openDestination(s,e,e,e.side);if(free){e.x=free.x;e.y=free.y;noteMoved(e);invalidateNavigation(s,e);}
 }
 function moveNeutral(s:GameState,actor:Entity|NeutralCreature,to:Vec,dt:number,reach:number):boolean {
  if('side' in actor)return move(s,actor,to,dt,reach);if(!sameLevel(actor,to))return false;
@@ -1081,8 +1112,10 @@ function applyStep(s:GameState,dt:number):void{
   // Alternate the order. Whoever moves second may shoot first at a unit that just came into range, and players' units
   // stand in the list in the order of their corners.
   const forward=s.tick%2===0;
+  beginNear(s);let previous:Entity|undefined;
   for(let i=0;i<stepCount;i++){
    const e=entities[forward?i:stepCount-1-i];
+   if(previous)noteMoved(previous);previous=e;
    e.animTime+=dt;
    if(e.hp<=0){if(e.kind==='building'&&e.queue.length)refundQueue(s,e);continue;}
    if(e.expires&&s.time>=e.expires){die(s,e);continue;}
@@ -1151,6 +1184,7 @@ function applyStep(s:GameState,dt:number):void{
    else if(o.type==='attackMove'&&movementOrder(s,e,o,dt,.65))finishOrder(s,e);
    if(isCavalry)updateCharge(s,e,beforePos,dt);
   }
+  endNear();
   if(s.world){stepWorldActions(s);stepNeutralWorld(s,dt,hooks.neutral);}
   resolveProjectiles(s);resolveHits(s);updateBeacons(s);refreshFormations(s);
   if(s.economy)for(let i=0;i<s.entities.length;i++){const actor=s.entities[i];if(actor.hp<=0)onEconomyDeath(s,actor,economyHooks);}
@@ -1160,7 +1194,7 @@ function applyStep(s:GameState,dt:number):void{
   }
   separateUnits(s);
   const {gates}=getActiveIndex(s)!;if(gates.length&&s.tick%GATE_TICKS===0)stepGates(s,gates);
- }finally{endActiveIndex(s);}
+ }finally{endNear();endActiveIndex(s);}
  {
   let dropDead=false;
   for(let i=0;i<s.entities.length;i++){const e=s.entities[i];if(e.hp<=0&&e.animTime>=1.2){dropDead=true;break;}}
@@ -1204,18 +1238,23 @@ function aiRecruitDefinitions(s:GameState,side:Side):UnitDef[] {
 }
 /** Recovery considers only recruits the AI can select at its current age. */
 function hasRecoverableAiIncome(s:GameState,side:Side,owned=s.entities.filter(e=>e.side===side&&alive(e))):boolean {
- const scope=aiRecoveryScopes.get(s);if(!scope)return computeRecoverableAiIncome(s,side,owned);
+ const plan=aiRecruitPlan(s,side,owned);if(typeof plan==='boolean')return plan;
+ const scope=aiRecoveryScopes.get(s);if(!scope)return computeRecoverableAiIncome(s,side,owned,plan);
  const p=s.players[side];
  // Commands in this batch can charge banks/queues, add buildings, or open gates.
  // Terrain, worker positions, cargo, resources and visibility stay fixed until
  // the batch ends. Include every command-mutable route or budget dependency.
  const key=JSON.stringify([p.wood,p.ore,p.crystal,p.population,p.cap,playerAge(p),s.nextId,owned.map(e=>[e.id,e.role,e.hp,e.progress,e.queue,e.order,runtime(s).returning.has(e.id)]),s.entities.filter(e=>e.kind==='building'&&(e.side===side||isVisible(s,side,e.x,e.y,levelOf(e)))).map(e=>[e.id,e.gateBarred,e.progress===1])]);
  const cached=scope.get(side);if(cached?.key===key)return cached.value;
- const value=computeRecoverableAiIncome(s,side,owned);scope.set(side,{key,value});return value;
+ const value=computeRecoverableAiIncome(s,side,owned,plan);scope.set(side,{key,value});return value;
 }
+/** A worker this close to a deposit most often has a clear line to it. */
+const NEARBY_WORKER=5;
 interface AiRecoveryViewCache { exploredSize:number; worldRev:number; terrainRev:number; terrainRef:GameState['terrain']; view:GameState }
 const aiRecoveryViews=new WeakMap<GameState,Map<Side,AiRecoveryViewCache>>();
-function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolean {
+interface AiRecruitPlan { definitions:UnitDef[]; recruits:UnitDef[]; workers:Entity[]; depots:Entity[]; buildings:Entity[] }
+/** The answer, when the bank and the buildings alone decide it. Otherwise what the player could recruit and with whom. */
+function aiRecruitPlan(s:GameState,side:Side,owned:Entity[]):boolean|AiRecruitPlan {
  const p=s.players[side],f=factionFor(s,side),age=playerAge(p),buildings=owned.filter(e=>e.kind==='building');
  // Queued recruits have already been charged, including named custom definitions.
  if(p.population<p.cap&&buildings.some(b=>b.role==='barracks'&&b.progress===1&&b.queue.some(role=>role!=='worker')))return true;
@@ -1223,14 +1262,18 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
  if(!barracks&&(buildingAgeRequired(factory)>age||!isNormalBuildingDefinition(factory)))return false;
  const definitions=aiRecruitDefinitions(s,side),recruits=definitions.filter(d=>d.role!=='worker').map(d=>({...d,cost:{wood:d.cost.wood+factoryCost.wood,ore:d.cost.ore+factoryCost.ore,crystal:d.cost.crystal+factoryCost.crystal}}));
  if(!recruits.length)return false;
- const kinds=['wood','ore','crystal'] as const,bank:Cost={wood:p.wood,ore:p.ore,crystal:p.crystal};
- if(barracks?.progress===1&&recruits.some(d=>kinds.every(kind=>bank[kind]>=d.cost[kind])))return true;
+ const bank:Cost=p;
+ if(barracks?.progress===1&&recruits.some(d=>COST_KINDS.every(kind=>bank[kind]>=d.cost[kind])))return true;
  const workers=owned.filter(e=>e.kind==='unit'&&e.role==='worker'&&!e.illusion);
- if(workers.length&&recruits.some(d=>kinds.every(kind=>bank[kind]>=d.cost[kind])))return true;
+ if(workers.length&&recruits.some(d=>COST_KINDS.every(kind=>bank[kind]>=d.cost[kind])))return true;
  if(s.incomeFactors[side]<=0)return false;
- const nodes=s.resources.filter(n=>n.amount>0&&isVisible(s,side,n.x,n.y,levelOf(n)));
  const depots=buildings.filter(b=>b.progress===1&&(b.role==='hq'||b.role==='depot'));
- if(!depots.length)return false;
+ return depots.length?{definitions,recruits,workers,depots,buildings}:false;
+}
+const COST_KINDS=['wood','ore','crystal'] as const;
+function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[],{definitions,recruits,workers,depots,buildings}:AiRecruitPlan):boolean {
+ const p=s.players[side],kinds=COST_KINDS,bank:Cost={wood:p.wood,ore:p.ore,crystal:p.crystal};
+ const nodes=s.resources.filter(n=>n.amount>0&&isVisible(s,side,n.x,n.y,levelOf(n)));
  // Unknown terrain stays optimistic. Hidden rocks, deposits and structures must
  // not alter an owned command or reveal whether an economy can recover.
  const cells=s.width*s.height,known=s.explored[side],worldRev=s.world?.revision??0,tRev=terrainRevision(s);
@@ -1238,8 +1281,8 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
  let cachedView=viewMap.get(side);
  const viewEntities=s.entities.filter(e=>e.side===side||isVisible(s,side,e.x,e.y,levelOf(e)));
  if(!cachedView||cachedView.exploredSize!==known.size||cachedView.worldRev!==worldRev||cachedView.terrainRev!==tRev||cachedView.terrainRef!==s.terrain){
-  const terrain=s.terrain.map((tile,index)=>known.has(index)?tile:'grass');
-  const world=s.world?{...s.world,levels:s.world.levels.map(level=>({...level,terrain:level.terrain.map((tile,index)=>known.has(level.id*cells+index)?tile:'grass'),elevation:level.elevation.map((height,index)=>known.has(level.id*cells+index)?height:0)}))}:undefined;
+  const seen=exploredTiles(s,side),terrain=s.terrain.map((tile,index)=>seen[index]?tile:'grass');
+  const world=s.world?{...s.world,levels:s.world.levels.map(level=>({...level,terrain:level.terrain.map((tile,index)=>seen[level.id*cells+index]?tile:'grass'),elevation:level.elevation.map((height,index)=>seen[level.id*cells+index]?height:0)}))}:undefined;
   if(cachedView){
    Object.assign(cachedView.view,s,{entities:viewEntities,resources:nodes,terrain,world});
    cachedView.exploredSize=known.size;cachedView.worldRev=worldRev;cachedView.terrainRev=tRev;cachedView.terrainRef=s.terrain;
@@ -1271,33 +1314,68 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   }
  }
  if(!budgets.length)return false;
- const delivery=(from:Vec):boolean=>{
-  const depot=depots.filter(b=>sameLevel(b,from)).sort((a,b)=>distance(from,a)-distance(from,b))[0];
-  if(!depot)return false;
+ // Workers share deposits, and deposits share places to stand at.
+ const delivered=new Map<string,boolean>();
+ const delivery=(from:Vec):boolean=>{const key=`${from.x},${from.y},${from.level??0}`;let value=delivered.get(key);if(value===undefined)delivered.set(key,value=canDeliver(from));return value;};
+ const nearestDepot=(from:Vec):Entity|undefined=>depots.filter(b=>sameLevel(b,from)).sort((a,b)=>distance(from,a)-distance(from,b))[0];
+ const deliversDirectly=(from:Vec,depot:Entity):boolean=>{
   const reach=radius(s,depot)+1,d=distance(from,depot);
   if(d<=reach)return true;
   const approach={x:depot.x+(from.x-depot.x)/d*reach,y:depot.y+(from.y-depot.y)/d*reach,...(from.level===undefined?{}:{level:from.level})};
-  return segmentWalkable(view,from,approach,side)||hasRoute(view,from,depot,reach,side);
+  return segmentWalkable(view,from,approach,side);
+ };
+ const canDeliver=(from:Vec):boolean=>{
+  const depot=nearestDepot(from);
+  return !!depot&&(deliversDirectly(from,depot)||hasRoute(view,from,depot,radius(s,depot)+1,side));
  };
  const cargo:Cost={wood:0,ore:0,crystal:0};
- const harvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
-  if(!sameLevel(from,node))return undefined;
-  const d=distance(from,node);if(d<=1.2&&walkable(view,from.x,from.y,levelOf(from),side))return from;
-  const approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
-  if(segmentWalkable(view,from,approach,side))return approach;
+ const distantHarvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
   const endpoint=route(view,from,node,1.1,side).at(-1);if(!endpoint)return undefined;
   if(distance(endpoint,node)<=1.2)return endpoint;
   return route(view,from,node,1,side).at(-1);
  };
- // Most often every place to stand at a deposit can deliver, so no search is needed to pick one.
- const canHarvest=(from:Vec,node:ResourceNode):boolean=>{
-  const ends=distance(from,node)>1.2?routeEnds(view,from,node,1.1,side):undefined;
-  if(ends?.some(end=>distance(end,node)<=1.2)&&ends.every(delivery)){
-   const d=distance(from,node),approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
-   return !segmentWalkable(view,from,approach,side)||delivery(approach);
-  }
-  const point=harvestPoint(from,node);return !!point&&delivery(point);
+ /** Where a worker beside a deposit, or with a clear line to it, stands to gather. */
+ const directHarvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
+  if(!sameLevel(from,node))return undefined;
+  const d=distance(from,node);if(d<=1.2&&walkable(view,from.x,from.y,levelOf(from),side))return from;
+  const approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
+  return segmentWalkable(view,from,approach,side)?approach:undefined;
  };
+ const canHarvest=(from:Vec,node:ResourceNode):boolean=>{
+  if(!sameLevel(from,node))return false;
+  const direct=directHarvestPoint(from,node);if(direct)return delivery(direct);
+  // Most often every place to stand at a deposit can deliver, so no search is needed to pick one.
+  const ends=distance(from,node)>1.2?routeEnds(view,from,node,1.1,side):undefined;
+  if(ends?.some(end=>distance(end,node)<=1.2)&&ends.every(delivery))return true;
+  const point=distantHarvestPoint(from,node);return !!point&&delivery(point);
+ };
+ // Any worker will do, and the answers are kept: the budgets share their workers.
+ const harvestable=new Map<Vec[],Map<ResourceNode,boolean>>();
+ const someHarvest=(collectors:Vec[],node:ResourceNode):boolean=>{
+  let known=harvestable.get(collectors);if(!known)harvestable.set(collectors,known=new Map());
+  let value=known.get(node);
+  if(value===undefined)known.set(node,value=collectors.some(worker=>canHarvest(worker,node)));
+  return value;
+ };
+ /** Deposits that a worker nearby plainly gathers from. Finding them needs no map of the ground. */
+ const plainlyHarvest=(collectors:Vec[],node:ResourceNode):boolean=>collectors.some(worker=>{
+  if(distance(worker,node)>NEARBY_WORKER)return false;
+  const point=directHarvestPoint(worker,node),depot=point&&nearestDepot(point);return !!depot&&deliversDirectly(point!,depot);
+ });
+ // Each deposit and each cargo load is finite and can be counted only once.
+ const enough=(harvests:typeof someHarvest)=>budgets.some(budget=>{
+  const obtainable:Cost={wood:budget.bank.wood+cargo.wood,ore:budget.bank.ore+cargo.ore,crystal:budget.bank.crystal+cargo.crystal};
+  for(const kind of kinds){
+   const required=Math.max(...recruits.map(d=>d.cost[kind]));if(obtainable[kind]>=required)continue;
+   for(const node of nodes.filter(n=>n.kind===kind)){
+    if(harvests(budget.collectors,node))obtainable[kind]+=node.amount*s.incomeFactors[side];
+    if(obtainable[kind]>=required)break;
+   }
+  }
+  return recruits.some(d=>kinds.every(kind=>obtainable[kind]>=d.cost[kind]));
+ });
+ // More deposits and cargo never make the answer worse. The plain ones are most often enough.
+ if(enough(plainlyHarvest)||enough(someHarvest))return true;
  for(const worker of workers){
   if(worker.carried<=0||!delivery(worker))continue;
   const gathering=worker.order.type==='gather',available=worker.order.type==='idle'||gathering;
@@ -1308,22 +1386,15 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[]):boolea
   const trigger=available&&nodes.some(node=>sameLevel(node,worker)&&(node.kind!==worker.carriedKind||canHarvest(worker,node)));
   if(returning||trigger)cargo[worker.carriedKind]+=worker.carried*s.incomeFactors[side];
  }
- // Each deposit and each cargo load is finite and can be counted only once.
- return budgets.some(budget=>{
-  const obtainable:Cost={wood:budget.bank.wood+cargo.wood,ore:budget.bank.ore+cargo.ore,crystal:budget.bank.crystal+cargo.crystal};
-  for(const kind of kinds){
-   const required=Math.max(...recruits.map(d=>d.cost[kind]));if(obtainable[kind]>=required)continue;
-   for(const node of nodes.filter(n=>n.kind===kind)){
-    if(budget.collectors.some(worker=>canHarvest(worker,node)))obtainable[kind]+=node.amount*s.incomeFactors[side];
-    if(obtainable[kind]>=required)break;
-   }
-  }
-  return recruits.some(d=>kinds.every(kind=>obtainable[kind]>=d.cost[kind]));
- });
+ return kinds.some(kind=>cargo[kind]>0)&&enough(someHarvest);
  }
 }
 function coordinatedAiTeam(s:GameState,side:Side):boolean {
- return s.rules.mode==='annihilation'&&hasRecoverableAiIncome(s,side)&&playerSides(s).filter(other=>s.controllers[other]==='ai'&&!s.eliminated[other]&&isAllied(s,side,other)&&hasRecoverableAiIncome(s,other)).length>1;
+ if(s.rules.mode!=='annihilation')return false;
+ const team=playerSides(s).filter(other=>s.controllers[other]==='ai'&&!s.eliminated[other]&&isAllied(s,side,other));
+ if(team.length<2||!hasRecoverableAiIncome(s,side))return false;
+ // Two commanders make a team, so the search for income stops at the second.
+ let able=0;return team.some(other=>hasRecoverableAiIncome(s,other)&&++able>1);
 }
 function runTeamCoordination(s:GameState):void {
  const rt=runtime(s),reports:TeamAiReport[]=[];

@@ -16,6 +16,14 @@ it('reproduces the headless match at a non-round tick before transferring contro
   expect(stateHash(actual)).toBe(stateHash(expected));
 });
 
+it('sets up teams of computer players', () => {
+  const scenario = parseScenario(new URLSearchParams('teams=2v1v1&mapSize=large&seed=3&ticks=20'));
+  expect(parseScenario(new URL(scenarioUrl(scenario)).searchParams)).toEqual(scenario);
+  const state = setupScenario(scenario);
+  expect(state.teams).toEqual([0, 0, 1, 2]);
+  expect(state.controllers).toEqual(['ai', 'ai', 'ai', 'ai']);
+});
+
 it('stops advancing at match end', () => {
   const state = setupScenario(parseScenario(new URLSearchParams()));
   state.winner = 0;
@@ -23,7 +31,7 @@ it('stops advancing at match end', () => {
   expect(state.tick).toBe(0);
 });
 
-it.each(['ticks=-1', 'ticks=54001', 'seed=4294967296', 'seed=', 'faction=constructor', 'mapSize=bad', 'opponent=__proto__'])(
+it.each(['ticks=-1', 'ticks=54001', 'seed=4294967296', 'seed=', 'faction=constructor', 'mapSize=bad', 'opponent=__proto__', 'teams=4v5', 'teams=2', 'teams=0v2'])(
   'rejects invalid scenario parameter %s', query => {
     expect(() => parseScenario(new URLSearchParams(query))).toThrow();
   },

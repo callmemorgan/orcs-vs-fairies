@@ -261,11 +261,22 @@ function copyJson(value:unknown):unknown {
 }
 const TEXT_ENCODER=new TextEncoder();
 function checkSize(value:unknown):void {if(TEXT_ENCODER.encode(JSON.stringify(value)).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');}
+/** Everything a save holds. It still shares objects with the match, so copy or post it before the next step. */
+export interface SaveSnapshot {state:Record<string,unknown>;runtime:RuntimeSnapshot}
+export function snapshotGame(state:GameState):SaveSnapshot {
+ return {state:{...state,explored:state.explored.map(set=>[...set]),visible:state.visible.map(set=>[...set])},runtime:captureRuntime(state)};
+}
 export function saveGame(state:GameState,options:{omitScenarioBinding?:boolean}={}):SaveEnvelope {
- const fields={...state};
+ const snapshot=snapshotGame(state);
  // Scenario checkpoints store this binding beside the game envelope.
- if(options.omitScenarioBinding)delete fields.scenario;
- const envelope=copyJson({format:'orcs-vs-fairies-save',version:SAVE_VERSION,state:{...fields,explored:state.explored.map(set=>[...set]),visible:state.visible.map(set=>[...set])},runtime:captureRuntime(state)});
+ if(options.omitScenarioBinding)delete snapshot.state.scenario;
+ return sealSave(snapshot);
+}
+/** Copies a snapshot into a checked save. */
+export function sealSave({state,runtime}:SaveSnapshot):SaveEnvelope {
+ // The fog is most of a save and holds nothing but numbers, which are checked below. Only the rest needs the careful copy.
+ const envelope=copyJson({format:'orcs-vs-fairies-save',version:SAVE_VERSION,state:{...state,explored:[],visible:[]},runtime}) as SaveEnvelope;
+ for(const key of ['explored','visible'] as const)envelope.state[key]=(state[key] as number[][]).map(tiles=>tiles.slice());
  checkSize(envelope);validateCurrent(envelope);
  if(completeCurrentState(envelope.state as unknown as GameState)){checkSize(envelope);validateCurrent(envelope);}
  return envelope;

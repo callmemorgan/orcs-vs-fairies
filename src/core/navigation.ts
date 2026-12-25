@@ -514,6 +514,7 @@ function searchBuffers(grid: Grid): SearchBuffers {
 function regionsOf(grid: Grid): Int32Array {
   if (grid.regions) return grid.regions;
   const { width, exits, blocked } = grid, cells = blocked.length;
+  const steps = NEIGHBOR_DX.map((dx, dir) => NEIGHBOR_DY[dir] * width + dx);
   const regions = grid.regionBuffer ??= new Int32Array(cells);
   regions.fill(0);
   // Each cell is stacked once, so the search's parent list is big enough to hold the stack.
@@ -524,10 +525,9 @@ function regionsOf(grid: Grid): Int32Array {
     regions[seed] = ++region;
     stack[depth++] = seed;
     while (depth > 0) {
-      const k = stack[--depth], mask = exits[k];
-      for (let dir = 0; dir < 8; dir++) {
-        if (!(mask & (1 << dir))) continue;
-        const n = k + NEIGHBOR_DY[dir] * width + NEIGHBOR_DX[dir];
+      const k = stack[--depth];
+      for (let mask = exits[k]; mask; mask &= mask - 1) {
+        const n = k + steps[31 - Math.clz32(mask & -mask)];
         if (!regions[n]) { regions[n] = region; stack[depth++] = n; }
       }
     }

@@ -32,7 +32,9 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 
 ## Speed
 
-- The simulation shares the browser's main thread with the interface. On large maps with many computer players a single step can still take more than 25 ms, which shows as a brief stutter. See [the measurements](SIMULATION_PERFORMANCE.md#measurements).
+- The simulation shares the browser's main thread with the interface. In a large match with many computer players an occasional step still takes 10 to 15 ms on a fast computer, so a slow one can drop a frame. See [the measurements](SIMULATION_PERFORMANCE.md#measurements).
+- Saving by hand, opening the list of saves and leaving the page still check saves on the main thread. In a match of eight players that can take most of a second. Only regular autosaves work in the background.
+- With an NVIDIA card on Linux and Chrome's usual OpenGL drawing, units can still be missing for a single frame in a crowd, in about 1 of 1,000 frames. `src/game/buffer-order.ts` made it far rarer. Vulkan did not show it.
 - The [browser benchmark](PERFORMANCE_PROTOCOL.md) measures one 100-unit scene on the computer that runs it. It does not predict other hardware.
 
 ## Battle effects

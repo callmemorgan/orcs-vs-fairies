@@ -1,15 +1,17 @@
 import { decodeSessionFile, createSessionFile, SaveRepository } from '../core/session-storage';
-import type { SessionFile } from '../core/session-storage';
+import type { SessionFile, SessionSnapshot } from '../core/session-storage';
+import { snapshotGame } from '../core/saves';
 import { replayRulesCompatible } from '../core/replays';
-import type { ReplayArchive } from '../core/replays';
-import type { SaveEnvelope } from '../core/saves';
+import type { MatchRecorder, ReplayArchive } from '../core/replays';
 import type { GameState } from '../core/types';
 import { errorText, type App } from './app';
+import { BackgroundSave } from './background-save';
 import { verifyArchive } from './replay-control';
 
 /** Save files, imports and autosaves of local matches. */
 export class SaveControl {
   readonly repository = new SaveRepository(localStorage);
+  private readonly background = new BackgroundSave(this.repository);
   private lastAutosave = 0;
   /** Autosaves stop after one failure, so a full disk does not report itself every minute. */
   private autosaveFailed = false;
@@ -51,21 +53,54 @@ export class SaveControl {
     this.lastAutosave = this.app.match.scene?.state.time ?? 0;
   }
 
+  /** Called after each step. `force` saves at once, because the page may be about to close. */
   autosave(force = false) {
-    const { match, replay, benchmark, shell } = this.app;
+    const { match, replay, benchmark } = this.app;
     if (!match.scene || !match.recorder || replay.player || benchmark || this.autosaveFailed) return;
-    const { time } = match.scene.state;
+    const { state } = match.scene;
     try {
       const settings = this.repository.getAutosave();
-      if (!settings.enabled || !force && time - this.lastAutosave < settings.intervalSeconds) return;
-      const file = this.file();
-      replay.keepSave(file.game as SaveEnvelope, file.replay!);
-      this.repository.save('Autosave', file, true);
-      this.lastAutosave = time;
+      if (!settings.enabled || !force && state.time - this.lastAutosave < settings.intervalSeconds) return;
+      this.lastAutosave = state.time;
+      if (force || !this.background.available) this.saveAtOnce();
+      // The step that called this is over soon. Copying the match can wait for the picture.
+      else if (!this.background.busy) setTimeout(() => this.saveInBackground(state));
     } catch (error) {
-      this.autosaveFailed = true;
-      shell.notice(`Autosave stopped: ${errorText(error, 'storage is unavailable')}`);
+      this.stopAutosave(error);
     }
+  }
+
+  private saveAtOnce() {
+    this.background.cancel();
+    const file = this.file();
+    this.app.replay.keepSave({ tick: file.game.state.tick, text: JSON.stringify({ save: file.game, archive: file.replay }) });
+    this.repository.save('Autosave', file, true);
+  }
+
+  private saveInBackground(state: GameState) {
+    const { match, replay } = this.app, current = () => match.scene?.state === state && !!match.recorder && !replay.player;
+    // The match may have ended or closed since the step.
+    if (!current()) return;
+    try {
+      const { tick } = state;
+      this.background.save('Autosave', this.snapshot(state, match.recorder!), {
+        done: text => { if (current()) replay.keepSave({ tick, text }); },
+        failed: error => this.stopAutosave(error),
+        unavailable: () => { if (current()) this.autosave(true); },
+      });
+    } catch (error) {
+      this.stopAutosave(error);
+    }
+  }
+
+  private snapshot(state: GameState, recorder: MatchRecorder): SessionSnapshot {
+    const { battlePanels, campaign } = this.app;
+    return { game: snapshotGame(state), recording: recorder.snapshot(), planning: battlePanels?.planning.snapshot() ?? undefined, scenarioProfile: campaign.snapshot() };
+  }
+
+  private stopAutosave(error: unknown) {
+    this.autosaveFailed = true;
+    this.app.shell.notice(`Autosave stopped: ${errorText(error, 'storage is unavailable')}`);
   }
 
   /** Opens a save. Its recording must replay without errors before the match changes. */

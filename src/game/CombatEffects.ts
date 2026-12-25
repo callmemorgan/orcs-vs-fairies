@@ -6,6 +6,10 @@ interface Effect { kind: 'complete' | 'target'; at: Vec; color: number; size: nu
 /** Keeps a huge match from drawing more signals than anyone can read. */
 const MAX_EFFECTS = 60;
 
+/** Phaser draws every circle with 100 corners. A battle has hundreds of small ones, which look round with far fewer. */
+const corners = (radius: number) => Math.max(8, Math.min(32, Math.ceil(5 + radius * 1.1)));
+const disc = (g: Phaser.GameObjects.Graphics, x: number, y: number, radius: number) => g.fillEllipse(x, y, radius * 2, radius * 2, corners(radius));
+
 const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
 
 /**
@@ -52,6 +56,6 @@ function drawEffect(g: Phaser.GameObjects.Graphics, { kind, at, color, size, see
   g.lineStyle(3, color, 1 - t).strokeEllipse(at.x, at.y, width, width / 2);
   for (let i = 0; i < 9; i++) {
     const x = at.x + Math.cos(seed + i * .7) * size * 26, y = at.y + Math.sin(seed + i * .7) * size * 13 - easeOut(t) * (34 + i * 5);
-    g.fillStyle(0xfff0bd, .9 * (1 - t)).fillCircle(x, y, 2.2);
+    disc(g.fillStyle(0xfff0bd, .9 * (1 - t)), x, y, 2.2);
   }
 }

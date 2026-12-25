@@ -1,3 +1,4 @@
+import { noteMoved } from './near-index';
 import { DIRECTIONS_32 } from './geometry';
 import { ECONOMY_BUILDINGS, ECONOMY_CARAVAN, ECONOMY_RULES } from './economy-definitions';
 import { createEconomyState, distance, economicState, economyMessage, ensureEconomy, payCost, RESOURCE_KINDS, zeroCost, levelOf, sameLevel } from './economy-common';
@@ -55,7 +56,7 @@ function buildEconomic(s:GameState,side:Side,c:Extract<EconomyCommand,{type:'bui
  }
  if(!payCost(s.players[side],def.cost))return false;
  const entity=hooks.spawn(s,side,'building','depot',p.x,p.y,0,def.id,level);
- for(const shove of shoves){shove.entity.x=shove.point.x;shove.entity.y=shove.point.y;hooks.invalidateNavigation(s,shove.entity);}
+ for(const shove of shoves){shove.entity.x=shove.point.x;shove.entity.y=shove.point.y;noteMoved(shove.entity);hooks.invalidateNavigation(s,shove.entity);}
  markDefinition(entity,def.id);entity.maxHp=def.hp;entity.hp=def.hp*.1;
  economy.structures.push({entityId:entity.id,kind:c.kind,...(resource?{resourceId:resource.id}:{}),stock:zeroCost(),capacity:c.kind==='warehouse'?ECONOMY_RULES.warehouse.capacity:0,overcharge:false,nextIncident:s.time+ECONOMY_RULES.extractor.incidentSeconds});
  if(c.kind==='deep-mine')economy.deepSites.push(resource!.id);
