@@ -556,9 +556,9 @@ function wardWorthwhile(s:GameState,e:Entity):boolean{
  for(const ally of s.entities)if(ally.maxShield&&ally.kind==='unit'&&alive(ally)&&!ally.illusion&&isAllied(s,ally.side,e.side)&&distance(e,ally)<WARD_RADIUS){shielded++;missing+=Math.min(charge,ally.maxShield-(ally.shield??0));}
  return missing>0&&missing>=charge*Math.min(3,Math.ceil(shielded/2));
 }
-/** A Gravecaller raises bodies within so many tiles, and again after so many seconds. */
+/** A Gravecaller raises so many bodies at once from within so many tiles, and again after so many seconds. */
 export const RAISE_REACH=8;
-const RAISE_COOLDOWN=14;
+const RAISE_BODIES=3,RAISE_COOLDOWN=14;
 function useAbility(s:GameState,e:Entity):boolean{
  if((runtime(s).abilities.get(e.id)??0)>s.time)return false;const definition=unitDef(s,e),ability=definition.ability;if(!ability)return false;
  if(ability==='entrench'){
@@ -568,7 +568,7 @@ function useAbility(s:GameState,e:Entity):boolean{
  updatePopulation(s);let count=0;
  const delivered=e.factionState?.deliveredCorpses??[];
  for(const corpse of [...delivered,...s.corpses].sort((a,b)=>distance(e,a)-distance(e,b))){
- if(count>=2||s.players[e.side].population+reserved(s,e.side)>=s.players[e.side].cap)break;
+ if(count>=RAISE_BODIES||s.players[e.side].population+reserved(s,e.side)>=s.players[e.side].cap)break;
  const cached=delivered.includes(corpse),point=cached?openDestination(s,{x:e.x+.7,y:e.y+.7,level:levelOf(e)},e):corpse;
  if(corpse.expires<=s.time||!point||!cached&&(distance(e,corpse)>RAISE_REACH||!isVisible(s,e.side,corpse.x,corpse.y,levelOf(corpse)))||!walkable(s,point.x,point.y,levelOf(point)))continue;
  const raised=spawnEntity(s,e.side,'unit','melee',point.x,point.y,1,raisedDefinition.id,levelOf(point),e.definitionFaction);raised.hp=raised.maxHp*(knows(s,e,'grave-oath')?1:.5);raised.raised=true;raised.expires=s.time+(knows(s,e,'grave-oath')?60:35);raised.order={type:'attackMove',x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})};s.corpses=s.corpses.filter(c=>c.id!==corpse.id);if(e.factionState?.deliveredCorpses)e.factionState.deliveredCorpses=e.factionState.deliveredCorpses.filter(c=>c.id!==corpse.id);count++;updatePopulation(s);

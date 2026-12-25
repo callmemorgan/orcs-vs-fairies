@@ -36,7 +36,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  worker:unit('undead-worker','Gravedigger','worker',50,0,60,4,0,1.3,2.3,1.3,12,undefined,'Gather wood, ore and crystal. Raise and repair the necropolis.'),
  melee:unit('undead-melee','Boneguard','melee',45,15,115,14,1,1.4,2.35,1,24,undefined,'Cheap, fragile infantry. Fallen mortal troops leave corpses for Gravecallers.'),
  ranged:unit('undead-ranged','Gravebow','ranged',65,30,80,17,0,6.5,2.25,1.4,32,undefined,'Brittle archers. Keep a screen of Boneguards between them and the enemy.'),
- special:unit('undead-special','Gravecaller','special',110,80,95,12,0,5.5,2.1,1.6,48,'raise','Automatically (or Q) consumes up to 2 corpses within 8 tiles, raising half-health Boneguards for 35 seconds. 14s cooldown. Raised troops use population and cannot be raised again.')},buildings:{
+ special:unit('undead-special','Gravecaller','special',110,80,95,12,0,5.5,2.1,1.6,48,'raise','Automatically (or Q) consumes up to 3 corpses within 8 tiles, raising half-health Boneguards for 35 seconds. 14s cooldown. Raised troops use population and cannot be raised again.')},buildings:{
  hq:building('undead-hq','Necropolis','hq',240,120,1650,3,55,'Your stronghold. Trains Gravediggers and supports 12 population.'),
  depot:building('undead-depot','Ossuary','depot',100,0,500,2,22,'Resource drop-off. Adds 10 population capacity.'),
  barracks:building('undead-barracks','Crypt','barracks',160,50,800,3,35,'Trains Boneguards, Gravebows and Gravecallers.'),
@@ -119,7 +119,7 @@ export const ABILITIES={
  surge:{name:'Returning Tide',description:'Restore 35 HP to allies within 3.5 tiles and grant 25% movement speed for 6 seconds.',cooldown:20},
  ward:{name:'Restore Wards',description:'Restore 24 shield to friendly machines within 5 tiles.',cooldown:20},
  entrench:{name:'Emplace / Pack up',description:'Hold position and prepare for 3 seconds to gain armor and damage. Cannons also gain range. Movement cancels emplacement.',cooldown:0},
- raise:{name:'Raise Fallen',description:'Consume up to two nearby corpses to raise temporary Boneguards. Requires free population.',cooldown:14},
+ raise:{name:'Raise Fallen',description:'Consume up to three nearby corpses to raise temporary Boneguards. Requires free population.',cooldown:14},
  momentum:{name:'War Cry',description:'Build a burst of Fury. Sustained attacks keep the momentum alive.',cooldown:25},
  illusion:{name:'Veil Doubles',description:'Conjure two short-lived doubles that draw attacks and deal reduced damage.',cooldown:35},
  heal:{name:'Renewal',description:'Restore health to nearby friendly units.',cooldown:18}

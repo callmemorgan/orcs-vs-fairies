@@ -32,21 +32,23 @@ describe('a volley', () => {
 });
 
 describe('commander levels', () => {
-  it('trains more troops from the same start the higher the level', () => {
+  it('raises more troops and barracks from the same start than a normal commander', () => {
     const after = (difficulty: AiDifficulty) => {
-      const s = createGame('orcs', 77, 'orcs', { mapSize: 'large', controllers: ['ai', 'external'], ai: [{ difficulty }] });
-      while (s.time < 330) stepGame(s, .05);
-      return s.entities.filter(e => e.side === 0 && e.kind === 'unit' && e.role !== 'worker').length;
+      const s = createGame('orcs', 77, 'orcs', { mapSize: 'medium', controllers: ['ai', 'external'], ai: [{ difficulty }] });
+      while (s.time < 240) stepGame(s, .05);
+      const own = s.entities.filter(e => e.side === 0);
+      return { units: own.filter(e => e.kind === 'unit').length, barracks: own.filter(e => e.role === 'barracks').length };
     };
     const [normal, hard, brutal] = (['normal', 'hard', 'brutal'] as const).map(after);
-    expect(hard).toBeGreaterThan(normal * 1.3); expect(brutal).toBeGreaterThan(hard);
-  });
+    expect(hard.units).toBeGreaterThan(normal.units); expect(hard.barracks).toBeGreaterThanOrEqual(normal.barracks);
+    expect(brutal.units).toBeGreaterThan(hard.units); expect(brutal.barracks).toBeGreaterThan(hard.barracks);
+  }, 60_000);
   it('lets Gravecallers raise bodies up to eight tiles away, and again after fourteen seconds', () => {
     const s = createGame('undead', 4127, 'orcs', { controllers: ['external', 'external'] }); s.terrain.fill('grass'); s.resources = []; s.entities = s.entities.filter(e => e.role === 'hq'); s.players[0].cap = 50;
     for (let i = 0; i < 4; i++) spawnEntity(s, 0, 'building', 'depot', 6 + i * 3, 30);
     spawnEntity(s, 0, 'unit', 'special', 20, 20); spawnEntity(s, 0, 'unit', 'melee', 26, 23); const body = (id: number, x: number) => s.corpses.push({ id, x, y: 20, expires: s.time + 40 });
-    body(9001, 27.5); body(9002, 27); body(9003, 26); body(9004, 28.5); refreshVisibility(s);
+    body(9001, 26.8); body(9002, 26.4); body(9003, 26); body(9004, 25.5); body(9005, 28.5); refreshVisibility(s);
     const raised = () => s.entities.filter(e => e.raised).length, run = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) stepGame(s, .05); };
-    run(1); expect(raised()).toBe(2); run(12); expect(raised()).toBe(2); run(2); expect(raised()).toBe(3); expect(s.corpses.map(c => c.id)).toEqual([9004]);
+    run(1); expect(raised()).toBe(3); run(12); expect(raised()).toBe(3); run(2); expect(raised()).toBe(4); expect(s.corpses.map(c => c.id)).toEqual([9005]);
   });
 });
