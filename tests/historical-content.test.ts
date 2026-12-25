@@ -22,8 +22,8 @@ describe('historical built-in content admission',()=>{
   expect(()=>buildingFor(state,1,'depot','economy:warehouse')).toThrow('absent');
   expect(Object.keys(upgradesFor(state,1)).some(id=>id.startsWith('core:'))).toBe(false);
  });
- // Rules 4.3.0 retuned these built-in units. Everything else keeps its published values.
- const retuned=(id:string)=>{const now=Object.values(FACTIONS).flatMap(f=>Object.values(f.units)).find(d=>d.id===id);return ['dwarf-ranged','tideborn-ranged','automata-ranged','orc-melee'].includes(id)&&now?{cooldown:now.cooldown,damage:now.damage,description:now.description}:{};};
+ // Rules 4.3.0 and 4.4.0 retuned these built-in units. Everything else keeps its published values.
+ const retuned=(id:string)=>{const now=Object.values(FACTIONS).flatMap(f=>Object.values(f.units)).find(d=>d.id===id);return ['dwarf-ranged','tideborn-ranged','automata-ranged','orc-melee','undead-special'].includes(id)&&now?{cooldown:now.cooldown,damage:now.damage,description:now.description}:{};};
  it('repins only a migrated copy and preserves every existing definition and publication identity',()=>{
   const source=fixture(),raw=JSON.stringify(source.game.state.content),old=decodeHistoricalContentBundle(source.game.state.content),content=migrateHistoricalContentBundle(source.game.state.content);
   expect(content.baseHash).toBe(BASE_CONTENT_HASH);expect(content.engineVersion).toBe(3);expect(CONTENT_ENGINE_VERSION).toBe(3);

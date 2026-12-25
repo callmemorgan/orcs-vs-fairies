@@ -556,6 +556,9 @@ function wardWorthwhile(s:GameState,e:Entity):boolean{
  for(const ally of s.entities)if(ally.maxShield&&ally.kind==='unit'&&alive(ally)&&!ally.illusion&&isAllied(s,ally.side,e.side)&&distance(e,ally)<WARD_RADIUS){shielded++;missing+=Math.min(charge,ally.maxShield-(ally.shield??0));}
  return missing>0&&missing>=charge*Math.min(3,Math.ceil(shielded/2));
 }
+/** A Gravecaller raises bodies within so many tiles, and again after so many seconds. */
+export const RAISE_REACH=8;
+const RAISE_COOLDOWN=14;
 function useAbility(s:GameState,e:Entity):boolean{
  if((runtime(s).abilities.get(e.id)??0)>s.time)return false;const definition=unitDef(s,e),ability=definition.ability;if(!ability)return false;
  if(ability==='entrench'){
@@ -567,10 +570,10 @@ function useAbility(s:GameState,e:Entity):boolean{
  for(const corpse of [...delivered,...s.corpses].sort((a,b)=>distance(e,a)-distance(e,b))){
  if(count>=2||s.players[e.side].population+reserved(s,e.side)>=s.players[e.side].cap)break;
  const cached=delivered.includes(corpse),point=cached?openDestination(s,{x:e.x+.7,y:e.y+.7,level:levelOf(e)},e):corpse;
- if(corpse.expires<=s.time||!point||!cached&&(distance(e,corpse)>6||!isVisible(s,e.side,corpse.x,corpse.y,levelOf(corpse)))||!walkable(s,point.x,point.y,levelOf(point)))continue;
+ if(corpse.expires<=s.time||!point||!cached&&(distance(e,corpse)>RAISE_REACH||!isVisible(s,e.side,corpse.x,corpse.y,levelOf(corpse)))||!walkable(s,point.x,point.y,levelOf(point)))continue;
  const raised=spawnEntity(s,e.side,'unit','melee',point.x,point.y,1,raisedDefinition.id,levelOf(point),e.definitionFaction);raised.hp=raised.maxHp*(knows(s,e,'grave-oath')?1:.5);raised.raised=true;raised.expires=s.time+(knows(s,e,'grave-oath')?60:35);raised.order={type:'attackMove',x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level})};s.corpses=s.corpses.filter(c=>c.id!==corpse.id);if(e.factionState?.deliveredCorpses)e.factionState.deliveredCorpses=e.factionState.deliveredCorpses.filter(c=>c.id!==corpse.id);count++;updatePopulation(s);
  }
- if(!count)return false;runtime(s).abilities.set(e.id,s.time+22);
+ if(!count)return false;runtime(s).abilities.set(e.id,s.time+RAISE_COOLDOWN);
  }else if(ability==='illusion'){
  if(!definitionAllowed(s,e.side,definition.id))return false;
  let placed=0;
@@ -1440,14 +1443,16 @@ const MARCH_RECALL=22,MARCH_RECALL_ODDS=3;
  * Troops already standing there defend it, except shielded ones, which recover their shields by stepping back. */
 const WITHDRAW_DISTANCE=16,AT_RALLY=7;
 /**
- * Reinforcements take long to reach a distant enemy, so an army on a large map must bring its strength with it. Up to
- * WAVE_FREE_TRAVEL tiles the ordinary army is enough. Every faction counts tiles, not its own time on the road:
- * otherwise the slowest one would always strike with the largest army. An attack should also outnumber the fighters
+ * Reinforcements need this many seconds to reach the enemy, so an army on a large map must bring its strength with it.
+ * Up to WAVE_FREE_TRAVEL seconds the ordinary army is enough. The army's own pace counts only half, the other half is
+ * WAVE_PACE: otherwise the slowest faction would always strike with the largest army. An attack should also outnumber the fighters
  * seen lately, up to WAVE_LIMIT times the ordinary army. After WAVE_PATIENCE intervals the commander goes anyway.
  */
-const WAVE_FREE_TRAVEL=26,WAVE_TRAVEL_SCALE=66,WAVE_SUPERIORITY=1.25,WAVE_LIMIT=1.6,WAVE_PATIENCE=2,FIRST_WAVE_AT=270;
-function waveSize(ordinary:number,travel:number,knownEnemies:number):number {
- return Math.ceil(Math.max(ordinary*(1+Math.max(0,travel-WAVE_FREE_TRAVEL)/WAVE_TRAVEL_SCALE),Math.min(ordinary*WAVE_LIMIT,knownEnemies*WAVE_SUPERIORITY)));
+const WAVE_FREE_TRAVEL=12,WAVE_TRAVEL_SCALE=30,WAVE_PACE=2.2,WAVE_SUPERIORITY=1.25,WAVE_LIMIT=1.6,WAVE_PATIENCE=2,FIRST_WAVE_AT=270;
+function waveSize(s:GameState,army:readonly Entity[],ordinary:number,travel:number,knownEnemies:number):number {
+ if(!army.length)return ordinary;
+ const speeds=army.map(e=>unitDef(s,e).speed).sort((a,b)=>a-b),seconds=travel/((speeds[Math.floor(speeds.length/2)]+WAVE_PACE)/2);
+ return Math.ceil(Math.max(ordinary*(1+Math.max(0,seconds-WAVE_FREE_TRAVEL)/WAVE_TRAVEL_SCALE),Math.min(ordinary*WAVE_LIMIT,knownEnemies*WAVE_SUPERIORITY)));
 }
 /** Move an army on by one short leg, see nextLeg(). */
 function marchTogether(s:GameState,side:Side,marchers:Entity[],target:Vec,seen:readonly Entity[]):void {
@@ -1462,7 +1467,7 @@ export function runAI(s:GameState,side:Side=1):void{
  const available=s.resources.filter(n=>n.amount>0&&isVisible(s,side,n.x,n.y,levelOf(n)));
  const wantCrystal=(config.opening==='tower-defense'||buildings.some(b=>b.role==='barracks'))&&available.some(n=>n.kind==='crystal')?(p.crystal<40?2:p.crystal<100?1:0):0;
  // A driven commander gathers more of whatever it is short of.
- const woodShare=!drive?.6:p.wood>p.ore*2+150?.5:p.ore>p.wood+100?.72:.62;
+ const woodShare=!drive?.6:p.wood>p.ore*2+150?.5:p.ore>p.wood+400?.82:p.ore>p.wood+100?.72:.62;
  const desired={wood:Math.max(1,Math.ceil((workers.length-wantCrystal)*woodShare)),ore:Math.max(1,workers.length-wantCrystal-Math.ceil((workers.length-wantCrystal)*woodShare)),crystal:wantCrystal};
  const assigned={wood:0,ore:0,crystal:0};
  for(const worker of workers){if(worker.order.type==='gather'){const n=s.resources.find(n=>n.id===(worker.order as {target:number}).target);if(n&&n.amount>0)assigned[n.kind]++;}}
@@ -1508,7 +1513,8 @@ export function runAI(s:GameState,side:Side=1):void{
  // two buildings at once, to turn its surplus into troops.
  const busy=workers.flatMap(e=>e.order.type==='build'?[buildings.find(b=>b.id===(e.order as {target:number}).target)]:[]);
  const essential=busy.filter(b=>b&&!['wall','gate'].includes(b.role)&&distance(b,hq)<14).length,wealthy=buildRole==='barracks'&&p.wood>600&&p.ore>300;
- if(buildRole&&busy.length<3&&essential<(drive&&buildings.some(b=>b.role==='barracks')?drive.sites:wealthy?2:1)){const builder=workers.find(e=>e.order.type!=='build');if(builder){const dir=turnOf(s,side),size=f.buildings[buildRole].size;let placed=false,layout:BaseLayout|undefined;for(let r=5;r<=(drive?13:10)&&!placed;r+=2)for(let i=0;i<32&&!placed;i+=2){const [dx,dy]=DIRECTIONS_32[i],x=hq.x+Math.round(dx*r)*dir,y=hq.y+Math.round(dy*r)*dir;if(canPlace(s,side,buildRole,x,y)&&(layout??=new BaseLayout(s,side,hq)).keepsPassage(x,y,size))placed=issueCommand(s,side,{type:'build',ids:[builder.id],role:buildRole,x,y});}}}
+ // Judging sites is slow, so a commander that thinks twice a second looks for them only every other time.
+ if(buildRole&&(!drive||rt.aiDecisionTurns[side]%2)&&busy.length<3&&essential<(drive&&buildings.some(b=>b.role==='barracks')?drive.sites:wealthy?2:1)){const builder=workers.find(e=>e.order.type!=='build');if(builder){const dir=turnOf(s,side),size=f.buildings[buildRole].size;let placed=false,layout:BaseLayout|undefined;for(let r=5;r<=(drive?13:10)&&!placed;r+=2)for(let i=0;i<32&&!placed;i+=2){const [dx,dy]=DIRECTIONS_32[i],x=hq.x+Math.round(dx*r)*dir,y=hq.y+Math.round(dy*r)*dir;if(canPlace(s,side,buildRole,x,y)&&(layout??=new BaseLayout(s,side,hq)).keepsPassage(x,y,size))placed=issueCommand(s,side,{type:'build',ids:[builder.id],role:buildRole,x,y});}}}
  // A short defensive screen beside the tower leaves a gate in the army's route.
  if((!drive||config.personality==='fortify')&&age>=2&&p.wood>220&&p.ore>160&&!workers.some(w=>w.order.type==='build')){
   const tower=buildings.find(b=>b.role==='tower'&&b.progress===1),builder=workers.find(w=>w.order.type==='gather'||w.order.type==='idle');
@@ -1609,7 +1615,7 @@ export function runAI(s:GameState,side:Side=1):void{
  const party=gentle?gentleSize(gentle.party,gentle.partyGrowth,s.time,gentle.peaceUntil):Infinity;
  if(threat){const ready=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined&&!marching.has(e.id));if(ready.length)issueCommand(s,side,{type:'attackMove',ids:ready.map(e=>e.id),x:threat.x,y:threat.y});}
  else if(defendOutposts()){} else if(gentle&&incomeRecoverable&&s.time<gentle.peaceUntil){}
- else if(s.time-rt.aiWave[side]>waveInterval&&readyArmy.length>=(!incomeRecoverable?1:gentle?party:s.time-Math.max(FIRST_WAVE_AT,rt.aiWave[side])>waveInterval*WAVE_PATIENCE?ordinaryWave:waveSize(ordinaryWave,enemyDistance,rt.knownEnemyUnits[side].size))){
+ else if(s.time-rt.aiWave[side]>waveInterval&&readyArmy.length>=(!incomeRecoverable?1:gentle?party:s.time-Math.max(FIRST_WAVE_AT,rt.aiWave[side])>waveInterval*WAVE_PATIENCE?ordinaryWave:waveSize(s,readyArmy,ordinaryWave,enemyDistance,rt.knownEnemyUnits[side].size))){
  let destination:Vec=target??enemyStart;
  if(!target&&rt.enemyStartCleared[side]){
   // Search the fog after clearing the known enemy base. Never inspect hidden HQs.

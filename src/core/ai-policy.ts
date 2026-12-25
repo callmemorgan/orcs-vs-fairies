@@ -93,8 +93,6 @@ export function counterWeights(faction:FactionDef,config:AiConfig,observed:Itera
  if(config.opening==='infantry-rush'&&config.personality==='rush'){weights.melee=(weights.melee??.25)+.3;weights.siege=.08;}
  if(config.personality==='raid'||config.opening==='cavalry-raids'){weights.cavalry=.65;weights.siege=.05;}
  if(config.personality==='fortify'){weights.ranged=(weights.ranged??.25)+.2;weights.spear=.2;}
- // One Gravecaller seldom outlives the first bodies. Several of them turn every fight into recruits.
- if(faction.units.special.ability==='raise')weights.special=(weights.special??.15)+.2;
  const composition:Partial<Record<UnitRole,number>>={};let total=0;
  for(const unit of observed){composition[unit.role]=(composition[unit.role]??0)+1;total++;}
  if(total){const strength=aiProfile(config).counterStrength;weights.spear=(weights.spear??0)+strength*(composition.cavalry??0)/total;weights.cavalry=(weights.cavalry??0)+strength*((composition.ranged??0)+(composition.siege??0))/total;weights.ranged=(weights.ranged??0)+strength*((composition.melee??0)+(composition.spear??0))/total;}

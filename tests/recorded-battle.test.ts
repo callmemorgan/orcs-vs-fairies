@@ -17,8 +17,9 @@ describe('recordings from other rules', () => {
     const end = real<{ time: number; tick: number; winner: number }>(revision, 'replay-result'), battle = readRecordedBattle(decodeReplay(real(revision, 'replay')));
     expect(battle).toMatchObject({ revision, mapSize: 'small', seed: 4127, mission: null, playable: true, players: [{ name: 'Ironclad', computer: true }, { side: 1 }] });
     expect(battle.reason).toContain(revision); expect(battle.reason).toContain(SIMULATION_REVISION); expect(battle.seconds).toBeCloseTo(end.time);
-    // These recordings do not name the winner. The summary says so, and points to the right side.
-    expect(battle.result).toBe(`Not named in the recording. ${battle.players[end.winner].name} had by far the stronger army at the end.`);
+    // Recordings from before 4.3.0 do not name the winner. The summary says so, and points to the right side.
+    const winner = battle.players[end.winner].name;
+    expect(battle.result).toBe(earlierRules(revision, '4.3.0') ? `Not named in the recording. ${winner} had by far the stronger army at the end.` : `Victory for ${winner}`);
     expect(battle.samples.length).toBeGreaterThan(50); expect(battle.technologies[0].name).not.toContain('-');
   });
 
