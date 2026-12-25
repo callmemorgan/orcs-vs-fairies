@@ -125,7 +125,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   const overlayNoteEl=el('#overlay-note'),overlayCardEl=el('.overlay-card'),overlayPortraitEl=el<HTMLImageElement>('.overlay-portrait'),overlayDurationEl=el('#overlay-duration'),overlayStatsEl=el('#overlay-stats'),overlayRematchEl=el('#overlay-rematch'),overlayReplayEl=el('#overlay-replay'),overlayAnalysisEl=el('#overlay-analysis'),overlayReportEl=el('#overlay-report');
   const keyHints=Array.from(root.querySelectorAll<HTMLElement>('.key-guide [data-binding]'));
   const modeButtons=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode]'));
-  let cachedBounds:{top:number;bottom:number}|null=null;
+  let cachedBounds:{top:number;bottom:number;replay:boolean}|null=null;
   const invalidateLayout=()=>{cachedBounds=null;};
   const layoutObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(invalidateLayout):null;
   layoutObserver?.observe(resourceBar);layoutObserver?.observe(tacticalBar);
@@ -236,9 +236,12 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
     setLoadingProgress:frame.setLoadingProgress,
     ready:()=>{root.dataset.screen='match';hud.inert=false;frame.hideLoading();invalidateLayout();},
     battlefieldBounds:()=>{
-      if(!cachedBounds){
-        const top=resourceBar.getBoundingClientRect().bottom,bottom=tacticalBar.getBoundingClientRect().top;
-        if(top||bottom)cachedBounds={top,bottom};
+      const replay=root.hasAttribute('data-replay');
+      if(!cachedBounds||cachedBounds.replay!==replay){
+        const bottom=tacticalBar.getBoundingClientRect().top;let top=resourceBar.getBoundingClientRect().bottom;
+        // The playback bar lies over the field too. On a phone its second row is at the bottom.
+        if(replay)for(const row of root.querySelectorAll('.replay-bar-row')){const box=row.getBoundingClientRect();if(box.height&&box.bottom<innerHeight/2)top=Math.max(top,box.bottom+6);}
+        if(top||bottom)cachedBounds={top,bottom,replay};
         return {top,bottom};
       }
       return cachedBounds;

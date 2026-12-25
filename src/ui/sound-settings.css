@@ -27,6 +27,8 @@
 .sound-settings.muted .sound-level input { filter: grayscale(1); opacity: .6; }
 .sound-settings footer { padding-top: 14px; border-top: 1px solid var(--edge-soft); }
 
+[data-input='touch'] .sound-settings :is(button, .sound-mute) { min-height: 44px; }
+
 /* A narrow neighbour of the mute button. */
 .resource-bar #sound-settings-button { align-self: center; padding: 6px 7px; }
-#sound-settings-button::before { content: ''; display: block; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--tool-icon) center / contain no-repeat; mask: var(--tool-icon) center / contain no-repeat; }
+#sound-settings-button::before { content: ''; display: block; margin: auto; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--tool-icon) center / contain no-repeat; mask: var(--tool-icon) center / contain no-repeat; }

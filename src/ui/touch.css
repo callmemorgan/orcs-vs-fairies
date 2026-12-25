@@ -126,10 +126,14 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] .photo-controls { left: calc(12px + var(--safe-left)); bottom: calc(12px + var(--safe-bottom)); }
 [data-input='touch'] :is(.session-overlay, .economy-overlay, .display-settings-overlay, .objective-overlay) { padding: max(8px, var(--safe-top)) max(8px, var(--safe-right)) max(8px, var(--safe-bottom)) max(8px, var(--safe-left)); }
 [data-input='touch'] .command-tooltip { z-index: 130; }
+[data-input='touch'] .overlay-actions button { min-height: 44px; }
 [data-input='touch'] [data-screen='match'] .notice { top: calc(var(--hud-top) + 4px); bottom: auto; }
 
 [data-input='touch'] [data-replay] .replay-bar { top: var(--hud-top); }
-[data-input='touch'] [data-replay] .notice { top: calc(var(--hud-top) + 64px) !important; }
+[data-input='touch'] [data-replay] .notice { top: calc(var(--hud-top) + var(--replay-room, 118px)) !important; }
+/* Watching needs no orders. The strip keeps its height, so the panels above it stay where they are. */
+[data-input='touch'] [data-replay] .touch-strip { height: 48px; pointer-events: none; }
+[data-input='touch'] [data-replay] .touch-keys { display: none; }
 
 /* Start screen */
 [data-input='touch'] .menu-guide:not(.touch-guide) { display: none; }
@@ -149,6 +153,10 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 .touch-help dt { font: 600 14px var(--font-body); color: var(--accent); }
 .touch-help dd { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--ink-soft); }
 .touch-help .primary { width: 100%; min-height: 48px; padding: 10px; }
+.touch-leave { width: min(420px, calc(100vw - 24px)); }
+.touch-leave p { margin: 0 0 16px; color: var(--ink-soft); }
+.touch-leave footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.touch-leave button.small-button { width: 100%; min-height: 48px; }
 .touch-turn { display: none; }
 
 /* A tablet held upright, and phones that are not very wide */
@@ -213,7 +221,12 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   [data-input='touch'] .guiding .practice-coach-list { display: none; }
   [data-input='touch'] .practice-guide p { font-size: 12px; line-height: 1.35; }
   [data-input='touch'] :is(.tactics-panel, .faction-panel) { max-height: calc(100dvh - var(--hud-top) - 8px); }
-  [data-input='touch'] .replay-bar { width: min(560px, 90vw); }
+  /* Playback along the top and watching along the bottom, beside the small map, leave the middle free. */
+  [data-input='touch'] [data-replay] { --replay-room: 60px; }
+  [data-input='touch'] [data-replay] .replay-bar { position: fixed; inset: 0; translate: none; width: 100% !important; padding: 0; border: 0; background: none; box-shadow: none; pointer-events: none; }
+  [data-input='touch'] .replay-bar-row { position: absolute; box-sizing: border-box; padding: 3px 5px; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--shadow-float); pointer-events: auto; }
+  [data-input='touch'] .replay-bar-playback { top: var(--hud-top); right: calc(204px + var(--safe-right)); left: calc(8px + var(--safe-left)); }
+  [data-input='touch'] .replay-bar-watch { bottom: calc(var(--touch-pad) + var(--safe-bottom)); left: calc(var(--touch-pad) + var(--safe-left) + var(--touch-map) + 6px); max-width: calc(100vw - var(--touch-map) - 24px - var(--safe-left) - var(--safe-right)); }
 
   /* Start screen */
   [data-input='touch'] .menu-title .eyebrow { display: none; }
@@ -238,7 +251,7 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   [data-input='touch'] .overlay-card { max-height: calc(100dvh - 16px); padding: 14px 24px; overflow: auto; }
   [data-input='touch'] .overlay-card h2 { margin: 2px 0; font-size: 32px; }
   [data-input='touch'] .overlay-card p { margin: 4px 0 8px; font-size: 14px; }
-  [data-input='touch'] .overlay-card button { min-height: 44px; margin: 8px auto; padding: 8px 20px; }
+  [data-input='touch'] .overlay-card button:not(.battle-report button) { min-height: 44px; margin: 8px auto; padding: 8px 20px; }
   [data-input='touch'] .overlay-portrait { display: none; }
   [data-input='touch'] .overlay-card[data-result] .overlay-actions, [data-input='touch'] .overlay-stats { margin-top: 10px; }
   [data-input='touch'] .overlay-stats :is(th, td) { padding: 5px 8px; }

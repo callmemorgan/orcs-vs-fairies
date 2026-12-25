@@ -85,3 +85,7 @@
 .report-dialog > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .report-dialog h2 { margin: 0; font: 600 22px var(--font-display); }
 .report-dialog > header button { padding: 6px 14px; border: 1px solid var(--edge); border-radius: var(--radius-control); background: var(--control); color: var(--ink); font: 13px var(--font-body); cursor: pointer; }
+
+/* Fingers get larger buttons. A marker keeps its size, so that neighbors stay apart, but answers around itself. */
+[data-input='touch'] .battle-report button:not(.report-marker) { min-height: 44px; }
+[data-input='touch'] .battle-report .report-marker::before { content: ''; position: absolute; inset: -10px; }

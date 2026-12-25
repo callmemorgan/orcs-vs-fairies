@@ -17,7 +17,7 @@ vi.mock('phaser', () => {
     cameras = { main: { width: 1920, height: 1080, zoom: 1, scrollX: 0, scrollY: 0, setBackgroundColor() {},
       setBounds() { return this; }, setZoom(zoom: number) { this.zoom = zoom; return this; }, centerOn() {},
       getWorldPoint(x: number, y: number) { return { x, y }; } } };
-    add = { graphics: () => {
+    add = { text: () => { const label: any = { text: '', width: 90 }; for (const name of ['setDepth', 'setText', 'setColor', 'setScale', 'setOrigin', 'setPosition', 'setVisible']) label[name] = () => label; return label; }, graphics: () => {
       const g: any = { setDepth() { return this; } };
       for (const name of ['clear', 'fillStyle', 'beginPath', 'moveTo', 'lineTo', 'closePath', 'fillPath', 'lineStyle', 'lineBetween', 'fillEllipse', 'fillTriangle', 'fillRect', 'fillCircle', 'strokeEllipse', 'strokeRect', 'strokeCircle', 'strokePath']) g[name] = vi.fn(() => g);
       this.graphics.push(g); return g;
@@ -190,5 +190,39 @@ describe('touch', () => {
     tap({ x: 13.2, y: 13.4 }); expect(accepts).not.toHaveBeenCalled(); expect(scene.touch!.outline!.valid).toBe(true);
     scene.touch!.confirm(); expect(accepts).toHaveBeenCalledWith(expect.objectContaining({ type: 'build', role: 'depot', x: 13.5, y: 13.5 }));
     expect(scene.touchTask).toBeNull(); expect(scene.touch!.outline).toBeNull();
+  });
+  it('draws a wall with one finger, corrects an end, and goes on from the corner', () => {
+    const { state, scene, accepts, tap, send, worker, pass } = touching(), wall = (index = -1) => accepts.mock.calls.at(index)![0];
+    Object.assign(state.players[0], { wood: 5000, ore: 5000 }); state.players[0].upgrades.push('town-age');
+    const drag = (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      const a = project(from.x, from.y), b = project(to.x, to.y); pass(900);
+      send('pointerdown', a.x, a.y); pass(20); send('pointermove', (a.x + b.x) / 2, (a.y + b.y) / 2); pass(20); send('pointermove', b.x, b.y); pass(20); send('pointerup', b.x, b.y);
+    };
+    tap(worker); scene.setBuildRole('wall'); scene.update(0, 16); expect(scene.touch!.outline!.line).toMatch(/^1 segment/);
+    drag({ x: 12.5, y: 13.5 }, { x: 16.5, y: 13.5 }); expect(accepts).not.toHaveBeenCalled(); expect(scene.touch!.outline).toMatchObject({ valid: true, line: expect.stringMatching(/^5 segments/) });
+    drag({ x: 16.5, y: 13.5 }, { x: 18.5, y: 13.5 }); expect(scene.touch!.outline!.line).toMatch(/^7 segments/);
+    // A second finger moves the view. The line stays as it was.
+    const p = project(10.5, 15.5); send('pointerdown', p.x, p.y); send('pointermove', p.x + 60, p.y); send('pointerdown', p.x + 200, p.y, 2); send('pointerup', p.x + 60, p.y); send('pointerup', p.x + 200, p.y, 2);
+    expect(scene.touch!.outline!.line).toMatch(/^7 segments/);
+    scene.touch!.confirm(true); expect(wall()).toMatchObject({ type: 'buildWall', queued: true }); expect([wall()].map(c => 'toX' in c && [Math.floor(c.x!), Math.floor(c.y!), Math.floor(c.toX), Math.floor(c.toY)])).toEqual([[12, 13, 18, 13]]);
+    expect(scene.touchTask).toBe('place'); tap({ x: 18.5, y: 16.5 }); expect(scene.touch!.outline!.line).toMatch(/^4 segments/);
+    tap({ x: 13.5, y: 15.5 }); tap({ x: 14.5, y: 15.5 }); expect(scene.touch!.outline!.line).toMatch(/^2 segments/);
+    scene.touch!.confirm(); expect(wall()).not.toHaveProperty('queued'); expect(scene.touchTask).toBeNull();
+  });
+});
+
+describe('gamepad walls', () => {
+  it('takes one press for each end', () => {
+    const { state, scene, accepts, notice, worker } = setup(), buttons = Array.from({ length: 17 }, () => 0), pad = { index: 0, id: 'pad', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons };
+    Object.assign(state.players[0], { wood: 5000, ore: 5000 }); state.players[0].upgrades.push('town-age');
+    Object.assign(scene.cameras.main, { worldView: { x: 0, y: 0, width: 4000, height: 3000, left: 0, right: 4000, top: 0, bottom: 3000 } });
+    vi.stubGlobal('navigator', { getGamepads: () => [pad] });
+    const press = (index: number, at?: { x: number; y: number }) => { if (at) (scene as unknown as { controllerCursor: unknown }).controllerCursor = project(at.x, at.y); buttons[index] = 1; scene.update(0, 16); buttons[index] = 0; scene.update(0, 16); };
+    scene.update(0, 16); scene.selectEntities([worker.id]); scene.setBuildRole('wall');
+    press(0, { x: 12.5, y: 13.5 }); expect(accepts).not.toHaveBeenCalled(); expect(notice).toHaveBeenLastCalledWith(expect.stringMatching(/starts here/));
+    press(1); expect(scene.buildRole).toBeNull(); scene.setBuildRole('wall');
+    press(0, { x: 12.5, y: 13.5 }); press(0, { x: 15.5, y: 13.5 });
+    expect(accepts).toHaveBeenCalledTimes(1); expect(accepts.mock.calls[0][0]).toMatchObject({ type: 'buildWall', x: 12.5, y: 13.5, toX: 15.5, toY: 13.5 }); expect(scene.buildRole).toBeNull();
+    vi.unstubAllGlobals();
   });
 });
