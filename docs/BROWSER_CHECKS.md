@@ -14,7 +14,7 @@ npm run verify:browser -- --jobs 3             # how many at once; the default i
 
 - Playwright, outside the project's dependencies. Point `OVF_PLAYWRIGHT_MODULE` at its `index.mjs`, as [shots.mjs](../scripts/dev/shots.mjs) does.
 - Google Chrome. Set `OVF_BROWSER_CHANNEL=bundled` for the Chromium that Playwright downloads. Set `OVF_BROWSER_GPU=0` on a machine without a GPU.
-- For Firefox, set `OVF_BROWSER_CHANNEL=firefox` and install Playwright's build of it. `touch` and `whole_game` need Chrome, because they send real touches through the DevTools protocol.
+- For Firefox, set `OVF_BROWSER_CHANNEL=firefox` and install Playwright's build of it. `controls`, `touch` and `whole_game` need Chrome, because they use its DevTools protocol.
 - A current production build, for every check that `--list` does not mark `source`.
 - A clean checkout, for the checks marked `sealed`. They compare the build, their fixtures and the scripts with `HEAD`, so commit first. They are skipped with a reason otherwise.
 
