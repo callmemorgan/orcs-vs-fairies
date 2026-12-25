@@ -1,5 +1,6 @@
 import { normalizeMatchRules, createDraft, applyDraftChoice, tickDraft, draftPlayers, definitionAllowed, validateDraftState } from './match-rules';
 import { afterScenarioCommand, afterScenarioStep, isScenarioScriptedCommand, scenarioCommandPermitted, scenarioSessionForState, scenarioStateRulesCompatible } from './scenarios';
+import { applyStandCommand, isStandCommand, standForbids, standThreat, standTowers } from './last-stand';
 import { initializeObjectives, emptyObjectives, evaluateObjectives, collectRelic, dropRelic, objectiveAi } from './objectives';
 import { ECONOMY_BUILDINGS, applyEconomyCommand, cancelEconomyTask, depositEconomyGather, economicState, economyEntityBusy, economyGatherDepot, economyGatherFactor, economyProductionFactor, economyResearchFactor, economyUnitDefinition, initializeEconomySites, onEconomyDeath, recordEconomyPaid, tickEconomy } from './economy';
 import { isEconomyCommand } from './economy-validation';
@@ -176,7 +177,7 @@ export function createMatch(config:MatchConfig,options:{scenario?:boolean}={}):G
  if(content)s.content=content;
  if(packageMap)initializeWorld(s,packageMap,m.biome as typeof BIOMES[number]??'temperate');
  if(!options.scenario)for(const side of playerSides(s)){const {x,y}=s.starts[side],level=levelOf(s.starts[side]),dir=y<s.height/2?1:-1;spawnEntity(s,side,'building','hq',x,y,1,undefined,level);for(let i=0;i<5;i++)spawnEntity(s,side,'unit','worker',x+(-2+i*.85)*dir,y+3*dir,1,undefined,level);const starter=availableUnits(s,side).find(unit=>unit.role!=='worker'&&!rules.disabledDefinitionIds.includes(unit.id));if(starter)spawnEntity(s,side,'unit',starter.role,x+3*dir,y+dir,1,starter.id.includes(':')?starter.id:undefined,level);}
- for(const resource of map.resources)s.resources.push({...resource,id:s.nextId++});initializeWorldSites(s);if(!options.scenario)initializeEconomySites(s,s.world?.sites.filter(site=>site.kind==='village'));initializeObjectives(s);if(s.rules.draft.enabled&&s.draft.status==='complete')finalizeDraft(s);refreshVisibility(s);updatePopulation(s);return s;
+ for(const resource of map.resources)s.resources.push({...resource,id:s.nextId++});initializeWorldSites(s);if(!options.scenario)initializeEconomySites(s,s.world?.sites.filter(site=>site.kind==='village'));initializeObjectives(s,{spawn:spawnEntity});if(s.rules.draft.enabled&&s.draft.status==='complete')finalizeDraft(s);refreshVisibility(s);updatePopulation(s);return s;
 }
 function finalizeDraft(s:GameState):void {
  // The standard one-soldier starting army uses the first drafted combat unit.
@@ -415,6 +416,8 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  if(!validateCommand(c)||isGameOver(s)||!s.players[side]||s.eliminated[side])return false;
  if(c.type==='draftChoice'){const accepted=applyDraftChoice(s.draft,s.rules,draftPlayers(s),side,c.definitionId,s.content);if(accepted&&s.draft.status==='complete')finalizeDraft(s);return accepted;}
  if(s.draft.status!=='complete')return false;if(isEconomyCommand(c)){if(c.type==='trainCaravan'&&!definitionAllowed(s,side,'economy:caravan'))return false;return applyEconomyCommand(s,side,c,economyHooks);}
+ if(isStandCommand(c))return applyStandCommand(s,side,c,stepHooksFor(s).objectives);
+ if(standForbids(s,c))return false;
  if(c.type==='collectRelic')return collectRelic(s,side,c.id,c.relicId);
  if(c.type==='dropRelic')return dropRelic(s,side,c.id);
  if(isFactionCommand(c))return issueFactionCommand(s,side,c,factionHooks(s));
@@ -1038,6 +1041,7 @@ function applyStep(s:GameState,dt:number):void{
   if(side!==undefined){
    rt.aiBatchTurns++;
    if(s.rules.mode!=='survival'||s.teams[side]===s.rules.survival.defenderTeam)runAI(s,side);
+   else if(s.rules.stand)runSpecialistAI(s,side,c=>issueCommand(s,side,c));
    const requested=new Set(rt.teamAI.directives.filter(d=>d.recipient===side&&(d.status==='accepted'||d.status==='active')).flatMap(d=>d.assigned));
    objectiveAi(s,side,issueCommand,requested);rt.aiDecisionAt[side]=s.time+aiProfile(s.aiConfigs[side]).decisionInterval;
   }
@@ -1484,7 +1488,7 @@ export function runAI(s:GameState,side:Side=1):void{
  if(fortifying)researchPlan.splice(3,0,'core:masonry');researchPlan.push('core:masonry');if(fortifying)researchPlan.push('core:tower-crews');
  if(hq.progress===1&&!hq.research&&workers.length>=7&&(config.personality!=='rush'||s.time>100))for(const id of researchPlan){const u=UPGRADES[id],spare=u.appliesToBuildings&&!fortifying?200:0;if(gentle&&(id==='town-age'&&s.time<gentle.townAgeAt||id==='citadel-age'&&s.time<gentle.citadelAgeAt))continue;if(u.building==='hq'&&!researchRequirement(s,side,id)&&p.wood>=u.cost.wood+120+spare&&p.ore>=u.cost.ore+80+spare&&p.crystal>=u.cost.crystal){issueCommand(s,side,{type:'research',id:hq.id,upgrade:id});break;}}
  // Claim an observed outer deposit with a new production/drop-off center.
- if(age>=2&&workers.length>=profile.expansionWorkers&&buildings.filter(b=>b.role==='hq').length<2&&!workers.some(w=>w.order.type==='build')&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)&&(!coordinatedAiTeam(s,side)||rt.teamAI.coordinator.reservations.some(r=>r.side===side&&r.role==='expand'))){
+ if(!s.rules.stand&&age>=2&&workers.length>=profile.expansionWorkers&&buildings.filter(b=>b.role==='hq').length<2&&!workers.some(w=>w.order.type==='build')&&p.wood>=(config.personality==='expand'?340:400)&&p.ore>=(config.personality==='expand'?160:220)&&(!coordinatedAiTeam(s,side)||rt.teamAI.coordinator.reservations.some(r=>r.side===side&&r.role==='expand'))){
   const deposit=available.filter(n=>n.amount>300&&distance(n,hq)>14&&!s.entities.some(b=>alive(b)&&isAllied(s,side,b.side)&&(b.side===side||isVisible(s,side,b.x,b.y))&&(b.role==='hq'||b.role==='depot'&&b.definitionId!==TROPHY_STANDARD.id)&&distance(b,n)<8)).sort((a,b)=>distance(a,hq)-distance(b,hq))[0];
   if(deposit){const builder=workers.filter(w=>w.order.type==='gather'||w.order.type==='idle').sort((a,b)=>distance(a,deposit)-distance(b,deposit))[0];
    if(builder){let placed=false;for(let r=4;r<=7&&!placed;r++)for(let i=0;i<24&&!placed;i+=2){const [dx,dy]=DIRECTIONS_24[i],x=Math.floor(deposit.x+dx*r)+.5,y=Math.floor(deposit.y+dy*r)+.5;if(canPlace(s,side,'hq',x,y))placed=issueCommand(s,side,{type:'build',ids:[builder.id],role:'hq',x,y});}}
@@ -1492,7 +1496,7 @@ export function runAI(s:GameState,side:Side=1):void{
  }
  const queued=reserved(s,side);
  let buildRole:BuildingRole|undefined=openingBuilding(config,buildings.map(b=>b.role as BuildingRole));
- if(!buildRole){if(p.cap-p.population-queued<5&&p.cap<s.populationLimits[side]&&!buildings.some(b=>b.role==='depot'&&b.progress<1))buildRole='depot';else if(s.time>100&&!buildings.some(b=>b.role==='tower'))buildRole='tower';else if(s.time>180&&buildings.filter(b=>b.role==='barracks').length<(age>=2&&p.wood>600&&p.ore>300?5:(age>=2||s.time>420)&&p.wood>400?3:2))buildRole='barracks';}
+ if(!buildRole){if(p.cap-p.population-queued<5&&p.cap<s.populationLimits[side]&&!buildings.some(b=>b.role==='depot'&&b.progress<1))buildRole='depot';else if(s.time>100&&!buildings.some(b=>b.role==='tower')||s.rules.stand&&p.crystal>=6&&buildings.filter(b=>b.role==='tower').length<standTowers(s))buildRole='tower';else if(s.time>180&&buildings.filter(b=>b.role==='barracks').length<(age>=2&&p.wood>600&&p.ore>300?5:(age>=2||s.time>420)&&p.wood>400?3:2))buildRole='barracks';}
  // Walls and distant expansions take long and must not hold up housing or barracks. A rich commander also raises
  // two buildings at once, to turn its surplus into troops.
  const busy=workers.flatMap(e=>e.order.type==='build'?[buildings.find(b=>b.id===(e.order as {target:number}).target)]:[]);
@@ -1536,7 +1540,7 @@ export function runAI(s:GameState,side:Side=1):void{
  else if(!target&&unit.entrenchedAt!==undefined&&issueCommand(s,side,{type:'ability',ids:[unit.id]}))packed.add(unit.id);
  }
  // Troops ignore an abandoned siege engine, so one must not draw every wave or alarm the base.
- const seen=s.entities.filter(e=>isHostile(s,e.side,side)&&alive(e)&&!isCrewless(e)&&isVisible(s,side,e.x,e.y,levelOf(e)));const threat=seen.find(e=>distance(e,hq)<12);
+ const seen=s.entities.filter(e=>isHostile(s,e.side,side)&&alive(e)&&!isCrewless(e)&&isVisible(s,side,e.x,e.y,levelOf(e)));const threat=seen.find(e=>distance(e,hq)<12)??(s.rules.stand?standThreat(s,seen):undefined);
  const remembered=rt.knownEnemyBuildings[side];
  for(const [id,point] of remembered)if(isVisible(s,side,point.x,point.y,levelOf(point))&&!seen.some(e=>e.id===id))remembered.delete(id);
  for(const e of seen)if(e.kind==='building')remembered.set(e.id,{x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level}),role:e.role});
@@ -1568,6 +1572,13 @@ export function runAI(s:GameState,side:Side=1):void{
  const healing=threat||!incomeRecoverable||config.difficulty==='easy'?new Set<number>():sendToHeal();
  const readyArmy=tacticalArmy.filter(e=>!directiveIds.has(e.id)&&!marching.has(e.id)&&!healing.has(e.id));if(isVisible(s,side,enemyStart.x,enemyStart.y,levelOf(enemyStart))&&!seen.some(e=>e.role==='hq'&&distance(e,enemyStart)<4))rt.clearedEnemyStarts[side].add(enemySide);rt.enemyStartCleared[side]=rt.clearedEnemyStarts[side].has(enemySide);
 
+ // In a stand nobody marches out: troops fight what comes near and return to their flag.
+ if(s.rules.stand){
+  const strays=threat?tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined):readyArmy.filter(e=>e.order.type==='idle'&&e.entrenchedAt===undefined&&distance(e,rally)>AT_RALLY),to=threat??rally;
+  if(strays.length)issueCommand(s,side,{type:'attackMove',ids:strays.map(e=>e.id),x:to.x,y:to.y,...(to.level===undefined?{}:{level:to.level})});
+  fieldTactics();
+  return;
+ }
  if(coordinatedAiTeam(s,side)&&incomeRecoverable){
   if(threat){const defenders=tacticalArmy.filter(e=>e.order.type!=='attack'&&e.entrenchedAt===undefined&&!marching.has(e.id));if(defenders.length)issueCommand(s,side,{type:'attackMove',ids:defenders.map(e=>e.id),x:threat.x,y:threat.y,...(threat.level===undefined?{}:{level:threat.level})});}
   else defendOutposts();
