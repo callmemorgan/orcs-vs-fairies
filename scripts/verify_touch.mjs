@@ -170,7 +170,7 @@ try {
   // A tablet, with an army ready to march.
   const tablet = await device(1024, 768);
   await tablet.page.addInitScript(() => localStorage.setItem('orcs-vs-fairies/touch-help/v1', 'seen'));
-  await tablet.page.goto(`${origin}/?lab=1&faction=orcs&mapSize=small&ticks=7000`);
+  await tablet.page.goto(`${origin}/?lab=1&faction=orcs&mapSize=small&seed=11&ticks=7000`);
   await tablet.button('Return to battle').tap(); await tablet.wait(800); await tablet.shot('tablet-battle');
   await tablet.button('Select your army').tap(); await tablet.wait(200);
   assert.deepEqual(await smallTargets(tablet.page), []); evidence.tabletTargets44 = true;
