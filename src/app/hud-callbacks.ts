@@ -93,6 +93,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     rematch: () => match.scene && app.skirmish.rematch(match.scene.state),
     watchReplay: () => match.scene && match.recorder && !match.recorder.failure ? () => replay.watchRecording() : undefined,
     matchResult: () => match.scene && match.recorder ? summarizeMatch(recordedAnalysis(app), match.side) : [],
-    openAnalysis: () => root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(),
+    // The result of this match, even if a recording from other rules is still open.
+    openAnalysis: () => { replay.recorded = undefined; root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(); },
   };
 }

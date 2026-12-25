@@ -142,6 +142,13 @@ describe('campaign controls in the canonical app host', () => {
     expect(ui.root.textContent).toContain('Chapters 1–2 were won under earlier rules');
   });
 
+  it('plays a finished chapter from earlier rules again on its own', () => {
+    localStorage.setItem('ovf.campaign.v1', real('4.0.2', 'campaign-between')); const ui = setup(); ui.button('Resume saved campaign').click();
+    const stored = localStorage.getItem('ovf.campaign.v1'); ui.button('Reset mission').click();
+    expect(ui.launch).toHaveBeenCalledTimes(2); expect(ui.getState().tick).toBe(0); expect(ui.getState().scenario!.definition.id).toBe('orcs-2');
+    expect(ui.host.reason()).toBeNull(); expect(localStorage.getItem('ovf.campaign.v1')).toBe(stored);
+  });
+
   it('reopens an old realm with its battle, and a save slot that owns one', () => {
     localStorage.setItem('ovf.conquest.v1', real('4.1.0', 'conquest-active')); const ui = setup(); ui.button('Resume saved realm').click();
     expect(ui.launch.mock.calls[0][2]).toContain('Your realm from rules 4.1.0'); expect(ui.getState().tick).toBe(0);

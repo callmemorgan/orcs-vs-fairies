@@ -3,7 +3,7 @@ import { conquestRulesCompatibility, checkpointConquestBattle, completeConquestB
 import { migrateCampaignProfile, migrateConquestProfile, type ProfileMigration } from '../core/profile-migration';
 import { rulesName } from '../core/rules-order';
 import { ScenarioRecorder } from '../core/scenario-recordings';
-import { resetScenario, restoreScenario, scenarioRulesCompatibility, scenarioSessionForState } from '../core/scenarios';
+import { createScenario, restoreScenario, scenarioRulesCompatibility, scenarioSessionForState } from '../core/scenarios';
 import type { CampaignMission, CampaignProfile } from '../core/campaign';
 import type { ConquestMission, ConquestProfile } from '../core/conquest-types';
 import type { GameState } from '../core/types';
@@ -232,7 +232,10 @@ export class ScenarioCampaignHost {
     if (this.reason()) throw new Error(this.reason()!);
     if (this.owner?.kind === 'campaign' && this.owner.profile.active) this.installRun('campaign', resetCampaignMission(this.owner.profile));
     else if (this.owner?.kind === 'conquest' && this.owner.profile.active) this.installRun('conquest', prepareConquestBattle({ ...this.owner.profile, active: null }, this.owner.profile.active.regionId, this.owner.profile.active.mode));
-    else { const session = this.session(); if (session) { this.clear(); this.launch(resetScenario(session)); } }
+    else {
+      // A finished chapter from earlier rules can also be tried again, so only its definition counts.
+      const session = this.session(); if (session) { const again = createScenario(session.definition); this.clear(); this.launch(again); }
+    }
   }
   update(options: { blocked?: boolean; photo?: boolean; polling?: boolean } = {}): void {
     if ((options.blocked || options.photo) && !this.panel.hidden) this.setOpen(false);

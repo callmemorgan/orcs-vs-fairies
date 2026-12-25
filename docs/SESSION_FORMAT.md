@@ -58,7 +58,7 @@ Results before the mark cannot be replayed. The decoder still checks their check
 
 `ProfileVault` copies the stored original to `ovf.campaign.v1.before-update` or `ovf.conquest.v1.before-update` before the first write over it. The missions panel offers the copy as a download. If the browser has no room for it, the player gets the file at once. Save slots are not rewritten.
 
-Replays of finished matches include `result: {winningTeam, draw}`, which playback checks. `src/core/recorded-battle.ts` describes a replay from other rules without playing it: players, map, length, statistics and result, all as recorded.
+Replays of finished matches include `result: {winningTeam, draw}`, which playback checks. `src/core/recorded-battle.ts` describes a replay from other rules without playing it: players, map, length, statistics and result, all as recorded. Its opening can start a new match, with one player and the computer on every other side.
 
 `tests/fixtures/rules-revisions` holds real files from 4.0.2, 4.1.0 and 4.2.0. When a revision is replaced, add its last commit with `scripts/scenarios/capture-rules-profiles.sh`; the tests in `tests/profile-migration.test.ts` list the revisions.
 

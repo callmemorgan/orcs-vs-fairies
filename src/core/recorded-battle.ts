@@ -4,7 +4,7 @@ import { laterRules } from './rules-order';
 import { loadGame } from './saves';
 import { SIMULATION_REVISION } from './versions';
 import type { AnalysisSample, ReplayArchive } from './replays';
-import type { Side, UpgradeId } from './types';
+import type { GameState, Side, UpgradeId } from './types';
 
 /** What a recording says about its match without playing it. */
 export interface RecordedBattle {
@@ -43,6 +43,13 @@ export function readRecordedBattle(archive: ReplayArchive): RecordedBattle {
     technologies: archive.technologies.map(({ side, tick, time, upgrade }) => ({ side, tick, time, name: named(() => upgradeFor(state, side, upgrade as UpgradeId).name, upgrade) })),
     playable: !state.scenario && state.winner === null && !state.draw,
   };
+}
+
+/** The opening as a new match. One player takes the side that a person had, or the first, against the computer. */
+export function recordedOpening(archive: ReplayArchive): GameState {
+  const state = loadGame(archive.initial), you = Math.max(0, state.controllers.indexOf('human'));
+  state.controllers = state.controllers.map((_, side) => side === you ? 'human' : 'ai');
+  return state;
 }
 
 function describeResult({ result, analysis }: ReplayArchive, players: RecordedBattle['players']): string {

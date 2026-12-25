@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import { readRecordedBattle } from '../src/core/recorded-battle';
+import { readRecordedBattle, recordedOpening } from '../src/core/recorded-battle';
 import { earlierRules } from '../src/core/rules-order';
 import { MatchRecorder, ReplayPlayer, decodeReplay, type ReplayArchive } from '../src/core/replays';
 import { createGame, isGameOver, stepGame } from '../src/core/simulation';
@@ -25,6 +25,15 @@ describe('recordings from other rules', () => {
   it.each([1, 2, 3])('describes the oldest format %i', version => {
     const battle = readRecordedBattle(old(version));
     expect(battle.reason).toContain(`rules ${version}.0.0`); expect(battle.players.length).toBeGreaterThan(1); expect(battle.result.length).toBeGreaterThan(10);
+  });
+
+  it('gives one player the opening, whoever commanded the recording', () => {
+    const archive = decodeReplay(real('4.1.0', 'replay')) as ReplayArchive;
+    expect(archive.initial.state.controllers).toEqual(['ai', 'ai']);
+    expect(recordedOpening(archive).controllers).toEqual(['human', 'ai']);
+    const online = structuredClone(archive); online.initial.state.controllers = ['external', 'human'];
+    expect(recordedOpening(online).controllers).toEqual(['ai', 'human']);
+    expect(archive.initial.state.controllers).toEqual(['ai', 'ai']);
   });
 
   it('states the recorded winner, draw, or that a newer game is needed', () => {

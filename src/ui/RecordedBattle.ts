@@ -26,7 +26,7 @@ export function mountRecordedBattle(actions: { play: () => void; charts: () => v
   const reason = node('p'), facts = node('dl'), table = node('div', undefined, 'overlay-stats'), technologies = node('details'), buttons = node('div', undefined, 'recorded-battle-actions');
   const button = (text: string, run: () => void) => { const item = node('button', text); item.type = 'button'; item.onclick = run; return item; };
   const charts = button('Show charts', actions.charts), play = button('Play from the same start', actions.play);
-  play.title = 'A new match with the same map, players and seed, under the current rules.';
+  play.title = 'A new match with the same map, factions and seed, under the current rules. The computer leads the other players.';
   buttons.append(charts, play, button('Close recording', actions.close));
   element.hidden = true;
   element.setAttribute('aria-label', 'Recorded battle');

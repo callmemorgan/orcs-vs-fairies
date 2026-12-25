@@ -1,8 +1,7 @@
 import { factionFor } from '../core/content-registry';
-import { readRecordedBattle, type RecordedBattle } from '../core/recorded-battle';
+import { readRecordedBattle, recordedOpening, type RecordedBattle } from '../core/recorded-battle';
 import { ReplayPlayer, decodeReplay, replayRulesCompatible } from '../core/replays';
 import type { ReplayArchive } from '../core/replays';
-import { loadGame } from '../core/saves';
 import { isGameOver } from '../core/simulation';
 import type { Side } from '../core/types';
 import type { ReplaySpeed, SessionReplayStatus } from '../ui/SessionTools';
@@ -97,10 +96,10 @@ export class ReplayControl {
 
   async import(input: unknown) {
     const { match, campaign, launcher } = this.app;
-    const source = decodeReplay(input);
+    const source = decodeReplay(input), token = match.supersede();
     this.recorded = undefined;
     if (!replayRulesCompatible(source)) { this.recorded = { battle: readRecordedBattle(source), archive: source }; return; }
-    const token = match.supersede(), verified = await verifyArchive(source);
+    const verified = await verifyArchive(source);
     if (!match.isCurrent(token)) throw new Error('Another replay load replaced this request.');
     const player = verified.player.forkForSeek(source.initial.state.tick);
     campaign.clear();
@@ -113,7 +112,7 @@ export class ReplayControl {
   playOpening() {
     const { match, campaign, launcher } = this.app;
     if (!this.recorded?.battle.playable) throw new Error('This recording has no opening to play from.');
-    const state = loadGame(this.recorded.archive.initial);
+    const state = recordedOpening(this.recorded.archive);
     campaign.clear();
     match.supersede();
     launcher.launch({ state, message: 'A new match from the start of the recorded battle.' });
