@@ -45,7 +45,7 @@ const INK = { facing: 0xf0e4b2, guard: 0x8ebced, slot: 0xe9d28f, hidden: 0x76c58
  * what its current order needs. Facing, shield cover and terrain cover appear for the unit
  * under the pointer, a lone selected unit, or everyone while the tactics panel is open.
  */
-export function drawTacticsOverlay(ground: Phaser.GameObjects.Graphics, air: Phaser.GameObjects.Graphics, view: TacticsView): void {
+export function drawTacticsOverlay(ground: Phaser.GameObjects.Graphics, view: TacticsView): void {
   const { state, side, selected, project } = view;
   drawFactionOverlay(ground, state, side, [], () => true, project, view.level, view.shown, selected, view.time, view.position);
   for (const e of view.shown) {
@@ -63,7 +63,7 @@ export function drawTacticsOverlay(ground: Phaser.GameObjects.Graphics, air: Pha
     if (chosen && t.formation) drawFormationSlot(ground, view, e, pos, p, explained);
     if (explained) drawStance(ground, view, e, pos);
   }
-  drawShells(ground, air, view);
+  drawShells(ground, view);
   if (view.siegeTarget) drawSplash(ground, view, view.siegeTarget);
 }
 
@@ -109,8 +109,8 @@ function drawSplash(g: Phaser.GameObjects.Graphics, view: TacticsView, target: E
   g.lineStyle(2, color, 0.8).strokeEllipse(p.x, p.y, width, width / 2);
 }
 
-/** Shells in flight, with their point of impact on the ground. */
-function drawShells(ground: Phaser.GameObjects.Graphics, air: Phaser.GameObjects.Graphics, view: TacticsView): void {
+/** Where shells in flight will land. Spectacle draws the shells themselves. */
+function drawShells(ground: Phaser.GameObjects.Graphics, view: TacticsView): void {
   const { state, side, project } = view;
   const projectiles = state.projectiles;
   if (projectiles && projectiles.length) {
@@ -121,14 +121,6 @@ function drawShells(ground: Phaser.GameObjects.Graphics, air: Phaser.GameObjects
       if (shell.side !== side && !vis?.has((shell.level ?? 0) * area + Math.floor(shell.y) * w + Math.floor(shell.x))) continue;
       const impact = project(shell.x, shell.y);
       ground.lineStyle(1.5, 0xe89977, 0.8).strokeEllipse(impact.x, impact.y, shell.radius * 64 * Math.SQRT2, shell.radius * 32 * Math.SQRT2);
-      const origin = (shell as { from?: Vec }).from;
-      if (!origin) continue;
-      const flight = Math.max(0, Math.min(1, 1 - (shell.impactAt - view.time) / (0.25 + Math.hypot(origin.x - shell.x, origin.y - shell.y) / 12)));
-      const from = project(origin.x, origin.y);
-      const x = from.x + (impact.x - from.x) * flight;
-      const y = from.y + (impact.y - from.y) * flight - 32 - Math.sin(flight * Math.PI) * 45;
-      air.fillStyle(0x2b2019, 1).fillEllipse(x, y, 9, 9);
-      air.fillStyle(0xf3c377, 1).fillEllipse(x - 1, y - 1, 5, 5);
     }
   }
 }

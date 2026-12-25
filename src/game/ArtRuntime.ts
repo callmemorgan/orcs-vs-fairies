@@ -159,6 +159,8 @@ interface SpriteEntry {
   detail?: string;
   movement?: { facing: number; lastMove: number; cooldown: number; lastAttack: number; fallStart?: number };
   drift?: Drift;
+  /** Moved and brightened by a blow. */
+  reacting?: boolean;
 }
 
 interface TerrainChunk {
@@ -658,6 +660,17 @@ export default class ArtRuntime {
     this.ghostCount++;
     image.setTexture(entry.texture, entry.frame).setOrigin(entry.originX, entry.originY).setPosition(entry.x, entry.y).setScale(entry.scale).setTint(color).setVisible(true);
   }
+  /** Moves and brightens a sprite until it is placed again, after a blow. Clicks still find it where it stands. */
+  react(key: string, dx: number, dy: number, glow: number) {
+    const entry = this.sprites.get(key);
+    if (!entry?.visible || !this.seen.has(key)) return;
+    entry.sprite.setPosition(entry.x + dx, entry.y + dy).setTint(glow).setTintMode(Phaser.TintModes.ADD);
+    entry.reacting = true;
+  }
+  private settle(entry: SpriteEntry) {
+    entry.reacting = false;
+    entry.sprite.setPosition(entry.x, entry.y).setTintMode(Phaser.TintModes.MULTIPLY).setTint(entry.tint);
+  }
   /** Null means this object is still using placeholder art. Sample only on clicks. */
   contains(key: string, x: number, y: number, usePixelAlpha = true): boolean | null {
     const entry = this.sprites.get(key);
@@ -705,6 +718,7 @@ export default class ArtRuntime {
       this.sprites.set(key, entry);
     }
     const sprite = entry.sprite;
+    if (entry.reacting) this.settle(entry);
     if (!entry.visible) { sprite.setVisible(true); entry.visible = true; }
     const densityChanged = entry.detail !== detail;
     if (densityChanged || entry.texture !== texture || entry.frame !== frame) {

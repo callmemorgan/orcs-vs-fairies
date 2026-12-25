@@ -67,14 +67,14 @@ describe('tactical ground marks', () => {
       position: e => e, project: (x, y) => ({ x: (x - y) * 32, y: (x + y) * 16 }),
     };
     change(view, army);
-    const ground = pen(), air = pen();
-    drawTacticsOverlay(ground as unknown as Phaser.GameObjects.Graphics, air as unknown as Phaser.GameObjects.Graphics, view);
-    return { ground, air };
+    const ground = pen();
+    drawTacticsOverlay(ground as unknown as Phaser.GameObjects.Graphics, view);
+    return { ground };
   }
 
   it('stays silent for a selected army without an active order', () => {
-    const { ground, air } = draw(() => {});
-    for (const g of [ground, air]) for (const call of Object.values(g)) expect(call).not.toHaveBeenCalled();
+    const { ground } = draw(() => {});
+    for (const call of Object.values(ground)) expect(call).not.toHaveBeenCalled();
   });
 
   it('explains the unit under the pointer, or everyone while the tactics panel is open', () => {
@@ -93,9 +93,9 @@ describe('tactical ground marks', () => {
   });
 
   it('draws the blast radius on the ground beneath a siege target', () => {
-    const { ground, air } = draw((view, army) => { view.siegeTarget = army[0]; });
+    const { ground } = draw((view, army) => { view.siegeTarget = army[0]; });
     expect(ground.strokeEllipse.mock.calls[0][2]).toBeCloseTo(TACTICS.splashRadius * 64 * Math.SQRT2);
-    expect(air.strokeEllipse).not.toHaveBeenCalled();
+
   });
 });
 

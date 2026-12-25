@@ -26,7 +26,9 @@ import { CameraMotion, edgeDirection } from './CameraMotion';
 import { TouchControl, type Placement } from './TouchControl';
 import { touchInput } from '../ui/touch-mode';
 import { CombatEffects } from './CombatEffects';
-import type { ShotStyle } from './CombatEffects';
+import { Spectacle } from './effects/Spectacle';
+import { effectPreferences } from './effects/EffectQuality';
+import { DayLight } from './effects/DayLight';
 import { DoubleTap, boxBetween, boxTouchesUnit, centralMember, nextInCycle, preferMilitary, toggleSelection } from './Selection';
 import { economyEntityBusy } from '../core/economy';
 import { applyOnlineRenderState } from '../online/render-state';
@@ -182,6 +184,8 @@ export default class GameScene extends Phaser.Scene {
   private buildingAlertAt=-Infinity;
   private workerAlertAt=-Infinity;
   private combatEffects=new CombatEffects();
+  private spectacle?:Spectacle;
+  private dayLight?:DayLight;
   private motion=new CameraMotion(REDUCED_MOTION);
   private edgePointer:{x:number;y:number}|null=null;
   private clickRepeat=new DoubleTap();
@@ -308,7 +312,7 @@ export default class GameScene extends Phaser.Scene {
     this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);this.groundMarks=this.add.graphics().setDepth(.45);
     this.sprites=new SceneSprites(this,OX,OY);this.ambience=new Ambience(this.sprites,REDUCED_MOTION);this.terrainPainter=new TerrainPainter(this,OX,OY);
     this.festival=new FestivalScenery(this,this.art,REDUCED_MOTION,this.pixelDensity,()=>{const painter=this.terrainPainter;if(!painter)return;painter.snow=this.festival!.snow;painter.restore();this.drawGround();});
-    this.terrainPainter.snow=this.festival.snow;
+    this.terrainPainter.snow=this.festival.snow;this.spectacle=new Spectacle(this,this.art,effectPreferences,REDUCED_MOTION);this.dayLight=new DayLight(this,REDUCED_MOTION);
     this.drawGround();
     this.cameras.main.setBounds(OX-this.state.height*32-64,-80,(this.state.width+this.state.height)*32+128,(this.state.width+this.state.height)*16+320).setZoom(this.pixelDensity);
     this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);
@@ -390,7 +394,7 @@ export default class GameScene extends Phaser.Scene {
       window.removeEventListener('mousemove',trackEdge);document.documentElement.removeEventListener('mouseleave',leaveWindow);window.removeEventListener('blur',leaveWindow);
       for(const type of ['mousedown','mouseup','touchstart','touchend'])canvas.removeEventListener(type,captureQueue,true);
       clearPointerDrag();this.controllerCursor=null;this.gamepadConnected=false;audio.dispose();
-      this.sprites?.dispose();this.sprites=undefined;this.terrainPainter?.dispose();this.terrainPainter=undefined;this.festival?.dispose();this.festival=undefined;
+      this.sprites?.dispose();this.sprites=undefined;this.terrainPainter?.dispose();this.terrainPainter=undefined;this.festival?.dispose();this.festival=undefined;this.spectacle?.dispose();this.spectacle=undefined;this.dayLight?.dispose();this.dayLight=undefined;
       for(const g of this.worldShapes.values())g.destroy();this.worldShapes.clear();
       for(const g of this.worldShapePool)g.destroy();this.worldShapePool.length=0;
       this.cancelBlueprintPlacement();this.blueprints=[];
@@ -513,7 +517,7 @@ export default class GameScene extends Phaser.Scene {
   }
   private raiseAlert(at:Vec){this.lastAlert={x:at.x,y:at.y,level:levelOf(at)};this.audio?.play('alert');}
   public centerOn(x:number,y:number){this.motion?.stop();const q=project(x,y),camera=this.cameras.main;camera.centerOn(q.x,q.y);const bounds=this.photoMode?undefined:this.options.viewBounds?.();if(bounds)camera.scrollY+=(camera.height/2-(bounds.top+bounds.bottom)/2)/camera.zoom;}
-  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.accumulated=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects.clear();this.motion.stop();this.lastAlert=null;this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
+  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.accumulated=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects.clear();this.spectacle?.clear();this.motion.stop();this.lastAlert=null;this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
   public holdPosition(){if(!this.command({type:'hold',ids:this.selected}))return false;this.attackMode=false;this.setBuildRole(null);this.audio?.play('order');this.options.onNotice('Holding position: attack in range without pursuing.');return true;}
   private select(ids:number[],audible=true){const changed=ids.length!==this.selected.length||ids.some((id,index)=>id!==this.selected[index]);if(changed){this.targetMode=null;this.nextPlanAt=0;}this.selected=ids;this.selectedSet.clear();for(let i=0;i<ids.length;i++)this.selectedSet.add(ids[i]);this.options.onSelection(ids);if(audible&&changed&&ids.length)this.audio?.play('selection');}
   private key(e:KeyboardEvent){
@@ -931,26 +935,16 @@ export default class GameScene extends Phaser.Scene {
     }
   }
   private showAttack(source:Entity,target:Entity){
-    const state=this.state,def=source.kind==='unit'?unitFor(state,source):undefined,color=factionFor(state,source.side).color;
-    const from=this.renderedPoint(source),to=this.renderedPoint(target),lift=target.kind==='building'?30:20;
-    to.y-=lift;
-    // Siege shells are drawn in flight from the match state; here only their hits matter.
-    const shelled=source.role==='siege'||!!source.factionState?.artillery;
-    if(source.kind==='unit'&&(shelled||(def?.range??0)<=3)){to.x+=(from.x-to.x)*.2;this.combatEffects.spark(to,color,state.time);return;}
-    from.y-=source.kind==='building'?62:26;
-    const faction=source.definitionFaction??state.players[source.side].faction;
-    const style:ShotStyle=def?.buildingDamageMultiplier?'heavy':faction==='automata'?'beam':source.role==='special'?'orb':'arrow';
-    this.combatEffects.shot(from,to,style,color,state.time);
+    const from=this.renderedPoint(source),to=this.renderedPoint(target);
+    from.y-=source.kind==='building'?62:26;to.y-=target.kind==='building'?30:20;
+    this.spectacle?.attack(source,target,from,to,this.state.time);
   }
   /** Sounds and effects for an event the player can see. */
   private showEvent(event:GameEvent,entities:ReadonlyMap<number,Entity>){
-    const at=project(event.x,event.y),now=this.state.time;
+    const at=project(event.x,event.y);
     const source=event.source===undefined?undefined:entities.get(event.source);
     this.audio?.event(event,source,event.target===undefined?undefined:entities.get(event.target),at);
-    if(event.type==='death'&&source){
-      if(source.kind==='building')this.combatEffects.collapse(at,buildingFor(this.state,source).size/2,now);
-      else this.combatEffects.dust(at,now);
-    }else if(event.type==='ability'&&event.text==='Siege impact')this.combatEffects.blast(at,90,now);
+    this.spectacle?.event(event,source,source&&event.type==='death'?this.renderedPoint(source):at,this.state);
   }
   private soundView():SoundView{
     const camera=this.cameras.main;
@@ -967,9 +961,18 @@ export default class GameScene extends Phaser.Scene {
     // after all visible sprites have been claimed, including after a view change.
     this.art.begin(this.frameSeconds);
     this.drawActors();
+    this.drawSpectacle();
     this.drawCosmetics();
     this.drawOverlay();
     this.art.end();
+  }
+  /** What the battle throws up, and the light of the hour. */
+  private drawSpectacle(){
+    const state=this.state,shown=this.visibleEntities,at=this.renderCoords,view=this.cameraBounds();
+    this.spectacle?.draw({state,level:this.viewLevel,side:this.viewSide,now:this.renderTime,shown,at,view,project,unproject,sees:place=>isVisible(state,this.viewSide,place.x,place.y,place.level??0)});
+    // Caverns have no sky.
+    const phase=state.world&&this.viewLevel===0&&effectPreferences.value.night?this.remoteFrame?.worldPhase??environmentPhase(state):undefined;
+    this.dayLight?.draw({state,shown,at,view,project,progress:phase?.dayProgress,resources:each=>this.remoteFrame?this.remoteFrame.resourceMemory.forEach(each):this.playerView.forEachResource(state,each)},this.ambience?.time??0);
   }
   private shadowWidth(e:Entity) {
     const def=entityDefinition(this.state,e);
@@ -1545,7 +1548,7 @@ export default class GameScene extends Phaser.Scene {
       }
     }
     const hover=this.hasSelectedSiege&&world?this.hit(world.x,world.y,false):undefined;
-    drawTacticsOverlay(marks,g,{
+    drawTacticsOverlay(marks,{
       state:this.state,side:this.viewSide,level:this.viewLevel,selected:sel,shown:visEntities,hoveredId:this.hoveredId,detailed:this.tacticsPanelOpen,
       siegeTarget:hover&&this.visible(hover)?hover:undefined,time:this.renderTime,position:e=>this.renderCoords.get(e.id)??e,project,
     });
