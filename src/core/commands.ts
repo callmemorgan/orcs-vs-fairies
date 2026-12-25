@@ -20,7 +20,7 @@ export function isPlayerCommand(command:Command):command is AlliedCommand{return
 export function validateCommand(v:unknown):v is Command {
   if(!record(v)||typeof v.type!=='string')return false;
   if(isEconomyCommand(v as {type:string}))return validateEconomyCommand(v);
-  const queued=['move','attackMove','attack','gather','repair','buildWall'].includes(v.type);
+  const queued=['move','attackMove','attack','gather','repair','build','buildWall'].includes(v.type);
   if('queued' in v&&(!queued||typeof v.queued!=='boolean'))return false;
   if(v.type==='draftChoice')return keys(v,['type','definitionId'])&&typeof v.definitionId==='string'&&v.definitionId.length>0&&v.definitionId.length<=128;
   if(v.type==='collectRelic')return keys(v,['type','id','relicId'])&&id(v.id)&&id(v.relicId);

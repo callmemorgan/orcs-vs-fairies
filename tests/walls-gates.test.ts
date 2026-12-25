@@ -87,6 +87,16 @@ describe('wall lines', () => {
     expect(issueCommand(s, 0, { type: 'buildWall', ids, x: 10, y: 15, toX: 11, toY: 15 })).toBe(true);
     expect(issueCommand(s, 0, { type: 'build', ids, role: 'gate', x: 13, y: 15 })).toBe(true);
   });
+  it('takes harvesting workers off their deposit for the first of several queued lines', () => {
+    const s = field(), worker = spawnEntity(s, 0, 'unit', 'worker', 14, 13), ids = [worker.id];
+    const node = { id: s.nextId++, kind: 'wood' as const, x: 13.5, y: 10.5, amount: 5000, maxAmount: 5000 }; s.resources.push(node); refreshVisibility(s);
+    expect(issueCommand(s, 0, { type: 'gather', ids, target: node.id })).toBe(true); run(s, 1);
+    expect(issueCommand(s, 0, { type: 'buildWall', ids, x: 14, y: 15, toX: 15, toY: 15, queued: true })).toBe(true); expect(worker.order.type).toBe('build');
+    expect(issueCommand(s, 0, { type: 'buildWall', ids, x: 16, y: 15, toX: 17, toY: 15, queued: true })).toBe(true); expect(worker.orderQueue).toHaveLength(3);
+    // A gate for the opening may follow without giving up the rest of the line.
+    expect(issueCommand(s, 0, { type: 'build', ids, role: 'gate', x: 13, y: 15, queued: true })).toBe(true); expect(worker.orderQueue).toHaveLength(4);
+    run(s, 140); expect(s.entities.filter(e => e.role === 'wall' || e.role === 'gate').map(e => e.progress)).toEqual([1, 1, 1, 1, 1]);
+  });
   it('skips blocked tiles, and refuses a line that is too dear, too long or too much for one group', () => {
     const s = field(), worker = spawnEntity(s, 0, 'unit', 'worker', 14, 12), line = (x: number, toX: number, extra = {}): Command => ({ type: 'buildWall', ids: [worker.id], x, y: 15, toX, toY: 15, ...extra });
     s.resources.push({ id: s.nextId++, kind: 'ore', x: 16.5, y: 15.5, amount: 100, maxAmount: 100 }); refreshVisibility(s);

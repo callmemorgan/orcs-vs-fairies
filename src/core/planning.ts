@@ -106,20 +106,20 @@ function reachable(view: GameState, worker: Vec, target: Vec, reach: number, sid
   if (d <= reach) return true;
   // Connect to the interaction radius, since a resource center itself is an obstacle.
   const approach = { x: target.x + (worker.x - target.x) / d * reach, y: target.y + (worker.y - target.y) / d * reach,...(target.level===undefined?{}:{level:target.level}) };
-  return segmentWalkable(view, worker, approach) || hasRoute(view, worker, target, reach, side);
+  return segmentWalkable(view, worker, approach, side) || hasRoute(view, worker, target, reach, side);
 }
 function harvestPoint(view: GameState, worker: Entity, node: ResourceNode, side: Side): Vec | undefined {
   if(!sameLevel(worker,node))return undefined;
   const d = distance(worker, node);
-  if (d <= 1.2 && walkable(view, worker.x, worker.y,levelOf(worker))) return worker;
+  if (d <= 1.2 && walkable(view, worker.x, worker.y,levelOf(worker),side)) return worker;
   const approach = { x: node.x + (worker.x - node.x) / d * 1.1, y: node.y + (worker.y - node.y) / d * 1.1,...(node.level===undefined?{}:{level:node.level}) };
-  if (segmentWalkable(view, worker, approach)) return approach;
+  if (segmentWalkable(view, worker, approach, side)) return approach;
   const endpoint = route(view, worker, node, 1.1, side).at(-1);
   if (!endpoint) return undefined;
   const remaining = distance(endpoint, node);
   if (remaining <= 1.2) return endpoint;
   const interaction = { x: node.x + (endpoint.x - node.x) / remaining * 1.1, y: node.y + (endpoint.y - node.y) / remaining * 1.1,...(node.level===undefined?{}:{level:node.level}) };
-  if (segmentWalkable(view, endpoint, interaction)) return interaction;
+  if (segmentWalkable(view, endpoint, interaction, side)) return interaction;
   // Navigation allows .2 beyond its requested reach. A tighter fallback ensures
   // the endpoint is within the simulation's 1.2 harvesting distance.
   return route(view, worker, node, 1, side).at(-1);

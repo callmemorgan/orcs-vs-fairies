@@ -328,8 +328,8 @@ export default class GameScene extends Phaser.Scene {
       if(this.completeTargetAt(world.x,world.y))return;
       if(WallPlacement.handles(this.state,this.viewSide,this.buildRole,this.buildDefinitionId)){this.orderWall(unproject(drag.wx,drag.wy),pos,this.queueModifier(this.input.activePointer.event));return;}
       if(this.buildRole){
-        const role=this.buildRole;
-        if(this.command({type:'build',ids:this.selected,role,definitionId:this.buildDefinitionId,x:role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y:role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,level:this.viewLevel})) {this.setBuildRole(null);this.options.onNotice('Construction ordered.');this.audio?.play('order');}
+        const role=this.buildRole,queued=this.queueModifier(this.input.activePointer.event);
+        if(this.command({type:'build',...(queued?{queued}:{}),ids:this.selected,role,definitionId:this.buildDefinitionId,x:role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y:role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,level:this.viewLevel})) {this.setBuildRole(null);this.options.onNotice('Construction ordered.');this.audio?.play('order');}
         else this.options.onNotice('Cannot build here. Select a worker and check resources and space.');
         return;
       }
@@ -387,7 +387,7 @@ export default class GameScene extends Phaser.Scene {
   public recallGroup(key:string){const ids=this.controlGroups()[key];if(ids?.length)this.select(ids);}
   public selectEntities(ids:number[]){const first=this.state.entities.find(e=>ids.includes(e.id)&&e.side===this.viewSide&&e.hp>0);if(first&&levelOf(first)!==this.viewLevel)this.setViewLevel(levelOf(first));this.select(ids.filter(id=>this.state.entities.some(e=>e.id===id&&e.hp>0&&this.visible(e))));}
   public beginAttackMove(){if(!this.canCommand||!this.selected.length)return;this.setBuildRole(null);this.attackMode=true;this.options.onNotice('Attack move: click a destination.');}
-  public setBuildRole(role:BuildingRole|null,definitionId?:string){this.buildRole=role&&this.canCommand?role:null;this.buildDefinitionId=this.buildRole?definitionId:undefined;this.attackMode=false;this.targetMode=null;}
+  public setBuildRole(role:BuildingRole|null,definitionId?:string){if(this.buildRole&&!role)this.drag=null;this.buildRole=role&&this.canCommand?role:null;this.buildDefinitionId=this.buildRole?definitionId:undefined;this.attackMode=false;this.targetMode=null;}
   /** Build a wall between two points of the map. With `keep` the next line can follow and the workers build both. */
   public orderWall(from:Vec,to:Vec,keep=false):boolean {
     const ok=this.command({type:'buildWall',ids:this.selected,x:from.x,y:from.y,toX:to.x,toY:to.y,level:this.viewLevel,...(keep?{queued:true}:{})});

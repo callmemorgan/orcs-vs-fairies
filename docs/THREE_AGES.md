@@ -23,7 +23,7 @@ Pikes choose between Braced Pikes (3 armor) and Pike Drill (30% damage and 15% s
 
 Players can invest in these technologies or spend the same resources on more troops and faster advancement.
 
-Walls can join without the normal building clearance. Drag to draw a line of up to 24 segments; the label beside the pointer shows its length and price, and blocked tiles are red. Hold Shift to add more lines for the same workers. A gate fits an opening two tiles wide. It opens by itself for its owner and allies, closes behind them and never admits enemies. **Bar gate** shuts it for everybody. The final completed headquarters determines defeat, so an established expansion keeps a player alive after losing the starting base. Unfinished foundations do not prevent defeat.
+Walls can join without the normal building clearance. Drag to draw a line of up to 24 segments; the label beside the pointer shows its length and price, and blocked tiles are red. Hold Shift to add more lines, or a gate, for the same workers. A gate fits an opening two tiles wide. It opens by itself for its owner and allies, closes behind them and never admits enemies. **Bar gate** shuts it for everybody. The final completed headquarters determines defeat, so an established expansion keeps a player alive after losing the starting base. Unfinished foundations do not prevent defeat.
 
 Huge maps are 88 × 88 tiles. They retain symmetric starting resources and have additional outer wood, ore and crystal clusters connected to the road network. Expansion headquarters recruit workers, accept all resource deliveries and provide population capacity.
 

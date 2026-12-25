@@ -41,9 +41,12 @@ export class WallPlacement {
     }
     const plan = this.planned, { text, ok } = wallLabel(plan, state.players[side]);
     for (const cell of plan.cells) tile(cell.x, cell.y, plan.tooLong ? LINE_COLORS.blocked : LINE_COLORS[cell.state], cell.state === 'built' ? .3 : .55);
-    const label = this.label ??= this.scene.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', color: '#f7eed0', backgroundColor: '#14211fe6', padding: { x: 8, y: 5 } }).setDepth(this.depth).setOrigin(0, 1);
+    const label = this.label ??= this.scene.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', color: '#f7eed0', backgroundColor: '#14211fe6', padding: { x: 8, y: 5 } }).setDepth(this.depth);
     if (label.text !== text) label.setText(text);
-    label.setColor(ok ? '#f7eed0' : '#ffb59d').setScale(1 / this.scene.cameras.main.zoom).setPosition(at.x + 16 / this.scene.cameras.main.zoom, at.y - 14 / this.scene.cameras.main.zoom).setVisible(true);
+    const camera = this.scene.cameras.main, gap = 16 / camera.zoom;
+    // Near the right edge the label moves to the other side of the pointer, so that it stays on the screen.
+    const flip = at.x + gap + label.width / camera.zoom > camera.worldView.right;
+    label.setColor(ok ? '#f7eed0' : '#ffb59d').setScale(1 / camera.zoom).setOrigin(flip ? 1 : 0, 1).setPosition(at.x + (flip ? -gap : gap), at.y - gap).setVisible(true);
   }
   hide(): void { this.label?.setVisible(false); this.key = ''; }
 }

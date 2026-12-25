@@ -398,6 +398,8 @@ export function issueCommand(s:GameState,side:Side,c:Command):boolean{
 }
 /** Fractions of the full group spacing to try when something stands between a unit's place and the ordered point. */
 const GROUP_SHARES=[1,.7,.4,.2];
+/** Harvesting has no end of its own, so queued construction interrupts it instead of waiting for the deposit to run out. */
+const finishesFirst=(e:Entity)=>e.order.type!=='gather'||!!e.orderQueue?.length;
 /** Length, cost and state of every segment of a wall between two points. */
 export function wallPlan(s:GameState,side:Side,from:Vec,to:Vec):WallPlan {return planWall(s,side,from,to,at=>canPlace(s,side,'wall',at.x,at.y,undefined,levelOf(at)));}
 /** Charge for a building and lay its foundation. Friends in the way step aside; without room for them nothing happens. */
@@ -492,20 +494,22 @@ function applyCommand(s:GameState,side:Side,c:Command):boolean{
  }
  if(c.type==='build'){
  const level=c.level??0,workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&levelOf(e)===level);const d=c.definitionId?availableBuildings(s,side).find(d=>d.id===c.definitionId&&d.role===c.role):f.buildings[c.role];if(!workers.length||!d||!isNormalBuildingDefinition(d)||playerAge(p)<buildingAgeRequired(d)||p.wood<d.cost.wood||p.ore<d.cost.ore||p.crystal<d.cost.crystal||!canPlace(s,side,c.role,c.x,c.y,c.definitionId,level))return false;
+ if(c.queued&&workers.every(e=>(e.orderQueue?.length??0)>=MAX_ORDER_QUEUE))return false;
  const b=placeFoundation(s,side,d,c,level,c.definitionId);if(!b)return false;
- for(const e of workers)commandOrder(s,e,{type:'build',target:b.id});emit(s,'build',b);return true;
+ for(const e of workers)commandOrder(s,e,{type:'build',target:b.id},c.queued&&finishesFirst(e));emit(s,'build',b);return true;
  }
  if(c.type==='buildWall'){
   const level=c.level??0,def=f.buildings.wall,workers=units.filter(e=>e.role==='worker'&&!economyUnitDefinition(s,e)&&levelOf(e)===level);
   if(!workers.length||playerAge(p)<buildingAgeRequired(def))return false;
   // One worker's list of orders is limited, so a line that would not fit is refused as a whole.
-  const waiting=c.queued?Math.max(...workers.map(e=>e.orderQueue?.length??0)):0;
+  const waits=(e:Entity)=>!!c.queued&&finishesFirst(e);
+  const waiting=Math.max(...workers.map(e=>waits(e)?e.orderQueue?.length??0:0));
   const at={level},plan=wallPlan(s,side,{x:c.x,y:c.y,...at},{x:c.toX,y:c.toY,...at});
   if(!plan.segments||plan.tooLong||waiting+plan.segments>MAX_ORDER_QUEUE||p.wood<plan.cost.wood||p.ore<plan.cost.ore||p.crystal<plan.cost.crystal)return false;
   // Start at the end that is closer to the builders.
   const cells=plan.cells.filter(cell=>cell.state==='free'),last=cells[cells.length-1];if(distance(workers[0],last)<distance(workers[0],cells[0]))cells.reverse();
   const sites=cells.flatMap(cell=>{const site=canPlace(s,side,'wall',cell.x,cell.y,undefined,level)?placeFoundation(s,side,def,cell,level):undefined;return site?[site]:[];});if(!sites.length)return false;
-  for(const e of workers)sites.forEach((site,i)=>commandOrder(s,e,{type:'build',target:site.id},i>0||c.queued));
+  for(const e of workers){const queued=waits(e);sites.forEach((site,i)=>commandOrder(s,e,{type:'build',target:site.id},i>0||queued));}
   emit(s,'build',sites[0]);return true;
  }
  if(c.type==='ability'){let success=false;for(const e of units){const special=specialistAbility(s,e,c,specialistHooks(s));if(special??useAbility(s,e))success=true;}return success;}
