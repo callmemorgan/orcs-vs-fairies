@@ -15,3 +15,7 @@ Use a 1920×1080 browser viewport for the requested 1080p comparison, and report
 Report the full JSON summary and a screenshot of the workload, including its indicator. State the measured average FPS and frame-time percentiles rather than rounding a slower result to 60 FPS. Repeat the sample to check variability before claiming the target is met. This module has no browser interactions and does not itself establish measured browser performance.
 
 The implemented collector rejects a paused simulation and requires 1920×1080 for viewport, canvas CSS size and drawing buffer. Final-art readiness requires every declared texture/frame to load and 100 successful living-unit sprite draws in each sampled frame. The partial-art instrumentation run in docs/evidence/benchmark-instrumentation-invalid.json is intentionally invalid and was taken while Blender was rendering; it is not the final performance result. Run the final sample with Blender idle.
+
+## CPU time of a real battle
+
+Frame rates say little on a busy machine. `scripts/dev/frame-times.mjs` reads the CPU time of the page's main thread from Chrome's trace instead, for any scene and for two versions in turns. Build both with `npx vite build --mode measure --outDir work/NAME`: that is the production build with `?lab=1`, which opens a match in progress. `?lab=1&teams=4v4&mapSize=huge` sets up teams of computer players. `--autosave 30` includes a regular save. [Simulation performance](SIMULATION_PERFORMANCE.md#measurements) has the latest results.

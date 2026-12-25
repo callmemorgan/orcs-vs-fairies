@@ -99,6 +99,7 @@ If WebGL or the sheet is unavailable, `ArtRuntime.ground` stamps the plain `tile
   Wounded creatures use the same bars and layout. A site that is being captured fills a bar in the color of whoever is taking it.
 - **Silhouettes** show selected units, and the one under the pointer, when a building or a deposit hides at least two of three points on their body. Trees fade instead, as described under [scenery](#scenery-by-biome).
 - **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows (not in caverns) and life at finished buildings: smoke or steam from chimneys, motes around Fairy buildings, bubbles at Tideborn ones and wisps over Undead flames. `BUILDING_LIFE` holds their positions; measure them again if that art changes. At most 96 sprites per frame go to buildings. All of it, and the fog fade, is off when the system asks for reduced motion.
+- **Battle effects**, moving water and the light of the hour have [their own page](EFFECTS.md).
 
 [ResourceLook](../src/game/ResourceLook.ts) mirrors, sizes and tints each tree and deposit by its number, on top of the model that Scenery picks. `ArtRuntime.contains` applies the same mirroring and size, so clicks still follow the visible pixels. Mirroring expects the anchor in the middle of the canvas.
 
@@ -112,13 +113,16 @@ From 18 December to 6 January, by the player's local date, the game dresses up f
 | Snowy start screen and frosted panels, downloaded only while it is on | [look.ts](../src/festival/look.ts), [festival.css](../src/festival/festival.css) |
 | Falling snow, snowed trees and roofs, lights and festival trees | [FestivalScenery](../src/game/FestivalScenery.ts) |
 | Snow on the ground | `uSnow` in [TerrainShader](../src/game/TerrainShader.ts), painted once with the ground |
-| Pictures: about 100 KB for a match between two factions | [FestivalArt](../src/game/FestivalArt.ts), `public/assets/festival`, close-ups in `public/assets/detail` |
+| Trees, stumps, deposits, boulders and thickets under snow: 110 to 130 KB for the biome of the match | [SnowedScenery](../src/game/SnowedScenery.ts), `scenery-<biome>-snowed.avif`, `festival/ground.avif` |
+| Snow on buildings, festival trees and gifts: about 100 KB for a match between two factions | [FestivalArt](../src/game/FestivalArt.ts), `public/assets/festival`, close-ups in `public/assets/detail` |
 
 - `?festival=on` and `?festival=off` override the date and the setting for one page. Benchmarks and automated browsers never show the festival without the first of these, so measurements and screenshots do not depend on the date.
 - With data saver, no festival picture is downloaded. The snow on the ground and in the air costs no download and stays. With reduced motion nothing falls and the lights are steady.
-- Snowed trees have the outline of the ordinary ones, whose mask also answers clicks. Nothing else in the festival can be clicked.
+- A snowed sheet has the layout of the ordinary one, so `ArtRuntime` lists its models a second time as `snowed-<id>` with the same places and outlines. Clicks, sway and fading work as before. The sheet and the ground load behind the loading screen, or at once when the player switches the festival on during a match. Snow lies thinly in a desert and never in a cavern.
+- The snow on a building fades in when the player has already seen that building without it, for example when it is finished. Walls, gates and specialist buildings request their picture when the first one is in sight.
+- The player's own workers carry what they gather as a wrapped gift: green for wood, red for ore, violet for crystal. Rival loads are not shown, because they are not known.
 - A festival tree stands beside every headquarters the player can see, on ground free of known deposits, buildings, sites, passages and markets, or not at all. It turns transparent while a unit, creature or salvage is behind it or a building is being placed.
-- Caverns get no snow. A desert gets only a dusting, and so does a map with snow valleys, which slow units down and must stay easy to tell apart. Walls, gates, specialist buildings and modded art stay as they are.
+- Caverns get no snow. A desert gets only a dusting, and so does a map with snow valleys, which slow units down and must stay easy to tell apart. Modded art stays as it is.
 - Flakes stay below the fog, badges and health bars. Each sprite carries three of them.
 
 ## Playback

@@ -5,6 +5,7 @@ import type { GameState, Side } from '../core/types';
 import { fogKey, levelOf, terrainRevision } from '../core/world-map';
 import { MARKER_SHAPES, ownershipStyle, type AppearanceSettings } from '../game/Appearance';
 import type { MinimapAlert } from './MinimapAlerts';
+import { drawStandFronts } from './stand-marks';
 
 type Rgb = readonly [number, number, number];
 type Terrain = GameState['terrain'][number];
@@ -134,6 +135,7 @@ export class Minimap {
     if (resized || reset || fogChanged || s.time - this.resourcesAt >= RESOURCE_REFRESH_SECONDS || s.time < this.resourcesAt) this.paintBase(s, view);
     this.context.drawImage(this.base, 0, 0);
     this.drawEntities(s, view);
+    if (s.objectives?.stand && !view.level) drawStandFronts(this.context, s, this.scale);
     this.drawAlerts(s, view);
     this.drawCamera(s, view.corners);
   }

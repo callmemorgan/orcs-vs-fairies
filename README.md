@@ -17,6 +17,10 @@ A real-time strategy game that runs in the browser. Pick one of six factions, bu
 
 A seed reproduces the terrain and resources of a map. Maps are 36, 48, 64 or 88 tiles square, with rotationally symmetric starts.
 
+## Last Stand
+
+**Last Stand** on the start screen needs no setup. One stronghold, alone or with a computer ally, holds out against waves of raiders until it falls. Every wave is announced with its troops and its direction, a few waves bring a choice of one of three boons, and every fifth has a warlord. The browser keeps your best result for each faction and battlefield, and **Today's stand** is the same battle for everybody that day. [How it works](docs/LAST_STAND.md).
+
 ## How to play
 
 | Action | Default |
@@ -67,7 +71,7 @@ npm run --silent lab -- match --faction dwarves --opponent undead --mapSize smal
 
 This plays two minutes with computer players and prints a summary with a link that opens the same moment, paused, on the development server. Add `--expect <hash>` to fail when the final state changes. `npm run --silent lab -- bench --runs 5 --ticks 1300` times a 100-unit battle; [simulation performance](docs/SIMULATION_PERFORMANCE.md) explains the targets.
 
-With the development server running, this saves a picture of each page. The script's header explains its options. Add `&festival=on` to see the [winter festival](docs/ASSET_RUNTIME.md#winter-festival), which automated browsers otherwise never show.
+With the development server running, this saves a picture of each page. The script's header explains its options. Add `&biome=snow` for a generated world of that biome, and `&festival=on` to see the [winter festival](docs/ASSET_RUNTIME.md#winter-festival), which automated browsers otherwise never show.
 
 ```sh
 node scripts/dev/shots.mjs work/shots 'menu|/' 'battle|/?lab=1&faction=orcs&ticks=7000'
@@ -112,6 +116,6 @@ Merges to `master` are tested, built and released automatically to a k3s cluster
 | Saves, replays and mods | [Save format](docs/SESSION_FORMAT.md), [content packages](docs/MOD_PACKAGES.md) |
 | Online matches | [Server deployment](docs/SERVER_DEPLOYMENT.md), [hosted team proof](docs/hosted-team-proof.md) |
 | Sound | [Music, effects and ambience](docs/SOUND.md) |
-| Rendering | [Runtime artwork](docs/ASSET_RUNTIME.md), [browser benchmark](docs/PERFORMANCE_PROTOCOL.md) |
+| Rendering | [Runtime artwork](docs/ASSET_RUNTIME.md), [battle effects](docs/EFFECTS.md), [browser benchmark](docs/PERFORMANCE_PROTOCOL.md), [simulation speed](docs/SIMULATION_PERFORMANCE.md) |
 | Feature list with evidence | [Hundred features](docs/features/README.md) |
 | Records of earlier work | [Expansion to six factions](docs/EXPANSION_DAY.md), [Dwarves and Undead](docs/FACTION_EXPANSION.md), [interface overhaul](docs/UI_OVERHAUL.md), [rendering investigation](docs/PERFORMANCE_INVESTIGATION.md), [first requirements](docs/REQUIREMENTS.md), [first code contract](docs/CONTRACT.md), [art plan](docs/ART_PIPELINE.md), [hundred-feature design](docs/HUNDRED_FEATURE_ARCHITECTURE.md) |

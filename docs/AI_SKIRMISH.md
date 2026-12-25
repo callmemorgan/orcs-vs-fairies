@@ -9,6 +9,16 @@ Each player has a difficulty, personality and opening. Set these through `MatchP
 | Easy | 2.8 seconds | Every fifth decision | 1 | Stays with its opening composition |
 | Normal | 1 second | None | 2 | Adjusts composition after scouting |
 | Hard | 0.55 seconds | None | 2 | Makes larger composition adjustments |
+| Brutal | 0.5 seconds | None | 2 | Makes larger composition adjustments |
+
+Hard and brutal commanders play better instead of receiving more. The `drive` profile in `src/core/ai-policy.ts` holds their numbers:
+
+- They raise housing before it runs out and add a barracks whenever every existing one is busy, so their income becomes troops. A normal commander often sits on 2,000 wood and ore.
+- They gather more of the material they are short of, research with a smaller reserve, build the first tower later and skip the wall beside it unless they fortify.
+- Archers and casters share out their targets (`volley()` in `src/core/ai-tactics.ts`). The weakest enemy in range falls first, and nobody shoots at somebody who is already doomed.
+- Their attacks are larger, and idle riders raid outer depots and workers.
+
+A brutal commander also trains more workers, keeps up to nine barracks and three foundations going, and lets its archers step back from an attacker while they reload.
 
 An easy commander is meant for a first match. It does not attack for five and a half minutes, and then sends three fighters at first and one more about every two minutes. Its whole army starts at four and grows by one each minute, it reaches Town Age after five minutes and Citadel Age after fourteen, and it hires no commander. The numbers are the `gentle` profile in `src/core/ai-policy.ts`.
 
@@ -40,11 +50,49 @@ Soldiers left idle in the field rejoin the attack instead of waiting for the nex
 
 Units differ widely in speed, so an army sent straight at a distant base arrives one unit at a time. Normal and hard commanders therefore march in short legs measured from the main body, and fast troops wait at the end of each leg. On contact, or within 13 tiles of the target, everyone attacks. Raiders and easy commanders go straight in. Allied armies march as described [below](#allied-armies).
 
-A wave grows with the travel time to the enemy, because reinforcements take as long to follow. It should also outnumber the fighters seen in the last 90 seconds. Both rules lapse after two wave intervals, so a commander never waits forever. Walls and distant expansions no longer hold up housing and barracks, a rich commander raises two buildings at once, a builder that cannot reach its enclosed site is released, and a barracks trains something else while crystal is short.
+A wave grows with the travel time to the enemy, because reinforcements take as long to follow. Only half of an army's own pace counts since rules 4.4.0. Before, the slowest faction always struck with the largest army, which helped Ironclad on large maps. It should also outnumber the fighters seen in the last 90 seconds. Both rules lapse after two wave intervals, so a commander never waits forever. Walls and distant expansions no longer hold up housing and barracks, a rich commander raises two buildings at once, a builder that cannot reach its enclosed site is released, and a barracks trains something else while crystal is short.
 
-At most one computer player decides in a simulation step; see `docs/SIMULATION_PERFORMANCE.md`.
+At most one computer player decides in a simulation step; see `docs/SIMULATION_PERFORMANCE.md`. Players of the same level come due together, and the first turn passes on with every round.
+
+### Equal corners
+
+The two bases of a map are the same base turned by half a turn, yet the second player won 56% of the games under rules 4.3.0. The searches for a way decided ties between equally short routes in a fixed order, and always gave a point between two cells to the same one. The workers of the two players therefore took different ways: in 96 mirrored matches the second player had gathered 5% more after six minutes. Recruits, displaced units and expansions also tried directions in a fixed order. Whoever decided second in each round also had a larger army after four minutes on small maps, and the turn changed only with the seed.
+
+Since rules 4.4.0 all of these turn with the base or with the direction of travel, and the turn to decide changes every round. `tests/fair-corners.test.ts` lets two equal commanders play from both corners and expects the same base, turned round.
 
 ### Balance sample
+
+Normal, balanced commanders played 360 games under rules 4.4.0, four for every ordered pairing on small, medium and large maps, each on a seed of its own (787000 to 787179, and 820000 to 820179). Between the first 180 games and the last 180, two things changed: Gravecallers raise three bodies at once instead of two, and an army no longer halts for good within reach of its next leg.
+
+| Faction | Overall | Small | Medium | Large |
+| --- | --- | --- | --- | --- |
+| Ironclad | 54% | 52% | 55% | 55% |
+| Wild Court | 51% | 52% | 62% | 38% |
+| Deepforge | 57% | 50% | 52% | 68% |
+| Ashen Host | 42% | 48% | 42% | 38% |
+| Tideborn | 50% | 35% | 60% | 55% |
+| Automata | 46% | 62% | 28% | 48% |
+
+Overall figures rest on 120 games and map figures on 40, so differences below about 9 and 15 points mean little. In the last 180 games, under the final rules, the overall shares ran from 43% to 57%. Every game finished, the longest in 18 minutes. The first player won 196 of the 360, and 100 of another 216 between two commanders of the same faction: 296 of 576 together (51%). Automata on medium maps, and Ashen Host and Wild Court on large ones, are the weakest spots.
+
+A second sample by a reviewer, on seeds 910000 to 910085 and 940001 to 940060, gave Ashen Host 36 of 91 games (40%). Over both samples it won 41% of 211, so it stays the weakest faction between normal commanders. Among 60 of those games, played again with sturdier troops or with healthier raised bodies, it won exactly as often. With the raising of 4.3.0 it won 43% instead of 50%. Another 108 games between two commanders of the same faction, on small and medium maps, gave the first player 53 (49%).
+
+The levels on seeds of their own, on small, medium and large maps with factions and seats swapped:
+
+| Match | Games | Won by the stronger |
+| --- | --- | --- |
+| Hard against normal | 48 | 45 (94%) |
+| Brutal against hard | 48 | 39 (81%) |
+
+The reviewer let hard and normal play 60 more games, on small and medium maps: hard won 56 (93%).
+
+On small maps the first fights come before a larger economy pays: there brutal won 8 of 16 against hard, and 31 of 32 on the other two sizes.
+
+A script that plays like a beginner, with slow orders and one late army, won 18 of 24 games against an easy commander, on the same seeds on which it won 17 under rules 4.3.0.
+
+Strength changes in 4.4.0: Gravecallers raise up to three bodies (from two) within eight tiles (from six) every 14 seconds (from 22). Before, a commander's one or two Gravecallers spent half their lives waiting to cast again. No other unit changed.
+
+#### Rules 4.3.0
 
 Normal, balanced commanders played 1,080 games under the final 4.3.0 rules, in two samples of 540: six for every ordered pairing on small, medium and large maps, each on a seed of its own (50000 to 50539, and 910000 to 910539). No seed was used while tuning, and nothing that affects normal commanders was changed afterwards.
 
@@ -57,7 +105,7 @@ Normal, balanced commanders played 1,080 games under the final 4.3.0 rules, in t
 | Tideborn | 50% | 42% | 58% | 49% |
 | Automata | 48% | 51% | 52% | 41% |
 
-Overall figures rest on 360 games and map figures on 120, so differences below about 5 and 9 points mean little. In a single sample one map figure can stray much further: Ashen Host won 50% and then 28% on medium maps. Every game finished, the longest in 22 minutes. Ironclad's advantage on large maps showed in both samples, so it is real. The first player won 479 games (44%), which is more than chance explains; the cause is not known.
+Overall figures rest on 360 games and map figures on 120, so differences below about 5 and 9 points mean little. In a single sample one map figure can stray much further: Ashen Host won 50% and then 28% on medium maps. Every game finished, the longest in 22 minutes. Ironclad's advantage on large maps showed in both samples, so it is real. The first player won 479 games (44%), for the reasons given [above](#equal-corners).
 
 Tuning first used a few seeds for all pairings. That misled: Automata won 42% on one set of three seeds and about 65% on another, with only one point of melee damage added between them. Repeat the sample, or take another, with:
 
@@ -124,7 +172,7 @@ Barracks research the technology that helps the most troops for its price. Exclu
 
 Normal and hard commanders send idle troops at home to an expansion, outer depot or worker under attack, once enough of them are there to win. Badly hurt soldiers at home rest beside a Moonwell and miss the next attack until they are fit. Ironclad commanders spend shared Fury on war chants and raise trophy standards in a fight. Commander and cavalry abilities wait for a moment that is worth the cooldown: a heal for real wounds, a drain for the weakest soldier, a leap at archers and engines.
 
-A hard commander also sends up to five idle riders against outer depots and the workers around them. They look for workers first, turn back when as many soldiers appear, and come home.
+A hard or brutal commander also sends up to five idle riders against outer depots and the workers around them. They look for workers first, turn back when as many soldiers appear, and come home.
 
 ## Allied coordination
 

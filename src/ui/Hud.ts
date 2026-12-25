@@ -27,6 +27,7 @@ import { MinimapAlerts, type MinimapAlertKind } from './MinimapAlerts';
 import { heroRecruitmentReason } from '../core/specialist-systems';
 import { PROMOTIONS, RANK_THRESHOLDS, progressionStats } from '../core/unit-progression';
 import type { Command } from '../core/types';
+import { standTitle } from './stand-text';
 import './minimap-alerts.css';
 import './specialist-ui.css';
 import { cosmeticImage, type CosmeticLoadout } from '../game/Cosmetics';
@@ -49,6 +50,8 @@ export interface HudCallbacks {
   toggleMuted:()=>void; isMuted:()=>boolean; isPaused?:()=>boolean; side?:()=>Side;level?:()=>number; bindingLabel?:(action:string)=>string;
   /** Each player's totals once the match has ended. */
   matchResult?:()=>PlayerResult[];
+  /** Words for the end of a match that nobody wins, such as a Last Stand. */
+  outcome?:()=>{title:string;eyebrow:string;description:string;again:string}|undefined;
   /** Present only while the current match can be played again or watched. */
   rematch?:()=>(()=>void)|undefined; watchReplay?:()=>(()=>void)|undefined; showReport?:(host:HTMLElement)=>void; openAnalysis?:()=>void;
   cameraCorners:()=>Array<{x:number;y:number}>; groups:()=>Record<string,number[]>; recallGroup:(group:string)=>void;
@@ -125,7 +128,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   const overlayNoteEl=el('#overlay-note'),overlayCardEl=el('.overlay-card'),overlayPortraitEl=el<HTMLImageElement>('.overlay-portrait'),overlayDurationEl=el('#overlay-duration'),overlayStatsEl=el('#overlay-stats'),overlayRematchEl=el('#overlay-rematch'),overlayReplayEl=el('#overlay-replay'),overlayAnalysisEl=el('#overlay-analysis'),overlayReportEl=el('#overlay-report');
   const keyHints=Array.from(root.querySelectorAll<HTMLElement>('.key-guide [data-binding]'));
   const modeButtons=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode]'));
-  let cachedBounds:{top:number;bottom:number}|null=null;
+  let cachedBounds:{top:number;bottom:number;replay:boolean}|null=null;
   const invalidateLayout=()=>{cachedBounds=null;};
   const layoutObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(invalidateLayout):null;
   layoutObserver?.observe(resourceBar);layoutObserver?.observe(tacticalBar);
@@ -236,9 +239,12 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
     setLoadingProgress:frame.setLoadingProgress,
     ready:()=>{root.dataset.screen='match';hud.inert=false;frame.hideLoading();invalidateLayout();},
     battlefieldBounds:()=>{
-      if(!cachedBounds){
-        const top=resourceBar.getBoundingClientRect().bottom,bottom=tacticalBar.getBoundingClientRect().top;
-        if(top||bottom)cachedBounds={top,bottom};
+      const replay=root.hasAttribute('data-replay');
+      if(!cachedBounds||cachedBounds.replay!==replay){
+        const bottom=tacticalBar.getBoundingClientRect().top;let top=resourceBar.getBoundingClientRect().bottom;
+        // The playback bar lies over the field too. On a phone its second row is at the bottom.
+        if(replay)for(const row of Array.from(root.querySelectorAll('.replay-bar-row'))){const box=row.getBoundingClientRect();if(box.height&&box.bottom<innerHeight/2)top=Math.max(top,box.bottom+6);}
+        if(top||bottom)cachedBounds={top,bottom,replay};
         return {top,bottom};
       }
       return cachedBounds;
@@ -251,7 +257,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       setNodeText(soundButton,cb.isMuted()?'Enable sound':'Mute sound');attribute(soundButton,'aria-pressed',String(cb.isMuted()));
       const watching=!!cb.isInspection?.();toggle(hud,'watching',watching);setNodeText(factionLabelEl,watching?'SPECTATING':'YOUR FACTION');
       setNodeText(factionNameEl,definition.name);const loadout=callbacks?.cosmetics?.()??{};attribute(bannerPortrait,'src',loadout.portrait?cosmeticImage(loadout.portrait):player.faction.includes(':')?art(definition.units.melee.id):`/assets/portrait-${player.faction}.webp`);assign(bannerPortrait,'alt',loadout.portrait?.name??'');const bannerId=loadout.banner?.id??'';if(cosmeticBanner.dataset.cosmetic!==bannerId){cosmeticBanner.dataset.cosmetic=bannerId;cosmeticBanner.innerHTML=loadout.banner?`<img src="${cosmeticImage(loadout.banner)}" alt="${escape(loadout.banner.name)}" width="32" height="32" />`:'';}setNodeText(woodEl,Math.floor(player.wood).toString());setNodeText(oreEl,Math.floor(player.ore).toString());setNodeText(crystalEl,Math.floor(player.crystal).toString());setNodeText(populationEl,`${player.population} / ${player.cap}`);
-      assign(objectiveTag,'textContent',`${AGE_NAMES[playerAge(s.players[localSide])]} · ${s.scenario?.definition.title ?? (s.rules?.mode==='hill'?'Capture and defend the hill':s.rules?.mode==='relic'?'Collect and defend the relics':s.rules?.mode==='survival'?'Defeat every survival wave':s.rules?.mode==='scenario'?'Complete the scenario objectives':'Destroy all enemy strongholds')} · ${s.mapSize}${cb.showsSeed?.()===false?'':` · seed ${s.seed}`}`);
+      assign(objectiveTag,'textContent',`${AGE_NAMES[playerAge(s.players[localSide])]} · ${s.scenario?.definition.title ?? (s.rules?.mode==='hill'?'Capture and defend the hill':s.rules?.mode==='relic'?'Collect and defend the relics':s.rules?.stand?standTitle(s.rules):s.rules?.mode==='survival'?'Defeat every survival wave':s.rules?.mode==='scenario'?'Complete the scenario objectives':'Destroy all enemy strongholds')} · ${s.mapSize}${cb.showsSeed?.()===false?'':` · seed ${s.seed}`}`);
       setNodeText(clockEl,`${Math.floor(s.time/60).toString().padStart(2,'0')}:${Math.floor(s.time%60).toString().padStart(2,'0')}`);
       const selectedSet=selected.length>1?new Set(selected):null;
       const entities:Entity[]=[];
@@ -448,10 +454,11 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         const ended=s.winner!==null||s.draw,mission=scenarioSessionForState(s);
         if(!ended)clearResult();
         setNodeText(overlayTitleEl,ended?s.draw?'Draw':s.winningTeam===s.teams[localSide]?'Victory':'Defeat':mission&&s.time===0?'Mission briefing':'Battle paused');
-        setNodeText(overlayEyebrowEl,ended?mission?mission.runtime.outcome==='won'?'MISSION COMPLETE':'MISSION FAILED':'THE BATTLE IS OVER':mission?'MISSION':'SKIRMISH');
+        setNodeText(overlayEyebrowEl,ended?mission?mission.runtime.outcome==='won'?'MISSION COMPLETE':'MISSION FAILED':'THE BATTLE IS OVER':mission?'MISSION':s.rules?.stand?'LAST STAND':'SKIRMISH');
         const description=mission&&ended?(mission.runtime.reason||(mission.runtime.outcome==='won'?mission.definition.successText:mission.definition.failureText)):
           ended?s.draw?'Both sides lost their last stronghold in the same exchange.':s.winningTeam===s.teams[localSide]?'The last enemy stronghold has fallen. The Elderwood is yours.':'Your team has lost its last stronghold. Raise your banner and try again.':mission?.definition.briefing||'Take a moment to plan your next move.';
         setNodeText(overlayDescEl,description);
+        const outcome=ended?cb.outcome?.():undefined;if(outcome){setNodeText(overlayTitleEl,outcome.title);setNodeText(overlayEyebrowEl,outcome.eyebrow);setNodeText(overlayDescEl,outcome.description);}setNodeText(overlayRematchEl,outcome?.again??'Rematch');
         const note=ended||s.time>0?undefined:cb.missionNote?.();assign(overlayNoteEl,'hidden',!note);setNodeText(overlayNoteEl,note??'');
         setNodeText(overlayRestartEl,mission?'Return to menu':'New skirmish');assign(resumeButtonEl,'hidden',ended);
         if(ended&&(wasHidden||!overlayCardEl.dataset.result))showResult(s,cb);

@@ -13,6 +13,8 @@ export interface Placement {
   /** The nearest place the outline can stand on, in world pixels. */
   snap(world: Vec): Vec;
   valid(world: Vec): boolean;
+  /** Set for a wall, which is drawn from one point to another. */
+  line?(from: Vec, to: Vec): { valid: boolean; text: string };
 }
 
 /** What the battlefield lets a finger do. Points are canvas pixels unless they are named world. */
@@ -37,6 +39,8 @@ export interface TouchHost {
   aiming(): boolean;
   /** Puts the building, or gives the waiting order, at this world point. Returns false when nothing waits. */
   place(world: Vec): boolean;
+  /** Builds the wall between two points. With `keep` another line can follow. */
+  placeLine(from: Vec, to: Vec, keep: boolean): boolean;
   aim(at: Vec, queued: boolean): void;
   hit(at: Vec): Entity | undefined;
   /** Something a worker can gather from. */
@@ -59,13 +63,19 @@ const RING = Array.from({ length: 8 }, (_, i) => ({ x: Math.cos(i * Math.PI / 4)
 /** Half the least width of the outline that a finger can take hold of. */
 const GRAB_REACH = 34;
 
+/** `from` is the other end of a wall. While `open`, the next tap says where the wall ends. */
+interface Outline { key: string; at: Vec; from?: Vec; open?: boolean }
+
 /** Plays the battlefield by touch. Mouse and pen hover keep going through Phaser. */
 export class TouchControl {
   private readonly gestures: TouchGestures;
   private readonly repeat = new DoubleTap();
   private readonly listeners = new AbortController();
   /** The outline of a building before it is confirmed, in world pixels. */
-  private ghost: { key: string; at: Vec } | null = null;
+  private ghost: Outline | null = null;
+  /** The end of a wall that the finger holds, and the line as it was before the finger touched it. */
+  private held: 'from' | 'at' = 'at';
+  private before: Outline | null = null;
   private finger: Vec | null = null;
   private drawing = false;
   private boxMode = false;
@@ -75,17 +85,21 @@ export class TouchControl {
     const scaled = (at: Vec): Vec => ({ x: at.x * density, y: at.y * density });
     this.gestures = new TouchGestures({
       grab: at => this.holdsGhost(scaled(at)),
-      carry: (dx, dy) => { if (this.ghost) { const k = density / host.camera.zoom; this.ghost.at = { x: this.ghost.at.x + dx * k, y: this.ghost.at.y + dy * k }; } },
-      boxing: () => this.boxMode && !this.waiting && host.playable(),
+      carry: (dx, dy) => {
+        if (!this.ghost) return;
+        const k = density / host.camera.zoom, end = this.ghost.from ? this.held : 'at', point = this.ghost[end]!;
+        this.ghost = { ...this.ghost, [end]: { x: point.x + dx * k, y: point.y + dy * k }, open: false };
+      },
+      boxing: () => !!this.ghost?.from || this.boxMode && !this.waiting && host.playable(),
       pan: (dx, dy) => { const { camera } = host, k = density / camera.zoom; host.motion.stop(); camera.scrollX -= dx * k; camera.scrollY -= dy * k; },
       glide: (vx, vy) => { const k = density / host.camera.zoom; host.motion.glide(-vx * k, -vy * k); },
       pinch: (factor, from, to) => { host.motion.grip(host.camera, factor, ...host.zoomLimits, scaled(from), scaled(to)); },
       tap: (at, time) => this.tap(scaled(at), time),
       hold: at => this.startBox(scaled(at)),
       holdTap: at => this.holdTap(scaled(at)),
-      box: (from, to) => { if (this.waiting || !host.playable()) return; if (!this.drawing) this.startBox(scaled(from)); this.finger = scaled(to); },
-      boxEnd: (from, to) => { const wasDrawing = this.drawing; this.endBox(); this.boxMode = false; if (wasDrawing) host.boxEnd(scaled(from), scaled(to), touchInput.adding); },
-      cancel: () => this.endBox(),
+      box: (from, to) => { if (this.drawLine(scaled(from), scaled(to))) return; if (this.waiting || !host.playable()) return; if (!this.drawing) this.startBox(scaled(from)); this.finger = scaled(to); },
+      boxEnd: (from, to) => { if (this.drawLine(scaled(from), scaled(to))) { this.before = null; return; } const wasDrawing = this.drawing; this.endBox(); this.boxMode = false; if (wasDrawing) host.boxEnd(scaled(from), scaled(to), touchInput.adding); },
+      cancel: () => { if (this.before) { this.ghost = this.before; this.before = null; } this.endBox(); },
     });
     // Pointer events carry the contact size and cancellation. The launcher turns Phaser's own touch input off.
     canvas.style.touchAction = 'none';
@@ -119,18 +133,26 @@ export class TouchControl {
   set selecting(on: boolean) { this.boxMode = on; }
 
   /** The outline waiting for confirmation, or null. */
-  get outline(): { valid: boolean } | null { const placement = this.ghost && this.host.placement(); return placement ? { valid: placement.valid(this.ghost!.at) } : null; }
-
-  /** Where the overlay should draw the pointer: the outline, or the open corner of a selection box. */
-  get aim(): { screen: Vec; world: Vec } | null {
-    if (this.drawing && this.finger) return { screen: this.finger, world: this.host.camera.getWorldPoint(this.finger.x, this.finger.y) };
-    return this.ghost && touchInput.active ? { screen: { x: 0, y: 0 }, world: this.ghost.at } : null;
+  get outline(): { valid: boolean; /** What a wall would cost, or why it cannot stand here. */ line?: string } | null {
+    const placement = this.ghost && this.host.placement(), { at, from } = this.ghost ?? {};
+    if (!placement || !at) return null;
+    if (!placement.line || !from) return { valid: placement.valid(at) };
+    const { valid, text } = placement.line(from, at);
+    return { valid, line: text };
   }
 
-  confirm(): void {
+  /** Where the overlay should draw the pointer: the outline, or the open corner of a selection box. */
+  get aim(): { screen: Vec; world: Vec; /** The other end of a wall. */ from?: Vec } | null {
+    if (this.drawing && this.finger) return { screen: this.finger, world: this.host.camera.getWorldPoint(this.finger.x, this.finger.y) };
+    return this.ghost && touchInput.active ? { screen: { x: 0, y: 0 }, world: this.ghost.at, ...(this.ghost.from ? { from: this.ghost.from } : {}) } : null;
+  }
+
+  /** Builds what the outline shows. A wall can be followed by another one, which starts at its end. */
+  confirm(more = false): void {
     if (!this.ghost) return;
-    const at = this.ghost.at;
-    this.host.place(at);
+    const { at, from, key } = this.ghost;
+    if (from) { if (this.host.placeLine(from, at, more) && more) this.ghost = { key, from: at, at, open: true }; }
+    else this.host.place(at);
     this.syncGhost();
   }
 
@@ -148,7 +170,10 @@ export class TouchControl {
   private syncGhost() {
     const placement = touchInput.active ? this.host.placement() : null;
     if (!placement) { this.ghost = null; return; }
-    if (this.ghost?.key !== placement.key) { this.boxMode = false; this.ghost = { key: placement.key, at: this.freeSpot(placement) }; }
+    if (this.ghost?.key !== placement.key) {
+      const at = this.freeSpot(placement);
+      this.boxMode = false; this.before = null; this.ghost = { key: placement.key, at, ...(placement.line ? { from: at } : {}) };
+    }
   }
 
   /**
@@ -171,9 +196,28 @@ export class TouchControl {
     const placement = this.host.placement();
     if (!this.ghost || !placement) return false;
     const { camera, density } = this.host, world = camera.getWorldPoint(at.x, at.y), least = GRAB_REACH * density / camera.zoom;
+    if (this.ghost.from) return this.holdsEnd(world, placement, GRAB_REACH * .7 * density / camera.zoom);
     const center = placement.snap(this.ghost.at), dx = Math.abs(world.x - center.x), dy = world.y - center.y;
     // The picture of the building stands above its ground, and players take hold of the picture.
     return dx <= Math.max(least, placement.size * 32) && dy <= Math.max(least, placement.size * 16) && dy >= -Math.max(least, placement.size * 42);
+  }
+
+  /** A finger on either end of a finished line moves that end. Anywhere else it draws a new line. */
+  private holdsEnd(world: Vec, placement: Placement, reach: number): boolean {
+    const { from, at, open } = this.ghost!, a = placement.snap(from!), b = placement.snap(at);
+    // A single segment has no ends to pull at, so a drag from it draws.
+    if (open || Math.hypot(a.x - b.x, a.y - b.y) < 1) return false;
+    const [first, last] = [a, b].map(end => Math.hypot(world.x - end.x, world.y - end.y));
+    this.held = first < last ? 'from' : 'at';
+    return Math.min(first, last) <= reach;
+  }
+
+  private drawLine(from: Vec, to: Vec): boolean {
+    if (!this.ghost?.from) return false;
+    const { camera } = this.host;
+    this.before ??= this.ghost;
+    this.ghost = { key: this.ghost.key, from: camera.getWorldPoint(from.x, from.y), at: camera.getWorldPoint(to.x, to.y) };
+    return true;
   }
 
   private startBox(at: Vec) {
@@ -202,7 +246,12 @@ export class TouchControl {
     const { host } = this;
     if (!host.playable()) return;
     const placement = this.ghost && host.placement();
-    if (this.ghost && placement) { this.ghost.at = placement.snap(host.camera.getWorldPoint(at.x, at.y)); return; }
+    if (this.ghost && placement) {
+      const point = placement.snap(host.camera.getWorldPoint(at.x, at.y)), { from, open, key } = this.ghost;
+      // Two taps make a wall: one for each end.
+      this.ghost = !from ? { key, at: point } : open ? { key, from, at: point } : { key, from: point, at: point, open: true };
+      return;
+    }
     if (host.aiming()) { host.aim(host.hit(at) ? at : this.target(at) ?? at, touchInput.adding); return; }
     const selected = host.selected(), commands = host.canCommand() && selected.length > 0;
     const units = selected.some(entity => entity.kind === 'unit'), workers = units && selected.some(entity => entity.kind === 'unit' && entity.role === 'worker');

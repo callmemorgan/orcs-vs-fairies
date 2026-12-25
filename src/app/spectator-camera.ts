@@ -26,6 +26,8 @@ export class SpectatorCamera {
   /** Seconds of playback on screen. It stands still while the replay is paused. */
   private clock = 0;
   private nextLook = 0;
+  /** The level that the director last put on screen. */
+  private level?: number;
   private goal?: { key: string; x: number; y: number; level: number; reach: number };
   private resumeWith?: Side | null;
   private asked?: { x: number; y: number; level: number; until: number };
@@ -44,6 +46,7 @@ export class SpectatorCamera {
     this.asked = undefined;
     this.goal = undefined;
     this.nextLook = 0;
+    this.level = undefined;
     if (!this.motion) this.motion = new DirectorCamera(matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.motion.release();
     if (this.scene !== scene) { this.scene = scene; scene.events.on('preupdate', this.frame, this); }
@@ -79,6 +82,7 @@ export class SpectatorCamera {
     this.director.reset();
     this.goal = undefined;
     this.nextLook = 0;
+    this.level = undefined;
     this.motion?.cut();
   }
 
@@ -101,12 +105,21 @@ export class SpectatorCamera {
     }
     const { goal } = this;
     if (!goal) return;
+    // Someone who looks into the cavern, or out of it, wants to stay there.
+    if (this.level !== undefined && scene.viewLevel !== this.level) { this.yield(); return; }
     const camera = scene.cameras.main, { density } = match, bounds = shell.battlefieldBounds();
     const top = bounds.top * density, bottom = bounds.bottom * density, at = runtime.project(goal.x, goal.y);
     const zoom = shotZoom(goal.reach, { width: camera.width, height: bottom - top }, density, { x: 64, y: 32 });
-    if (scene.viewLevel !== goal.level) scene.setViewLevel(goal.level);
+    // Two levels lie on the same coordinates, but nobody walks through the ground between them.
+    if (scene.viewLevel !== goal.level) { scene.setViewLevel(goal.level); motion.cut(); }
+    this.level = goal.level;
     const kept = motion.update(camera, { key: goal.key, x: at.x, y: at.y, zoom }, { top, bottom, clampX: x => camera.clampX(x), clampY: y => camera.clampY(y) }, delta);
-    if (!kept) { this.on = false; shell.notice('You have the camera. Choose Director to hand it back.'); }
+    if (!kept) this.yield();
+  }
+
+  private yield() {
+    this.on = false;
+    this.app.shell.notice('You have the camera. Choose Director to hand it back.');
   }
 
   /** The start of the next battle in the recording, or of the first one after the last. */

@@ -22,20 +22,27 @@ import { ruinGeometry } from '../core/ruins';
 import { ControlProfiles, inputIsSuppressed } from './Controls';
 import type { ControlAction, KeyboardState } from './Controls';
 import { GamepadController } from './Gamepad';
+import { StepPacer } from './StepPacer';
 import { CameraMotion, edgeDirection } from './CameraMotion';
 import { TouchControl, type Placement } from './TouchControl';
 import { touchInput } from '../ui/touch-mode';
 import { CombatEffects } from './CombatEffects';
-import type { ShotStyle } from './CombatEffects';
+import { Spectacle } from './effects/Spectacle';
+import { effectPreferences } from './effects/EffectQuality';
+import { drawAbilityAim } from './AbilityAim';
+import { DayLight } from './effects/DayLight';
+import { restoreEffectSheet } from './effects/EffectSheet';
+import { LivingWater } from './effects/LivingWater';
 import { DoubleTap, boxBetween, boxTouchesUnit, centralMember, nextInCycle, preferMilitary, toggleSelection } from './Selection';
 import { economyEntityBusy } from '../core/economy';
 import { applyOnlineRenderState } from '../online/render-state';
 import type { OnlineRenderState } from '../online/render-state';
 import type { ConstructionBlueprint } from '../core/planning';
 import type { GameEvent } from '../core/types';
-import { TerrainPainter } from './TerrainPainter';
+import { SHORE_TEXTURES, TerrainPainter } from './TerrainPainter';
 import { resourceLook } from './ResourceLook';
 import { biomeAt, builtOver, depositArt, depositShadow, matchScenery, treeLean } from './Scenery';
+import { festive } from './SnowedScenery';
 import { MIST_DARK } from './TerrainNoise';
 import { AppearancePreferences, appearancePreferences, markerPolygon, ownershipStyle, type OwnershipStyle } from './Appearance';
 import { abilityNeedsTarget } from '../core/specialist-systems';
@@ -79,6 +86,8 @@ export default class GameScene extends Phaser.Scene {
   public selected:number[]=[];
   public buildRole:BuildingRole|null=null;
   private wallPlacement?:WallPlacement;
+  /** Where a wall begins that a gamepad draws with two presses. */
+  private wallStart:Vec|null=null;
   public buildDefinitionId:string|undefined;
   private _paused=false;
   get paused(){return this._paused;}
@@ -176,12 +185,15 @@ export default class GameScene extends Phaser.Scene {
   private pan:{x:number;y:number}|null=null;
   private attackMode=false;
   private targetMode:{kind:'ability'|'fieldRepair'|'bridge'|'barricade';ids:number[]}|null=null;
-  private accumulated=0;
+  private readonly pacer=new StepPacer();
   private fogClock=0;
   private attackedNoticeAt=new Map<number,number>();
   private buildingAlertAt=-Infinity;
   private workerAlertAt=-Infinity;
   private combatEffects=new CombatEffects();
+  private spectacle?:Spectacle;
+  private dayLight?:DayLight;
+  private livingWater?:LivingWater;
   private motion=new CameraMotion(REDUCED_MOTION);
   private edgePointer:{x:number;y:number}|null=null;
   private clickRepeat=new DoubleTap();
@@ -190,6 +202,9 @@ export default class GameScene extends Phaser.Scene {
   private markers:{x:number;y:number;born:number;attack:boolean}[]=[];
   private remoteFrame:OnlineRenderState|undefined;
   private remoteEventTick=-1;
+  private remoteFrameAt=0;
+  private effectTime=0;
+  private afterMatch=0;
   private blueprints:readonly ConstructionBlueprint[]=[];
   private blueprintSide:Side=0;
   private blueprintPlacement:{role:BuildingRole;point:(point:Vec)=>void;cancel:()=>void}|undefined;
@@ -201,7 +216,7 @@ export default class GameScene extends Phaser.Scene {
     if(!this.remote||frame.localSide!==this.viewSide)throw new Error('Online frame has a different match perspective.');
     const terrainChanged=this.state.terrain.some((tile,i)=>tile!==frame.state.terrain[i]);
     applyOnlineRenderState(this.state,frame);this.remoteFrame=frame;
-    this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=this.state.time;
+    this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=this.state.time;this.remoteFrameAt=performance.now();
     const events=frame.observedEvents.filter(event=>event.tick>this.remoteEventTick);
     if(this.actors){if(terrainChanged)this.drawGround();this.processEvents(events.map(event=>({type:event.type as GameEvent['type'],x:event.x,y:event.y,...(event.level===undefined?{}:{level:event.level}),side:event.side??this.viewSide,source:event.source,target:event.target,text:event.text,amount:event.amount,resource:event.resource as GameEvent['resource']})));this.drawFog();}
     this.remoteEventTick=Math.max(this.remoteEventTick,frame.state.tick);
@@ -232,7 +247,9 @@ export default class GameScene extends Phaser.Scene {
     if(this.actors){if(enabled)this.art.veilTrees([],true);this.drawSceneObjects();}
   }
   public togglePause(){if(this.remote){this.options.onNotice('The online match clock keeps running.');return;}if(this.photoMode||this.state.winner!==null||this.state.draw)return;this.paused=!this.paused;this.options.onPause?.(this.paused);}
-  public command(command:Command):boolean {if(!this.canCommand)return false;if(command.type==='stop'||command.type==='hold')this.setBuildRole(null);return this.options.onCommand?.(this.viewSide,command)??issueCommand(this.state,this.viewSide,command);}
+  public command(command:Command):boolean {if(!this.canCommand)return false;if(command.type==='stop'||command.type==='hold')this.setBuildRole(null);const {events}=this.state,known=events.length,accepted=this.options.onCommand?.(this.viewSide,command)??issueCommand(this.state,this.viewSide,command);if(!this.remote&&this.spectacle)this.showCommand(events.slice(known));return accepted;}
+  /** The next step starts a new list of events, so what an order sets off at once has to be shown now. */
+  private showCommand(events:readonly GameEvent[]){const abilities=events.filter(event=>event.type==='ability'&&levelOf(event)===this.viewLevel);if(!abilities.length)return;const entities=new Map(this.state.entities.map(entity=>[entity.id,entity]));for(const event of abilities)this.showEvent(event,entities);}
   private get canCommand(){return !this.readOnly&&!this.photoMode&&!this.inputBlocked&&!this.paused&&!this.state.eliminated[this.viewSide]&&this.state.winner===null&&!this.state.draw;}
   private get controlContext(){return {selected:!!this.selected.length,playable:!this.photoMode&&(this.readOnly||!this.paused&&this.state.winner===null&&!this.state.draw)};}
   private inputSuppressed(target:EventTarget|null=document.activeElement){
@@ -287,6 +304,7 @@ export default class GameScene extends Phaser.Scene {
       deferSupplemental:true,
       wantedIds:()=>wantedArtIds(this.state),
       scenery:matchScenery(this.state),
+      festive:festive(),
       manifest:this.options.prefetchedManifest,
     });
     const releaseArt=()=>{
@@ -308,7 +326,7 @@ export default class GameScene extends Phaser.Scene {
     this.ground=this.add.graphics().setDepth(-101);this.terrainDetails=this.add.graphics().setDepth(-99);this.actors=this.add.graphics().setDepth(0);this.cosmeticLayer=this.add.graphics().setDepth(99999);this.fog=this.add.graphics().setDepth(100000);this.overlay=this.add.graphics().setDepth(100001);this.groundMarks=this.add.graphics().setDepth(.45);
     this.sprites=new SceneSprites(this,OX,OY);this.ambience=new Ambience(this.sprites,REDUCED_MOTION);this.terrainPainter=new TerrainPainter(this,OX,OY);
     this.festival=new FestivalScenery(this,this.art,REDUCED_MOTION,this.pixelDensity,()=>{const painter=this.terrainPainter;if(!painter)return;painter.snow=this.festival!.snow;painter.restore();this.drawGround();});
-    this.terrainPainter.snow=this.festival.snow;
+    this.terrainPainter.snow=this.festival.snow;this.spectacle=new Spectacle(this,this.art,effectPreferences,REDUCED_MOTION);this.dayLight=new DayLight(this,REDUCED_MOTION);this.livingWater=new LivingWater(this,OX,OY,SHORE_TEXTURES);
     this.drawGround();
     this.cameras.main.setBounds(OX-this.state.height*32-64,-80,(this.state.width+this.state.height)*32+128,(this.state.width+this.state.height)*16+320).setZoom(this.pixelDensity);
     this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);
@@ -342,7 +360,7 @@ export default class GameScene extends Phaser.Scene {
       const pos=unproject(world.x,world.y);
       if(this.placeBlueprint(pos))return;
       if(this.completeTargetAt(world.x,world.y))return;
-      if(WallPlacement.handles(this.state,this.viewSide,this.buildRole,this.buildDefinitionId)){this.orderWall(unproject(drag.wx,drag.wy),pos,this.queueModifier(this.input.activePointer.event));return;}
+      if(this.drawsWall){this.orderWall(unproject(drag.wx,drag.wy),pos,this.queueModifier(this.input.activePointer.event));return;}
       if(this.buildRole){
         const role=this.buildRole,queued=this.queueModifier(this.input.activePointer.event);
         if(this.command({type:'build',...(queued?{queued}:{}),ids:this.selected,role,definitionId:this.buildDefinitionId,x:role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y:role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,level:this.viewLevel})) {this.setBuildRole(null);this.options.onNotice('Construction ordered.');this.audio?.play('order');}
@@ -377,7 +395,7 @@ export default class GameScene extends Phaser.Scene {
     });
     const trackEdge=(event:MouseEvent)=>{this.edgePointer={x:event.clientX,y:event.clientY};},leaveWindow=()=>{this.edgePointer=null;};
     window.addEventListener('mousemove',trackEdge);document.documentElement.addEventListener('mouseleave',leaveWindow);window.addEventListener('blur',leaveWindow);
-    const restoreGround=()=>{this.terrainPainter?.restore();this.drawGround();this.sprites?.onRestoreWebGL(this.state,this.viewSide,this.viewLevel);};
+    const restoreGround=()=>{restoreEffectSheet(this);this.livingWater?.dispose();this.terrainPainter?.restore();this.drawGround();this.sprites?.onRestoreWebGL(this.state,this.viewSide,this.viewLevel);};
     this.game.renderer.on(Phaser.Renderer.Events.RESTORE_WEBGL,restoreGround);
     this.touch=this.createTouch();
     let cleaned=false;
@@ -390,7 +408,7 @@ export default class GameScene extends Phaser.Scene {
       window.removeEventListener('mousemove',trackEdge);document.documentElement.removeEventListener('mouseleave',leaveWindow);window.removeEventListener('blur',leaveWindow);
       for(const type of ['mousedown','mouseup','touchstart','touchend'])canvas.removeEventListener(type,captureQueue,true);
       clearPointerDrag();this.controllerCursor=null;this.gamepadConnected=false;audio.dispose();
-      this.sprites?.dispose();this.sprites=undefined;this.terrainPainter?.dispose();this.terrainPainter=undefined;this.festival?.dispose();this.festival=undefined;
+      this.sprites?.dispose();this.sprites=undefined;this.terrainPainter?.dispose();this.terrainPainter=undefined;this.festival?.dispose();this.festival=undefined;this.spectacle?.dispose();this.spectacle=undefined;this.dayLight?.dispose();this.dayLight=undefined;this.livingWater?.dispose();this.livingWater=undefined;
       for(const g of this.worldShapes.values())g.destroy();this.worldShapes.clear();
       for(const g of this.worldShapePool)g.destroy();this.worldShapePool.length=0;
       this.cancelBlueprintPlacement();this.blueprints=[];
@@ -408,7 +426,7 @@ export default class GameScene extends Phaser.Scene {
       canvas:this.game.canvas,density:this.pixelDensity,camera,motion:this.motion,zoomLimits:[.55*this.pixelDensity,1.8*this.pixelDensity],reducedMotion:REDUCED_MOTION,
       blocked:()=>this.inputSuppressed(),playable:()=>!this.photoMode&&!this.inputSuppressed()&&this.controlContext.playable,canCommand:()=>this.canCommand,
       bounds:()=>this.options.viewBounds?.()??{top:0,bottom:camera.height},begin:()=>{this.controllerActive=false;this.drag=this.pan=null;},
-      placement:()=>this.placement(),aiming:()=>this.attackMode||!!this.targetMode,place:at=>this.placeAt(at),
+      placement:()=>this.placement(),aiming:()=>this.attackMode||!!this.targetMode,place:at=>this.placeAt(at),placeLine:(from,to,keep)=>this.orderWall(unproject(from.x,from.y),unproject(to.x,to.y),keep),
       aim:(at,queued)=>{const point=world(at);if(this.attackMode)this.orderAt(at.x,at.y,true,queued);else this.completeTargetAt(point.x,point.y);},
       hit:at=>{const point=world(at);return this.hit(point.x,point.y);},deposit:at=>{const point=world(at);return !!this.depositAt(point.x,point.y);},own:entity=>entity.side===this.viewSide,
       selected:()=>this.state.entities.filter(e=>this.selectedSet.has(e.id)&&e.side===this.viewSide&&e.hp>0),select:ids=>this.select(ids),sameType:entity=>this.sameTypeOnScreen(entity),
@@ -426,8 +444,13 @@ export default class GameScene extends Phaser.Scene {
       key:`${role??mode}:${definition??''}:${this.buildRole?'':'plan'}`,size:role?buildingFor(this.state,this.viewSide,role,definition).size:1,
       snap:world=>{const at=tile(world);return project(at.x,at.y);},
       valid:world=>{const at=tile(world);return role?canPlace(this.state,this.viewSide,role,at.x,at.y,definition,this.viewLevel):isVisible(this.state,this.viewSide,at.x,at.y,this.viewLevel);},
+      ...(this.drawsWall?{line:(from:Vec,to:Vec)=>{const {text,ok}=this.walls.look(this.state,this.viewSide,this.onLevel(from),this.onLevel(to));return {valid:ok,text};}}:{}),
     };
   }
+  private get drawsWall(){return WallPlacement.handles(this.state,this.viewSide,this.buildRole,this.buildDefinitionId);}
+  private get walls(){return this.wallPlacement??=new WallPlacement(this,MARKER_DEPTH);}
+  /** Map position of a point in world pixels, on the level in view. */
+  private onLevel(world:Vec):Vec {return {...unproject(world.x,world.y),level:this.viewLevel};}
   /** The building as it will stand, with a border and arrows that say the outline can be dragged. */
   private drawOutline(g:Phaser.GameObjects.Graphics,world:Vec){
     const placement=this.placement();if(!placement)return;
@@ -440,6 +463,11 @@ export default class GameScene extends Phaser.Scene {
       g.fillTriangle(x+sx*8*k,y+sy*4*k,x-sx*5*k,y+sy*5*k,x+sx*4*k,y-sy*5*k);
     }
   }
+  /** Rings at both ends of a wall, large enough to take hold of. */
+  private drawWallEnds(g:Phaser.GameObjects.Graphics,from:Vec,to:Vec){
+    const k=this.pixelDensity/this.cameras.main.zoom,ends=[from,to].map(at=>project(Math.floor(at.x)+.5,Math.floor(at.y)+.5));
+    for(const end of ends)g.fillStyle(0x14211f,.3).fillCircle(end.x,end.y,11*k).lineStyle(2.5*k,0xf7eed0,.95).strokeCircle(end.x,end.y,11*k);
+  }
   /** What the next tap does, for the touch strip. */
   public get touchTask():'place'|'attack'|'target'|null {return this.placement()?'place':this.attackMode?'attack':this.targetMode?'target':null;}
   public runControl(action:ControlAction){this.activateControl(action);}
@@ -448,12 +476,12 @@ export default class GameScene extends Phaser.Scene {
   public recallGroup(key:string){const ids=this.controlGroups()[key];if(ids?.length)this.select(ids);}
   public selectEntities(ids:number[]){const first=this.state.entities.find(e=>ids.includes(e.id)&&e.side===this.viewSide&&e.hp>0);if(first&&levelOf(first)!==this.viewLevel)this.setViewLevel(levelOf(first));this.select(ids.filter(id=>this.state.entities.some(e=>e.id===id&&e.hp>0&&this.visible(e))));}
   public beginAttackMove(){if(!this.canCommand||!this.selected.length)return;this.setBuildRole(null);this.attackMode=true;this.options.onNotice('Attack move: click a destination.');}
-  public setBuildRole(role:BuildingRole|null,definitionId?:string){if(this.buildRole&&!role)this.drag=null;this.buildRole=role&&this.canCommand?role:null;this.buildDefinitionId=this.buildRole?definitionId:undefined;this.attackMode=false;this.targetMode=null;}
+  public setBuildRole(role:BuildingRole|null,definitionId?:string){if(this.buildRole&&!role)this.drag=null;this.buildRole=role&&this.canCommand?role:null;this.buildDefinitionId=this.buildRole?definitionId:undefined;this.attackMode=false;this.targetMode=null;this.wallStart=null;}
   /** Build a wall between two points of the map. With `keep` the next line can follow and the workers build both. */
   public orderWall(from:Vec,to:Vec,keep=false):boolean {
     const ok=this.command({type:'buildWall',ids:this.selected,x:from.x,y:from.y,toX:to.x,toY:to.y,level:this.viewLevel,...(keep?{queued:true}:{})});
     if(ok&&!keep)this.setBuildRole(null);
-    this.options.onNotice(ok?'Wall ordered.':'Cannot build this wall. Select a worker and check resources, length and space.');
+    this.options.onNotice(ok?keep?'Wall ordered. Draw the next line.':'Wall ordered.':'Cannot build this wall. Select a worker and check resources, length and space.');
     if(ok)this.audio?.play('order');return ok;
   }
   public useAbility():boolean {
@@ -473,7 +501,7 @@ export default class GameScene extends Phaser.Scene {
   private completeTargetAt(x:number,y:number):boolean {
     const mode=this.targetMode;if(!mode)return false;if(!this.canCommand)return true;
     const pos=unproject(x,y),target=this.hit(x,y),level=(this as GameScene & {viewLevel?:number}).viewLevel,layer=level===undefined?{}:{level};let ok=false;
-    if(mode.kind==='ability')ok=this.command({type:'ability',ids:mode.ids,...(target?{target:target.id}:{x:pos.x,y:pos.y,...layer})});
+    if(mode.kind==='ability'){this.spectacle?.aim(mode.ids,target??pos);ok=this.command({type:'ability',ids:mode.ids,...(target?{target:target.id}:{x:pos.x,y:pos.y,...layer})});}
     else if(mode.kind==='fieldRepair'){
       const engineers=this.state.entities.filter(e=>mode.ids.includes(e.id)&&e.hp>0).sort((a,b)=>target?Math.hypot(a.x-target.x,a.y-target.y)-Math.hypot(b.x-target.x,b.y-target.y):a.id-b.id);
       if(target&&engineers.length)ok=this.command({type:'fieldRepair',id:engineers[0].id,target:target.id});
@@ -513,7 +541,7 @@ export default class GameScene extends Phaser.Scene {
   }
   private raiseAlert(at:Vec){this.lastAlert={x:at.x,y:at.y,level:levelOf(at)};this.audio?.play('alert');}
   public centerOn(x:number,y:number){this.motion?.stop();const q=project(x,y),camera=this.cameras.main;camera.centerOn(q.x,q.y);const bounds=this.photoMode?undefined:this.options.viewBounds?.();if(bounds)camera.scrollY+=(camera.height/2-(bounds.top+bounds.bottom)/2)/camera.zoom;}
-  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.accumulated=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects.clear();this.motion.stop();this.lastAlert=null;this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
+  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.pacer.owed=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects.clear();this.spectacle?.clear();this.motion.stop();this.lastAlert=null;this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
   public holdPosition(){if(!this.command({type:'hold',ids:this.selected}))return false;this.attackMode=false;this.setBuildRole(null);this.audio?.play('order');this.options.onNotice('Holding position: attack in range without pursuing.');return true;}
   private select(ids:number[],audible=true){const changed=ids.length!==this.selected.length||ids.some((id,index)=>id!==this.selected[index]);if(changed){this.targetMode=null;this.nextPlanAt=0;}this.selected=ids;this.selectedSet.clear();for(let i=0;i<ids.length;i++)this.selectedSet.add(ids[i]);this.options.onSelection(ids);if(audible&&changed&&ids.length)this.audio?.play('selection');}
   private key(e:KeyboardEvent){
@@ -648,12 +676,19 @@ export default class GameScene extends Phaser.Scene {
   private controllerSelect(queued:boolean){
     if(!this.controlContext.playable||!this.controllerCursor)return;
     const {x,y}=this.controllerCursor;
+    if(this.drawsWall){this.controllerWall(this.cameras.main.getWorldPoint(x,y),queued);return;}
     if(this.placeAt(this.cameras.main.getWorldPoint(x,y)))return;
     if(this.attackMode){this.orderAt(x,y,true,queued);return;}
     const world=this.cameras.main.getWorldPoint(x,y),hit=this.hit(world.x,world.y);
     if(this.recoverArtifactAt(world.x,world.y))return;
     const ids=hit?.side===this.viewSide?[hit.id]:[];
     this.select(queued?[...new Set([...this.selected,...ids])]:ids);
+  }
+  /** The first press marks where the wall begins and the second where it ends. A queued line leads on to the next. */
+  private controllerWall(world:Vec,queued:boolean){
+    const at=unproject(world.x,world.y),from=this.wallStart;
+    if(!from){this.wallStart=at;this.options.onNotice('The wall starts here. Move to its other end and press A again. B cancels.');return;}
+    if(this.orderWall(from,at,queued))this.wallStart=queued?at:null;
   }
   private cycleSelection(direction:-1|1){
     if(!this.controlContext.playable)return;
@@ -717,17 +752,16 @@ export default class GameScene extends Phaser.Scene {
     if(!this.paused){this.ambience?.advance(this.frameSeconds);this.festival?.advance(this.frameSeconds);}
     const simulating=this.simulationEnabled&&!this.paused&&(this.state.winner===null&&!this.state.draw);
     if(simulating){
-      this.accumulated+=Math.min(delta/1000,.15);
-      while(this.accumulated>=.05&&this.state.winner===null&&!this.state.draw){
+      for(let steps=this.pacer.frame(delta/1000);steps>0&&this.state.winner===null&&!this.state.draw;steps--){
         this.snapshotPrevPositions();
         stepGame(this.state,.05);
-        this.accumulated-=.05;
+        this.pacer.stepped();
         this.processEvents();
         this.options.onStep?.(this.state);
       }
       const running=this.state.winner===null&&!this.state.draw;
-      this.renderAlpha=running&&this.prevPos.size>0?Math.max(0,Math.min(1,this.accumulated/.05)):1;
-      this.renderTime=this.state.time+(running?this.accumulated:0);
+      this.renderAlpha=running&&this.prevPos.size>0?this.pacer.progress:1;
+      this.renderTime=this.state.time+(running?this.pacer.owed:0);
     }else if(this.playback&&this.prevPos.size>0){
       this.renderAlpha=this.playback();
       this.renderTime=this.state.time+this.renderAlpha*.05;
@@ -931,26 +965,17 @@ export default class GameScene extends Phaser.Scene {
     }
   }
   private showAttack(source:Entity,target:Entity){
-    const state=this.state,def=source.kind==='unit'?unitFor(state,source):undefined,color=factionFor(state,source.side).color;
-    const from=this.renderedPoint(source),to=this.renderedPoint(target),lift=target.kind==='building'?30:20;
-    to.y-=lift;
-    // Siege shells are drawn in flight from the match state; here only their hits matter.
-    const shelled=source.role==='siege'||!!source.factionState?.artillery;
-    if(source.kind==='unit'&&(shelled||(def?.range??0)<=3)){to.x+=(from.x-to.x)*.2;this.combatEffects.spark(to,color,state.time);return;}
-    from.y-=source.kind==='building'?62:26;
-    const faction=source.definitionFaction??state.players[source.side].faction;
-    const style:ShotStyle=def?.buildingDamageMultiplier?'heavy':faction==='automata'?'beam':source.role==='special'?'orb':'arrow';
-    this.combatEffects.shot(from,to,style,color,state.time);
+    const from=this.renderedPoint(source),to=this.renderedPoint(target);
+    from.y-=source.kind==='building'?62:26;to.y-=target.kind==='building'?30:20;
+    this.spectacle?.attack(source,target,from,to,this.state.time);
   }
   /** Sounds and effects for an event the player can see. */
   private showEvent(event:GameEvent,entities:ReadonlyMap<number,Entity>){
-    const at=project(event.x,event.y),now=this.state.time;
+    const at=project(event.x,event.y);
     const source=event.source===undefined?undefined:entities.get(event.source);
     this.audio?.event(event,source,event.target===undefined?undefined:entities.get(event.target),at);
-    if(event.type==='death'&&source){
-      if(source.kind==='building')this.combatEffects.collapse(at,buildingFor(this.state,source).size/2,now);
-      else this.combatEffects.dust(at,now);
-    }else if(event.type==='ability'&&event.text==='Siege impact')this.combatEffects.blast(at,90,now);
+    // An ability must not give away a unit the player cannot see.
+    this.spectacle?.event(event,source&&(event.type==='death'||this.visible(source))?source:undefined,source&&event.type==='death'?this.renderedPoint(source):at,this.state);
   }
   private soundView():SoundView{
     const camera=this.cameras.main;
@@ -967,9 +992,23 @@ export default class GameScene extends Phaser.Scene {
     // after all visible sprites have been claimed, including after a view change.
     this.art.begin(this.frameSeconds);
     this.drawActors();
+    this.drawSpectacle();
     this.drawCosmetics();
     this.drawOverlay();
     this.art.end();
+  }
+  /** What the battle throws up, and the light of the hour. */
+  private drawSpectacle(){
+    // The clock stops with the match, but the last stronghold still has to fall.
+    if(this.state.winner===null&&!this.state.draw)this.afterMatch=0;else if(!this.photoMode)this.afterMatch+=this.frameSeconds;
+    // Online frames arrive in steps. Effects move on between them, but never back.
+    const lead=this.remote?Math.min(.12,(performance.now()-this.remoteFrameAt)/1000):0,ahead=lead+this.afterMatch,past=this.effectTime-this.renderTime-ahead,now=this.effectTime=this.remote&&past>0&&past<.25?this.effectTime:this.renderTime+ahead;
+    const state=this.state,shown=this.visibleEntities,at=this.renderCoords,view=this.cameraBounds();
+    this.spectacle?.draw({state,level:this.viewLevel,side:this.viewSide,now,shown,at,view,project,unproject,sees:place=>isVisible(state,this.viewSide,place.x,place.y,place.level??0)});
+    this.livingWater?.draw(!REDUCED_MOTION&&this.spectacle?.level===2,!!this.terrainPainter?.active,this.waterTiles,view,state,this.ambience?.time??0);
+    // Caverns have no sky.
+    const phase=state.world&&this.viewLevel===0&&effectPreferences.value.night?this.remoteFrame?.worldPhase??environmentPhase(state):undefined;
+    this.dayLight?.draw({state,shown,at,view,project,progress:phase?.dayProgress,resources:each=>this.remoteFrame?this.remoteFrame.resourceMemory.forEach(each):this.playerView.forEachResource(state,each)},this.ambience?.time??0);
   }
   private shadowWidth(e:Entity) {
     const def=entityDefinition(this.state,e);
@@ -1054,12 +1093,12 @@ export default class GameScene extends Phaser.Scene {
       const vis=inView(wx,wy);
       if(r.amount<=0){
         const rest=depositArt(r.kind,r.x,r.y,biome,true);
-        if(rest&&!(vis&&builtOver(r,this.visibleEntities,e=>buildingFor(this.state,e).size)))this.art.environment(`resource:${r.id}`,this.festival?.dress(rest)??rest,wx,wy,vis,resourceLook(r.id,r.kind));
+        if(rest&&!(vis&&builtOver(r,this.visibleEntities,e=>buildingFor(this.state,e).size))){const shown=this.festival?.dress(rest)??rest;this.art.environment(`resource:${r.id}`,shown,wx,wy,vis,resourceLook(r.id,r.kind,shown!==rest));}
         return;
       }
       const environment=depositArt(r.kind,r.x,r.y,biome)!;
-      const look=resourceLook(r.id,r.kind);
-      if(this.art.environment(`resource:${r.id}`,this.festival?.dress(environment)??environment,wx,wy,vis,look)){
+      const shown=this.festival?.dress(environment)??environment,look=resourceLook(r.id,r.kind,shown!==environment);
+      if(this.art.environment(`resource:${r.id}`,shown,wx,wy,vis,look)){
         if(vis&&r.kind==='wood')this.art.lean(`resource:${r.id}`,wind&&treeLean(r.id,wx,wy,this.ambience!.time,wind));
         if(vis&&useSprites)this.sprites!.addShadow(wx,wy,depositShadow(r.kind,environment)*look.scale!);
         return;
@@ -1181,7 +1220,7 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,grove.x,grove.y,grove.level??0))continue;
         const wx=OX+(grove.x-grove.y)*32,wy=OY+(grove.x+grove.y)*16;
         if(!inView(wx,wy))continue;
-        if(this.art.environment(`grove:${grove.id}`,this.festival?.dress('sapling')??'sapling',wx,wy))continue;
+        if(this.art.environment(`grove:${grove.id}`,this.festival?.dress('sapling',this.viewLevel)??'sapling',wx,wy))continue;
         const eg=shape(`grove:${grove.id}`,wy);
         eg.lineStyle(3,0x987141).lineBetween(wx,wy,wx,wy-15);eg.fillStyle(0x92bf65).fillEllipse(wx-5,wy-14,13,7).fillEllipse(wx+5,wy-20,13,7);
       }
@@ -1191,7 +1230,7 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,market.x,market.y,market.level??0))continue;
         const wx=OX+(market.x-market.y)*32,wy=OY+(market.x+market.y)*16;
         if(!inView(wx,wy))continue;
-        if(this.art.environment(`market:${market.id}`,'market',wx,wy)){
+        if(this.art.environment(`market:${market.id}`,this.festival?.dress('market',this.viewLevel)??'market',wx,wy)){
           if(useSprites)this.sprites!.addShadow(wx,wy,94);
           continue;
         }
@@ -1211,7 +1250,7 @@ export default class GameScene extends Phaser.Scene {
     }
     if(this.state.world)this.drawWorldObjects(g,shape);
     this.festival?.draw({
-      state:this.state,level:this.viewLevel,shown:visEntities,at:this.renderCoords,inView,placing:!!this.buildRole||!!this.blueprintPlacement,economy:econ,
+      state:this.state,level:this.viewLevel,own:this.viewSide,shown:visEntities,at:this.renderCoords,inView,placing:!!this.buildRole||!!this.blueprintPlacement,economy:econ,
       sees:at=>levelOf(at)===this.viewLevel&&isVisible(this.state,this.viewSide,at.x,at.y,at.level??0),
       resources:each=>this.remoteFrame?this.remoteFrame.resourceMemory.forEach(each):this.playerView.forEachResource(this.state,each),
     });
@@ -1353,7 +1392,7 @@ export default class GameScene extends Phaser.Scene {
       const p=project(site.x,site.y),color=site.owner===null?0xe6d38a:ownershipStyle(site.owner,this.viewSide,this.appearance.current,this.state.teams).color,ruin=ruinGeometry(site);
       if(ruin){
         const stone=project(ruin.x,ruin.y);
-        if(!this.art.environment(`ruin:${ruin.site}`,'ruin-pillar',stone.x,stone.y)){
+        if(!this.art.environment(`ruin:${ruin.site}`,this.festival?.dress('ruin-pillar',this.viewLevel)??'ruin-pillar',stone.x,stone.y)){
           g.fillStyle(0x696d68).fillEllipse(stone.x,stone.y-2,ruin.radius*TILE_W,16).fillRect(stone.x-10,stone.y-49,20,46);
           g.fillStyle(0x92978d).fillTriangle(stone.x-10,stone.y-49,stone.x-3,stone.y-58,stone.x+10,stone.y-47);
           g.lineStyle(2,0x424b48).lineBetween(stone.x+2,stone.y-43,stone.x-3,stone.y-32).lineBetween(stone.x-3,stone.y-32,stone.x+4,stone.y-24);
@@ -1362,7 +1401,7 @@ export default class GameScene extends Phaser.Scene {
           {depth:p.y+1,time:this.renderTime,tint:color})){
           g.fillStyle(color).fillTriangle(p.x-9,p.y-78,p.x,p.y-109,p.x+9,p.y-78);g.lineStyle(2,0xf1efd8).strokeCircle(p.x,p.y-91,8);
         }
-      }else if(this.art.environment(`site:${site.id}`,site.kind==='village'?'village':'monster-den',p.x,p.y)){
+      }else if(this.art.environment(`site:${site.id}`,site.kind==='village'?this.festival?.dress('village',this.viewLevel)??'village':'monster-den',p.x,p.y)){
         if(this.sprites?.enabled)this.sprites.addShadow(p.x,p.y,site.kind==='village'?118:99);
         if(site.kind==='village'&&!this.art.environment(`village-banner:${site.id}`,'objective-banner',
           p.x-12,p.y-39,true,{depth:p.y+1,time:this.renderTime,tint:color,scale:.61})){
@@ -1545,18 +1584,22 @@ export default class GameScene extends Phaser.Scene {
       }
     }
     const hover=this.hasSelectedSiege&&world?this.hit(world.x,world.y,false):undefined;
-    drawTacticsOverlay(marks,g,{
+    drawTacticsOverlay(marks,{
       state:this.state,side:this.viewSide,level:this.viewLevel,selected:sel,shown:visEntities,hoveredId:this.hoveredId,detailed:this.tacticsPanelOpen,
       siegeTarget:hover&&this.visible(hover)?hover:undefined,time:this.renderTime,position:e=>this.renderCoords.get(e.id)??e,project,
     });
     if(useSprites)this.drawStatus(inView);
     this.combatEffects.draw(g,this.renderTime,inView);
     if(this.drag&&world&&Math.hypot(p.x-this.drag.x,p.y-this.drag.y)>this.dragThreshold&&!this.buildRole&&!this.targetMode){g.lineStyle(1,0xe5dca6).strokeRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);g.fillStyle(0xd6e9a5,.12).fillRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);}
-    const wallLine=!!world&&WallPlacement.handles(this.state,this.viewSide,this.buildRole,this.buildDefinitionId);
-    if(wallLine){const to={...unproject(world!.x,world!.y),level:this.viewLevel},from=this.drag?{...unproject(this.drag.wx,this.drag.wy),level:this.viewLevel}:to;(this.wallPlacement??=new WallPlacement(this,MARKER_DEPTH)).draw(this.state,this.viewSide,from,to,this.time.now/1000,(x,y,color,alpha)=>{const q=project(x,y);this.diamond(g,q.x,q.y,64,32,color,alpha);},world!);}else this.wallPlacement?.hide();
+    const wallLine=!!world&&this.drawsWall;
+    if(wallLine){
+      const to=this.onLevel(world!),from=touched?.from?this.onLevel(touched.from):this.drag?this.onLevel({x:this.drag.wx,y:this.drag.wy}):this.controllerActive&&this.wallStart?{...this.wallStart,level:this.viewLevel}:to;
+      this.walls.draw(this.state,this.viewSide,from,to,(x,y,color,alpha)=>{const q=project(x,y);this.diamond(g,q.x,q.y,64,32,color,alpha);},this.pixelDensity,touched?null:world!);
+      if(touched)this.drawWallEnds(g,from,to);
+    }else this.wallPlacement?.hide();
     if(this.buildRole&&world&&!wallLine){const pos=unproject(world.x,world.y);const x=this.buildRole==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=this.buildRole==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y);const valid=canPlace(this.state,this.viewSide,this.buildRole,x,y,this.buildDefinitionId,this.viewLevel);const size=buildingFor(this.state,this.viewSide,this.buildRole,this.buildDefinitionId).size;this.diamond(g,q.x,q.y,size*64,size*32,valid?0xa6d99a:0xe27964,.5);}
-    if(this.targetMode&&world){const pos=unproject(world.x,world.y),q=project(Math.floor(pos.x)+.5,Math.floor(pos.y)+.5),visible=isVisible(this.state,this.viewSide,pos.x,pos.y,this.viewLevel);if(this.targetMode.kind==='bridge')for(const dx of [-1,0,1]){const tile=project(Math.floor(pos.x)+.5+dx,Math.floor(pos.y)+.5);this.diamond(g,tile.x,tile.y,64,32,visible?0xa6d99a:0xe27964,.5);}else if(this.targetMode.kind==='barricade')this.diamond(g,q.x,q.y,64,32,visible?0xa6d99a:0xe27964,.5);else g.lineStyle(2,visible?0xf4d77f:0xe27964,.9).strokeCircle(world.x,world.y,14).lineBetween(world.x-20,world.y,world.x+20,world.y).lineBetween(world.x,world.y-20,world.x,world.y+20);}
-    if(touched&&!this.drag)this.drawOutline(g,touched.world);
+    if(this.targetMode&&world){const pos=unproject(world.x,world.y),q=project(Math.floor(pos.x)+.5,Math.floor(pos.y)+.5),visible=isVisible(this.state,this.viewSide,pos.x,pos.y,this.viewLevel);drawAbilityAim(marks,{state:this.state,ids:this.targetMode.ids,ability:this.targetMode.kind==='ability',point:pos,visible,position:e=>this.renderCoords.get(e.id)??e,project});if(this.targetMode.kind==='bridge')for(const dx of [-1,0,1]){const tile=project(Math.floor(pos.x)+.5+dx,Math.floor(pos.y)+.5);this.diamond(g,tile.x,tile.y,64,32,visible?0xa6d99a:0xe27964,.5);}else if(this.targetMode.kind==='barricade')this.diamond(g,q.x,q.y,64,32,visible?0xa6d99a:0xe27964,.5);else g.lineStyle(2,visible?0xf4d77f:0xe27964,.9).strokeCircle(world.x,world.y,14).lineBetween(world.x-20,world.y,world.x+20,world.y).lineBetween(world.x,world.y-20,world.x,world.y+20);}
+    if(touched&&!this.drag&&!wallLine)this.drawOutline(g,touched.world);
     if(this.markers.length){
       let write=0;
       const now=this.time.now;

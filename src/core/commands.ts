@@ -23,6 +23,8 @@ export function validateCommand(v:unknown):v is Command {
   const queued=['move','attackMove','attack','gather','repair','build','buildWall'].includes(v.type);
   if('queued' in v&&(!queued||typeof v.queued!=='boolean'))return false;
   if(v.type==='draftChoice')return keys(v,['type','definitionId'])&&typeof v.definitionId==='string'&&v.definitionId.length>0&&v.definitionId.length<=128;
+  if(v.type==='standBoon')return keys(v,['type','boon'])&&typeof v.boon==='string'&&/^[a-zA-Z]{1,32}$/.test(v.boon);
+  if(v.type==='standCall')return keys(v,['type']);
   if(v.type==='collectRelic')return keys(v,['type','id','relicId'])&&id(v.id)&&id(v.relicId);
   if(v.type==='dropRelic')return keys(v,['type','id'])&&id(v.id);
   const allowed=(fields:string[])=>keys(v,queued?[...fields,'queued']:fields);

@@ -8,6 +8,7 @@ import { CREATURE_ART, TERRAIN_SHEET, factionArtIds } from './ArtDemand';
 import { contentArt, entityDefinition, hasBundledArt, svgDataUrl } from '../core/content-registry';
 import type { ContentArt, ContentBundle } from '../core/content-registry';
 import type { SceneryBiome } from './Scenery';
+import { SNOWED_GROUND, snowedBiome, snowedDetail, snowedId, snowedSheet, type SheetBiome } from './SnowedScenery';
 
 interface Animation {
   frames: number;
@@ -33,7 +34,7 @@ interface Asset {
   /** Another environment asset with the same canvas, whose outline decides about clicks. */
   outline?: string;
   /** Models of one biome share its sheet, which loads only for maps that show it. */
-  biome?: SceneryBiome;
+  biome?: SheetBiome;
   /** Rectangle on that sheet, then its offset on the logical canvas. */
   crop?: [x: number, y: number, width: number, height: number, left: number, top: number];
 }
@@ -49,6 +50,8 @@ export interface ArtPreloadOptions {
   wantedIds?: () => ReadonlySet<string>;
   /** Biomes on this map. The first loads with the match, the others in the background. */
   scenery?: readonly SceneryBiome[];
+  /** Load the surface under festival snow with the match, so that nothing changes before the player's eyes. */
+  festive?: boolean;
   /** Already-fetched manifest JSON to avoid an extra preload round-trip. */
   manifest?: unknown;
 }
@@ -69,7 +72,7 @@ const ENVIRONMENT_IDS = [
   'world-fire', 'remains', 'objective-relic', 'objective-banner',
   'artifact-ember-blade', 'artifact-iron-aegis', 'artifact-wind-charm',
 ];
-const sceneryKey = (biome: SceneryBiome) => `scenery:${biome}`;
+const sceneryKey = (biome: SheetBiome) => `scenery:${biome}`;
 /** Opacity of a tree with a unit behind it, and the seconds it takes to get there. */
 const VEILED = 0.3, VEIL_SECONDS = 0.18;
 /** Addresses of atlases uploaded in strips. They keep no image in memory, so a lost context loads them again. */
@@ -159,6 +162,8 @@ interface SpriteEntry {
   detail?: string;
   movement?: { facing: number; lastMove: number; cooldown: number; lastAttack: number; fallStart?: number };
   drift?: Drift;
+  /** Moved and brightened by a blow. */
+  reacting?: boolean;
 }
 
 interface TerrainChunk {
@@ -262,8 +267,8 @@ export default class ArtRuntime {
   };
 
   private preloadOptions?: ArtPreloadOptions;
-  private readonly scenerySheets = new Map<SceneryBiome, string>();
-  private readonly sceneryRequested = new Set<SceneryBiome>();
+  private readonly scenerySheets = new Map<SheetBiome, string>();
+  private readonly sceneryRequested = new Set<SheetBiome>();
   /** Opacity of trees with someone behind them, and where it is heading. */
   private readonly veils = new Map<string, { alpha: number; hiding: boolean }>();
   private readonly loadManifest = (_key: string, _type: string, data: unknown) => this.loadAssets(data);
@@ -302,6 +307,11 @@ export default class ArtRuntime {
     for (const { biome, image } of Object.values(manifest.assets)) if (biome && image) this.scenerySheets.set(biome, image);
     const surface = options?.scenery?.[0] ?? 'temperate', sheet = this.scenerySheets.get(surface);
     if (sheet && !this.scene.textures.exists(sceneryKey(surface))) this.scene.load.image(sceneryKey(surface), sheet);
+    const snowed = options?.festive && this.addSnowed(surface);
+    if (snowed) {
+      if (!this.scene.textures.exists(sceneryKey(snowed))) this.scene.load.image(sceneryKey(snowed), this.scenerySheets.get(snowed)!);
+      if (!this.scene.textures.exists(SNOWED_GROUND.key)) this.scene.load.image(SNOWED_GROUND.key, SNOWED_GROUND.url);
+    }
     const immediatePages = new Set<string>();
     const pages = new Set<string>();
     for (const id of this.requiredIds) {
@@ -373,7 +383,7 @@ export default class ArtRuntime {
   }
 
   /** Names the models on a sheet that has arrived. */
-  private cutScenery(biome: SceneryBiome) {
+  private cutScenery(biome: SheetBiome) {
     const { textures } = this.scene, key = sceneryKey(biome);
     if (!textures.exists(key)) return;
     const texture = textures.get(key);
@@ -385,7 +395,7 @@ export default class ArtRuntime {
   }
 
   /** Brings in the scenery of another level, once. Until it arrives, its deposits keep their plain shapes. */
-  private requestScenery(biome: SceneryBiome) {
+  private requestScenery(biome: SheetBiome) {
     const { load, textures } = this.scene, key = sceneryKey(biome), image = this.scenerySheets.get(biome);
     if (!image || textures.exists(key) || this.sceneryRequested.has(biome)) return;
     this.sceneryRequested.add(biome);
@@ -394,6 +404,32 @@ export default class ArtRuntime {
       this.stream?.loadMask(image, mask => { if (mask && textures.exists(key)) hitMasks.set(textures.get(key), mask); });
     });
     load.image(key, image);
+    if (!load.isLoading()) load.start();
+  }
+
+  /** Lists the models of a biome a second time, under snow. They have the same places on their sheet. */
+  private addSnowed(biome: SceneryBiome): SheetBiome | null {
+    const snowed = snowedBiome(biome);
+    if (!snowed || biome === 'cavern' || !this.manifest || this.scenerySheets.has(snowed)) return snowed;
+    const image = snowedSheet(biome);
+    this.scenerySheets.set(snowed, image);
+    for (const [id, asset] of Object.entries(this.manifest.assets)) {
+      if (asset.biome !== biome) continue;
+      this.manifest.assets[snowedId(id)] = { ...asset, biome: snowed, image, detail: undefined };
+      for (const grid of asset.detail ?? []) this.detail.register({ ...grid, image: snowedDetail(id) }, asset.width, asset.height, [snowedId(id)]);
+    }
+    return snowed;
+  }
+
+  /** Brings in the snow of a festival that begins during the match. `arrived` hears about the ground. */
+  requestSnowed(biome: SceneryBiome, arrived: () => void) {
+    const { load, textures } = this.scene, snowed = this.addSnowed(biome);
+    if (!this.manifest || !snowed) return;
+    if (!textures.exists(SNOWED_GROUND.key)) {
+      load.once(`filecomplete-image-${SNOWED_GROUND.key}`, arrived);
+      load.image(SNOWED_GROUND.key, SNOWED_GROUND.url);
+    }
+    this.requestScenery(snowed);
     if (!load.isLoading()) load.start();
   }
 
@@ -658,6 +694,24 @@ export default class ArtRuntime {
     this.ghostCount++;
     image.setTexture(entry.texture, entry.frame).setOrigin(entry.originX, entry.originY).setPosition(entry.x, entry.y).setScale(entry.scale).setTint(color).setVisible(true);
   }
+  /** Moves and brightens a sprite until it is placed again, after a blow. Clicks still find it where it stands. */
+  react(key: string, dx: number, dy: number, glow: number) {
+    const entry = this.sprites.get(key);
+    if (!entry?.visible || !this.seen.has(key)) return;
+    entry.sprite.setPosition(entry.x + dx, entry.y + dy).setTint(glow).setTintMode(Phaser.TintModes.ADD);
+    entry.reacting = true;
+  }
+  /** How a sprite was last drawn, and where the object itself is within its picture. */
+  standing(key: string) {
+    const entry = this.sprites.get(key), { visualTop } = entry?.asset ?? {};
+    if (!entry?.visible || visualTop === undefined) return null;
+    const { texture, frame, x, y, originX, originY, scale, depth, asset } = entry;
+    return { texture, frame, x, y, originX, originY, scale, depth, top: visualTop, foot: asset.anchor[1], middle: asset.anchor[0], width: asset.width };
+  }
+  private settle(entry: SpriteEntry) {
+    entry.reacting = false;
+    entry.sprite.setPosition(entry.x, entry.y).setTintMode(Phaser.TintModes.MULTIPLY).setTint(entry.tint);
+  }
   /** Null means this object is still using placeholder art. Sample only on clicks. */
   contains(key: string, x: number, y: number, usePixelAlpha = true): boolean | null {
     const entry = this.sprites.get(key);
@@ -705,6 +759,7 @@ export default class ArtRuntime {
       this.sprites.set(key, entry);
     }
     const sprite = entry.sprite;
+    if (entry.reacting) this.settle(entry);
     if (!entry.visible) { sprite.setVisible(true); entry.visible = true; }
     const densityChanged = entry.detail !== detail;
     if (densityChanged || entry.texture !== texture || entry.frame !== frame) {
@@ -757,7 +812,7 @@ export default class ArtRuntime {
       return false;
     }
     const texture = asset.biome ? sceneryKey(asset.biome) : `env:${id}`;
-    const existing = this.sprites.get(key), alpha = this.veils.size && this.veils.get(key)?.alpha || 1;
+    const existing = this.sprites.get(key), alpha = (this.veils.size && this.veils.get(key)?.alpha || 1) * (style?.alpha ?? 1);
     if (!this.detail.active && (!style || style.depth === undefined) && !asset.frames && existing && !existing.detail && inView && existing.visible && existing.texture === texture &&
         (!asset.biome || existing.frame === id) && existing.alpha === alpha && existing.x === x && existing.y === y && existing.depth === y &&
         existing.scale === (style?.scale ?? 1) && existing.tint === (style?.tint ?? 0xffffff) && existing.flip === !!style?.flip) {

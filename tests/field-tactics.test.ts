@@ -94,8 +94,8 @@ describe('commanders', () => {
 });
 
 describe('content of earlier releases', () => {
-  it('continues a match with mods that was pinned to the built-in content of 4.2.0', () => {
-    const { hash: _, ...body } = createContentBundle([exampleMod()]), old = { ...body, baseHash: 'b94a68becfa84de014b063df4f553c3dba5d780089f8e60a329d0c6cd9c0af10' };
+  it.each([['4.2.0', 'b94a68becfa84de014b063df4f553c3dba5d780089f8e60a329d0c6cd9c0af10'], ['4.3.0', '9ab5d280d75b23f9695c03cfab77a2273358e72a1953a92f5250f99fdcdc5cf4']])('continues a match with mods that was pinned to the built-in content of %s', (_revision, baseHash) => {
+    const { hash: _, ...body } = createContentBundle([exampleMod()]), old = { ...body, baseHash };
     const pinned = { ...old, hash: contentHash(old) };
     expect(decodeContentBundle(pinned)).toEqual(createContentBundle([exampleMod()]));
     expect(() => decodeContentBundle({ ...pinned, hash: '0'.repeat(64) })).toThrow(/SHA-256/);

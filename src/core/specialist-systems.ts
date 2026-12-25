@@ -1,3 +1,4 @@
+import { noteMoved } from './near-index';
 import { isBridgeTarget, isEntityTarget } from './combat-targets';
 import type { CombatTarget } from './combat-targets';
 import { bumpTerrainRevision, elevationAt } from './world-map';
@@ -32,7 +33,7 @@ const dist=(a:Vec,b:Vec)=>sameLevel(a,b)?length2D(a.x-b.x,a.y-b.y):Infinity;
 const allied=(s:GameState,a:{side:Side},b:{side:Side})=>s.teams[a.side]===s.teams[b.side];
 const visible=(s:GameState,side:Side,p:Vec)=>s.visible[side].has((p.level??0)*s.width*s.height+Math.floor(p.y)*s.width+Math.floor(p.x));
 const active=(e:Entity)=>e.hp>0&&e.kind==='unit'&&!e.illusion&&!e.raised;
-function relocate(actor:Entity,point:Vec,hooks:SpecialistHooks):void {actor.x=point.x;actor.y=point.y;actor.path=[];actor.entrenchedAt=undefined;actor.order={type:'idle'};delete actor.orderQueue;hooks.interrupt?.(actor);}
+function relocate(actor:Entity,point:Vec,hooks:SpecialistHooks):void {actor.x=point.x;actor.y=point.y;noteMoved(actor);actor.path=[];actor.entrenchedAt=undefined;actor.order={type:'idle'};delete actor.orderQueue;hooks.interrupt?.(actor);}
 const targeted=new Set<SpecialistAbility>(['iron-command','queen-step','thane-ward','soul-drain','admiral-wave','prime-shield','forest-leap','shield-dash']);
 const allAbilities=new Set<SpecialistAbility>(['iron-command','queen-step','thane-ward','soul-drain','admiral-wave','prime-shield','impact-fury','forest-leap','armored-brace','terror','wet-surge','shield-dash','incendiary-shell','rooting-shell','ammunition-cannon','corpse-shell','flood-shell','powered-beam']);
 export function abilityNeedsTarget(s:GameState,e:Entity):boolean {return targeted.has(unitFor(s,e).ability as SpecialistAbility);}

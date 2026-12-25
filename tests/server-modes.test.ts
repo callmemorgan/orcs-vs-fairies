@@ -40,6 +40,9 @@ describe('custom online rules and saved draft authority',()=>{
   const restarted=await createRtsServer({dataDir:directory,port:0});clean.push(()=>restarted.close());host.url=restarted.url;guest.url=restarted.url;lobby=await guest.lobby(lobby.id);expect(lobby.draft?.turn).toBe(before.turn);expect(lobby.draft?.pool).toEqual(before.pool);expect(lobby.draft?.order).toEqual(before.order);
   for(let i=0;i<80&&lobby.draft?.status!=='complete';i++){await new Promise(resolve=>setTimeout(resolve,50));lobby=await host.lobby(lobby.id);}expect(lobby.draft?.status).toBe('complete');expect(lobby.draft?.picks.every(picks=>picks.length===1)).toBe(true);expect(lobby.seats.every(seat=>!seat.ready)).toBe(true);
  });
+ it('refuses a Last Stand, which is a match for one browser',async()=>{
+  const {host}=await setup();const response=await host.request('/api/lobbies',{seed:4127,settings:{mapSize:'large',factions:['orcs','fairies'],rules:{mode:'survival',stand:{battlefield:'pass'}}}});expect(response.status).toBe(400);expect(response.data.error).toContain('Last Stand');
+ });
  it('clears prior draft choices/readiness after host departure and a settings revision',async()=>{
   const {host,guest}=await setup();let lobby=await create(host,guest,{draft:{enabled:true,banRounds:1,pickRounds:1}});let response=await host.change(lobby,'draft',{definitionId:'worker-harvest'});lobby=response.data.lobby;expect(lobby.draft?.turn).toBe(1);
   response=await host.change(lobby,'leave');expect(response.status).toBe(200);lobby=response.data.lobby;expect(lobby.draft?.turn).toBe(0);expect(lobby.draft?.banned).toEqual([]);expect(lobby.seats.every(seat=>!seat.ready)).toBe(true);expect(lobby.hostId).toBe(lobby.seats[1].account?.id);

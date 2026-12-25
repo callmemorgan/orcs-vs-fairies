@@ -5,8 +5,11 @@ import { MatchRecorder } from '../core/replays';
 import { createScenario, scenarioSessionForState } from '../core/scenarios';
 import type { SessionPlanning } from '../core/session-storage';
 import { ArtPrefetcher, battleArtUrls } from '../game/ArtPrefetch';
+import { festive } from '../game/SnowedScenery';
+import { keepBufferOrder } from '../game/buffer-order';
 import type { OnlineMatchConnection } from '../online/client';
 import type { OnlineRenderState } from '../online/render-state';
+import { standTitle } from '../ui/stand-text';
 import type { ChronicleData } from '../report/chronicle';
 import { awaitsBriefing } from './active-match';
 import type { App } from './app';
@@ -94,7 +97,7 @@ export class Launcher {
 
   async warmArt() {
     const { menu } = this.app, manifest = await loadManifest();
-    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent], this.app.skirmish.land));
+    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent], this.app.skirmish.land, festive()));
   }
 
   private panels() { return this.app.battlePanels ??= mountBattlePanels(this.app, loadedEngine()!.panels); }
@@ -116,7 +119,7 @@ export class Launcher {
     this.app.shell.showGame(state.players[side]?.faction ?? state.players[0].faction, {
       opponents: state.players.map(player => player.faction).filter((_, index) => index !== side),
       // An online match does not disclose its seed.
-      place: state.scenario?.definition.title ?? (online ? size : `${size} · seed ${state.seed}`),
+      place: state.scenario?.definition.title ?? standTitle(state.rules) ?? (online ? size : `${size} · seed ${state.seed}`),
       keyFor: action => this.app.hud.bindingLabel?.(action).replace('Period', '. (period)').replace('Left Shift / Right Shift', 'Shift'),
     });
   }
@@ -185,6 +188,7 @@ export class Launcher {
       render: { antialias: true, antialiasGL: density === 1, pixelArt: false, smoothPixelArt: false, powerPreference: 'high-performance' },
       fps: { target: 144, smoothStep: false },
     });
+    game.events.once(Phaser.Core.Events.READY, () => { if ('gl' in game.renderer) keepBufferOrder(game.renderer.gl); });
     let kept: { x: number; y: number; scrollX: number; scrollY: number } | undefined;
     const resize = () => {
       const camera = match.game === game ? match.scene?.cameras?.main : undefined;

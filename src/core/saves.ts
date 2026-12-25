@@ -4,7 +4,7 @@ import { validateEconomyState } from './economy-validation';
 import { createEconomyState } from './economy-common';
 import { initializeTactics } from './tactics';
 import { initializeFactionSystems } from './faction-systems';
-import { normalizeAiConfig } from './ai-policy';
+import { AI_DIFFICULTIES, normalizeAiConfig } from './ai-policy';
 import { validateScenarioBinding } from './scenarios';
 import { validateSpecialists } from './specialist-validation';
 import { availableUnits, contentFactions, decodeContentBundle, decodeHistoricalContentBundle, migrateHistoricalContentBundle, entityDefinition, upgradesFor } from './content-registry';
@@ -178,7 +178,7 @@ function validate(envelope:unknown,version:1|2|3|4):void {
  const width=number(s.width,'state.width',8,256,true),height=number(s.height,'state.height',8,256,true),nextId=number(s.nextId,'state.nextId',1,MAX_ID,true);
  const levels=s.world===undefined?1:Array.isArray((s.world as RecordValue).levels)?((s.world as RecordValue).levels as unknown[]).length:0;if(levels<1||levels>2)bad('world.levels','expected1 or2 levels');
  const c:Context={version,state:s as unknown as GameState,levels,width,height,cells:width*height*levels,time:number(s.time,'state.time'),nextId,playerCount,maxEntities:version===1?4096:MAX_ENTITIES,entityIds:new Set(),entities:new Map(),resourceIds:new Set(),eventCount:0};
- if(version>=3)playersArray(s.aiConfigs,'state.aiConfigs',c,(v,p)=>{const config=object(v,p,['difficulty','personality','opening']);choice(config.difficulty,`${p}.difficulty`,['easy','normal','hard']);choice(config.personality,`${p}.personality`,['balanced','rush','fortify','expand','raid']);choice(config.opening,`${p}.opening`,['infantry-rush','tower-defense','fast-expansion','cavalry-raids']);});
+ if(version>=3)playersArray(s.aiConfigs,'state.aiConfigs',c,(v,p)=>{const config=object(v,p,['difficulty','personality','opening']);choice(config.difficulty,`${p}.difficulty`,AI_DIFFICULTIES);choice(config.personality,`${p}.personality`,['balanced','rush','fortify','expand','raid']);choice(config.opening,`${p}.opening`,['infantry-rush','tower-defense','fast-expansion','cavalry-raids']);});
  playersArray(s.controllers,'state.controllers',c,(v,p)=>choice(v,p,['human','ai','external']));choice(s.mapSize,'state.mapSize',['small','medium','large','huge']);number(s.mapVersion,'state.mapVersion',1,MAP_VERSION,true);
  list(s.terrain,'state.terrain',width*height,width*height).forEach((v,i)=>choice(v,`state.terrain[${i}]`,Object.keys(TERRAIN)));playersArray(s.starts,'state.starts',c,(v,p)=>point(v,p,c));flag(s.draw,'state.draw');number(s.tick,'state.tick',0,MAX_VALUE,true);number(s.time,'state.time');number(s.seed,'state.seed',0,0xffffffff,true);
  if(version>=2){
@@ -261,11 +261,22 @@ function copyJson(value:unknown):unknown {
 }
 const TEXT_ENCODER=new TextEncoder();
 function checkSize(value:unknown):void {if(TEXT_ENCODER.encode(JSON.stringify(value)).byteLength>MAX_SAVE_BYTES)bad('save','save exceeds size limit');}
+/** Everything a save holds. It still shares objects with the match, so copy or post it before the next step. */
+export interface SaveSnapshot {state:Record<string,unknown>;runtime:RuntimeSnapshot}
+export function snapshotGame(state:GameState):SaveSnapshot {
+ return {state:{...state,explored:state.explored.map(set=>[...set]),visible:state.visible.map(set=>[...set])},runtime:captureRuntime(state)};
+}
 export function saveGame(state:GameState,options:{omitScenarioBinding?:boolean}={}):SaveEnvelope {
- const fields={...state};
+ const snapshot=snapshotGame(state);
  // Scenario checkpoints store this binding beside the game envelope.
- if(options.omitScenarioBinding)delete fields.scenario;
- const envelope=copyJson({format:'orcs-vs-fairies-save',version:SAVE_VERSION,state:{...fields,explored:state.explored.map(set=>[...set]),visible:state.visible.map(set=>[...set])},runtime:captureRuntime(state)});
+ if(options.omitScenarioBinding)delete snapshot.state.scenario;
+ return sealSave(snapshot);
+}
+/** Copies a snapshot into a checked save. */
+export function sealSave({state,runtime}:SaveSnapshot):SaveEnvelope {
+ // The fog is most of a save and holds nothing but numbers, which are checked below. Only the rest needs the careful copy.
+ const envelope=copyJson({format:'orcs-vs-fairies-save',version:SAVE_VERSION,state:{...state,explored:[],visible:[]},runtime}) as SaveEnvelope;
+ for(const key of ['explored','visible'] as const)envelope.state[key]=(state[key] as number[][]).map(tiles=>tiles.slice());
  checkSize(envelope);validateCurrent(envelope);
  if(completeCurrentState(envelope.state as unknown as GameState)){checkSize(envelope);validateCurrent(envelope);}
  return envelope;

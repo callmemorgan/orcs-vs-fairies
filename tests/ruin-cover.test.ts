@@ -124,13 +124,13 @@ describe('relic ruin cover through real attacks',()=>{
    downloads['capture-checkpoint.json']=checkpoint;downloads['capture-session.json']=createSessionFile(s,archive);
   }finally{recorder.dispose();}
  });
- it('continues full saves with matching ruin hits and replays the complete 4.3.0 endpoint',()=>{
+ it('continues full saves with matching ruin hits and replays the complete 4.4.0 endpoint',()=>{
   const f=fixture([lane]),{s,source,target}=f,resumed=loadGame(f.initial),initialGeometry=ruinGeometry(s.world!.sites[0]);
   expect(saveGame(resumed)).toEqual(f.initial);const originalRecorder=new MatchRecorder(s),resumedRecorder=new MatchRecorder(resumed);
   try {
    for(const state of [s,resumed])expect(issueCommand(state,0,{type:'attack',ids:[source.id],target:target.id})).toBe(true);
    for(let tick=0;tick<40;tick++){stepGame(s,.05);stepGame(resumed,.05);expect(saveGame(resumed)).toEqual(saveGame(s));}
-   const archive=originalRecorder.export(),resumedArchive=resumedRecorder.export();expect(archive).toEqual(resumedArchive);expect(archive.simulationRevision).toBe('4.3.0');
+   const archive=originalRecorder.export(),resumedArchive=resumedRecorder.export();expect(archive).toEqual(resumedArchive);expect(archive.simulationRevision).toBe('4.4.0');
    expect(ruinGeometry(resumed.world!.sites[0])).toEqual(initialGeometry);expect(target.hp).toBeLessThan(target.maxHp);
    const player=new ReplayPlayer(archive);
    try {expect(player.advance(40)).toBe(40);expect(player.finished).toBe(true);expect(saveGame(player.state)).toEqual(saveGame(s));expect(replayChecksum(player.state)).toBe(archive.finalChecksum);downloads['ruin-replay-endpoint-save.json']=saveGame(player.state);}finally{player.dispose();}

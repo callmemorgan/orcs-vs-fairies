@@ -16,6 +16,7 @@ import { CosmeticLoadouts } from './cosmetic-loadouts';
 import { launchDevelopmentMatch } from './development-match';
 import { installDiagnostics, reportToDevelopmentServer } from './diagnostics';
 import { createHudCallbacks } from './hud-callbacks';
+import { LastStand } from './last-stand';
 import { Launcher } from './launcher';
 import { Modals } from './modals';
 import { OnlineMatch } from './online-match';
@@ -63,6 +64,7 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
   app.hud = createHudCallbacks(app);
   if (pageOptions.benchmark) app.benchmark = new Benchmark(app);
   app.skirmish = new SkirmishSetup(app, setupHost, aiOptions, biome);
+  app.stand = new LastStand(app);
   app.sessionTools = mountSessionToolsHost(app);
   mountSettingsLaunchers(app);
   app.campaign = mountCampaign(app);
@@ -84,6 +86,7 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
     updateAllyRequests();
     app.sessionTools.update(state, { side, paused: scene?.paused, replaySpectator: !!replay.player || !!scene?.readOnly, remoteMatch: !!app.online.connection });
     app.objectives.update();
+    app.stand.update();
     destinations.update();
     app.campaign.update({ blocked: modals.hasOther('campaign'), photo: scene?.photoMode, polling: true });
     match.overlay?.update(state ? scenarioSessionForState(state) : null, !!scene?.photoMode, scene?.viewLevel ?? 0);
@@ -107,6 +110,7 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
     start: (faction: FactionId, opponent: FactionId, mapSize: MapSize, seed: number) => app.skirmish.start(faction, opponent, mapSize, seed),
     /** The computer player's options belong to the start screen, but the team list follows them. */
     setupChanged: () => app.skirmish.updateRoster(),
+    openStand: () => app.stand.openMenu(),
     startBenchmark: () => app.benchmark?.run(),
     startDevelopmentMatch: () => launchDevelopmentMatch(app),
     openEditor: destinations.openEditor,
@@ -142,7 +146,7 @@ function mountMatchTouchControls({ root, match, modals, online, sessionTools, sh
     scene: () => match.scene,
     canPause: () => !online.connection,
     notice: shell.notice, explain: shell.explain, hideTooltip: shell.hideTooltip,
-    onHelp: open => modals.set('touch-help', open),
+    onDialog: (name, open) => modals.set(name, open),
   });
 }
 

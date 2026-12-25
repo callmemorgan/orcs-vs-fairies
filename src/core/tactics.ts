@@ -1,3 +1,4 @@
+import { entitiesNear } from './near-index';
 import { isServerObservation } from './presentation-observation';
 import { factionConcealment } from './faction-systems';
 import { buildingFor, unitFor } from './content-registry';
@@ -192,6 +193,7 @@ export function recordTacticsDeath(s:GameState,target:Entity):void {
  if(target.kind!=='unit'||target.illusion||isCrewless(target))return;
  for(const ally of s.entities)if(ally!==target&&ally.hp>0&&ally.kind==='unit'&&!ally.illusion&&!isCrewless(ally)&&sameLevel(ally,target)&&allied(s,ally.side,target.side)&&distance(ally,target)<6){const t=initializeTactics(s,ally);t.recentLoss=Math.min(60,t.recentLoss+12);t.morale=Math.max(0,t.morale-12);}
 }
+const nearUnits:Entity[]=[];
 const TACTICS_CONTINUE=Object.freeze({skipCombat:false});
 const TACTICS_SKIP=Object.freeze({skipCombat:true});
 export function updateTactics(s:GameState,e:Entity,dt:number,interruptOrder?:(actor:Entity)=>void):{skipCombat:boolean;retreat?:Vec} {
@@ -199,7 +201,7 @@ export function updateTactics(s:GameState,e:Entity,dt:number,interruptOrder?:(ac
  if(t.guard&&s.time-t.guard.lastDamagedAt>=8)t.guard.value=Math.min(t.guard.max,t.guard.value+dt*2);
  t.recentLoss=Math.max(0,t.recentLoss-dt*2);
  if(e.role==='worker'||e.illusion||e.role==='siege')return TACTICS_CONTINUE;
- const entities=s.entities,ex=e.x,ey=e.y,el=level(e),team=s.teams[e.side],wounded=e.hp/e.maxHp<.65;
+ const ex=e.x,ey=e.y,el=level(e),team=s.teams[e.side],entities=entitiesNear(s,ex,ey,5.5,nearUnits),wounded=e.hp/e.maxHp<.65;
  // Fast path: morale cannot drop below retreat threshold this tick and unit is not ambushing.
  if(t.morale>=TACTICS.retreatMorale+4*dt&&!t.ambush?.concealed){
   let support=0,hasEnemy=false;

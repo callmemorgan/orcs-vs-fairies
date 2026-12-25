@@ -1,6 +1,7 @@
 import { CREATURE_ART, TERRAIN_SHEET, factionArtIds } from './ArtDemand';
 import type { FactionId } from '../core/types';
 import type { SceneryBiome } from './Scenery';
+import { SNOWED_GROUND, snowedSheet } from './SnowedScenery';
 import { savesData } from './data-saver';
 
 interface ArtSource { pages?: string[]; image?: string; biome?: SceneryBiome }
@@ -11,13 +12,14 @@ interface AtlasSource { key: string; image: string; data: string }
  * then one group for each sheet, the player's own before the opponent's. Later
  * sheets load when a player reaches them.
  */
-export function battleArtUrls(manifest: unknown, factions: FactionId[], biome: SceneryBiome = 'temperate'): string[][] {
+export function battleArtUrls(manifest: unknown, factions: FactionId[], biome: SceneryBiome = 'temperate', festive = false): string[][] {
   const { assets, atlases } = manifest as { assets?: Record<string, ArtSource>; atlases?: AtlasSource[] };
   if (!assets || !Array.isArray(atlases)) return [];
   const scenery = [...new Set(Object.values(assets).filter(asset => !asset.biome || asset.biome === biome).flatMap(asset => asset.image ?? []))];
   const pagesOf = (ids: readonly string[]) => [...new Set(ids.flatMap(id => assets[id]?.pages ?? []))].sort();
   const pages = new Set([...factions.flatMap(faction => pagesOf(factionArtIds(faction, undefined, 1))), ...pagesOf(CREATURE_ART)]);
   const sheets = [...pages].flatMap(key => atlases.find(atlas => atlas.key === key) ?? []);
+  if (festive && biome !== 'cavern') scenery.push(snowedSheet(biome), SNOWED_GROUND.url);
   return [[TERRAIN_SHEET.url, ...scenery], ...sheets.map(sheet => [sheet.data, sheet.image])];
 }
 

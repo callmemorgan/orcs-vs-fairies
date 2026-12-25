@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FACTIONS } from '../src/core/content';
-import { aiProfile, chooseAiRecruit, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from '../src/core/ai-policy';
+import { AI_DIFFICULTIES, aiProfile, chooseAiRecruit, counterWeights, normalizeAiConfig, openingBuilding, rememberObservedUnits, shouldRetreat, skipsAiDecision } from '../src/core/ai-policy';
 import { createGame } from '../src/core/simulation';
 import type { Entity } from '../src/core/types';
 
@@ -10,7 +10,7 @@ describe('AI decisions using supplied observations',()=>{
  it('normalizes choices without introducing economic factors',()=>{
   expect(normalizeAiConfig({personality:'expand'})).toEqual({difficulty:'normal',personality:'expand',opening:'fast-expansion'});
   expect(()=>normalizeAiConfig({difficulty:'impossible' as 'hard'})).toThrow();
-  for(const difficulty of ['easy','normal','hard'] as const){const p=aiProfile(normalizeAiConfig({difficulty}));expect(Object.keys(p).some(k=>/income|resource|damage/i.test(k))).toBe(false);}
+  for(const difficulty of AI_DIFFICULTIES){const p=aiProfile(normalizeAiConfig({difficulty}));expect(Object.keys(p).some(k=>/income|resource|damage/i.test(k))).toBe(false);}
   expect(aiProfile(normalizeAiConfig({difficulty:'hard'})).decisionInterval).toBeLessThan(aiProfile(config).decisionInterval);
   expect(aiProfile(normalizeAiConfig({difficulty:'easy'})).decisionInterval).toBeGreaterThan(aiProfile(config).decisionInterval);
  });

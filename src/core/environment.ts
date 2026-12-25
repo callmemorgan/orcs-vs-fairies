@@ -1,3 +1,4 @@
+import { noteMoved } from './near-index';
 import { burnEconomyAt } from './economy';
 import { length2D, DIRECTIONS_32 } from './geometry';
 import { buildingFor, unitFor } from './content-registry';
@@ -174,7 +175,7 @@ function evacuate(s:WorldGame,e:Entity,hooks?:EnvironmentHooks):void {
   if(d<=ENVIRONMENT_RULES.evacuationRadius&&d<bestDistance&&bankClear(s,p)){best=p;bestDistance=d;}
  }
  if(!best){hurt(s,e,e.hp,'Lake thawed: trapped troop drowned; no bank within 6 tiles',true,hooks);return;}
- e.x=best.x;e.y=best.y;e.path=[];e.order={type:'idle'};delete e.orderQueue;
+ e.x=best.x;e.y=best.y;noteMoved(e);e.path=[];e.order={type:'idle'};delete e.orderQueue;
  hooks?.interrupt(e);
  hurt(s,e,Math.max(0,Math.min(e.hp-1,e.maxHp*ENVIRONMENT_RULES.evacuationInjury)),'Lake thawed: troop evacuated to bank, injured by up to 25% health',true);
 }

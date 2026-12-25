@@ -11,6 +11,7 @@ import type { BattlePanels } from './battle-panels';
 import type { BattleReports } from './battle-reports';
 import type { Benchmark } from './benchmark';
 import type { CosmeticLoadouts } from './cosmetic-loadouts';
+import type { LastStand } from './last-stand';
 import type { Launcher } from './launcher';
 import type { Modals } from './modals';
 import type { OnlineMatch } from './online-match';
@@ -37,6 +38,7 @@ export interface App {
   modals: Modals;
   launcher: Launcher;
   skirmish: SkirmishSetup;
+  stand: LastStand;
   replay: ReplayControl;
   reports: BattleReports;
   camera: SpectatorCamera;

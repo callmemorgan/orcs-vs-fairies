@@ -1,6 +1,7 @@
 import { availableUnits, contentFactions, upgradesFor, type ContentBundle } from './content-registry';
 import { SPECIALIST_TECH } from './content';
 import { levelOf } from './world-map';
+import { normalizeStandRules, validateStandRoster, validateStandState, type StandRules, type StandState } from './last-stand';
 import type { Age, Cost, GameState, MatchPlayerConfig, Side, TeamId, FactionId } from './types';
 
 export interface MatchRules {
@@ -10,6 +11,8 @@ export interface MatchRules {
  relic:{count:number;required:number;holdTicks:number;pickupRadius:number};
  survival:{defenderTeam:TeamId;waveCount:number;intervalTicks:number;recoveryTicks:number;unitsPerWave:number;rewardPerWave:Cost};
  draft:{enabled:boolean;banRounds:number;pickRounds:number;turnTicks:number};
+ /** Set only in a Last Stand, a survival match without a last wave. */
+ stand?:StandRules;
 }
 export type MatchRulesInput=Partial<Omit<MatchRules,'hill'|'relic'|'survival'|'draft'>> & {
  hill?:Partial<MatchRules['hill']>;relic?:Partial<MatchRules['relic']>;
@@ -24,6 +27,7 @@ export interface ObjectiveState {
  relics:Array<{id:number;x:number;y:number;level?:number;carrierId:number|null;heldTeam:TeamId|null}>;
  relicHoldTicks:number[];
  survival:{wave:number;nextWaveTick:number;spawnedIds:number[];phase:'waiting'|'fighting'|'recovery'|'complete'};
+ stand?:StandState;
 }
 const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 function fields(value:unknown,allowed:string[],name:string):Record<string,unknown>{if(!plain(value)||Object.keys(value).some(key=>!allowed.includes(key)))throw new Error(`Invalid ${name}.`);return value;}
@@ -33,7 +37,7 @@ function money(value:unknown,name:string):Cost {const c=fields(value,['wood','or
 const factionContext=(faction:FactionId,content?:ContentBundle)=>({content,players:[{faction}]});
 export function definitionIds(content?:ContentBundle):string[]{return [...new Set(['economy:caravan',...Object.keys(contentFactions(content)).flatMap(faction=>{const context=factionContext(faction as FactionId,content);return [...availableUnits(context,0).map(u=>u.id),...Object.keys(upgradesFor(context,0))];})])];}
 export function normalizeMatchRules(value:unknown={},content?:ContentBundle):MatchRules {
- const r=fields(value,['mode','standardDefeat','startingAge','sharedVision','friendlyFire','startingResources','disabledDefinitionIds','hill','relic','survival','draft'],'match rules');
+ const r=fields(value,['mode','standardDefeat','startingAge','sharedVision','friendlyFire','startingResources','disabledDefinitionIds','hill','relic','survival','draft','stand'],'match rules');
  if(Object.values(r).some(v=>v===null))throw new Error('Invalid null match rule.');
  const mode=r.mode??'annihilation';if(!['annihilation','hill','relic','survival','scenario'].includes(mode as string))throw new Error('Unknown victory mode.');
  const h=fields(r.hill??{},['radius','captureTicks','holdTicks'],'hill rules'),l=fields(r.relic??{},['count','required','holdTicks','pickupRadius'],'relic rules'),s=fields(r.survival??{},['defenderTeam','waveCount','intervalTicks','recoveryTicks','unitsPerWave','rewardPerWave'],'survival rules'),d=fields(r.draft??{},['enabled','banRounds','pickRounds','turnTicks'],'draft rules');
@@ -44,9 +48,10 @@ export function normalizeMatchRules(value:unknown={},content?:ContentBundle):Mat
  hill:{radius:num(h.radius??5,1,12,'hill radius'),captureTicks:num(h.captureTicks??100,1,72000,'hill capture duration',true),holdTicks:num(h.holdTicks??2400,1,72000,'hill hold duration',true)},
  relic:{count:num(l.count??3,1,8,'relic count',true),required:num(l.required??2,1,8,'required relics',true),holdTicks:num(l.holdTicks??2400,1,72000,'relic defense duration',true),pickupRadius:num(l.pickupRadius??1.5,.5,4,'relic pickup radius')},
  survival:{defenderTeam:num(s.defenderTeam??0,0,7,'defender team',true) as TeamId,waveCount:num(s.waveCount??5,1,20,'wave count',true),intervalTicks:num(s.intervalTicks??1200,20,72000,'wave interval',true),recoveryTicks:num(s.recoveryTicks??400,1,72000,'recovery duration',true),unitsPerWave:num(s.unitsPerWave??2,1,20,'wave size',true),rewardPerWave:money(s.rewardPerWave??{wood:60,ore:30,crystal:0},'wave reward')},
- draft:{enabled:bool(d.enabled??false,'draft enabled'),banRounds:num(d.banRounds??1,0,2,'ban rounds',true),pickRounds:num(d.pickRounds??3,1,6,'pick rounds',true),turnTicks:num(d.turnTicks??600,20,2400,'draft turn duration',true)}};
+ draft:{enabled:bool(d.enabled??false,'draft enabled'),banRounds:num(d.banRounds??1,0,2,'ban rounds',true),pickRounds:num(d.pickRounds??3,1,6,'pick rounds',true),turnTicks:num(d.turnTicks??600,20,2400,'draft turn duration',true)},...(r.stand===undefined?{}:{stand:normalizeStandRules(r.stand)})};
  if(rules.mode==='annihilation'&&!rules.standardDefeat)throw new Error('Annihilation requires headquarters defeat.');
  if(rules.mode==='survival'&&rules.standardDefeat)throw new Error('Survival must use its defender and wave defeat rules.');
+ if(rules.stand&&(rules.mode!=='survival'||rules.draft.enabled))throw new Error('A stand is a survival match without a draft.');
  if(rules.relic.required>rules.relic.count)throw new Error('Required relic count exceeds the available relics.');
  return rules;
 }
@@ -93,6 +98,7 @@ export function definitionAllowed(state:GameState,side:Side,id:string):boolean {
 }
 export function validateModeRoster(state:GameState):void {
  if(state.rules.mode!=='survival')return;
+ if(state.rules.stand)validateStandRoster(state);
  if(!state.teams.includes(state.rules.survival.defenderTeam)||new Set(state.teams).size!==2)throw new Error('Survival requires a defender team and one opposing wave team.');
  if(state.draft.status==='complete'&&state.players.some((_player,side)=>state.teams[side]!==state.rules.survival.defenderTeam&&!availableUnits(state,side as Side).some(unit=>unit.role!=='worker'&&definitionAllowed(state,side as Side,unit.id))))throw new Error('Every wave slot needs an enabled combat unit.');
 }
@@ -114,12 +120,13 @@ export function validateDraftState(value:unknown,players:Pick<MatchPlayerConfig,
  expected.remainingTicks=num(d.remainingTicks,expected.status==='drafting'?1:0,expected.status==='drafting'?rules.draft.turnTicks:0,'remaining draft ticks',true);return expected;
 }
 export function validateSavedRules(value:unknown,content?:ContentBundle):MatchRules {
- const required=['mode','standardDefeat','startingAge','sharedVision','friendlyFire','startingResources','disabledDefinitionIds','hill','relic','survival','draft'];const r=fields(value,required,'saved rules');if(required.some(key=>!Object.hasOwn(r,key)))throw new Error('Saved match rules are incomplete.');
+ const required=['mode','standardDefeat','startingAge','sharedVision','friendlyFire','startingResources','disabledDefinitionIds','hill','relic','survival','draft'];const r=fields(value,[...required,'stand'],'saved rules');if(required.some(key=>!Object.hasOwn(r,key)))throw new Error('Saved match rules are incomplete.');
  for(const [key,names] of [['hill',['radius','captureTicks','holdTicks']],['relic',['count','required','holdTicks','pickupRadius']],['survival',['defenderTeam','waveCount','intervalTicks','recoveryTicks','unitsPerWave','rewardPerWave']],['draft',['enabled','banRounds','pickRounds','turnTicks']]] as const){const nested=fields(r[key],[...names],`saved ${key} rules`);if(names.some(name=>!Object.hasOwn(nested,name)))throw new Error(`Saved ${key} rules are incomplete.`);}
  return normalizeMatchRules(r,content);
 }
 export function validateObjectiveState(value:unknown,state:GameState):ObjectiveState {
- const o=fields(value,['hill','relics','relicHoldTicks','survival'],'objective state'),h=fields(o.hill,['x','y','level','ownerTeam','captureTeam','captureTicks','holdTicks','contested'],'hill state'),wave=fields(o.survival,['wave','nextWaveTick','spawnedIds','phase'],'survival state');
+ const o=fields(value,['hill','relics','relicHoldTicks','survival','stand'],'objective state'),h=fields(o.hill,['x','y','level','ownerTeam','captureTeam','captureTicks','holdTicks','contested'],'hill state'),wave=fields(o.survival,['wave','nextWaveTick','spawnedIds','phase'],'survival state');
+ if((o.stand===undefined)!==(state.rules.stand===undefined))throw new Error('Saved stand and match rules disagree.');
  const team=(v:unknown)=>{if(v===null)return null;const id=num(v,0,7,'objective team',true) as Side;if(!state.teams.includes(id))throw new Error('Objective refers to an absent team.');return id;};
  const point=(p:Record<string,unknown>)=>({x:num(p.x,0,state.width,'objective x'),y:num(p.y,0,state.height,'objective y'),...(p.level===undefined?{}:{level:num(p.level,0,(state.world?.levels.length??1)-1,'objective level',true)})});
  const hill:ObjectiveState['hill']={...point(h),ownerTeam:team(h.ownerTeam),captureTeam:team(h.captureTeam),captureTicks:num(h.captureTicks,0,state.rules.hill.captureTicks,'hill capture ticks',true),holdTicks:num(h.holdTicks,0,state.rules.hill.holdTicks,'hill hold ticks',true),contested:bool(h.contested,'contested hill')};
@@ -129,5 +136,5 @@ export function validateObjectiveState(value:unknown,state:GameState):ObjectiveS
  if(!Array.isArray(o.relicHoldTicks)||o.relicHoldTicks.length!==8)throw new Error('Invalid relic defense counters.');const relicHoldTicks=o.relicHoldTicks.map(v=>num(v,0,state.rules.relic.holdTicks,'relic defense counter',true));
  if(!Array.isArray(wave.spawnedIds)||wave.spawnedIds.length>state.rules.survival.unitsPerWave*state.rules.survival.waveCount)throw new Error('Invalid survival wave IDs.');const spawnedIds=wave.spawnedIds.map(v=>num(v,1,state.nextId-1,'wave entity ID',true));if(new Set(spawnedIds).size!==spawnedIds.length)throw new Error('Duplicate survival attacker ID.');
  if(!['waiting','fighting','recovery','complete'].includes(wave.phase as string))throw new Error('Unknown survival phase.');
- return {hill,relics,relicHoldTicks,survival:{wave:num(wave.wave,0,state.rules.survival.waveCount,'survival wave',true),nextWaveTick:num(wave.nextWaveTick,0,1e12,'next wave tick',true),spawnedIds,phase:wave.phase as ObjectiveState['survival']['phase']}};
+ return {hill,relics,relicHoldTicks,survival:{wave:num(wave.wave,0,state.rules.survival.waveCount,'survival wave',true),nextWaveTick:num(wave.nextWaveTick,0,1e12,'next wave tick',true),spawnedIds,phase:wave.phase as ObjectiveState['survival']['phase']},...(o.stand===undefined?{}:{stand:validateStandState(o.stand,state)})};
 }

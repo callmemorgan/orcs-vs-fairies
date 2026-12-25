@@ -36,7 +36,7 @@ const BASE_FACTIONS:Record<BuiltinFactionId,BaseFaction>={
  worker:unit('undead-worker','Gravedigger','worker',50,0,60,4,0,1.3,2.3,1.3,12,undefined,'Gather wood, ore and crystal. Raise and repair the necropolis.'),
  melee:unit('undead-melee','Boneguard','melee',45,15,115,14,1,1.4,2.35,1,24,undefined,'Cheap, fragile infantry. Fallen mortal troops leave corpses for Gravecallers.'),
  ranged:unit('undead-ranged','Gravebow','ranged',65,30,80,17,0,6.5,2.25,1.4,32,undefined,'Brittle archers. Keep a screen of Boneguards between them and the enemy.'),
- special:unit('undead-special','Gravecaller','special',110,80,95,12,0,5.5,2.1,1.6,48,'raise','Automatically (or Q) consumes up to 2 corpses within 6 tiles, raising half-health Boneguards for 35 seconds. 22s cooldown. Raised troops use population and cannot be raised again.')},buildings:{
+ special:unit('undead-special','Gravecaller','special',110,80,95,12,0,5.5,2.1,1.6,48,'raise','Automatically (or Q) consumes up to 3 corpses within 8 tiles, raising half-health Boneguards for 35 seconds. 14s cooldown. Raised troops use population and cannot be raised again.')},buildings:{
  hq:building('undead-hq','Necropolis','hq',240,120,1650,3,55,'Your stronghold. Trains Gravediggers and supports 12 population.'),
  depot:building('undead-depot','Ossuary','depot',100,0,500,2,22,'Resource drop-off. Adds 10 population capacity.'),
  barracks:building('undead-barracks','Crypt','barracks',160,50,800,3,35,'Trains Boneguards, Gravebows and Gravecallers.'),
@@ -89,7 +89,7 @@ export const FACTIONS:Record<FactionId,FactionDef>=Object.fromEntries(Object.ent
  const faction=id as BuiltinFactionId,prefix=base.units.worker.id.split('-')[0],names=expansionNames[faction];
  return [id,{...base,research:[factionResearch[faction]],buildings:{...base.buildings,
   wall:{...building(`${prefix}-wall`,'Stone Wall','wall',30,25,1100,1,15,'A durable barrier. Siege engines break walls quickly.'),age:2},
-  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Opens for you and your allies and closes behind them. Keeps enemies out.'),age:2},
+  gate:{...building(`${prefix}-gate`,'Town Gate','gate',90,65,1400,2,28,'Opens for you and your allies and closes behind them. Keeps enemies out. May take the place of finished walls.'),age:2},
  },units:{...base.units,special:{...base.units.special,age:2},
   cavalry:{...unit(`${prefix}-cavalry`,names[0],'cavalry',100,65,210,18,2,1.5,3.5,1.3,42,undefined,'Fast raider. Strong against ranged troops; vulnerable to pikes.'),age:2,ability:cavalryAbilities[faction],...(faction==='automata'?{shield:60}:{}),bonusAgainst:{ranged:1.7}},
   spear:{...unit(`${prefix}-spear`,names[1],'spear',55,25,125,11,1,1.9,2.1,1.25,28,undefined,'Long pike infantry. Deals triple damage to cavalry.'),age:1,bonusAgainst:{cavalry:3}},
@@ -119,7 +119,7 @@ export const ABILITIES={
  surge:{name:'Returning Tide',description:'Restore 35 HP to allies within 3.5 tiles and grant 25% movement speed for 6 seconds.',cooldown:20},
  ward:{name:'Restore Wards',description:'Restore 24 shield to friendly machines within 5 tiles.',cooldown:20},
  entrench:{name:'Emplace / Pack up',description:'Hold position and prepare for 3 seconds to gain armor and damage. Cannons also gain range. Movement cancels emplacement.',cooldown:0},
- raise:{name:'Raise Fallen',description:'Consume up to two nearby corpses to raise temporary Boneguards. Requires free population.',cooldown:22},
+ raise:{name:'Raise Fallen',description:'Consume up to three nearby corpses to raise temporary Boneguards. Requires free population.',cooldown:14},
  momentum:{name:'War Cry',description:'Build a burst of Fury. Sustained attacks keep the momentum alive.',cooldown:25},
  illusion:{name:'Veil Doubles',description:'Conjure two short-lived doubles that draw attacks and deal reduced damage.',cooldown:35},
  heal:{name:'Renewal',description:'Restore health to nearby friendly units.',cooldown:18}

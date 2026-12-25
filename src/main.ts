@@ -30,6 +30,11 @@ const aiOptions = new SkirmishOptions(setupHost, normalizeAiConfig(), () => appl
 const controls = new ControlProfiles();
 const sidebar = mountMenuSidebar(root, controls, loadApplication);
 
+menu.standButton.addEventListener('click', () => {
+  menu.standButton.setAttribute('aria-busy', 'true');
+  loadApplication().then(app => app.openStand()).catch(() => {}).finally(() => menu.standButton.removeAttribute('aria-busy'));
+});
+
 // Teams and mods in the advanced options come with the application.
 menu.onAdvancedOpen(() => void loadApplication().catch(() => {}));
 

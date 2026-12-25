@@ -34,19 +34,26 @@ export class WallPlacement {
     return role === 'wall' && (!definitionId || definitionId === factionFor(state, side).buildings.wall.id);
   }
 
-  draw(state: GameState, side: Side, from: Vec, to: Vec, now: number, tile: (x: number, y: number, color: number, alpha: number) => void, at: { x: number; y: number }): void {
-    const key = [from, to].map(p => `${Math.floor(p.x)},${Math.floor(p.y)},${p.level ?? 0}`).join(':');
+  /** The line as it would be built now, and what to say about it. */
+  look(state: GameState, side: Side, from: Vec, to: Vec): { plan: WallPlan; text: string; ok: boolean } {
+    const key = [from, to].map(p => `${Math.floor(p.x)},${Math.floor(p.y)},${p.level ?? 0}`).join(':'), now = this.scene.time.now / 1000;
     if (key !== this.key || !this.planned || now - this.plannedAt > REFRESH_SECONDS || now < this.plannedAt) {
       this.planned = wallPlan(state, side, from, to); this.key = key; this.plannedAt = now;
     }
-    const plan = this.planned, { text, ok } = wallLabel(plan, state.players[side]);
+    return { plan: this.planned, ...wallLabel(this.planned, state.players[side]) };
+  }
+
+  /** `at` is the pointer in world pixels. By touch there is none: the bar above the console shows the text, clear of the finger. */
+  draw(state: GameState, side: Side, from: Vec, to: Vec, tile: (x: number, y: number, color: number, alpha: number) => void, density: number, at: { x: number; y: number } | null): void {
+    const { plan, text, ok } = this.look(state, side, from, to);
     for (const cell of plan.cells) tile(cell.x, cell.y, plan.tooLong ? LINE_COLORS.blocked : LINE_COLORS[cell.state], cell.state === 'built' ? .3 : .55);
-    const label = this.label ??= this.scene.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', color: '#f7eed0', backgroundColor: '#14211fe6', padding: { x: 8, y: 5 } }).setDepth(this.depth);
+    if (!at) { this.label?.setVisible(false); return; }
+    const label = this.label ??= this.scene.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', color: '#f7eed0', backgroundColor: '#14211fe6', padding: { x: 8, y: 5 }, resolution: density }).setDepth(this.depth);
     if (label.text !== text) label.setText(text);
-    const camera = this.scene.cameras.main, gap = 16 / camera.zoom;
+    const camera = this.scene.cameras.main, scale = density / camera.zoom, gap = 16 * scale;
     // Near the right edge the label moves to the other side of the pointer, so that it stays on the screen.
-    const flip = at.x + gap + label.width / camera.zoom > camera.worldView.right;
-    label.setColor(ok ? '#f7eed0' : '#ffb59d').setScale(1 / camera.zoom).setOrigin(flip ? 1 : 0, 1).setPosition(at.x + (flip ? -gap : gap), at.y - gap).setVisible(true);
+    const flip = at.x + gap + label.width * scale > camera.worldView.right;
+    label.setColor(ok ? '#f7eed0' : '#ffb59d').setScale(scale).setOrigin(flip ? 1 : 0, 1).setPosition(at.x + (flip ? -gap : gap), at.y - gap).setVisible(true);
   }
   hide(): void { this.label?.setVisible(false); this.key = ''; }
 }

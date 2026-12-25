@@ -52,6 +52,12 @@ function armySample(s:GameState,side:Side,losses:number,gathered:number,building
 
 const replayResult=(state:GameState):ReplayResult=>({winningTeam:state.winningTeam,draw:state.draw});
 
+export type RecordingSnapshot=Pick<ReplayArchive,'initial'|'actions'|'finalTick'|'analysis'|'technologies'|'result'>;
+/** The archive of a recording that ends in this save. */
+export function sealRecording({initial,actions,finalTick,analysis,technologies,result}:RecordingSnapshot,save:SaveEnvelope):ReplayArchive {
+  return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial,actions,finalTick,finalChecksum:hashEnvelope(save),analysis,technologies,...(result?{result}:{})};
+}
+
 export class MatchRecorder {
   private initial:SaveEnvelope|OriginalSaveEnvelope;
   private actions:ReplayAction[]=[];
@@ -124,9 +130,14 @@ export class MatchRecorder {
   get failure(){return this.error;}
   get analysis(){const samples=structuredClone(this.samples),sample=this.sampleValue();if(samples.at(-1)?.tick===sample.tick)samples[samples.length-1]=sample;else samples.push(sample);return samples;}
   get technologyTimings(){return structuredClone(this.technologies);}
-  export(knownSave?:SaveEnvelope):ReplayArchive {
+  /** The recording so far. It still shares objects with the recorder, so copy or post it before the next step. */
+  snapshot():RecordingSnapshot {
     if(this.error)throw new Error(this.error);
-    return {format:FORMAT,version:1,checksumVersion:SAVE_VERSION,simulationRevision:SIMULATION_REVISION,initial:structuredClone(this.initial),actions:structuredClone(this.actions),finalTick:this.state.tick,finalChecksum:knownSave?hashEnvelope(knownSave):replayChecksum(this.state),analysis:this.analysis,technologies:this.technologyTimings,...(isGameOver(this.state)?{result:replayResult(this.state)}:{})};
+    return {initial:this.initial,actions:this.actions,finalTick:this.state.tick,analysis:this.analysis,technologies:this.technologies,...(isGameOver(this.state)?{result:replayResult(this.state)}:{})};
+  }
+  export(knownSave?:SaveEnvelope):ReplayArchive {
+    const snapshot=this.snapshot();
+    return structuredClone(sealRecording(snapshot,knownSave??saveGame(this.state)));
   }
   dispose(){this.unsubscribe();}
 }

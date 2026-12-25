@@ -1,8 +1,8 @@
-import { saveGame, decodeSaveSource, checksumSaveEnvelope, SAVE_VERSION } from './saves';
-import type { OriginalSaveEnvelope, SaveEnvelope } from './saves';
-import { decodeReplay, replayChecksum } from './replays';
+import { saveGame, sealSave, decodeSaveSource, checksumSaveEnvelope, SAVE_VERSION } from './saves';
+import type { OriginalSaveEnvelope, SaveEnvelope, SaveSnapshot } from './saves';
+import { decodeReplay, replayChecksum, sealRecording } from './replays';
 import { ECONOMY, FACTIONS, UPGRADES } from './content';
-import type { ReplayArchive } from './replays';
+import type { RecordingSnapshot, ReplayArchive } from './replays';
 import type { GameState, Side } from './types';
 import { decodePlanningRuntime } from './planning';
 import type { PlanningRuntime } from './planning';
@@ -62,6 +62,14 @@ export function createSessionFile(state:GameState,replay?:ReplayArchive,planning
   return file;
 }
 
+/** What an autosave is made from. It can be posted to another thread, which then does the slow part. */
+export interface SessionSnapshot {game:SaveSnapshot;recording:RecordingSnapshot;planning?:SessionPlanning;scenarioProfile?:SessionScenarioProfile}
+/** The file of a snapshot. Unlike `createSessionFile` it leaves the checks to `SaveRepository.save`. */
+export function sealSession({game:snapshot,recording,planning,scenarioProfile}:SessionSnapshot):SessionFile {
+  const game=sealSave(snapshot);
+  return {format:'orcs-vs-fairies/session',version:1,game,replay:sealRecording(recording,game),...(planning?{planning}:{}),...(scenarioProfile?{scenarioProfile}:{})};
+}
+
 export function decodeSessionFile(input:unknown):{file:SessionFile;state:GameState} {
   if(typeof input==='string'){if(input.length>MAX_BYTES||new TextEncoder().encode(input).byteLength>MAX_BYTES)throw new Error('Save exceeds 20 MiB.');try{input=JSON.parse(input);}catch{throw new Error('Invalid save JSON.');}}
   input=scenarioJson(input,{maxBytes:MAX_BYTES,maxNodes:2000000,maxArrayLength:100000});
@@ -76,9 +84,12 @@ export function decodeSessionFile(input:unknown):{file:SessionFile;state:GameSta
 /** One atomic storage write keeps quota failures from corrupting the old save list. */
 export class SaveRepository {
   private autosaveCache:AutosaveSettings|undefined;
+  /** The checked slots of a text, so that unchanged saves are not decoded again. */
+  private known:{text:string;slots:SaveSlot[]}|undefined;
   constructor(private storage:StoragePort,private now:()=>Date=()=>new Date()){}
   private read():SaveSlot[] {
     const raw=this.storage.getItem(STORAGE_KEY);if(!raw)return [];
+    if(this.known?.text===raw)return this.known.slots;
     let data:unknown;
     try{data=JSON.parse(raw);}catch{throw new Error('Local saves are damaged. Export or clear browser storage before replacing them.');}
     if(!record(data)||data.version!==1||!Array.isArray(data.slots)||data.slots.length>MAX_SLOTS)throw new Error('Unsupported local save store.');
@@ -90,12 +101,21 @@ export class SaveRepository {
       slots.push({id:slot.id,name:slot.name,updatedAt:slot.updatedAt,autosave:slot.autosave,time:state.time,faction:state.players[0].faction,opponent:state.players[1]?.faction??state.players[0].faction,file});
     }
     if(slots.filter(slot=>!slot.autosave).length>MAX_MANUAL_SLOTS)throw new Error('Too many manual saves.');
-    return slots;
+    this.known={text:raw,slots};return slots;
   }
-  list():Omit<SaveSlot,'file'>[] {return this.read().sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(({file,...metadata})=>metadata);}
+  list():Omit<SaveSlot,'file'>[] {return [...this.read()].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(({file,...metadata})=>metadata);}
   private write(slots:SaveSlot[]){
     const text=JSON.stringify({version:1,slots});if(text.length>MAX_BYTES)throw new Error('Save store exceeds 20 MiB. Export and delete older saves.');
     try{this.storage.setItem(STORAGE_KEY,text);}catch{throw new Error('Browser storage is full or unavailable. Existing saves were preserved; export this match to a file.');}
+    this.known={text,slots};
+  }
+  /** The stored text, for a save made on another thread. */
+  get text():string|null {return this.storage.getItem(STORAGE_KEY);}
+  /** Stores the text of such a save, unless the saves have changed since `before` was read. */
+  replaceText(before:string|null,text:string):boolean {
+    if(this.text!==before)return false;
+    try{this.storage.setItem(STORAGE_KEY,text);}catch{throw new Error('Browser storage is full or unavailable. Existing saves were preserved; export this match to a file.');}
+    return true;
   }
   save(name:string,file:SessionFile,autosave=false):string {
     const clean=name.trim();if(!clean||clean.length>80)throw new Error('Save name must contain 1 to 80 characters.');

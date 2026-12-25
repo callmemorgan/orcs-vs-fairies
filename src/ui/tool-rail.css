@@ -29,7 +29,7 @@
 .session-tools .tool-destinations button:hover:not(:disabled) { background: var(--control-hover); border-color: var(--edge); }
 
 /* The console leaves little room on short screens, so the rail becomes two columns. */
-@media (max-height: 699px) { :root { --rail-offset: calc(var(--rail-size) * 2 + 34px); } .session-toolbar > .tool-group { display: grid; grid-template-columns: repeat(2, var(--rail-size)); } .session-tools .session-toolbar > .tool-more { width: 100%; } }
+@media (max-height: 699px) { :root { --rail-offset: calc(var(--rail-size) * 2 + 34px); } :where([data-screen='match']) .session-toolbar > .tool-group { display: grid; grid-template-columns: repeat(2, var(--rail-size)); } .session-tools .session-toolbar > .tool-more { width: 100%; } }
 
 /* Nothing can be opened until the battlefield is ready. */
 [data-screen='loading'] :is(.session-toolbar, .practice-coach, .world-tools) { visibility: hidden; }
