@@ -285,10 +285,11 @@ export function settle(midi: number, classes: readonly number[]): number {
   return midi;
 }
 
-/** Every recording that the given moods can ask for, most urgent first. */
+/** Notes that the given moods are likely to ask for, most urgent first. */
 export function* rehearse(style: Style, moods: readonly Mood[], bars: number): Generator<Note> {
-  for (const mood of moods) {
-    const composer = new Composer(style, 11);
+  // A few short performances meet more of the tunes and players than one long one.
+  for (const mood of moods) for (const seed of [11, 12, 13, 14]) {
+    const composer = new Composer(style, seed);
     for (let i = 0; i < bars && !composer.finished; i++) yield* composer.next(mood).notes;
   }
 }

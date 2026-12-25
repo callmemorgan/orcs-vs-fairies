@@ -7,10 +7,11 @@ import { SoundBank } from './sound-bank';
 const LEAD = 1.1;
 /** A note that is later than this is left out. */
 const LATE = .09;
+const VIBRATO_CENTS = 9;
 const MOODS: readonly Mood[] = ['calm', 'tension', 'battle'];
 
-interface Desk { level: GainNode; nodes: AudioNode[] }
-interface Voice { gain: GainNode; end: number; nodes: AudioNode[] }
+interface Desk { level: GainNode; nodes: AudioNode[]; /** Sways the pitch of a held melody. */ vibrato?: { wave: OscillatorNode; depth: GainNode } }
+interface Voice { nodes: AudioNode[]; sway?: GainNode; detune: AudioParam }
 
 /** Plays one style. The composer writes bar by bar, and the mood is read when a bar begins. */
 export class MusicPlayer {
@@ -43,12 +44,12 @@ export class MusicPlayer {
   async prepare(mood: Mood): Promise<void> {
     const load = (notes: Iterable<Note>) => Promise.all(Array.from(notes, note => this.bank.loadNote(this.style.parts[note.part].instrument, note.midi)));
     await load(rehearse(this.style, [mood], 4));
-    void load(rehearse(this.style, MOODS, 60)).then(() => load(rehearse(this.style, ['victory', 'defeat'], 10)));
+    void load(rehearse(this.style, MOODS, 24)).then(() => load(rehearse(this.style, ['victory', 'defeat'], 10)));
   }
   /** The recordings this style can use, for clearing out the others. */
   get wanted(): Set<string> {
     const keys = new Set<string>();
-    for (const note of rehearse(this.style, [...MOODS, 'victory', 'defeat'], 60)) keys.add(SoundBank.noteKey(this.style.parts[note.part].instrument, note.midi));
+    for (const note of rehearse(this.style, [...MOODS, 'victory', 'defeat'], 24)) keys.add(SoundBank.noteKey(this.style.parts[note.part].instrument, note.midi));
     return keys;
   }
 
@@ -79,15 +80,29 @@ export class MusicPlayer {
     level.connect(place).connect(this.out);
     level.connect(send).connect(this.room);
     desk = { level, nodes: [level, place, send] };
+    const { play, instrument } = this.style.parts[name];
+    // The flute carries its own.
+    if (play.kind === 'lead' && INSTRUMENTS[instrument].kind === 'loop' && instrument !== 'flute') {
+      const wave = context.createOscillator(), depth = context.createGain();
+      wave.frequency.value = 4.9; depth.gain.value = VIBRATO_CENTS;
+      wave.connect(depth); wave.start();
+      desk.vibrato = { wave, depth };
+      desk.nodes.push(wave, depth);
+    }
     this.desks.set(name, desk);
     return desk;
   }
 
-  private play(note: Note, at: number, seconds: number) {
+  private play(note: Note, at: number, seconds: number, retry = true) {
     const { context } = this, now = context.currentTime;
     if (at < now - LATE) return;
     const id = this.style.parts[note.part].instrument, instrument: Instrument = INSTRUMENTS[id], recording = this.bank.note(id, note.midi);
-    if (!recording) { this.missing++; return; }
+    if (!recording) {
+      // It is made within a moment, and the bar was written ahead of time.
+      if (retry) void this.bank.loadNote(id, note.midi).then(() => { if (!this.stopped) this.play(note, at, seconds, false); });
+      else this.missing++;
+      return;
+    }
     const start = Math.max(at, now), source = context.createBufferSource(), gain = context.createGain(), nodes: AudioNode[] = [source, gain];
     source.buffer = recording.buffer;
     source.playbackRate.value = recording.speed;
@@ -121,10 +136,12 @@ export class MusicPlayer {
       tail = source.connect(lip);
       nodes.push(lip);
     }
-    tail.connect(gain).connect(this.desk(note.part).level);
+    const desk = this.desk(note.part), sway = seconds > .5 ? desk.vibrato?.depth : undefined;
+    sway?.connect(source.detune);
+    tail.connect(gain).connect(desk.level);
     source.start(start, offset);
     source.stop(end + .01);
-    this.voices.set(source, { gain, end, nodes });
+    this.voices.set(source, { nodes, sway, detune: source.detune });
     this.busiest = Math.max(this.busiest, this.voices.size);
     source.onended = () => this.release(source);
   }
@@ -134,6 +151,7 @@ export class MusicPlayer {
     if (!voice) return;
     this.voices.delete(source);
     source.onended = null;
+    voice.sway?.disconnect(voice.detune);
     for (const node of voice.nodes) node.disconnect();
   }
 
@@ -155,7 +173,7 @@ export class MusicPlayer {
     this.stopped = true;
     this.nextBar = Infinity;
     for (const source of [...this.voices.keys()]) { try { source.stop(); } catch { /* It has already ended. */ } this.release(source); }
-    for (const { nodes } of this.desks.values()) for (const node of nodes) node.disconnect();
+    for (const { nodes, vibrato } of this.desks.values()) { vibrato?.wave.stop(); for (const node of nodes) node.disconnect(); }
     this.desks.clear();
     this.out.disconnect(); this.room.disconnect();
   }

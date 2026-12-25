@@ -177,7 +177,7 @@ export function pluck(rate: number, seconds: number, hz: number, random: Random,
   // A finger takes a moment to let go. Without it every note begins with a click.
   const rise = Math.round(rate * .0018);
   for (let i = 0; i < rise; i++) out[i] *= .5 - .5 * Math.cos(Math.PI * i / rise);
-  return out;
+  return filter(out, rate, 'low', Math.min(6500, hz * 16), .6);
 }
 
 export function saturate(samples: Float32Array, drive: number): Float32Array {

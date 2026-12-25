@@ -2,7 +2,7 @@ import { Random } from './dsp';
 import { CHANNELS, type Channel, type SoundLevels } from './sound-settings';
 
 /** Loudness of each group with its slider at the top. */
-const FULL: Record<Channel, number> = { music: 2.7, effects: 2.4, ambience: 1.6 };
+const FULL: Record<Channel, number> = { music: 2.7, effects: 3.2, ambience: 1 };
 /** The browser's compressor raises everything by a fixed amount. This takes it back out. */
 const LIMITER = { threshold: -9, knee: 6, ratio: 14, attack: .002, release: .16 };
 const MAKEUP = .56;

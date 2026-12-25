@@ -16,8 +16,9 @@ export function fakeContext(state: AudioContextState = 'running') {
     createGain: () => node({ gain: parameter(1) }), createStereoPanner: () => node({ pan: parameter() }), createConvolver: () => node({ buffer: null }),
     createBiquadFilter: () => node({ type: '', frequency: parameter(), Q: parameter(), gain: parameter() }), createAnalyser: () => node({ fftSize: 0, getFloatTimeDomainData() {} }),
     createDynamicsCompressor: () => node({ threshold: parameter(), knee: parameter(), ratio: parameter(), attack: parameter(), release: parameter() }),
+    createOscillator: () => node({ frequency: parameter(), start: vi.fn(), stop: vi.fn() }),
     createBufferSource() {
-      const source = node({ buffer: null, loop: false, playbackRate: parameter(1), onended: null as (() => void) | null, start: vi.fn(), stop: vi.fn((at = 0) => { source.stopped = at; }), stopped: undefined as number | undefined });
+      const source = node({ buffer: null, loop: false, playbackRate: parameter(1), detune: parameter(), onended: null as (() => void) | null, start: vi.fn(), stop: vi.fn((at = 0) => { source.stopped = at; }), stopped: undefined as number | undefined });
       sources.push(source);
       return source;
     },

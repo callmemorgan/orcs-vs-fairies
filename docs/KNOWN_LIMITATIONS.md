@@ -31,6 +31,12 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 - The simulation shares the browser's main thread with the interface. On large maps with many computer players a single step can still take more than 25 ms, which shows as a brief stutter. See [the measurements](SIMULATION_PERFORMANCE.md#measurements).
 - The [browser benchmark](PERFORMANCE_PROTOCOL.md) measures one 100-unit scene on the computer that runs it. It does not predict other hardware.
 
+## Sound
+
+- Everything is synthesised, without recorded instruments or voices. Units do not speak.
+- Levels, tuning and clashes were measured. Nobody has yet judged the sound by ear on different loudspeakers.
+- There is no choice of tunes, and factions from mods borrow the music of a built-in one.
+
 ## Artwork
 
 - Rendering a model twice does not give identical pixels. Most differences are one or two color values.

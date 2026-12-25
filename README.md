@@ -46,7 +46,7 @@ Open [127.0.0.1:5173](http://127.0.0.1:5173). For the production build, use `npm
 
 ## Develop
 
-The simulation in `src/core` steps 20 times a second and knows nothing about rendering. Browser players, the computer player, the server and terminal agents all give it the same validated commands. `src/game` draws it with Phaser, `src/ui` and `src/app` hold the interface, and `src/server` runs online matches.
+The simulation in `src/core` steps 20 times a second and knows nothing about rendering. Browser players, the computer player, the server and terminal agents all give it the same validated commands. `src/game` draws it with Phaser, `src/audio` composes and plays its sound, `src/ui` and `src/app` hold the interface, and `src/server` runs online matches.
 
 | Command | Use |
 | --- | --- |
@@ -108,6 +108,7 @@ Merges to `master` are tested, built and released automatically to a k3s cluster
 | Interface | [Interface guide](docs/INTERFACE.md), [controls and settings](docs/CONTROLS_SETTINGS.md) |
 | Saves, replays and mods | [Save format](docs/SESSION_FORMAT.md), [content packages](docs/MOD_PACKAGES.md) |
 | Online matches | [Server deployment](docs/SERVER_DEPLOYMENT.md), [hosted team proof](docs/hosted-team-proof.md) |
+| Sound | [Music, effects and ambience](docs/SOUND.md) |
 | Rendering | [Runtime artwork](docs/ASSET_RUNTIME.md), [browser benchmark](docs/PERFORMANCE_PROTOCOL.md) |
 | Feature list with evidence | [Hundred features](docs/features/README.md) |
 | Records of earlier work | [Expansion to six factions](docs/EXPANSION_DAY.md), [Dwarves and Undead](docs/FACTION_EXPANSION.md), [interface overhaul](docs/UI_OVERHAUL.md), [rendering investigation](docs/PERFORMANCE_INVESTIGATION.md), [first requirements](docs/REQUIREMENTS.md), [first code contract](docs/CONTRACT.md), [art plan](docs/ART_PIPELINE.md), [hundred-feature design](docs/HUNDRED_FEATURE_ARCHITECTURE.md) |

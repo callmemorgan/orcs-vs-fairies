@@ -68,9 +68,9 @@ describe('ambience', () => {
   it('follows the biome, the weather and the hour', () => {
     expect(scenery(meadow).beds).toMatchObject({ rain: 0, crickets: 0, cave: 0, water: 0 });
     expect(scenery({ ...meadow, night: true }).calls.map(([sound]) => sound)).toEqual(['owl']);
-    expect(scenery({ ...meadow, weather: 'rain' })).toMatchObject({ beds: { rain: .5 }, calls: [] });
+    expect(scenery({ ...meadow, weather: 'rain' })).toMatchObject({ beds: { rain: .38 }, calls: [] });
     expect(scenery({ ...meadow, water: .4 }).beds.water).toBeGreaterThan(.3);
-    expect(scenery({ ...meadow, underground: true, weather: 'rain' }).beds).toMatchObject({ rain: 0, wind: 0, cave: .7 });
+    expect(scenery({ ...meadow, underground: true, weather: 'rain' }).beds).toMatchObject({ rain: 0, wind: 0, cave: .42 });
   });
   it('fades its loops out when the place is gone', async () => {
     const { context, raw, bank, mixer, player, live } = desk(), ambience = new AmbiencePlayer(context, bank, mixer, player, () => .5), before = live.size;

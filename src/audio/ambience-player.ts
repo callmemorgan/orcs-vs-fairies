@@ -24,26 +24,26 @@ const BEDS: readonly Bed[] = ['wind', 'coldwind', 'leaves', 'water', 'rain', 'cr
 const DAY: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls: readonly Call[] }>> = {
   temperate: { beds: { wind: .3, leaves: .1 }, calls: [['finch', 9, .5], ['thrush', 13, .55], ['warbler', 24, .35]] },
   forest: { beds: { wind: .2, leaves: .26 }, calls: [['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
-  desert: { beds: { wind: .5 }, calls: [['dune', 11, .7]] },
+  desert: { beds: { wind: .4 }, calls: [['dune', 11, .7]] },
   marsh: { beds: { wind: .2, crickets: .05, water: .14 }, calls: [['frog', 5, .5], ['drip', 7, .4], ['warbler', 26, .25]] },
-  snow: { beds: { coldwind: .55 }, calls: [['ice', 17, .3]] },
+  snow: { beds: { coldwind: .46 }, calls: [['ice', 17, .3]] },
 };
 const NIGHT: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls: readonly Call[] }>> = {
   temperate: { beds: { wind: .22, crickets: .12 }, calls: [['owl', 24, .5]] },
   forest: { beds: { wind: .16, leaves: .14, crickets: .14 }, calls: [['owl', 17, .6]] },
-  desert: { beds: { wind: .4, crickets: .07 }, calls: [['dune', 19, .5]] },
+  desert: { beds: { wind: .33, crickets: .07 }, calls: [['dune', 19, .5]] },
   marsh: { beds: { wind: .16, crickets: .16, water: .12 }, calls: [['frog', 3.2, .6], ['owl', 40, .35]] },
-  snow: { beds: { coldwind: .65 }, calls: [['ice', 25, .25]] },
+  snow: { beds: { coldwind: .54 }, calls: [['ice', 25, .25]] },
 };
 
 /** Loudness of every bed and the calls in between. Exported for tests. */
 export function scenery(place: Surroundings): { beds: Record<Bed, number>; calls: readonly Call[] } {
   const beds: Record<Bed, number> = { wind: 0, coldwind: 0, leaves: 0, water: 0, rain: 0, crickets: 0, cave: 0 };
-  if (place.underground) { beds.cave = .7; return { beds, calls: [['drip', 3.5, .7]] }; }
+  if (place.underground) { beds.cave = .42; return { beds, calls: [['drip', 3.5, .7]] }; }
   const { beds: base, calls } = (place.night ? NIGHT : DAY)[place.biome];
   Object.assign(beds, base);
   beds.water = Math.min(.6, beds.water + Math.sqrt(place.water) * .75) * place.closeness;
-  if (place.weather === 'rain') { beds.rain = .5; beds.crickets *= .2; }
+  if (place.weather === 'rain') { beds.rain = .38; beds.crickets *= .2; }
   else if (place.weather === 'wind') { for (const bed of ['wind', 'coldwind', 'leaves'] as const) beds[bed] *= 1.9; }
   else if (place.weather === 'fog') { beds.wind *= .5; beds.leaves *= .4; }
   const wet = place.weather === 'rain', shore: readonly Call[] = place.water > .12 && !place.night && place.biome !== 'snow' ? [['gull', 21, .3]] : [];
