@@ -286,8 +286,8 @@ void main() {
     vec4 frosted = uSnow > 0.0 && uWinterReady > 0.5 ? winter(slot, spot) : vec4(0.0);
     if (frosted.a > 0.0) {
       vec3 cold = frosted.rgb / frosted.a;
-      // The snow itself takes neither the color of the rock nor all of the shade.
-      float white = smoothstep(0.55, 0.80, dot(cold, vec3(0.3, 0.6, 0.1)));
+      // Snow is brighter than any bare rock. It takes neither its color nor all of the shade.
+      float white = smoothstep(0.70, 0.92, dot(cold, vec3(0.3, 0.6, 0.1)));
       lit = mix(lit, cold * mix(hue * shade, vec3(0.90 + 0.1 * shade), white), min(1.0, uSnow * 1.4));
     } else {
       // Without that picture, the lit upper sides turn white.

@@ -121,7 +121,7 @@ From 18 December to 6 January, by the player's local date, the game dresses up f
 - The snow on a building fades in when the player has already seen that building without it, for example when it is finished. Walls, gates and specialist buildings request their picture when the first one is in sight.
 - The player's own workers carry what they gather as a wrapped gift: green for wood, red for ore, violet for crystal. Rival loads are not shown, because they are not known.
 - A festival tree stands beside every headquarters the player can see, on ground free of known deposits, buildings, sites, passages and markets, or not at all. It turns transparent while a unit, creature or salvage is behind it or a building is being placed.
-- Caverns get no snow. A desert gets only a dusting, and so does a map with snow valleys, which slow units down and must stay easy to tell apart. Walls, gates, specialist buildings and modded art stay as they are.
+- Caverns get no snow. A desert gets only a dusting, and so does a map with snow valleys, which slow units down and must stay easy to tell apart. Modded art stays as it is.
 - Flakes stay below the fog, badges and health bars. Each sprite carries three of them.
 
 ## Playback
