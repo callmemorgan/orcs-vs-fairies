@@ -266,6 +266,11 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 }
 @media (max-height: 599px) and (max-width: 760px) {
   [data-input='touch'] { --touch-map: 92px; --touch-commands: 196px; }
+  /* Four-digit stores must not push the menu off the screen. */
+  [data-input='touch'] .resource-bar { gap: 7px; }
+  [data-input='touch'] .resource b { font-size: 14px; }
+  [data-input='touch'] .resource-bar .small-button { margin-left: -3px; padding: 0 6px; font-size: 11px; }
+  [data-input='touch'] .resource-bar #technology-button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* The small map is lower than the panel beside it, which would cover the alerts. */
   [data-input='touch'] .minimap-alert-list { bottom: calc(100% + 27px); }
 }

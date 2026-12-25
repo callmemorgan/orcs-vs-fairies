@@ -1573,7 +1573,7 @@ export default class GameScene extends Phaser.Scene {
     if(this.drag&&world&&Math.hypot(p.x-this.drag.x,p.y-this.drag.y)>this.dragThreshold&&!this.buildRole&&!this.targetMode){g.lineStyle(1,0xe5dca6).strokeRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);g.fillStyle(0xd6e9a5,.12).fillRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);}
     const wallLine=!!world&&this.drawsWall;
     if(wallLine){
-      const to=this.onLevel(world!),from=touched?.from?this.onLevel(touched.from):this.drag?this.onLevel({x:this.drag.wx,y:this.drag.wy}):this.wallStart?{...this.wallStart,level:this.viewLevel}:to;
+      const to=this.onLevel(world!),from=touched?.from?this.onLevel(touched.from):this.drag?this.onLevel({x:this.drag.wx,y:this.drag.wy}):this.controllerActive&&this.wallStart?{...this.wallStart,level:this.viewLevel}:to;
       this.walls.draw(this.state,this.viewSide,from,to,(x,y,color,alpha)=>{const q=project(x,y);this.diamond(g,q.x,q.y,64,32,color,alpha);},this.pixelDensity,touched?null:world!);
       if(touched)this.drawWallEnds(g,from,to);
     }else this.wallPlacement?.hide();

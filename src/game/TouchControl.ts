@@ -170,7 +170,7 @@ export class TouchControl {
   private syncGhost() {
     const placement = touchInput.active ? this.host.placement() : null;
     if (!placement) { this.ghost = null; return; }
-    if (this.ghost?.key !== placement.key) { 
+    if (this.ghost?.key !== placement.key) {
       const at = this.freeSpot(placement);
       this.boxMode = false; this.before = null; this.ghost = { key: placement.key, at, ...(placement.line ? { from: at } : {}) };
     }
