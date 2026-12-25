@@ -15,6 +15,7 @@ export const CHECKS = [
   { name: 'appearance', server: 'source' },
   { name: 'controls', server: 'source' },
   { name: 'touch', server: 'source', run: ({ url, out }) => ({ args: [url, out] }) },
+  { name: 'whole_game', server: 'source', run: ({ url, out }) => ({ args: [url, `${out}/save.json`, out], before: [generate('scripts/sessions/generate-save.ts', `${out}/save.json`)] }) },
   { name: 'planning', server: 'source' },
   { name: 'coach', server: 'source' },
   { name: 'factions', server: 'source', run: ({ url }) => ({ env: { OVF_FACTIONS_URL: url } }) },
