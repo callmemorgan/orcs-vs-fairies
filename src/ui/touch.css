@@ -259,3 +259,6 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   .touch-turn strong { font: 26px var(--font-display); }
   .touch-turn p { color: var(--ink-soft); }
 }
+
+/* The touch entries come first in the rail but are hidden with a mouse, so the next group needs no divider. */
+html:not([data-input='touch']) [data-screen='match'] .session-toolbar > .touch-extras + .tool-group { margin-top: 0; padding-top: 0; border-top: 0; }
