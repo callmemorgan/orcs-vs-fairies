@@ -65,7 +65,7 @@ const COST: Readonly<Record<Exclude<UnitRole, 'worker'>, number>> = { spear: .9,
 const MOST_RAIDERS = 46;
 /** Troops of two settlements need more to do. */
 const SHARED_BUDGET = 1.7;
-export const waveBudget = (wave: number, defenders: number) => (3 + 2 * (wave - 1) + .16 * (wave - 1) ** 2) * (defenders > 1 ? SHARED_BUDGET : 1);
+export const waveBudget = (wave: number, defenders: number) => (3 + 2 * (wave - 1) + .2 * (wave - 1) ** 2) * (defenders > 1 ? SHARED_BUDGET : 1);
 
 type Mix = Partial<Record<Exclude<UnitRole, 'worker'>, number>>;
 const MIXES: Readonly<Record<WaveKind, Mix>> = {
@@ -168,11 +168,16 @@ export function initializeStand(s: GameState, actions: Pick<Actions, 'spawn'>): 
   s.entities = s.entities.filter(e => defends(s, e.side));
   for (const side of defendersOf(s)) {
     const home = s.starts[side], faction = factionFor(s, side);
+    // They know the land they live in, though not who walks there now.
+    s.explored[side] = new Set(s.terrain.keys());
     for (const [role, dx, dy] of [['barracks', 0, -5], ['depot', -5, -2]] as const) {
       const at = openPlace(s, { ...home, x: home.x + dx, y: home.y + dy }, 0, faction.buildings[role].size / 2);
       if (at) actions.spawn(s, side, 'building', role, at.x, at.y, 1, undefined, levelOf(at));
     }
     muster(s, side, actions, ['melee', 'melee', 'ranged']);
+    // The settlers are already at work.
+    const near = (kind: string) => s.resources.filter(node => node.kind === kind).sort((a, b) => apart(a, home) - apart(b, home) || a.id - b.id)[0];
+    s.entities.filter(e => e.side === side && e.role === 'worker').forEach((worker, index) => { const node = near(index % 5 < 3 ? 'wood' : 'ore'); if (node) worker.order = { type: 'gather', target: node.id }; });
   }
   const commander = standCommander(s), stronghold = s.entities.find(e => e.side === commander && e.role === 'hq')!;
   s.objectives.stand = { wave: 0, held: 0, phase: 'prepare', nextTick: s.tick + STAND_TIMING.first, stronghold: stronghold.id, leader: null, boons: [], offer: [], slain: 0 };
@@ -257,15 +262,15 @@ export function standThreat(s: GameState, seen: readonly Entity[]): Entity | und
 /** Towers that a computer player keeps up as the waves grow. */
 export const standTowers = (s: GameState) => Math.min(8, 2 + Math.floor((s.objectives.stand?.wave ?? 0) / 2));
 
-/** Where a raider goes when nothing is in front of it. */
-function goalOf(s: GameState, raider: Entity, hold: Entity): Entity {
-  const nearest = (matches: (e: Entity) => boolean) => {
-    let best: Entity | undefined, distance = Infinity;
+/** Where a raider goes. Riders and engines have targets of their own at first, and everybody ends at the stronghold. */
+function goalOf(s: GameState, raider: Entity, hold: Entity, arriving: boolean): Entity {
+  const nearest = (reach: number, matches: (e: Entity) => boolean) => {
+    let best: Entity | undefined, distance = reach;
     for (const e of s.entities) if (alive(e) && defends(s, e.side) && matches(e)) { const away = apart(e, raider); if (away < distance) { best = e; distance = away; } }
     return best;
   };
-  if (raider.role === 'cavalry') return nearest(e => e.role === 'worker') ?? hold;
-  if (raider.role === 'siege') return nearest(e => e.kind === 'building') ?? hold;
+  if (raider.role === 'cavalry') return nearest(arriving ? Infinity : 14, e => e.role === 'worker') ?? hold;
+  if (raider.role === 'siege' && arriving) return nearest(Infinity, e => e.kind === 'building') ?? hold;
   return hold;
 }
 
@@ -296,11 +301,12 @@ function release(s: GameState, stand: StandState, hold: Entity, actions: Actions
   advance(s, hold, actions, true);
   say(s, `Wave ${plan.number}: ${WAVES[plan.kind].name}. ${plan.total + (plan.kind === 'warlord' ? 1 : 0)} raiders are coming.`);
 }
-function advance(s: GameState, hold: Entity, actions: Actions, all = false) {
+function advance(s: GameState, hold: Entity, actions: Actions, arriving = false) {
   for (const raider of s.entities) {
-    if (raider.kind !== 'unit' || !alive(raider) || defends(s, raider.side) || isCrewless(raider) || !all && raider.order.type !== 'idle') continue;
-    if (raider.order.type !== 'idle' && raider.order.type !== 'attackMove') continue;
-    const goal = goalOf(s, raider, hold);
+    if (raider.kind !== 'unit' || !alive(raider) || defends(s, raider.side) || isCrewless(raider) || raider.entrenchedAt !== undefined || raider.tactics?.retreat) continue;
+    // Troops that fled hold where they stopped. They come back.
+    if (!['idle', 'hold'].includes(raider.order.type)) continue;
+    const goal = goalOf(s, raider, hold, arriving);
     actions.command(s, raider.side, { type: 'attackMove', ids: [raider.id], x: goal.x, y: goal.y, ...(goal.level === undefined ? {} : { level: goal.level }) });
   }
 }

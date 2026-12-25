@@ -63,7 +63,7 @@ function mountCoach(app: App, module: PanelModule) {
   const { match, modals, online, replay } = app;
   let state: GameState | undefined, side: Side = 0, view = new PlayerView(0), observedAt = -Infinity;
   const panel = module.mountPracticeCoach(app.root, {
-    firstMatchGuide: () => !match.scene?.state.scenario,
+    firstMatchGuide: () => !match.scene?.state.scenario && !match.scene?.state.rules?.stand,
     focus: (ids, point) => {
       const { scene } = match;
       if (!scene || online.connection || replay.player || modals.active || scene.photoMode) return;

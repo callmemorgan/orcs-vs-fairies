@@ -36,5 +36,6 @@ import './ui/practice-coach.css';
 import './ui/tournament-dashboard.css';
 import './ui/competition-tools.css';
 import './ui/cosmetic-tools.css';
+import './ui/last-stand.css';
 import './ui/replay-bar.css';
 import './ui/touch.css';
