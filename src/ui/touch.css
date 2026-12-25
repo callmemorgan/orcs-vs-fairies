@@ -45,7 +45,7 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] .touch-keys { display: grid; grid-template-columns: repeat(8, minmax(0, 66px)); justify-content: center; gap: 3px; }
 [data-input='touch'] .touch-keys .touch-button { min-width: 0; padding: 0 1px; }
 [data-input='touch'] .tactical-bar > .selection-panel { grid-area: 1 / 2; height: 142px; }
-[data-input='touch'] .tactical-bar > .command-panel { grid-area: 1 / 3 / 3; height: 196px; }
+[data-input='touch'] .tactical-bar > .command-panel { grid-area: 1 / 3 / 3; height: auto; max-height: 196px; }
 [data-input='touch'] :is(.key-guide, .saved-groups, .command-note) { display: none !important; }
 
 /* Empty panels leave the battlefield alone. */
@@ -126,7 +126,7 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] .photo-controls { left: calc(12px + var(--safe-left)); bottom: calc(12px + var(--safe-bottom)); }
 [data-input='touch'] :is(.session-overlay, .economy-overlay, .display-settings-overlay, .objective-overlay) { padding: max(8px, var(--safe-top)) max(8px, var(--safe-right)) max(8px, var(--safe-bottom)) max(8px, var(--safe-left)); }
 [data-input='touch'] .command-tooltip { z-index: 130; }
-[data-input='touch'] [data-screen='match'] .notice { top: calc(var(--hud-top) + 4px); }
+[data-input='touch'] [data-screen='match'] .notice { top: calc(var(--hud-top) + 4px); bottom: auto; }
 
 [data-input='touch'] [data-replay] .replay-bar { top: var(--hud-top); }
 [data-input='touch'] [data-replay] .notice { top: calc(var(--hud-top) + 64px) !important; }
@@ -251,7 +251,13 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   .touch-help dl { margin-bottom: 8px; }
   .touch-help dl > div { padding: 5px 0; }
 }
-@media (max-height: 599px) and (max-width: 760px) { [data-input='touch'] { --touch-map: 92px; --touch-commands: 196px; } }
+@media (max-height: 599px) and (max-width: 760px) {
+  [data-input='touch'] { --touch-map: 92px; --touch-commands: 196px; }
+  /* The small map is lower than the panel beside it, which would cover the alerts. */
+  [data-input='touch'] .minimap-alert-list { bottom: calc(100% + 27px); }
+}
+/* A touch screen on a desk */
+@media (min-width: 1500px) and (min-height: 600px) { [data-input='touch'] { --touch-commands: 512px; } [data-input='touch'] .tactical-bar > .selection-panel { justify-self: center; width: min(100%, 720px); } }
 @media (min-height: 600px) and (max-width: 860px) { [data-input='touch'] .touch-keys { grid-template-columns: repeat(4, minmax(0, 76px)); } }
 @media (orientation: portrait) and (max-width: 600px) {
   [data-input='touch'] :is([data-screen='match'], [data-screen='loading']) .touch-turn { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: 24px; background: var(--surface-sunken); color: var(--ink); text-align: center; }

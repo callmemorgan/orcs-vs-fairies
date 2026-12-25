@@ -81,7 +81,7 @@ The practice coach writes out its first tip and lists the others by title. Hover
 
 With workers selected, a tap on a damaged building sends them to repair it; the second of two quick taps selects it instead. With a headquarters or barracks selected, a tap on the ground sets the rally point.
 
-The strip at the bottom has Box, Add, Army, Idle, Groups, Attack, Hold and Clear. **Box** makes the next drag a selection box. **Add** stays on until pressed again and does what Shift does: taps add to the selection and orders queue. **Groups** saves and recalls five control groups. The buttons keep their places, so a second tap lands on the same one.
+The strip at the bottom has Box, Add, Army, Idle, Groups, Attack, Hold and Clear. **Box** makes the next drag a selection box. **Add** stays on until pressed again and does what Shift does: taps add to the selection and orders queue. **Groups** saves and recalls five control groups. The buttons keep their places, so a second tap lands on the same one. They also work while another finger rests on the battlefield, where browsers send no click of their own.
 
 A new building starts as an outline on open ground near the middle of the view. Drag it, or tap where it should stand, then press **Build here** or **Cancel**. While an attack-move or an ability waits for its target, the strip shows what to tap and a Cancel button.
 

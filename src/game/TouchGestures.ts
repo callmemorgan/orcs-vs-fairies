@@ -61,9 +61,11 @@ export class TouchGestures {
     this.mode = this.target.grab({ x, y }) ? 'carry' : 'waiting';
   }
 
-  move({ id, x, y, time }: Contact): void {
+  move({ id, x, y, time, size = 0 }: Contact): void {
     const finger = this.fingers.get(id);
     if (!finger) return;
+    // A palm often lands on its edge and spreads out before it rests.
+    if (size >= PALM_SIZE && (this.mode === 'waiting' || this.mode === 'held')) { this.lost(id); this.ignored.add(id); return; }
     this.update(time);
     const before = { x: finger.x, y: finger.y }, start = { x: finger.startX, y: finger.startY };
     if (this.mode === 'pinch') {

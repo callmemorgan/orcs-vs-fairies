@@ -166,11 +166,12 @@ export function mountTouchControls(options: TouchControlsOptions) {
   let explainTimer: ReturnType<typeof setTimeout> | undefined, from: { x: number; y: number; id: number } | undefined, swallow = false;
   const release = () => { clearTimeout(explainTimer); from = undefined; };
   const isTouch = (event: PointerEvent) => event.pointerType === 'touch' || event.pointerType === 'pen';
+  // It listens on the way down, because panels keep presses to themselves and the small map uses up a waiting order.
   root.addEventListener('pointerdown', event => {
     release(); swallow = false;
     if (!isTouch(event) || !(event.target instanceof Element) || event.target.closest('#game-canvas,input,select,textarea')) return;
     const target = event.target, map = target.closest<HTMLCanvasElement>('#minimap'), subject = target.closest<HTMLElement>('[data-tooltip],[title]');
-    if (!map && !subject) return;
+    if (!map && !subject || map && scene()?.touchTask) return;
     from = { x: event.clientX, y: event.clientY, id: event.pointerId };
     // A busy frame can hold back the lifted finger. It goes first if it is already waiting.
     const later = (act: () => void) => { explainTimer = setTimeout(() => { explainTimer = setTimeout(act, 16); }, map ? MAP_ORDER_MS : EXPLAIN_MS); };
@@ -180,7 +181,7 @@ export function mountTouchControls(options: TouchControlsOptions) {
       const title = subject!.closest<HTMLElement>('[title]')?.title;
       if (title) { swallow = true; notice(title); }
     });
-  }, { signal });
+  }, { signal, capture: true });
   function orderOnMap(map: HTMLCanvasElement) {
     const battle = scene(), rect = map.getBoundingClientRect();
     if (!battle || !from || !rect.width) return;
@@ -191,6 +192,24 @@ export function mountTouchControls(options: TouchControlsOptions) {
   for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, release, { signal });
   // The finger that asked for an explanation did not mean to press the button.
   root.addEventListener('click', event => { if (!swallow) return; swallow = false; event.preventDefault(); event.stopPropagation(); }, { signal, capture: true });
+  // Browsers make no click while another finger is on the glass. Players steer with one thumb and press with the other.
+  const presses = new Map<number, { node: HTMLElement; x: number; y: number; shared: boolean }>(), touching = new Set<number>();
+  let clicked: EventTarget | null = null;
+  window.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch') return;
+    touching.add(event.pointerId);
+    const node = (event.target as Element | null)?.closest?.<HTMLElement>('.war-hud button');
+    if (node) presses.set(event.pointerId, { node, x: event.clientX, y: event.clientY, shared: false });
+    if (touching.size > 1) for (const press of presses.values()) press.shared = true;
+  }, { signal, capture: true });
+  window.addEventListener('click', event => { clicked = (event.target as Element | null)?.closest?.('button') ?? null; }, { signal, capture: true });
+  for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => {
+    const press = presses.get(event.pointerId); touching.delete(event.pointerId); presses.delete(event.pointerId);
+    if (type !== 'pointerup' || !press?.shared || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 14) return;
+    clicked = null;
+    // A browser that does send the click sends it first.
+    setTimeout(() => { if (clicked !== press.node && press.node.isConnected) press.node.click(); }, 30);
+  }, { signal, capture: true });
   root.addEventListener('contextmenu', event => { if (touchInput.active && !(event.target as Element).closest('input,textarea')) event.preventDefault(); }, { signal });
 
   /** Text only the scene can judge, so it is read again on every update. */

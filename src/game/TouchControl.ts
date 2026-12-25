@@ -158,7 +158,7 @@ export class TouchControl {
   private freeSpot(placement: Placement): Vec {
     const { camera } = this.host, { top, bottom } = this.host.bounds(), middle = placement.snap(camera.getWorldPoint(camera.width / 2, (top + bottom) / 2));
     const least = camera.getWorldPoint(0, top), most = camera.getWorldPoint(camera.width, bottom), spots: Array<{ at: Vec; cost: number }> = [];
-    for (let x = -7; x <= 7; x++) for (let y = -7; y <= 7; y++) {
+    for (let x = -12; x <= 12; x++) for (let y = -12; y <= 12; y++) {
       const at = placement.snap({ x: middle.x + (x - y) * 32, y: middle.y + (x + y) * 16 }), dx = at.x - middle.x, dy = at.y - middle.y;
       if (at.x - placement.size * 32 < least.x || at.x + placement.size * 32 > most.x || at.y - placement.size * 16 < least.y || at.y + placement.size * 16 > most.y) continue;
       spots.push({ at, cost: Math.hypot(dx, dy * 2) + (dy < 0 ? 96 : 0) });

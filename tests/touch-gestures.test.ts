@@ -71,6 +71,12 @@ describe('several contacts', () => {
     gestures.down(at(1, 100, 100, 100)); gestures.down(at(2, 200, 100, 110)); gestures.down(at(3, 300, 300, 120)); gestures.move(at(3, 400, 300, 130));
     expect(target.pinch).not.toHaveBeenCalled(); expect(gestures.count).toBe(2);
   });
+  it('drops a contact that spreads into a palm before it rests', () => {
+    const { target, gestures, at } = setup();
+    gestures.down(at(1, 100, 100, 0)); gestures.move(at(1, 101, 100, 20, PALM_SIZE + 10)); gestures.up(at(1, 101, 100, 60));
+    expect(target.tap).not.toHaveBeenCalled(); expect(gestures.count).toBe(0);
+    gestures.down(at(1, 100, 100, 100)); gestures.up(at(1, 100, 100, 140)); expect(target.tap).toHaveBeenCalledOnce();
+  });
   it('does nothing with a finger the system takes away', () => {
     const { target, gestures, at } = setup();
     gestures.down(at(1, 100, 100, 0)); gestures.lost(1); gestures.up(at(1, 100, 100, 50));

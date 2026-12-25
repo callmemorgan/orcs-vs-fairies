@@ -159,6 +159,12 @@ try {
   const turned = middle((await read()).camera).map((value, axis) => Math.abs(value - middle(held)[axis]));
   assert(turned.every(value => value < 2), `The view keeps its place: ${turned}`);
   await button('Return to battle').tap(); await wait(300); assert.equal((await read()).paused, false); evidence.orientationChange = true;
+
+  // Browsers send no click while another finger rests on the glass. The strip answers all the same.
+  await button('Clear the selection').tap(); await wait(200);
+  const armyKey = await button('Select your army').boundingBox(), second = [armyKey.x + armyKey.width / 2, armyKey.y + armyKey.height / 2];
+  await send('touchStart', [[600, 150]]); await wait(30); await send('touchStart', [[600, 150], second]); await wait(60); await send('touchEnd'); await wait(400);
+  assert.equal((await read()).selected.length, army.length); evidence.secondThumbPressesButtons = true;
   await phone.context.close();
 
   // A tablet, with an army ready to march.
@@ -175,7 +181,7 @@ try {
     const goal = targets.sort((a, b) => Math.hypot(a.x - base.x, a.y - base.y) - Math.hypot(b.x - base.x, b.y - base.y))[0];
     await tablet.button('Select your army').tap(); await tablet.button('Attack move').first().tap(); await tablet.wait(150);
     const map = await tablet.page.locator('#minimap').boundingBox();
-    await tablet.tap([map.x + goal.x / width * map.width, map.y + goal.y / width * map.height]);
+    await tablet.tap([map.x + goal.x / width * map.width, map.y + goal.y / width * map.height], 700); // A slow tap must not turn into the plain move of a long press.
   };
   await march(); await tablet.wait(400);
   assert((await tablet.own()).some(({ order }) => order === 'attackMove')); await tablet.shot('tablet-march'); evidence.attackMoveOnSmallMap = true;

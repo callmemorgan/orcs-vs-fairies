@@ -40,13 +40,15 @@ export default class GameAudio {
   private lastSignalRms = 0;
   private lastSignalAt: number | null = null;
   private _muted = false;
-  private readonly gesture = (event: Event) => { if (event.isTrusted) this.unlock(); };
+  /** Browsers let sound start when a finger leaves the glass, not when it lands. */
+  private readonly gesture = (event: Event) => {
+    if (event.isTrusted && !(event.type === 'pointerdown' && (event as PointerEvent).pointerType === 'touch')) this.unlock();
+  };
   private readonly inputRoot = typeof document === 'undefined' ? undefined : document;
 
   constructor() {
     try { this._muted = localStorage.getItem(PREFERENCE) === 'true'; } catch { /* Storage may be disabled. */ }
-    this.inputRoot?.addEventListener('pointerdown', this.gesture, true);
-    this.inputRoot?.addEventListener('keydown', this.gesture, true);
+    for (const type of ['pointerdown', 'pointerup', 'keydown']) this.inputRoot?.addEventListener(type, this.gesture, true);
   }
 
   get muted() { return this._muted; }
@@ -213,8 +215,7 @@ export default class GameAudio {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.inputRoot?.removeEventListener('pointerdown', this.gesture, true);
-    this.inputRoot?.removeEventListener('keydown', this.gesture, true);
+    for (const type of ['pointerdown', 'pointerup', 'keydown']) this.inputRoot?.removeEventListener(type, this.gesture, true);
     this.releaseGraph();
   }
 }
