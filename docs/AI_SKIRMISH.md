@@ -62,18 +62,18 @@ Since rules 4.4.0 all of these turn with the base or with the direction of trave
 
 ### Balance sample
 
-Normal, balanced commanders played 270 games under rules 4.4.0, three for every ordered pairing on small, medium and large maps, each on a seed of its own that played no part in tuning (787000 to 787179, and 820000 to 820089). Between the first 180 games and the last 90, two things changed: Gravecallers raise three bodies at once instead of two, and an army no longer halts for good within reach of its next leg.
+Normal, balanced commanders played 360 games under rules 4.4.0, four for every ordered pairing on small, medium and large maps, each on a seed of its own (787000 to 787179, and 820000 to 820179). Between the first 180 games and the last 180, two things changed: Gravecallers raise three bodies at once instead of two, and an army no longer halts for good within reach of its next leg.
 
 | Faction | Overall | Small | Medium | Large |
 | --- | --- | --- | --- | --- |
-| Ironclad | 58% | 60% | 57% | 57% |
-| Wild Court | 49% | 50% | 60% | 37% |
-| Deepforge | 52% | 43% | 50% | 63% |
-| Ashen Host | 48% | 50% | 50% | 43% |
-| Tideborn | 51% | 33% | 60% | 60% |
-| Automata | 42% | 63% | 23% | 40% |
+| Ironclad | 54% | 52% | 55% | 55% |
+| Wild Court | 51% | 52% | 62% | 38% |
+| Deepforge | 57% | 50% | 52% | 68% |
+| Ashen Host | 42% | 48% | 42% | 38% |
+| Tideborn | 50% | 35% | 60% | 55% |
+| Automata | 46% | 62% | 28% | 48% |
 
-Overall figures rest on 90 games and map figures on 30, so differences below about 10 and 18 points mean little. Every game finished, the longest in 16 minutes. The first player won 143 of the 270, and 100 of another 216 between two commanders of the same faction: 243 of 486 together. Automata on medium maps are the weakest spot and deserve a larger sample.
+Overall figures rest on 120 games and map figures on 40, so differences below about 9 and 15 points mean little. In the last 180 games, under the final rules, the overall shares ran from 43% to 57%. Every game finished, the longest in 18 minutes. The first player won 196 of the 360, and 100 of another 216 between two commanders of the same faction: 296 of 576 together (51%). Automata on medium maps, and Ashen Host and Wild Court on large ones, are the weakest spots.
 
 The levels on seeds of their own, on small, medium and large maps with factions and seats swapped:
 
