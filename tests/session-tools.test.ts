@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGame } from '../src/core/simulation';
+import type { RecordedBattle } from '../src/core/recorded-battle';
 import type { Entity, GameState, Side } from '../src/core/types';
 import { mountSessionTools, SESSION_IMPORT_MAX_BYTES, type SessionAnalysis, type SessionBinding, type SessionReplayStatus, type SessionSave } from '../src/ui/SessionTools';
 
@@ -355,6 +356,21 @@ describe('replay and analysis', () => {
     expect(page.querySelector('svg')).toBeNull();
     expect(page.textContent).not.toContain('SECRET TECHNOLOGY');
     expect(page.textContent).not.toContain('Fairies');
+  });
+
+  it('shows a recording that cannot be played, with its own charts, during another match', async () => {
+    const battle: RecordedBattle = { revision: '4.0.2', reason: 'It cannot be played back.', players: [{ side: 0, name: 'Ironclad', team: 0, computer: false }, { side: 1, name: 'Wild Court', team: 1, computer: true }], mapSize: 'small', seed: 7, mission: null, seconds: 75, result: 'Draw', samples: [], technologies: [], playable: false };
+    let recorded: RecordedBattle | null = null;
+    const callbacks = { ...makeCallbacks(), getRecordedBattle: () => recorded, closeRecordedBattle: () => { recorded = null; } };
+    callbacks.importReplay.mockImplementation(() => { recorded = battle; return true; }); callbacks.getAnalysis.mockReturnValue(recordedAnalysis());
+    const { root } = setup(callbacks), page = open(root, 'replay'), panel = page.querySelector<HTMLElement>('.recorded-battle')!;
+    expect(panel.hidden).toBe(true); chooseFile(field(page, 'Import replay JSON'), '{"format":"replay"}'); button(page, 'Import replay').click();
+    await vi.waitFor(() => expect(panel.hidden).toBe(false));
+    expect(root.querySelector('[role="status"]')!.textContent).toBe('Recording opened. It cannot be played back.');
+    expect(panel.textContent).toContain('1:15'); expect(button(panel, 'Play from the same start').hidden).toBe(true);
+    expect(open(root, 'analysis').querySelector('svg')).not.toBeNull();
+    button(open(root, 'replay'), 'Close recording').click(); expect(panel.hidden).toBe(true);
+    expect(open(root, 'analysis').textContent).toContain('remain private');
   });
 
   it.each(['win', 'draw', 'replay'] as const)('shows recorded charts and technology timing after %s', mode => {

@@ -1,5 +1,6 @@
 import { factionFor } from '../core/content-registry';
-import { ReplayPlayer, decodeReplay } from '../core/replays';
+import { readRecordedBattle, recordedOpening, type RecordedBattle } from '../core/recorded-battle';
+import { ReplayPlayer, decodeReplay, replayRulesCompatible } from '../core/replays';
 import type { ReplayArchive } from '../core/replays';
 import type { SaveEnvelope } from '../core/saves';
 import { isGameOver } from '../core/simulation';
@@ -55,6 +56,8 @@ export class ReplayControl {
   private shown = false;
   private everyoneView = new EveryoneView();
   private saves: { save: SaveEnvelope; archive: ReplayArchive }[] = [];
+  /** A recording from other rules. It is described, not played, so the battle on screen goes on. */
+  recorded?: { battle: RecordedBattle; archive: ReplayArchive };
   private pendingTicks = 0;
   /** How much of a jump is done, from 0 to 1. */
   private jump?: number;
@@ -66,6 +69,7 @@ export class ReplayControl {
   /** Takes over the recording that the launcher opens, or none for any other match. */
   begin(player: ReplayPlayer | undefined) {
     this.player?.dispose();
+    this.recorded = undefined;
     this.player = player;
     this.shown = false;
     this.playing = false;
@@ -134,7 +138,10 @@ export class ReplayControl {
 
   async import(input: unknown) {
     const { match, campaign, launcher } = this.app;
-    const source = decodeReplay(input), token = match.supersede(), verified = await verifyArchive(source);
+    const source = decodeReplay(input), token = match.supersede();
+    this.recorded = undefined;
+    if (!replayRulesCompatible(source)) { this.recorded = { battle: readRecordedBattle(source), archive: source }; return; }
+    const verified = await verifyArchive(source);
     if (!match.isCurrent(token)) throw new Error('Another replay load replaced this request.');
     const player = verified.player.forkForSeek(source.initial.state.tick);
     campaign.clear();
@@ -159,6 +166,16 @@ export class ReplayControl {
     } catch (error) {
       if (this.player && !this.player.finished) shell.notice(errorText(error, 'The replay could not jump there.'));
     }
+  }
+
+  /** Starts a new match from the opening of a recording that cannot be played back. */
+  playOpening() {
+    const { match, campaign, launcher } = this.app;
+    if (!this.recorded?.battle.playable) throw new Error('This recording has no opening to play from.');
+    const state = recordedOpening(this.recorded.archive);
+    campaign.clear();
+    match.supersede();
+    launcher.launch({ state, message: 'A new match from the start of the recorded battle.' });
   }
 
   async seek(tick: number) {

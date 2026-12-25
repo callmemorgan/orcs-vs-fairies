@@ -39,6 +39,8 @@ export interface HudCallbacks {
   canCommand?:()=>boolean;canPause?:()=>boolean;isInspection?:()=>boolean;
   /** False when the server keeps the map seed to itself. */
   showsSeed?:()=>boolean;
+  /** What a player should know before a mission continues, such as that it started again. */
+  missionNote?:()=>string|undefined;
   resourceMemory?:()=>ReturnType<PlayerView['resourcesFor']>|undefined;
   command?:(command:Command)=>boolean|void; engineerBuild?:(kind:'bridge'|'barricade')=>void; fieldRepair?:()=>void;
   cosmetics?:()=>CosmeticLoadout;
@@ -99,7 +101,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       </footer>
     </section>
 `);
-  frame.main.insertAdjacentHTML('beforeend',`<section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="battle-report" id="overlay-report" hidden></div><div class="overlay-stats" id="overlay-stats" hidden></div>
+  frame.main.insertAdjacentHTML('beforeend',`<section class="game-overlay" hidden><div class="overlay-card panel"><img class="overlay-portrait" alt="" /><div class="eyebrow" id="overlay-eyebrow">SKIRMISH</div><h2 id="overlay-title">Battle paused</h2><p id="overlay-description">Take a moment to plan your next move.</p><p class="overlay-note" id="overlay-note" hidden></p><p class="overlay-duration" id="overlay-duration" hidden></p><div class="battle-report" id="overlay-report" hidden></div><div class="overlay-stats" id="overlay-stats" hidden></div>
       <div class="overlay-actions"><button id="resume-button" class="primary">Return to battle</button><button id="overlay-rematch" class="primary" hidden>Rematch</button><button id="overlay-restart" class="small-button">New skirmish</button><button id="overlay-replay" class="small-button" hidden>Watch replay</button><button id="overlay-analysis" class="small-button" hidden>Full analysis</button></div></div></section>`);
   const tree=technologyTree(root,(id,building)=>callbacks?.research(id,building));
   const display=displaySettings(root,appearance),sound=soundSettingsDialog(root,soundscape.settings,()=>{soundscape.play('order');}),minimapAlerts=new MinimapAlerts();
@@ -120,7 +122,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
   const commandHintEl=el('#command-hint'),commandTabsEl=el('#command-tabs'),actionButtonsEl=el('#action-buttons'),orderHintEl=el('#order-hint');
   const minimapAlertListEl=el('.minimap-alert-list'),minimapAlertStatusEl=el('.minimap-alert-status');
   const overlayEyebrowEl=el('#overlay-eyebrow'),overlayTitleEl=el('#overlay-title'),overlayDescEl=el('#overlay-description'),overlayRestartEl=el('#overlay-restart'),resumeButtonEl=el('#resume-button');
-  const overlayCardEl=el('.overlay-card'),overlayPortraitEl=el<HTMLImageElement>('.overlay-portrait'),overlayDurationEl=el('#overlay-duration'),overlayStatsEl=el('#overlay-stats'),overlayRematchEl=el('#overlay-rematch'),overlayReplayEl=el('#overlay-replay'),overlayAnalysisEl=el('#overlay-analysis'),overlayReportEl=el('#overlay-report');
+  const overlayNoteEl=el('#overlay-note'),overlayCardEl=el('.overlay-card'),overlayPortraitEl=el<HTMLImageElement>('.overlay-portrait'),overlayDurationEl=el('#overlay-duration'),overlayStatsEl=el('#overlay-stats'),overlayRematchEl=el('#overlay-rematch'),overlayReplayEl=el('#overlay-replay'),overlayAnalysisEl=el('#overlay-analysis'),overlayReportEl=el('#overlay-report');
   const keyHints=Array.from(root.querySelectorAll<HTMLElement>('.key-guide [data-binding]'));
   const modeButtons=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-mode]'));
   let cachedBounds:{top:number;bottom:number}|null=null;
@@ -450,6 +452,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
         const description=mission&&ended?(mission.runtime.reason||(mission.runtime.outcome==='won'?mission.definition.successText:mission.definition.failureText)):
           ended?s.draw?'Both sides lost their last stronghold in the same exchange.':s.winningTeam===s.teams[localSide]?'The last enemy stronghold has fallen. The Elderwood is yours.':'Your team has lost its last stronghold. Raise your banner and try again.':mission?.definition.briefing||'Take a moment to plan your next move.';
         setNodeText(overlayDescEl,description);
+        const note=ended||s.time>0?undefined:cb.missionNote?.();assign(overlayNoteEl,'hidden',!note);setNodeText(overlayNoteEl,note??'');
         setNodeText(overlayRestartEl,mission?'Return to menu':'New skirmish');assign(resumeButtonEl,'hidden',ended);
         if(ended&&(wasHidden||!overlayCardEl.dataset.result))showResult(s,cb);
         tree.close();

@@ -43,6 +43,25 @@ Version 3 adds one `aiConfigs` object per player with validated difficulty, pers
 
 The loader validates a complete version 2 envelope before adding normal, balanced AI configurations with infantry openings. Decision deadlines start at saved match time, decision and production counts start at zero, and the new unit/retreat memories start empty. Older building and scout memories remain intact. AI decision rules changed in this version; importing the old state does not promise identical future behavior or historical replay playback.
 
+## Campaigns, realms and replays after a rules update
+
+`SIMULATION_REVISION` in `src/core/versions.ts` names the rules. Only the rules that produced a battle can replay it, so campaign and conquest profiles, their battles and match replays all record their revision. While the revision matches, `decodeCampaignProfile` and `decodeConquestProfile` replay every battle and reject a profile that differs.
+
+After an update, `src/core/profile-migration.ts` brings a decoded profile up to date. The step always gives the same result, leaves its input alone and does nothing to a current profile. A profile from a newer game is not touched and stays open for inspection.
+
+- Finished battles stay in `history` byte for byte, with the revision, checkpoint and commands that prove them.
+- `carried` marks where the current rules take over. A campaign stores `{chapters}`, the number of chapters won before. A realm stores `{decisions, turn, treasury, regions, relations, army}`: the number of earlier decisions and the realm they left. Everything after the mark is replayed and checked from there. A later update moves the mark forward.
+- Troops keep their identity, rank, promotions and equipment. Their health, shield and guard follow the current definition of their kind.
+- A battle in progress starts again from its beginning with the same troops. Without any finished battle there is nothing to carry, and the profile is an ordinary one again.
+
+Results before the mark cannot be replayed. The decoder still checks their checksums, victories, order and deployed survivors, that only battles with an earlier revision hide behind the mark, and that land and alliances follow from recorded decisions. Local profiles never were proof against editing. The server is: `verifyCanonicalCampaignVictory` refuses every campaign with `carried`.
+
+`ProfileVault` copies the stored original to `ovf.campaign.v1.before-update` or `ovf.conquest.v1.before-update` before the first write over it. The missions panel offers the copy as a download. If the browser has no room for it, the player gets the file at once. Save slots are not rewritten.
+
+Replays of finished matches include `result: {winningTeam, draw}`, which playback checks. `src/core/recorded-battle.ts` describes a replay from other rules without playing it: players, map, length, statistics and result, all as recorded. Its opening can start a new match, with one player and the computer on every other side.
+
+`tests/fixtures/rules-revisions` holds real files from 4.0.2, 4.1.0 and 4.2.0. When a revision is replaced, add its last commit with `scripts/scenarios/capture-rules-profiles.sh`; the tests in `tests/profile-migration.test.ts` list the revisions.
+
 ## Queued orders and recruitment
 
 A movement, attack-move, attack, gather or repair command with `queued: true` adds one waiting order per eligible selected unit. Idle or holding units start it immediately. Each unit can have 32 waiting orders. A refused queued command leaves the current order and waiting list unchanged. Ordinary orders replace the waiting list; stop and hold also clear it.

@@ -26,6 +26,8 @@ export interface LaunchRequest {
   planning?: SessionPlanning;
   /** Why this state can be looked at but not played. */
   inspectionReason?: string;
+  /** Shown once the battlefield is on screen. A mission briefing shows the campaign's own message instead. */
+  message?: string;
   /** From `ActiveMatch.supersede`. A newer token cancels this launch. */
   token?: number;
 }
@@ -121,7 +123,7 @@ export class Launcher {
 
   private open(request: LaunchRequest, side: Side, { runtime }: Engine) {
     const { app } = this, { match, modals, replay, online, saves, campaign, shell } = app;
-    const { state, playback, remote, inspectionReason } = request;
+    const { state, playback, remote, inspectionReason, message } = request;
     const panels = this.panels(), briefing = !remote && awaitsBriefing(state);
     online.adopt(remote);
     panels.tactics.close();
@@ -150,6 +152,7 @@ export class Launcher {
         app.camera.ready();
         if (match.scene && scenarioSessionForState(match.scene.state)) match.overlay = new runtime.ScenarioOverlay(match.scene, runtime.project);
         if (inspectionReason) shell.notice(inspectionReason);
+        else if (message && !briefing) shell.notice(message);
       },
       onStep: () => { campaign.step(); this.updatePlanning(); saves.autosave(); },
       onPhotoMode: enabled => { app.photo.show(enabled); campaign.update({ photo: enabled }); this.updatePlanning(); },

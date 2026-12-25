@@ -27,6 +27,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     canCommand: () => !!match.scene && !match.scene.readOnly && !match.scene.photoMode && !match.isEliminated && !match.isOver,
     canPause: () => !online.connection,
     showsSeed: () => !online.connection,
+    missionNote: () => app.campaign?.message,
     resourceMemory: () => online.render?.resourceMemory,
     economyReserved: () => online.render?.economy?.recruits.length ?? match.scene?.state.economy?.recruits.filter(recruit => recruit.side === match.side).length ?? 0,
     cosmetics: () => match.scene?.getCosmetics(match.side) ?? {},
@@ -96,6 +97,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     watchReplay: () => match.scene && match.recorder && !match.recorder.failure ? () => replay.watchRecording() : undefined,
     matchResult: () => match.scene && match.recorder ? summarizeMatch(recordedAnalysis(app), match.side) : [],
     showReport: host => { void app.reports.show(host); },
-    openAnalysis: () => root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(),
+    // The result of this match, even if a recording from other rules is still open.
+    openAnalysis: () => { replay.recorded = undefined; root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(); },
   };
 }

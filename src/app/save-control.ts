@@ -72,6 +72,8 @@ export class SaveControl {
   async install(input: unknown) {
     const { match, campaign, launcher, shell } = this.app;
     const { file, state } = decodeSessionFile(input), token = match.supersede();
+    // The campaign takes over with a message of its own, and its panel cannot open over this dialog.
+    if (file.scenarioProfile && campaign.resume(file.scenarioProfile, () => this.app.sessionTools.close())) return;
     const oldHistory = file.replay && !replayRulesCompatible(file.replay);
     const verified = file.replay && !oldHistory ? await verifyArchive(file.replay) : undefined;
     if (!match.isCurrent(token)) throw new Error('Another match load replaced this request.');

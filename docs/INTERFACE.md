@@ -116,7 +116,7 @@ A player who has the Online dialog open follows the host into the match when it 
 
 ### Playback
 
-`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider with a mark for each battle, six speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The camera stays where it was. A long jump uses the nearest earlier autosave or checkpoint. The Replay page keeps the same controls and adds export.
+`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider with a mark for each battle, six speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The camera stays where it was. A long jump uses the nearest earlier autosave or checkpoint. The Replay page keeps the same controls and adds export. For a recording from other rules it shows a summary with charts, and can start a new match from the same opening.
 
 The second row is about watching. **View** shows the battle as one player saw it, or everything; a replay opens with everything (`src/game/EveryoneView.ts`). Saves and bug reports made from a replay always hold the replayed match itself. **Next battle** jumps to the next large fight, and **Report** opens the battle report.
 

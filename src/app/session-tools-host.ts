@@ -1,10 +1,11 @@
 import { factionFor, upgradeFor } from '../core/content-registry';
-import type { AnalysisSample, ArmySample, TechnologyTiming } from '../core/replays';
+import type { AnalysisSample, TechnologyTiming } from '../core/replays';
 import { createBugReport } from '../core/session-storage';
 import type { Side, UpgradeId } from '../core/types';
 import { CONTROL_ACTIONS, controlGroup, displayBinding, parseDisplayedBinding } from '../game/Controls';
 import type { ControlAction } from '../game/Controls';
 import { GAMEPAD_HELP } from '../game/Gamepad';
+import { analysisSamples, recordedBattleAnalysis } from '../ui/RecordedBattle';
 import { mountSessionTools } from '../ui/SessionTools';
 import type { SessionAnalysis } from '../ui/SessionTools';
 import type { App } from './app';
@@ -34,6 +35,9 @@ export function mountSessionToolsHost(app: App) {
 
     getReplay: () => replay.status(),
     importReplay: input => replay.import(input),
+    getRecordedBattle: () => replay.recorded?.battle ?? null,
+    playRecordedOpening: () => replay.playOpening(),
+    closeRecordedBattle: () => { replay.recorded = undefined; },
     exportReplay: () => replay.player?.archive ?? saves.archive(),
     seekReplay: tick => replay.seek(tick),
     setReplayPlaying: playing => replay.setPlaying(playing),
@@ -80,6 +84,7 @@ export function mountSessionToolsHost(app: App) {
 /** The recorded statistics, or null while they would reveal the opponent. */
 function currentAnalysis(app: App): SessionAnalysis | null {
   const { match, replay } = app;
+  if (replay.recorded) return recordedBattleAnalysis(replay.recorded.battle);
   if (replay.player) {
     const { analysis, technologies } = replay.player.archive;
     return analysisView(app, analysis, replay.complete, technologies);
@@ -95,13 +100,9 @@ function analysisView({ match }: App, samples: AnalysisSample[], complete: boole
   const upgradeName = (timing: TechnologyTiming) => {
     try { return upgradeFor(match.scene!.state, timing.side, timing.upgrade as UpgradeId).name; } catch { return timing.upgrade; }
   };
-  const player = (sample: ArmySample) => ({
-    wood: sample.wood, ore: sample.ore, crystal: sample.crystal, army: sample.units, losses: sample.losses, gathered: sample.gathered,
-    buildings: sample.buildings, armyValue: sample.armyValue, buildingLosses: sample.buildingLosses, lostValue: sample.lostValue,
-  });
   return {
     complete,
-    samples: samples.map(sample => ({ tick: sample.tick, time: sample.time, players: sample.players.map(player) })),
+    samples: analysisSamples(samples),
     technologies: timings.map(timing => ({ side: timing.side, tick: timing.tick, time: timing.time, name: upgradeName(timing) })),
     playerNames: match.scene?.state.players.map((_, side) => factionFor(match.scene!.state, side as Side).name),
   };
