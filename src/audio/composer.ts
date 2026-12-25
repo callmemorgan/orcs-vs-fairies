@@ -72,7 +72,7 @@ export interface Bar { notes: Note[]; beats: number; tempo: number; mood: Mood; 
 
 const SILENT: Blend = { calm: 0, tension: 0, battle: 0, victory: 0 };
 const SETTINGS: Record<Mood, Blend> = {
-  calm: { ...SILENT, calm: 1 }, tension: { ...SILENT, calm: .35, tension: 1 }, battle: { ...SILENT, tension: .25, battle: 1 },
+  calm: { ...SILENT, calm: 1 }, tension: { ...SILENT, calm: .35, tension: 1 }, battle: { ...SILENT, battle: 1 },
   victory: { ...SILENT, calm: 1.15, battle: .6, victory: 1 }, defeat: { ...SILENT, calm: 1.15 },
 };
 /** Change of each mood's weight per bar. A battle arrives quickly and leaves slowly. */

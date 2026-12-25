@@ -30,23 +30,23 @@ const ironclad: Style = {
   victory: FOUR,
   defeat: { chords: [1, 6, 4, 2, '0m'], melody: ['5:2 4:1 3:1', '6:3 5:1', '4:2 3:1 1:1', '2:4', '1:4'] },
   parts: {
-    drone: { instrument: 'throat', mix: { calm: .32, tension: .5, battle: .25 }, room: .3, steady: true, play: { kind: 'drone', notes: [0], bars: 2 } },
+    drone: { instrument: 'throat', mix: { calm: .32, tension: .5, battle: .38 }, room: .3, steady: true, play: { kind: 'drone', notes: [0], bars: 2 } },
     fifth: { instrument: 'cello', mix: { calm: .24, tension: .34, battle: .2 }, room: .3, steady: true, pan: -.2, play: { kind: 'pad', low: 45, voices: 2 } },
     bass: { instrument: 'brass', mix: { calm: .36, tension: .28 }, room: .2, pan: .15, play: { kind: 'bass', low: 33, rhythms: ['7.......5.......', '7.....4.6.......', '8..5..7.a..5..6.', '7...........5.6.'], close: ['7...5...e.......', '6.......8.......'] } },
     boar: { instrument: 'brass', mix: { battle: 1.05 }, room: .2, pan: .15, steady: true, play: { kind: 'riff', low: 33, hold: .55, figures: ['1.1.1.01', '1..11.3.', '1.1.5.01', '1.11..01'] } },
-    drum: { instrument: 'wardrum', mix: { calm: .5, tension: .75, battle: 1 }, room: .35, steady: true, play: { kind: 'drum', rhythms: ['8.......6.....4.', '8.....5.7.......', '8.......7...5.4.'], fill: '8...5.5.7.6.7.8.' } },
+    drum: { instrument: 'wardrum', mix: { calm: .5, tension: .75, battle: 1.12 }, room: .35, steady: true, play: { kind: 'drum', rhythms: ['8.......6.....4.', '8.....5.7.......', '8.......7...5.4.'], fill: '8...5.5.7.6.7.8.' } },
     toms: { instrument: 'tom', mix: { tension: .22, battle: .62 }, room: .25, pan: -.25, play: { kind: 'drum', rhythms: ['..4.5.4d..4.5d4d', '4.45..4d4.45.d4.', '..44d.4.5.44d.6.'], fill: '4d4d5d5d6e6e7f8g', notes: [58, 64] } },
     bones: { instrument: 'clatter', mix: { calm: .13, tension: .2, battle: .3 }, room: .2, pan: .45, rests: .4, play: { kind: 'drum', takes: 5, rhythms: ['....6...........', '............5.3.', '....5.....4.....', '..........6.....'] } },
     horn: { instrument: 'horn', mix: { calm: .62 }, room: .5, pan: .1, play: { kind: 'lead', octave: 1 } },
     warband: { instrument: 'brass', mix: { battle: .68 }, room: .3, play: { kind: 'lead', octave: 1 } },
     stabs: { instrument: 'brass', mix: { battle: .26 }, room: .3, pan: -.15, play: { kind: 'stab', low: 50, voices: 3, hold: .5, rhythms: ['8.....6.........', '8.........6.7...'] } },
-    warriors: { instrument: 'hum', mix: { tension: .14, battle: .2 }, room: .5, play: { kind: 'pad', low: 50, voices: 3 } },
+    warriors: { instrument: 'hum', mix: { tension: .14, battle: .3 }, room: .5, play: { kind: 'pad', low: 50, voices: 3 } },
   },
 };
 
 /** Leaf and moonlight: harp, flute and quiet strings in a light six. */
 const wildCourt: Style = {
-  tonic: 43, scale: LYDIAN, beats: 6, tempo: 156, battleTempo: 198, ending: { victory: .78, defeat: .74 },
+  tonic: 43, scale: LYDIAN, beats: 6, tempo: 156, battleTempo: 198, ending: { victory: .84, defeat: .78 },
   calm: [
     { chords: [1, 2, 1, 5, 6, 2, 5, 1], melody: ['5:3 3:1 4:1 5:1', '6:2 4:1 6:3', '8:2 7:1 5:3', '7:2 5:1 2:3', '3:2 5:1 6:2 8:1', '9:3 6:3', '7:2 9:1 7:1 6:1 5:1', '8:5 r:1'] },
     { chords: [6, 5, 1, 2, 6, 3, 2, 1], melody: ['r:1 3:1 6:1 8:3', '7:2 9:1 7:3', '5:1 8:1 10:1 12:3', '11:2 9:1 6:3', '10:2 8:1 6:3', '7:2 5:1 3:3', '4:2 6:1 9:3', '8:5 r:1'] },
@@ -115,7 +115,7 @@ const deepforge: Style = {
 
 /** A procession for the dead: bells, drones and a hollow dulcimer. */
 const ashenHost: Style = {
-  tonic: 35, scale: HARMONIC, beats: 4, tempo: 56, battleTempo: 86, ending: { victory: 1.04, defeat: 1.25 },
+  tonic: 35, scale: HARMONIC, beats: 4, tempo: 56, battleTempo: 86, ending: { victory: .97, defeat: 1.02 },
   calm: [
     { chords: [1, 6, 4, 5, 1, 6, '1M', 1], melody: ['5:2 6:1 5:1', '3:3 1:1', '4:2 6:1 4:1', '5:3 r:1', '8:2 7:1 8:1', '6:2 3:2', '4:2 1:2', '1:3 r:1'] },
     { chords: [1, 1, 4, 1, 6, 4, 5, 1], melody: ['r:1 1:1 2:1 3:1', '5:3 r:1', '6:1.5 5:.5 4:2', '3:3 r:1', 'r:1 3:1 6:1 8:1', '8:1.5 6:.5 4:2', '5:1 4:1 2:2', '1:3 r:1'] },
@@ -178,14 +178,14 @@ const tideborn: Style = {
     conch: { instrument: 'horn', mix: { calm: .46 }, room: .6, pan: -.1, play: { kind: 'lead', octave: 1, turn: 0 } },
     singer: { instrument: 'flute', mix: { calm: .46 }, room: .55, pan: .1, play: { kind: 'lead', octave: 2, turn: 1 } },
     storm: { instrument: 'cello', mix: { battle: .76 }, room: .35, play: { kind: 'lead', octave: 1 } },
-    gale: { instrument: 'strings', mix: { battle: .4 }, room: .35, play: { kind: 'lead', octave: 1 } },
+    gale: { instrument: 'strings', mix: { battle: .5 }, room: .35, play: { kind: 'lead', octave: 1 } },
     surge: { instrument: 'timpani', mix: { calm: .28, tension: .44, battle: .75 }, room: .35, play: { kind: 'bass', low: 40, rhythms: ['8..5..', '8..5.4', '8.45..'] } },
     spray: { instrument: 'shaker', mix: { calm: .1, tension: .16, battle: .24 }, room: .2, pan: .4, play: { kind: 'drum', rhythms: ['5.35.3', '4.4434'] } },
     oars: { instrument: 'framedrum', mix: { tension: .3, battle: .6 }, room: .25, pan: -.15, play: { kind: 'drum', rhythms: ['7.57.5', '7..756'], fill: '7.7777' } },
   },
 };
 
-/** Clockwork in seven: music box, glass and a dry tick that never stops. */
+/** Clockwork in seven: music box, glass and a dry tick, until the big wheels take over in battle. */
 const automata: Style = {
   tonic: 45, scale: CLOCKWORK, beats: 7, tempo: 214, battleTempo: 262, ending: { victory: 1.08, defeat: 1.15 },
   calm: [
@@ -207,14 +207,14 @@ const automata: Style = {
     glass: { instrument: 'glasspad', mix: { calm: .21, tension: .26, battle: .2 }, room: .55, steady: true, play: { kind: 'pad', low: 57, voices: 3 } },
     engine: { instrument: 'cello', mix: { calm: .42, tension: .42 }, room: .15, pan: .1, steady: true, play: { kind: 'bass', low: 33, rhythms: ['7...5..', '7.5.6..', '7.5.6.5', '7...6.d'], close: ['7...e..', '7.5.7..'] } },
     crank: { instrument: 'cello', mix: { battle: 1.2 }, room: .15, pan: .1, steady: true, play: { kind: 'riff', low: 33, hold: .55, figures: ['1.1.131', '11.1.10', '1.10.1.', '1.1.5.0'] } },
-    linkage: { instrument: 'marimba', mix: { battle: .5 }, room: .15, pan: -.3, steady: true, play: { kind: 'riff', low: 45, hold: .9, figures: ['1.15.13', '11.1.53', '1.5.1.3'] } },
+    linkage: { instrument: 'marimba', mix: { battle: .5 }, room: .15, pan: -.3, steady: true, play: { kind: 'riff', low: 45, hold: .9, figures: ['1..15.3', '1.51..3', '1.5.1.3'] } },
     box: { instrument: 'musicbox', mix: { calm: .34, tension: .26 }, room: .35, pan: -.3, steady: true, rests: .3, play: { kind: 'arp', low: 64, roam: 5, hold: 1.5, shapes: [[0, -1, 2, -1, 3, 1, 2], [0, 1, 2, 3, 4, -1, 2], [3, -1, 1, -1, 2, 0, -1]] } },
     gears: { instrument: 'marimba', mix: { calm: .3, tension: .32, battle: .3 }, room: .2, pan: .32, play: { kind: 'arp', low: 57, hold: 1, shapes: [[0, 2, 1, 2, 0, 2, 1], [0, 0, 2, 2, 1, 1, 3], [0, 3, 2, 3, 1, 3, 2]] } },
     singer: { instrument: 'glass', mix: { calm: .5 }, room: .55, pan: .12, play: { kind: 'lead', octave: 2, turn: 0 } },
     piper: { instrument: 'flute', mix: { calm: .4 }, room: .5, pan: -.1, play: { kind: 'lead', octave: 1, turn: 1 } },
-    alarm: { instrument: 'brass', mix: { battle: .62 }, room: .3, play: { kind: 'lead', octave: 1 } },
+    alarm: { instrument: 'brass', mix: { battle: .74 }, room: .3, play: { kind: 'lead', octave: 1 } },
     prism: { instrument: 'glass', rests: .3, mix: { battle: .2 }, room: .4, pan: .2, play: { kind: 'lead', octave: 2 } },
-    tick: { instrument: 'tick', rests: .15, mix: { calm: .16, tension: .22, battle: .2 }, room: .12, pan: .25, steady: true, play: { kind: 'drum', rhythms: ['7.5.6.5', '7.5.655'] } },
+    tick: { instrument: 'tick', rests: .15, mix: { calm: .16, tension: .22 }, room: .12, pan: .25, steady: true, play: { kind: 'drum', rhythms: ['7.5.6.5', '7.5.655'] } },
     tock: { instrument: 'tock', mix: { calm: .14, tension: .22 }, room: .15, pan: -.25, play: { kind: 'drum', rhythms: ['.4.4..4', '...5..4'] } },
     piston: { instrument: 'wardrum', mix: { tension: .4, battle: .78 }, room: .2, play: { kind: 'drum', rhythms: ['8...7..', '8...7.5', '8.4.7..'], fill: '8.7.777', notes: [63] } },
     press: { instrument: 'anvil', mix: { battle: .26 }, room: .25, pan: .35, play: { kind: 'drum', rhythms: ['..7...7', '..7....'], notes: [66] } },
