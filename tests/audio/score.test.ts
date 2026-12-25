@@ -66,8 +66,11 @@ describe.each(styles)('the music of %s', (_id, style) => {
   it('closes a victory on its tonic', () => {
     const composer = new Composer(style, 6), played = style.victory.chords.map(() => composer.next('victory')), end = played.at(-1)!, tonic = style.tonic % 12;
     expect(end.chord[0]).toBe(tonic);
-    for (const { midi } of end.notes.filter(({ part }) => style.parts[part].play.kind === 'lead')) expect(midi % 12).toBe(tonic);
-    expect(end.notes.some(({ part, beats }) => style.parts[part].play.kind === 'bass' && beats > style.beats * .8)).toBe(true);
+    // An open ending rings on the fifth and stands alone. All others come to rest on the tonic over a held bass.
+    const open = !!style.ending?.open, tune = end.notes.filter(({ part }) => style.parts[part].play.kind === 'lead');
+    expect(tune.length).toBeGreaterThan(0);
+    for (const { midi } of tune) expect(midi % 12).toBe(open ? (tonic + 7) % 12 : tonic);
+    expect(end.notes.some(({ part, beats }) => style.parts[part].play.kind === 'bass' && beats > style.beats * .8)).toBe(!open);
   });
 
   it('repeats itself exactly for the same seed and differs for another', () => {

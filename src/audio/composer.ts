@@ -64,7 +64,7 @@ export interface Style {
   /** Evens out the styles. */
   trim?: number;
   /** Evens out how loudly a match ends. */
-  ending?: { victory: number; defeat: number };
+  ending?: { victory: number; defeat: number; /** The last chord of a victory stands alone, without a stroke beneath it. */ open?: boolean };
 }
 
 export interface Note { at: number; beats: number; midi: number; velocity: number; part: string }
@@ -146,6 +146,7 @@ export class Composer {
       const before = result.notes.length;
       // The last bar of an ending holds its chord over one deep stroke.
       if (closing && last && kind !== 'pad' && kind !== 'drone' && kind !== 'lead') {
+        if (mood === 'victory' && style.ending?.open) continue;
         if (kind === 'bass' || part.steady && kind === 'drum') this.write(result.notes, name, part, classes, held, tones[0], scale, '9');
       } else this.write(result.notes, name, part, classes, held, tones[0], scale, broken);
       for (let i = before; i < result.notes.length; i++) {
