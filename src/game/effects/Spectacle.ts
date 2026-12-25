@@ -1,10 +1,11 @@
 import type Phaser from 'phaser';
-import { ABILITIES } from '../../core/content';
+import { ABILITIES, SPECIALIST_TECH } from '../../core/content';
 import { buildingFor, unitFor } from '../../core/content-registry';
 import { terrainAt } from '../../core/maps';
 import type { Entity, FactionId, GameEvent, GameState, Side, TerrainKind, Vec } from '../../core/types';
 import type ArtRuntime from '../ArtRuntime';
 import { BuildingFires } from './BuildingFires';
+import { Crumble } from './Crumble';
 import { effectSheet, noise } from './EffectSheet';
 import { EFFECT_LEVELS, EffectGovernor, FlashLimit, effectLevel, type EffectLevel, type EffectPreferences } from './EffectQuality';
 import { Particles, type Spec, type View } from './Particles';
@@ -58,10 +59,14 @@ export class Spectacle {
   private readonly marks: Particles;
   private readonly shots: Shots;
   private readonly fires: BuildingFires;
+  private readonly crumble: Crumble;
   private readonly flashes = new FlashLimit();
   private readonly steps = new Map<number, { x: number; y: number; foot: number }>();
-  private readonly struck = new Map<number, { born: number; dx: number; dy: number }>();
+  private readonly struck = new Map<number, { born: number; dx: number; dy: number; glow: number }>();
   private readonly aimed = new Map<number, { point: Vec; born: number }>();
+  /** When each unit's ability is ready again, and when it was last shown being used. */
+  private readonly readyAt = new Map<number, number>();
+  private readonly shownCasts = new Map<number, number>();
   private frame?: SpectacleFrame;
   private seed = 1;
   private drawnAt = 0;
@@ -75,6 +80,7 @@ export class Spectacle {
     this.marks.limit = MARKS;
     this.marks.recycles = true;
     this.shots = new Shots(scene);
+    this.crumble = new Crumble(scene);
     this.fires = new BuildingFires(art, (spec, now) => this.particles.add(spec, now));
   }
 
@@ -87,9 +93,12 @@ export class Spectacle {
     this.marks.clear();
     this.shots.clear();
     this.fires.clear();
+    this.crumble.clear();
     this.steps.clear();
     this.struck.clear();
     this.aimed.clear();
+    this.readyAt.clear();
+    this.shownCasts.clear();
     this.frame = undefined;
     this.birdsAt = this.shakenAt = -Infinity;
   }
@@ -114,10 +123,12 @@ export class Spectacle {
     const { now, view } = frame, moved = !!last && now > last.now;
     if (moved) {
       this.march(frame);
+      this.casts(frame);
       this.afflictions(frame, now - last.now);
     }
     this.fires.draw(frame, this.amount, this.still);
     this.react(now);
+    this.crumble.draw(now);
     this.shots.begin();
     this.shots.draw(now);
     this.shells(frame);
@@ -229,13 +240,13 @@ export class Spectacle {
     // A crowd that hits one unit must not make it flicker.
     if (last && now - last.born < 0.42 && now >= last.born) return;
     const push = this.still || target.kind === 'building' ? 0 : force * (target.role === 'siege' || target.role === 'cavalry' ? 1.6 : 3.2);
-    this.struck.set(target.id, { born: now, dx: Math.cos(angle) * push, dy: Math.sin(angle) * push * 0.6 });
+    this.struck.set(target.id, { born: now, dx: Math.cos(angle) * push, dy: Math.sin(angle) * push * 0.6, glow: this.still ? 34 : target.kind === 'building' ? 26 : 74 });
   }
   private react(now: number): void {
-    for (const [id, { born, dx, dy }] of this.struck) {
+    for (const [id, { born, dx, dy, glow: most }] of this.struck) {
       const share = (now - born) / 0.2;
       if (share >= 1 || share < -0.5) { if (now - born > 0.42 || share < -0.5) this.struck.delete(id); continue; }
-      const left = 1 - Math.max(0, share), glow = Math.round(left * (this.still ? 34 : 74));
+      const left = 1 - Math.max(0, share), glow = Math.round(left * most);
       this.art.react(`entity:${id}`, dx * left * left, dy * left * left, glow << 16 | Math.round(glow * 0.86) << 8 | Math.round(glow * 0.66));
     }
   }
@@ -367,6 +378,8 @@ export class Spectacle {
   private collapse(building: Entity, at: Vec, state: GameState, now: number): void {
     const size = buildingFor(state, building).size, look = this.look(building, state), wide = size * 24, roof = Math.max(20, at.y - (this.art.top(`entity:${building.id}`) ?? at.y - 60));
     this.fires.forget(building.id);
+    const standing = this.art.standing(`entity:${building.id}`);
+    if (standing && !this.still) this.crumble.add(standing, size * 32 + 10, building.id, now);
     this.flash(at, roof * 0.4, 0xffa850, 0.9 + size * 0.5, now);
     this.shine(at, 0xff9a48, 0.9 + size * 0.6, 0.6, 0.8, now);
     for (let stage = 0; stage < 3; stage++) {
@@ -377,9 +390,9 @@ export class Spectacle {
     }
     // A column that hangs over the ruin, and a skirt of dust along the ground.
     for (let i = this.some(5 + size); i > 0; i--) this.add({ layer: 'air', picture: `puff${i % 3}`, x: at.x + this.between(-0.5, 0.5) * wide, y: at.y, z: this.between(4, roof * 0.5), delay: 0.3 + this.random() * 0.8, vx: this.between(-4, 16), vz: this.between(16, 34), drag: 0.5, life: this.between(2, 3.4), size: 0.5, grow: 0.9 + size * 0.35, color: 0x6b625a, alpha: 0.5, fadeIn: 0.2, fadeOut: 0.7, angle: i, extra: i > 3 }, now);
-    for (let i = 0; i < 12; i++) { const turn = i * Math.PI / 6; this.add({ layer: 'low', picture: `puff${i % 3}`, x: at.x + Math.cos(turn) * wide * 0.5, y: at.y + Math.sin(turn) * wide * 0.25, delay: 0.12, vx: Math.cos(turn) * 105, vy: Math.sin(turn) * 52, drag: 2, life: 1.5, size: 0.4, grow: 1 + size * 0.2, color: 0xc9bb9f, alpha: 0.5, fadeOut: 0.8, extra: true }, now); }
+    for (let i = 0; i < 12; i++) { const turn = i * Math.PI / 6; this.add({ layer: Math.sin(turn) > 0.1 ? 'air' : 'low', picture: `puff${i % 3}`, x: at.x + Math.cos(turn) * wide * 0.5, y: at.y + Math.sin(turn) * wide * 0.25, delay: (i % 3) * 0.09, vx: Math.cos(turn) * 80, vy: Math.sin(turn) * 40, drag: 2, life: 1.7, size: 0.5 + size * 0.12, grow: 1.05 + size * 0.24, color: 0xc4b699, alpha: 0.72, fadeIn: 0.1, fadeOut: 0.7, angle: i, extra: i % 2 > 0 }, now); }
     this.mark(at, 'scorch0', 0.6 + size * 0.42, 0.8, 55, now);
-    this.marks.add({ layer: 'rubble', picture: building.id % 2 ? 'rubble0' : 'rubble1', x: at.x, y: at.y, delay: 0.75, life: 50, size: 0.45 + size * 0.36, color: look === LOOKS.fairies ? 0xc9dcb4 : look === LOOKS.undead ? 0xc6c0dc : look === LOOKS.tideborn ? 0xcfe4e0 : 0xffffff, fadeIn: 0.012, fadeOut: 0.35 }, now);
+    this.marks.add({ layer: 'rubble', picture: building.id % 2 ? 'rubble0' : 'rubble1', x: at.x, y: at.y, delay: 0.75, life: 50, size: 0.45 + size * 0.36, color: look === LOOKS.fairies ? 0xc9dcb4 : look === LOOKS.undead ? 0xc6c0dc : look === LOOKS.tideborn ? 0xc4d8d4 : 0xd2cdc4, fadeIn: 0.012, fadeOut: 0.35 }, now);
     // It smoulders for a while.
     for (let i = 0; i < this.some(9); i++) this.add({ layer: 'air', picture: `puff${i % 3}`, x: at.x + this.between(-0.5, 0.5) * wide, y: at.y + this.between(-0.2, 0.2) * wide, delay: 1.6 + i * 1.1, vx: 7, vz: 22, life: 2.6, size: 0.2, grow: 0.75, color: 0x8a8580, alpha: 0.4, fadeIn: 0.2, fadeOut: 0.7, angle: i, extra: true }, now);
     this.shake(1.2 + size * 0.5, now);
@@ -391,9 +404,23 @@ export class Spectacle {
     this.shine(at, 0xffcf7a, 1, 0.5, 0.7, now);
   }
 
+  /** Abilities that arrived without an event, as orders in a replay do. A new waiting time gives them away. */
+  private casts({ shown, at, state, now }: SpectacleFrame): void {
+    for (const unit of shown) {
+      if (unit.kind !== 'unit' || unit.hp <= 0) continue;
+      const ready = Math.max(unit.abilityReadyAt ?? 0, unit.entrenchedAt ?? 0), before = this.readyAt.get(unit.id);
+      if (before === ready) continue;
+      this.readyAt.set(unit.id, ready);
+      const place = at.get(unit.id);
+      if (before !== undefined && ready > before && place && this.near({ x: place.wx, y: place.wy })) this.cast(unit, { x: place.wx, y: place.wy }, state, now);
+    }
+  }
+
   /** Magic and war cries. Each marks who used it and, where the player knows it, the ground it covers. */
   private cast(caster: Entity, at: Vec, state: GameState, now: number, targetId?: number): void {
     const look = this.look(caster, state), ability = unitFor(state, caster).ability ?? '', color = look.magic, body = { x: at.x, y: at.y - 22 };
+    if (Math.abs(now - (this.shownCasts.get(caster.id) ?? -Infinity)) < 1) return;
+    this.shownCasts.set(caster.id, now);
     const aimed = this.aimed.get(caster.id), fresh = aimed && Math.abs(now - aimed.born) < 1 ? this.frame!.project(aimed.point.x, aimed.point.y) : undefined;
     this.aimed.delete(caster.id);
     const target = targetId === undefined ? undefined : this.frame!.at.get(targetId), there = target && { x: target.wx, y: target.wy };
@@ -419,7 +446,9 @@ export class Spectacle {
     };
     switch (ability) {
       case 'heal': case 'surge': case 'ward': {
-        const tiles = ability === 'heal' ? 4 : ability === 'surge' ? 3.5 : 5;
+        // Only the player's own side knows which technologies widen its magic.
+        const known = state.teams[caster.side] === state.teams[this.frame!.side] && state.players[caster.side].upgrades.includes(SPECIALIST_TECH['spring-tide']);
+        const tiles = ability === 'surge' && !known ? 3.5 : 5;
         wave(at, tiles);
         column(at);
         helped(tiles, ability === 'ward' ? 'star' : 'plus', ability === 'heal' ? 0xa8f59a : color);
@@ -427,7 +456,8 @@ export class Spectacle {
         return;
       }
       case 'illusion':
-        for (const side of [-1, 1]) { this.shine({ x: at.x + side * 30, y: at.y }, 0xf0b6f5, 0.8, 0.7, 0.8, now); rise({ x: at.x + side * 30, y: at.y }, 'core', 0xf3b8ea, 7); }
+        // The same light over all three, so that it does not tell a rival which one is real.
+        for (const side of [-1, 0, 1]) { this.shine({ x: at.x + side * 38, y: at.y }, 0xf0b6f5, 0.8, 0.7, 0.8, now); rise({ x: at.x + side * 38, y: at.y }, 'core', 0xf3b8ea, 6); }
         this.magicRing(at, 0xd9b0ff, 0.7, 0.8, now);
         return;
       case 'raise':

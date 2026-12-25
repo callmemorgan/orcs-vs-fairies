@@ -667,6 +667,13 @@ export default class ArtRuntime {
     entry.sprite.setPosition(entry.x + dx, entry.y + dy).setTint(glow).setTintMode(Phaser.TintModes.ADD);
     entry.reacting = true;
   }
+  /** How a sprite was last drawn, and where the object itself is within its picture. */
+  standing(key: string) {
+    const entry = this.sprites.get(key), { visualTop } = entry?.asset ?? {};
+    if (!entry?.visible || visualTop === undefined) return null;
+    const { texture, frame, x, y, originX, originY, scale, depth, asset } = entry;
+    return { texture, frame, x, y, originX, originY, scale, depth, top: visualTop, foot: asset.anchor[1], middle: asset.anchor[0], width: asset.width };
+  }
   private settle(entry: SpriteEntry) {
     entry.reacting = false;
     entry.sprite.setPosition(entry.x, entry.y).setTintMode(Phaser.TintModes.MULTIPLY).setTint(entry.tint);

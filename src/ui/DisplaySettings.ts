@@ -1,5 +1,6 @@
 import { AppearancePreferences, markerPolygon, ownershipStyle, type AppearanceSettings, type PaletteId } from '../game/Appearance';
 import { festival as winterFestival, type Festival } from '../festival/season';
+import { effectPreferences, type EffectChoice, type EffectPreferences } from '../game/effects/EffectQuality';
 import './display-settings.css';
 
 export interface DisplaySettingsDialog {
@@ -14,12 +15,13 @@ const paletteLabels: Record<PaletteId, string> = {
   deuteranopia: 'Deuteranopia (red-green)',
   tritanopia: 'Tritanopia (blue-yellow)',
 };
+const effectLabels: Record<EffectChoice, string> = { auto: 'Automatic', full: 'Full', reduced: 'Reduced', low: 'Low' };
 const relationLabels = { own: 'Your units', ally: 'Allied units', enemy: 'Enemy units' } as const;
 const previewTeams = [0, 0, 1, 2, 3, 4, 5, 6] as const;
 let nextDialogId = 0;
 
 /** Mount once beside the HUD. The host can use isOpen() to block controller input. */
-export function displaySettings(root: HTMLElement, appearance: AppearancePreferences, festival: Festival = winterFestival): DisplaySettingsDialog {
+export function displaySettings(root: HTMLElement, appearance: AppearancePreferences, festival: Festival = winterFestival, effects: EffectPreferences = effectPreferences): DisplaySettingsDialog {
   const doc = root.ownerDocument, view = doc.defaultView!;
   let opened = false, disposed = false, previousFocus: HTMLElement | null = null;
   const id = `display-settings-${++nextDialogId}`;
@@ -54,19 +56,24 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
   description.id = `${id}-description`;
 
   const fields = create('div', undefined, 'display-settings-fields');
-  const palette = create('select');
-  palette.setAttribute('aria-label', 'Color palette');
-  palette.id = `${id}-palette`;
-  palette.dataset.displaySetting = 'palette';
-  for (const [value, label] of Object.entries(paletteLabels)) {
-    const option = create('option', label);
-    option.value = value;
-    palette.append(option);
-  }
-  const paletteField = create('label', 'Color palette', 'display-settings-field');
-  paletteField.htmlFor = palette.id;
-  paletteField.append(palette);
-  const toggle = (text: string, name: 'patterns' | 'outlines' | 'festival') => {
+  const choice = (text: string, name: 'palette' | 'effects', labels: Record<string, string>) => {
+    const input = create('select');
+    input.setAttribute('aria-label', text);
+    input.id = `${id}-${name}`;
+    input.dataset.displaySetting = name;
+    for (const [value, label] of Object.entries(labels)) {
+      const option = create('option', label);
+      option.value = value;
+      input.append(option);
+    }
+    const field = create('label', text, 'display-settings-field');
+    field.htmlFor = input.id;
+    field.append(input);
+    return { input, field };
+  };
+  const { input: palette, field: paletteField } = choice('Color palette', 'palette', paletteLabels);
+  const { input: detail, field: detailField } = choice('Battle effects', 'effects', effectLabels);
+  const toggle = (text: string, name: 'patterns' | 'outlines' | 'festival' | 'shake' | 'night') => {
     const input = create('input');
     input.type = 'checkbox';
     input.id = `${id}-${name}`;
@@ -76,6 +83,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
     label.append(input, create('span', text));
     input.addEventListener('change', () => { if (disposed) return;
       if (name === 'festival') festival.set(input.checked);
+      else if (name === 'shake' || name === 'night') effects.set({ [name]: input.checked });
       else appearance.set({ [name]: input.checked });
     });
     return { input, label };
@@ -85,7 +93,10 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
   palette.addEventListener('change', () => { if (!disposed) appearance.set({ palette: palette.value as PaletteId }); });
   const season = toggle('Winter festival', 'festival');
   season.label.lastElementChild!.append(create('small', 'Snow and lights from 18 December to 6 January'));
-  fields.append(paletteField, patterns.label, outlines.label, season.label);
+  const shake = toggle('Shake the view when shells land and buildings fall', 'shake');
+  const night = toggle('Dusk and night', 'night');
+  detail.addEventListener('change', () => { if (!disposed) effects.set({ detail: detail.value as EffectChoice }); });
+  fields.append(paletteField, detailField, patterns.label, outlines.label, shake.label, night.label, season.label);
 
   const preview = create('figure', undefined, 'display-settings-preview');
   const caption = create('figcaption', 'Player markers (example teams)');
@@ -108,7 +119,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
   }
   preview.append(caption, playerList);
   const footer = create('footer');
-  footer.append(button('Reset display settings', () => { festival.set(true); appearance.reset(); }));
+  footer.append(button('Reset display settings', () => { festival.set(true); effects.reset(); appearance.reset(); }));
   dialog.append(header, description, fields, preview, footer);
   overlay.append(dialog);
   host.append(overlay);
@@ -120,6 +131,9 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
     patterns.input.checked = settings.patterns;
     outlines.input.checked = settings.outlines;
     season.input.checked = festival.enabled;
+    detail.value = effects.value.detail;
+    shake.input.checked = effects.value.shake;
+    night.input.checked = effects.value.night;
     for (let side = 0; side < markers.length; side++) {
       const style = ownershipStyle(side, 0, settings, previewTeams);
       const marker = markers[side], relation = relationLabels[style.relation];
@@ -132,7 +146,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
     }
   }
   refresh(appearance.value);
-  const unsubscribers = [appearance.subscribe(refresh), festival.subscribe(() => refresh(appearance.value))];
+  const unsubscribers = [appearance.subscribe(refresh), festival.subscribe(() => refresh(appearance.value)), effects.subscribe(() => refresh(appearance.value))];
 
   function open() {
     if (disposed || opened) return;
