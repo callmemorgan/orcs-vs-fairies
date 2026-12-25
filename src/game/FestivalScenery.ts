@@ -3,12 +3,12 @@ import { entityDefinition } from '../core/content-registry';
 import { elevationAt } from '../core/world-map';
 import { TERRAIN, terrainAt } from '../core/maps';
 import type { EconomyState } from '../core/economy-types';
-import type { Entity, GameState } from '../core/types';
+import type { Entity, GameState, Side } from '../core/types';
 import { festival } from '../festival/season';
 import type ArtRuntime from './ArtRuntime';
 import { FestivalArt, PROPS, roofSnow } from './FestivalArt';
 import { CLUSTER, FLAKES_PER_CLUSTER, Settling, clusterCount, wrap } from './FestivalSnow';
-import { treeCovers, treeSpot, type Obstacle, type Spot } from './FestivalTree';
+import { onBack, treeCovers, treeSpot, type Obstacle, type Spot } from './FestivalTree';
 import { surfaceBiome } from './Scenery';
 import { festive, snowedId } from './SnowedScenery';
 
@@ -20,6 +20,10 @@ const TREE_SCALE = 0.92;
 const ROOM_CHECK = 0.5;
 /** A tree in front of a unit, or while a building is being placed. */
 const FADED = 0.28;
+/** Where a worker carries its load, from the feet to the top of its head. */
+const PACK_HEIGHT = 0.68;
+/** Snow lies thinly on the roofs of a desert, as it does on its ground. */
+const DUSTED = 0.7;
 const GROUND_GLOW: Record<GameState['players'][number]['faction'], number> = { orcs: 0xff8a3c, fairies: 0xffc4ec, dwarves: 0xffc66a, undead: 0x7ce9e0, tideborn: 0xffd9a0, automata: 0xc9a0ff };
 
 /** Far, middle and near flakes. Near ones fall faster, look larger and move more with the camera. */
@@ -39,6 +43,8 @@ interface Glow { image: Phaser.GameObjects.Image; used: boolean }
 export interface FestivalView {
   state: GameState;
   level: number;
+  /** The side whose view this is. */
+  own: Side;
   /** Everything the player can see. */
   shown: readonly Entity[];
   at: ReadonlyMap<number, { x: number; y: number; wx: number; wy: number }>;
@@ -107,6 +113,7 @@ export class FestivalScenery {
       // A cavern has no sky.
       this.roofs.begin();
       if (view.level === 0) for (const entity of view.shown) if (entity.kind === 'building' && entity.hp > 0) this.building(entity, view);
+      for (const entity of view.shown) if (entity.carried > 0 && entity.side === view.own && entity.hp > 0) this.gift(entity, view);
       for (const id of this.trees.keys()) if (!view.shown.some(entity => entity.id === id)) this.trees.delete(id);
     }
     for (const [key, { image, used }] of this.glows) {
@@ -140,10 +147,19 @@ export class FestivalScenery {
     const cover = this.roofs.cover(entity.id, entity.progress >= 1 && ready, this.scene.game.loop.delta / 1000);
     if (entity.progress < 1) return;
     if (cover > 0) {
-      this.art.environment(`festival:snow:${entity.id}`, `festival-${id}`, at.wx, at.wy, seen, { depth: at.wy + 0.01, alpha: cover });
+      this.art.environment(`festival:snow:${entity.id}`, `festival-${id}`, at.wx, at.wy, seen, { depth: at.wy + 0.01, alpha: cover * (surfaceBiome(view.state) === 'desert' ? DUSTED : 1) });
       if (seen) this.lights(`${entity.id}`, id, at.wx, at.wy, 1, cover, entity.id);
     }
     if (entity.role === 'hq') this.tree(entity, house, view);
+  }
+
+  /** Your own workers carry home what they gather in wrapping paper. What others carry is not yours to know. */
+  private gift(worker: Entity, view: FestivalView): void {
+    const at = view.at.get(worker.id), id = `gift-${worker.carriedKind}`;
+    if (!at || !festive() || !this.pictures.want(id)) return;
+    const { x, y, depth } = onBack(worker.facing), top = this.art.top(`entity:${worker.id}`) ?? at.wy - 60;
+    this.art.environment(`festival:gift:${worker.id}`, `festival-${id}`, at.wx + x, at.wy + y + (top - at.wy) * PACK_HEIGHT, view.inView(at.wx, at.wy),
+      { depth: at.wy + depth, scale: Math.min(1, 0.5 + worker.carried / 8) });
   }
 
   private tree(home: Entity, house: keyof typeof GROUND_GLOW, view: FestivalView): void {

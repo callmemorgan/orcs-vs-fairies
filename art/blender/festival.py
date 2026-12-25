@@ -37,12 +37,15 @@ ROLES = ("hq", "barracks", "depot", "tower", "wall", "gate", "gate-open")
 # Buildings beside the ordinary roles, with their share of snow.
 SPECIALISTS = {
     **{f"core-{faction}-beacon": 0.6 for faction in HOUSES},
-    "core-field-barricade": 0.6, "core-orcs-trophy-standard": 0.6, "core-fairies-enchanted-grove": 0.5, "core-dwarves-tunnel": 0.56,
+    "core-field-barricade": 0.6, "core-orcs-trophy-standard": 0.6, "core-fairies-enchanted-grove": 0.74, "core-dwarves-tunnel": 0.56,
     "core-undead-necropolis-outpost": 0.6, "core-automata-power-relay": 0.55,
     "economy-warehouse": 0.56, "economy-extractor": 0.56, "economy-deep-mine": 0.56, "lantern-hall": 0.56,
 }
 # Small props with a snowed version of their own.
 PROPS = {"sapling": 0.46, "market": 0.55, "village": 0.58, "ruin-pillar": 0.6}
+# What a worker carries home, wrapped. Paper and ribbon, by the kind of resource.
+GIFTS = {"wood": ("3f8a4c", "f2c14e"), "ore": ("c4392f", "f6ead2"), "crystal": ("8a55cf", "f2c14e")}
+GIFT_SIZE, GIFT_ANCHOR = (48, 48), (24, 32)
 BIOMES = ("temperate", "forest", "marsh", "snow", "desert")
 SCENERY = [name for name in scenery.MODELS if name.split("-")[0] in BIOMES]
 BOULDERS = ("boulders", "boulders-1", "boulders-2")
@@ -298,9 +301,27 @@ def great_tree(faction, preview):
     render(scene, f"tree-{faction}", {"lights": lights}, preview)
 
 
+def gift(kind, preview):
+    C.reset_scene()
+    paper, ribbon = (C.material(f"gift {part}", value, 0.5) for part, value in zip(("paper", "ribbon"), GIFTS[kind]))
+    lid = C.material("gift lid", GIFTS[kind][0], 0.45)
+    C.box("gift", (0, 0, 0.13), (0.30, 0.30, 0.24), paper, 0.012)
+    C.box("gift lid", (0, 0, 0.255), (0.335, 0.335, 0.06), lid, 0.012)
+    for turn in (0, 1):
+        long, lid_long = (0.31, 0.07), (0.345, 0.07)
+        C.box("ribbon", (0, 0, 0.13), (*(long[::-1] if turn else long), 0.246), ribbon, 0.004)
+        C.box("lid ribbon", (0, 0, 0.257), (*(lid_long[::-1] if turn else lid_long), 0.066), ribbon, 0.004)
+    for a in (0.4, 2.0, 3.6, 5.2):
+        x, y = math.cos(a), math.sin(a)
+        C.uv("bow loop", (x * 0.075, y * 0.075, 0.325), (0.078, 0.046, 0.05), ribbon).rotation_euler = (0, -0.5, a)
+    C.uv("bow knot", (0, 0, 0.32), (0.042, 0.042, 0.04), ribbon)
+    scene = C.setup_render(*GIFT_SIZE, GIFT_ANCHOR)
+    render(scene, f"gift-{kind}", {"anchor": GIFT_ANCHOR}, preview)
+
+
 def main():
     buildings = [*(f"{house}-{role}" for house in HOUSES.values() for role in ROLES), *SPECIALISTS]
-    every = [*SCENERY, *BOULDERS, *PROPS, *buildings, *(f"tree-{faction}" for faction in HOUSES)]
+    every = [*SCENERY, *BOULDERS, *PROPS, *buildings, *(f"tree-{faction}" for faction in HOUSES), *(f"gift-{kind}" for kind in GIFTS)]
     parser = argparse.ArgumentParser()
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--asset", nargs="+", choices=every, default=[])
@@ -316,6 +337,8 @@ def main():
             prop(asset, args.sample)
         elif asset in buildings:
             building(asset, args.sample)
+        elif asset.startswith("gift-"):
+            gift(asset.removeprefix("gift-"), args.sample)
         else:
             great_tree(asset.removeprefix("tree-"), args.sample)
 

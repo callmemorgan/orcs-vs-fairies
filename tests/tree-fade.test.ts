@@ -53,7 +53,7 @@ function glade() {
     if (tree === 'cavern-gloomwood') art.lean('resource:1', 0);
     art.end();
   };
-  return { art, frame, alphas };
+  return { art, frame, alphas, load };
 }
 
 it('fades a tree in front of a unit and brings it back, without a silhouette', () => {
@@ -80,6 +80,33 @@ it('fades a tree in front of a unit and brings it back, without a silhouette', (
   art.veilTrees([7], true);
   frame(0.02, 'cavern-stump');
   expect(alphas.at(-1)).toBe(1);
+  art.dispose();
+});
+
+it('fades and lists a snowed tree like the ordinary one', () => {
+  const { art, alphas, load } = glade(), arrived = vi.fn();
+  // The player switches the festival on during the match.
+  art.requestSnowed('forest', arrived);
+  load.emit('filecomplete-image-terrain-snowed');
+  load.emit('filecomplete-image-scenery:forest-snowed');
+  expect(arrived).toHaveBeenCalledTimes(1);
+  const frame = (seconds: number) => {
+    art.begin(seconds);
+    art.environment('entity:7', 'forest-spruce', 100, 90);
+    expect(art.environment('resource:1', 'snowed-forest-spruce', 100, 100)).toBe(true);
+    art.lean('resource:1', 0);
+    art.end();
+  };
+  expect([art.hasEnvironment('snowed-forest-cedar'), art.hasEnvironment('snowed-marsh-willow'), art.hasEnvironment('snowed-cavern-sporewood')]).toEqual([true, false, false]);
+  frame(0.02);
+  art.veilTrees([7], true);
+  frame(0.02);
+  expect(alphas.at(-1)).toBeCloseTo(0.3);
+  // A festival tree fades by its own reckoning.
+  art.begin(0);
+  art.environment('festival:tree:1', 'forest-spruce', 300, 300, true, { alpha: 0.5 });
+  art.end();
+  expect(alphas.at(-1)).toBe(0.5);
   art.dispose();
 });
 

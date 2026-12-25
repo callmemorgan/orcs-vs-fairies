@@ -4,7 +4,7 @@ const looks = new Map<string, FieldStyle>();
 /** Slight color casts: neutral, sunlit, cool, and in shade. */
 const LEAF_TINTS = [0xffffff, 0xfff6dc, 0xe9f6ff, 0xe6e9df, 0xfbfff0], STONE_TINTS = [0xffffff, 0xfff4e8, 0xeaf1fa, 0xe9e6e2];
 /** Warm casts would turn lying snow yellow. */
-const SNOW_TINTS = [0xf4f9ff, 0xe9f1fc, 0xffffff, 0xe0e9f4];
+const SNOW_TINTS = [0xfafcff, 0xf0f5fc, 0xffffff, 0xe6ecf3];
 
 /** Mirrors, sizes and tints a deposit by its number, so that neighbors do not look cast from one mold. */
 export function resourceLook(id: number, kind: string, snowed = false): FieldStyle {

@@ -1,16 +1,26 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { FACTIONS } from '../src/core/content';
+import { BIOMES } from '../src/core/world-map';
 import type { FactionId } from '../src/core/types';
 import { FESTIVAL_STORAGE_KEY, Festival, forcedFestival, inSeason } from '../src/festival/season';
-import { festivalPictures, type FestivalPicture } from '../src/game/FestivalArt';
-import { clusterCount, snowOnLevel, wrap } from '../src/game/FestivalSnow';
-import { treeCovers, treeSpot, type Obstacle } from '../src/game/FestivalTree';
+import { battleArtUrls } from '../src/game/ArtPrefetch';
+import { PROPS, festivalPictures, roofSnow, type FestivalPicture } from '../src/game/FestivalArt';
+import { Settling, clusterCount, snowOnLevel, wrap } from '../src/game/FestivalSnow';
+import { SNOWED_GROUND, snowedBiome, snowedDetail, snowedSheet } from '../src/game/SnowedScenery';
+import { SHEET, SHEET_DENSITY, SNOWED_CELLS } from '../src/game/TerrainShader';
+import { onBack, treeCovers, treeSpot, type Obstacle } from '../src/game/FestivalTree';
 
 const christmas = () => new Date(2026, 11, 24), summer = () => new Date(2026, 6, 1);
 const memory = (value: string | null = null) => {
   const saved = new Map(value === null ? [] : [[FESTIVAL_STORAGE_KEY, value]]);
   return { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, next: string) => { saved.set(key, next); } };
+};
+
+/** Width and height from the image properties of an AVIF file. */
+const avifSize = (path: string) => {
+  const bytes = readFileSync(path), at = bytes.indexOf('ispe');
+  return [bytes.readUInt32BE(at + 8), bytes.readUInt32BE(at + 12)];
 };
 
 describe('festival season', () => {
@@ -80,7 +90,7 @@ describe('festival tree', () => {
 
 describe('festival art', () => {
   const index = JSON.parse(readFileSync('public/assets/festival/index.json', 'utf8')) as Record<string, FestivalPicture>;
-  const manifest = JSON.parse(readFileSync('public/assets/manifest.json', 'utf8')).assets;
+  const manifestFile = JSON.parse(readFileSync('public/assets/manifest.json', 'utf8')), manifest = manifestFile.assets;
 
   it('has both densities of every picture', () => {
     for (const id of festivalPictures(Object.keys(FACTIONS) as FactionId[])) {
@@ -90,11 +100,49 @@ describe('festival art', () => {
     }
   });
 
-  it('keeps the canvas of snowed scenery, so clicks still match', () => {
-    for (const id of ['sapling']) {
+  it('keeps the canvas of every snowed picture, so clicks still match', () => {
+    for (const id of PROPS) {
       const { width, height, anchor } = manifest[id];
-      expect(index[id]).toEqual({ width, height, anchor });
+      expect(index[id], id).toEqual({ width, height, anchor });
+      expect(avifSize(`public/assets/festival/${id}.avif`), id).toEqual([width, height]);
     }
+    for (const biome of BIOMES) {
+      // One layout serves both sheets.
+      expect(avifSize('public' + snowedSheet(biome)), biome).toEqual(avifSize(`public/assets/scenery-${biome}.avif`));
+      const models = Object.keys(manifest).filter(id => manifest[id].biome === biome);
+      expect(models.length).toBeGreaterThan(10);
+      for (const id of models) expect(avifSize('public' + snowedDetail(id)), id).toEqual([manifest[id].detail[0].w, manifest[id].detail[0].h]);
+    }
+    expect(snowedBiome('cavern')).toBeNull();
+    expect(avifSize('public' + SNOWED_GROUND.url)).toEqual([SNOWED_CELLS * SHEET.cell * SHEET_DENSITY, SHEET.cell * SHEET_DENSITY]);
+  });
+
+  it('covers every building with snow, and a gate in both poses', () => {
+    for (const id of Object.keys(manifest).filter(id => manifest[id].kind === 'building')) {
+      const { anchor, width, height } = manifest[id];
+      for (const name of manifest[id].animations.open ? [roofSnow(id), roofSnow(id, true)] : [roofSnow(id)]) {
+        const snow = index[name];
+        expect(snow, name).toBeDefined();
+        // Cropped, but still inside the canvas of the building.
+        expect(snow.anchor[0] <= anchor[0] && snow.anchor[1] <= anchor[1], name).toBe(true);
+        expect(snow.width - snow.anchor[0] <= width - anchor[0] && snow.height - snow.anchor[1] <= height - anchor[1], name).toBe(true);
+      }
+    }
+  });
+
+  it('keeps no picture without a use', () => {
+    const used = new Set([...festivalPictures(Object.keys(FACTIONS) as FactionId[]), ...PROPS, 'gift-wood', 'gift-ore', 'gift-crystal',
+      ...Object.keys(manifest).filter(id => manifest[id].kind === 'building').flatMap(id => manifest[id].animations.open ? [roofSnow(id), roofSnow(id, true)] : [roofSnow(id)])]);
+    expect(Object.keys(index).sort()).toEqual([...used].sort());
+    expect(readdirSync('public/assets/festival').sort()).toEqual([...[...used, 'ground'].map(id => `${id}.avif`), 'index.json'].sort());
+    const models = Object.keys(manifest).filter(id => BIOMES.includes(manifest[id].biome));
+    expect(readdirSync('public/assets/detail').filter(name => name.startsWith('festival-')).sort()).toEqual([...used, ...models].map(id => `festival-${id}.avif`).sort());
+  });
+
+  it('is fetched ahead for the biome of the match only, and only during the festival', () => {
+    const plain = battleArtUrls(manifestFile, ['orcs'], 'marsh').flat(), festive = battleArtUrls(manifestFile, ['orcs'], 'marsh', true).flat();
+    expect(plain.filter(url => /festival|snowed/.test(url))).toEqual([]);
+    expect(festive.filter(url => !plain.includes(url))).toEqual(['/assets/scenery-marsh-snowed.avif', '/assets/festival/ground.avif']);
   });
 
   it('stays out of the manifest and small', () => {
@@ -120,6 +168,29 @@ describe('snow', () => {
     expect([snowOnLevel(1, ['grass'], 0, 'snow'), snowOnLevel(1, ['grass'], 0, 'desert'), snowOnLevel(1, ['grass'], 0, 'forest')]).toEqual([0.5, 0.5, 1]);
     expect(snowOnLevel(1, ['grass'], 1)).toBe(0);
     expect(snowOnLevel(0, ['grass'], 0)).toBe(0);
+  });
+
+  it('settles on a building the player has seen without it, and lies already on one that comes into sight', () => {
+    const roofs = new Settling(false), frame = (id: number, ready: boolean, seconds = 0.35) => { roofs.begin(); return roofs.cover(id, ready, seconds); };
+    expect(frame(1, true)).toBe(1);
+    expect(frame(2, false)).toBe(0);
+    const covers = [1, 2, 3, 4, 5].map(() => frame(2, true));
+    expect(covers[0]).toBeCloseTo(0.25);
+    expect(covers.slice(3)).toEqual([1, 1]);
+    // Out of sight for a frame, so it starts over.
+    expect(frame(1, true)).toBe(1);
+    expect(frame(2, true)).toBe(1);
+    const still = new Settling(true);
+    still.begin(); still.cover(3, false, 1); still.begin();
+    expect(still.cover(3, true, 0)).toBe(1);
+  });
+
+  it('puts the gift of a worker on its back', () => {
+    // Facing 1 looks at the viewer, 5 away from it.
+    expect(onBack(1)).toMatchObject({ depth: -0.01 });
+    expect(onBack(5)).toMatchObject({ depth: 0.01 });
+    expect(onBack(1).y).toBeLessThan(0);
+    expect(onBack(7).x).toBeCloseTo(-onBack(3).x);
   });
 
   it('keeps a bounded number of flakes inside the window', () => {

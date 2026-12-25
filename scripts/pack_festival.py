@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack the winter festival art of art/blender/festival.py into public/assets, and the close-ups into detail.
 
-    .venv/bin/python scripts/pack_festival.py [--only scenery | ground | pictures]
+    .venv/bin/python scripts/pack_festival.py [--only scenery | ground | pictures] [--picture snow-orc-gate]
 
 Snowed trees, stumps and deposits fill one sheet per biome with the layout of the ordinary sheet, so
 manifest.json serves both: run scripts/pack_scenery.py first. Boulders and thickets go into
@@ -85,9 +85,11 @@ def pack_ground():
     print(f"{path.name}: {len(cells)} cells, {path.stat().st_size / 1024:.0f} KB")
 
 
-def pack_pictures(known):
-    index = {}
+def pack_pictures(known, names=()):
+    index = json.loads((OUTPUT / "index.json").read_text()) if names else {}
     for path in sorted(SNOWED.glob("*.json")):
+        if names and path.stem not in names:
+            continue
         name, meta = path.stem, json.loads(path.read_text())
         width, height = size = meta["width"], meta["height"]
         master = picture(path.with_suffix(".png"))
@@ -96,7 +98,7 @@ def pack_pictures(known):
         art = name.removeprefix("snow-").removesuffix("-open")
         # Additional content has a namespace in front, which file names join with a hyphen.
         original = known.get(art) or known.get(art.replace("-", ":", 1))
-        anchor = original["anchor"] if original else TREE_ANCHOR
+        anchor = original["anchor"] if original else meta.get("anchor", TREE_ANCHOR)
         fine, normal = sample(master, (width * 2, height * 2)), sample(master, size)
         box = (0, 0, width, height)
         if name not in known:
@@ -110,17 +112,18 @@ def pack_pictures(known):
         index[name] = {"width": box[2] - box[0], "height": box[3] - box[1], "anchor": [anchor[0] - box[0], anchor[1] - box[1]]}
         if meta.get("lights"):
             index[name]["lights"] = meta["lights"]
-    (OUTPUT / "index.json").write_text(json.dumps(index, separators=(",", ":")) + "\n")
+    (OUTPUT / "index.json").write_text(json.dumps(dict(sorted(index.items())), separators=(",", ":")) + "\n")
     normal = sum((OUTPUT / f"{name}.avif").stat().st_size for name in index)
     fine = sum((DETAIL / f"festival-{name}.avif").stat().st_size for name in index)
     print(f"{len(index)} pictures: {normal / 1024:.0f} KB at 1x, {fine / 1024:.0f} KB at 2x")
-    return index
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", choices=("scenery", "ground", "pictures"))
-    only = parser.parse_args().only
+    parser.add_argument("--picture", nargs="+", default=(), help="only these pictures, such as snow-orc-gate")
+    options = parser.parse_args()
+    only = "pictures" if options.picture else options.only
     known = json.loads((ASSETS / "manifest.json").read_text())["assets"]
     OUTPUT.mkdir(exist_ok=True)
     if only in (None, "scenery"):
@@ -128,7 +131,7 @@ def main():
     if only in (None, "ground"):
         pack_ground()
     if only in (None, "pictures"):
-        pack_pictures(known)
+        pack_pictures(known, options.picture)
 
 
 if __name__ == "__main__":
