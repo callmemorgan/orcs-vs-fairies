@@ -123,7 +123,7 @@ export class MusicPlayer {
       level.setValueAtTime(note.velocity, start + Math.max(attack, seconds));
       level.linearRampToValueAtTime(0, end);
     } else {
-      const natural = recording.buffer.duration / recording.speed, held = start + seconds + .5;
+      const natural = recording.buffer.duration / recording.speed, riff = this.style.parts[note.part].play.kind === 'riff', held = start + seconds + (riff ? .1 : .5);
       end = Math.min(start + natural, held + instrument.release);
       level.value = note.velocity;
       if (end < start + natural) { level.setValueAtTime(note.velocity, held); level.linearRampToValueAtTime(0, end); }

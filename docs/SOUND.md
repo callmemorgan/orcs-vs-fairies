@@ -28,9 +28,13 @@ Only what the player can see makes a sound, so nothing gives away a hidden enemy
 
 `src/game/GameAudio.ts` connects a match to all this.
 
-**Writing music.** A phrase in `styles.ts` lists one chord per bar and an optional tune as `degree:beats`. A part names an instrument, its loudness in each mood and a pattern. The composer picks phrases, lets parts rest, joins halves of different tunes and thins out every few phrases. Moods change at the next bar, over one to three bars.
+**Writing music.** A phrase in `styles.ts` lists one chord per bar and an optional tune as `degree:beats`. A part names an instrument, its loudness in each mood and a pattern. A `riff` is a short figure that insists, for battle. An `s` after a chord suspends it for half a bar, `breaks` lists bars in which everybody strikes one rhythm together, and `rests` is the chance that a part stays out for a phrase, for sounds that would tire the ear. The composer picks phrases, lets parts rest, joins halves of different tunes and thins out every few phrases. Moods change at the next bar, over one to three bars.
 
-**Adding an effect.** Add a recipe to `effects.ts` and its group, level and reverb to `effects-player.ts`. Every recording is brought to the same loudness, so the level says how loud it will be next to the others.
+**Crowds.** `effects-player.ts` counts recent blows. As they grow denser, each one gets quieter and shorter, some move into the distance, the same sound waits longer before it returns, and `throng` adds a bed of far clashes.
+
+**Weather.** Wind, leaves, water and rain are layers in `ambience-player.ts` that share one gust. The bright layers follow it most, so they come and go, and sometimes there is a lull.
+
+**Adding an effect.** Add a recipe to `effects.ts` and its group, level and reverb to `effects-player.ts`. Every recording is brought to the same loudness, so the level says how loud it will be next to the others. Build blows from `blow` and `crack`: they have weight and material but no pitch, while tones in a crowd add up to accidental tunes.
 
 ## Checking without listening
 
@@ -42,4 +46,4 @@ OVF_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/audio/render.mj
 
 `balance` plays every part of every score alone, `effects` plays each effect, and a JSON file describes other scenes. The second argument saves each as WAV.
 
-In December 2026, at the default volumes, calm music measured −31 to −28 LUFS, tension −27 to −25 and battle −25 to −24. The loudest scene, at full volume with 120 blows a second, peaked at −5 dB. `tests/audio` checks bars, clashes, tuning, loop seams, voice limits and settings.
+In December 2026, at the default volumes, calm music measured −31 to −28 LUFS, tension −27 to −25 and battle −26 to −24. The loudest scene, at full volume with 120 blows a second, peaked at −5 dB. `tests/audio` checks bars, clashes, tuning, loop seams, voice limits and settings.
