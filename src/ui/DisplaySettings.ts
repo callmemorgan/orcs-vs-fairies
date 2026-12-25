@@ -1,4 +1,5 @@
 import { AppearancePreferences, markerPolygon, ownershipStyle, type AppearanceSettings, type PaletteId } from '../game/Appearance';
+import { festival as winterFestival, type Festival } from '../festival/season';
 import './display-settings.css';
 
 export interface DisplaySettingsDialog {
@@ -18,7 +19,7 @@ const previewTeams = [0, 0, 1, 2, 3, 4, 5, 6] as const;
 let nextDialogId = 0;
 
 /** Mount once beside the HUD. The host can use isOpen() to block controller input. */
-export function displaySettings(root: HTMLElement, appearance: AppearancePreferences): DisplaySettingsDialog {
+export function displaySettings(root: HTMLElement, appearance: AppearancePreferences, festival: Festival = winterFestival): DisplaySettingsDialog {
   const doc = root.ownerDocument, view = doc.defaultView!;
   let opened = false, disposed = false, previousFocus: HTMLElement | null = null;
   const id = `display-settings-${++nextDialogId}`;
@@ -65,7 +66,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
   const paletteField = create('label', 'Color palette', 'display-settings-field');
   paletteField.htmlFor = palette.id;
   paletteField.append(palette);
-  const toggle = (text: string, name: 'patterns' | 'outlines') => {
+  const toggle = (text: string, name: 'patterns' | 'outlines' | 'festival') => {
     const input = create('input');
     input.type = 'checkbox';
     input.id = `${id}-${name}`;
@@ -73,13 +74,18 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
     const label = create('label', undefined, 'display-settings-toggle');
     label.htmlFor = input.id;
     label.append(input, create('span', text));
-    input.addEventListener('change', () => { if (!disposed) appearance.set({ [name]: input.checked }); });
+    input.addEventListener('change', () => { if (disposed) return;
+      if (name === 'festival') festival.set(input.checked);
+      else appearance.set({ [name]: input.checked });
+    });
     return { input, label };
   };
   const patterns = toggle('Player shapes and patterns', 'patterns');
   const outlines = toggle('Outlines for your units, allies and enemies', 'outlines');
   palette.addEventListener('change', () => { if (!disposed) appearance.set({ palette: palette.value as PaletteId }); });
-  fields.append(paletteField, patterns.label, outlines.label);
+  const season = toggle('Winter festival', 'festival');
+  season.label.lastElementChild!.append(create('small', 'Snow and lights from 18 December to 6 January'));
+  fields.append(paletteField, patterns.label, outlines.label, season.label);
 
   const preview = create('figure', undefined, 'display-settings-preview');
   const caption = create('figcaption', 'Player markers (example teams)');
@@ -102,7 +108,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
   }
   preview.append(caption, playerList);
   const footer = create('footer');
-  footer.append(button('Reset display settings', () => appearance.reset()));
+  footer.append(button('Reset display settings', () => { festival.set(true); appearance.reset(); }));
   dialog.append(header, description, fields, preview, footer);
   overlay.append(dialog);
   host.append(overlay);
@@ -113,6 +119,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
     palette.value = settings.palette;
     patterns.input.checked = settings.patterns;
     outlines.input.checked = settings.outlines;
+    season.input.checked = festival.enabled;
     for (let side = 0; side < markers.length; side++) {
       const style = ownershipStyle(side, 0, settings, previewTeams);
       const marker = markers[side], relation = relationLabels[style.relation];
@@ -125,7 +132,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
     }
   }
   refresh(appearance.value);
-  const unsubscribe = appearance.subscribe(refresh);
+  const unsubscribers = [appearance.subscribe(refresh), festival.subscribe(() => refresh(appearance.value))];
 
   function open() {
     if (disposed || opened) return;
@@ -194,7 +201,7 @@ export function displaySettings(root: HTMLElement, appearance: AppearancePrefere
       if (disposed) return;
       close();
       disposed = true;
-      unsubscribe();
+      for (const unsubscribe of unsubscribers) unsubscribe();
       view.removeEventListener('keydown', keyboard, true);
       view.removeEventListener('keyup', keyup, true);
       view.removeEventListener('focusin', keepFocus, true);
