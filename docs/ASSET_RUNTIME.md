@@ -74,7 +74,7 @@ Every biome, and the cavern below a map, has [one sheet](../public/assets) of it
 
 Crowns lean by up to 0.6 degrees around the foot of the trunk, twice that in windy weather. The angle is a function of the clock and is set on sprites that are drawn anyway. Caverns have no wind, and nothing sways with reduced motion.
 
-A tree that hides a unit, by the same three points as a silhouette, fades to 30% while the unit is behind it. Workers who gather do not count unless they are selected or under the pointer, or trees at work would never look solid.
+A tree that hides a unit, by the same three points as a silhouette, fades to 30% while the unit is behind it. Workers who gather do not count unless they are selected or under the pointer, or trees at work would never look solid. If the browser cannot make hit masks, trees stay solid and the silhouette appears instead. Stumps and split stone are not drawn under a building that stands on them.
 
 ## Terrain and fog
 
@@ -97,7 +97,7 @@ If WebGL or the sheet is unavailable, `ArtRuntime.ground` stamps the plain `tile
 - **Tactical marks** ([TacticsOverlay](../src/game/TacticsOverlay.ts)) lie on the ground beneath the sprites. A selected army shows only what its current order needs, such as places in a formation it is still walking to. Facing, the area behind a shield and terrain cover appear for the unit under the pointer, for a unit selected alone, or for the whole selection while the tactics panel is open.
 - **Status bars** ([StatusBars](../src/game/StatusBars.ts)) combine health in the owner's color, one activity line and the veteran rank. The line shows the most urgent of construction, capture, tunneling, corpse work, digging in, low morale, a charge, crew losses or a shield. Bars appear for the wounded, for the unit under the pointer and for selections of up to four. They shrink in crowds and when zoomed out, and move aside or disappear when they would overlap. The layout is decided five times per second.
   Wounded creatures use the same bars and layout. A site that is being captured fills a bar in the color of whoever is taking it.
-- **Silhouettes** show selected units, and the one under the pointer, when a building hides at least two of three points on their body. Trees fade instead, as described under [scenery](#scenery-by-biome).
+- **Silhouettes** show selected units, and the one under the pointer, when a building or a deposit hides at least two of three points on their body. Trees fade instead, as described under [scenery](#scenery-by-biome).
 - **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows (not in caverns) and life at finished buildings: smoke or steam from chimneys, motes around Fairy buildings, bubbles at Tideborn ones and wisps over Undead flames. `BUILDING_LIFE` holds their positions; measure them again if that art changes. At most 96 sprites per frame go to buildings. All of it, and the fog fade, is off when the system asks for reduced motion.
 
 [ResourceLook](../src/game/ResourceLook.ts) mirrors, sizes and tints each tree and deposit by its number, on top of the model that Scenery picks. `ArtRuntime.contains` applies the same mirroring and size, so clicks still follow the visible pixels. Mirroring expects the anchor in the middle of the canvas.

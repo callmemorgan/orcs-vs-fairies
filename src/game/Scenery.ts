@@ -58,6 +58,10 @@ export function depositArt(kind: string, x: number, y: number, biome: SceneryBio
   return `${biome}-${pick((kind === 'crystal' ? CRYSTALS : ORES)[biome], roll(tx, ty, 4))}`;
 }
 
+/** Whether a building stands on a spent deposit. Its stump or split stone would show through the walls. */
+export const builtOver = <B extends { x: number; y: number; hp: number; kind: string }>(at: { x: number; y: number }, visible: readonly B[], size: (building: B) => number) =>
+  visible.some(e => e.kind === 'building' && e.hp > 0 && Math.max(Math.abs(e.x - at.x), Math.abs(e.y - at.y)) < size(e) / 2 + 0.8);
+
 export const depositShadow = (kind: string, model: string) => kind === 'wood' ? SLIM.test(model) ? SHADOW.slim : SHADOW.wood : kind === 'ore' ? SHADOW.ore : SHADOW.crystal;
 
 const LEAN = 0.011;

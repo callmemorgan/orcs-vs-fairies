@@ -607,9 +607,13 @@ export default class ArtRuntime {
       entry.visible && entry.alpha === 1 && (entry.asset.kind === 'building' || key.startsWith('resource:')) && !this.veils.get(key)?.hiding);
     return ids.filter(id => this.screensOf(id, screens).length > 0);
   }
-  /** Lets trees fade while they hide one of these units, so that it can be seen and clicked. */
+  /**
+   * Lets trees fade while they hide one of these units, so that it can be seen and clicked. Without a hit mask every
+   * test would read pixels from the image, too slow for a whole army. Those trees stay solid and silhouettes help.
+   */
   veilTrees(ids: readonly number[], instantly = false) {
-    const trees = [...this.sprites].filter(([key, entry]) => entry.visible && key.startsWith('resource:') && entry.lean !== undefined);
+    const trees = [...this.sprites].filter(([key, entry]) => entry.visible && key.startsWith('resource:') && entry.lean !== undefined &&
+      hitMasks.has(this.scene.textures.get(entry.texture)));
     const hiding = new Set(trees.length ? ids.flatMap(id => this.screensOf(id, trees)) : []);
     for (const key of hiding) if (!this.veils.has(key)) this.veils.set(key, { alpha: 1, hiding: true });
     for (const [key, veil] of this.veils) {

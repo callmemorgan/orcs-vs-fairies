@@ -31,7 +31,7 @@ import type { ConstructionBlueprint } from '../core/planning';
 import type { GameEvent } from '../core/types';
 import { TerrainPainter } from './TerrainPainter';
 import { resourceLook } from './ResourceLook';
-import { biomeAt, depositArt, depositShadow, matchScenery, treeLean } from './Scenery';
+import { biomeAt, builtOver, depositArt, depositShadow, matchScenery, treeLean } from './Scenery';
 import { MIST_DARK } from './TerrainNoise';
 import { AppearancePreferences, appearancePreferences, markerPolygon, ownershipStyle, type OwnershipStyle } from './Appearance';
 import { abilityNeedsTarget } from '../core/specialist-systems';
@@ -974,7 +974,7 @@ export default class GameScene extends Phaser.Scene {
       const vis=inView(wx,wy);
       if(r.amount<=0){
         const rest=depositArt(r.kind,r.x,r.y,biome,true);
-        if(rest)this.art.environment(`resource:${r.id}`,rest,wx,wy,vis,resourceLook(r.id,r.kind));
+        if(rest&&!(vis&&builtOver(r,this.visibleEntities,e=>buildingFor(this.state,e).size)))this.art.environment(`resource:${r.id}`,rest,wx,wy,vis,resourceLook(r.id,r.kind));
         return;
       }
       const environment=depositArt(r.kind,r.x,r.y,biome)!;
