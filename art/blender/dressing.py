@@ -275,7 +275,7 @@ DRESSING = [
 ]
 
 
-def crag(variant):
+def crag(variant, render=True):
     """Boulder groups beside the one of the rock tile, so that a cliff does not repeat one stamp."""
     R.seed(71 + variant)
     environment.R.seed(71 + variant)
@@ -292,7 +292,8 @@ def crag(variant):
         for x, y in ring(4, 0.4):
             C.uv("crag moss", (x, y, 0.015), (0.09, 0.07, 0.025), m["grassDark"])
     C.setup_render(64, 64, (32, 44))
-    C.render(str(OUT / f"boulders-{variant + 1}.png"))
+    if render:
+        C.render(str(OUT / f"boulders-{variant + 1}.png"))
 
 
 def render_scene(asset, output, hide=()):

@@ -36,6 +36,7 @@ import type { GameEvent } from '../core/types';
 import { TerrainPainter } from './TerrainPainter';
 import { resourceLook } from './ResourceLook';
 import { biomeAt, builtOver, depositArt, depositShadow, matchScenery, treeLean } from './Scenery';
+import { festive } from './SnowedScenery';
 import { MIST_DARK } from './TerrainNoise';
 import { AppearancePreferences, appearancePreferences, markerPolygon, ownershipStyle, type OwnershipStyle } from './Appearance';
 import { abilityNeedsTarget } from '../core/specialist-systems';
@@ -287,6 +288,7 @@ export default class GameScene extends Phaser.Scene {
       deferSupplemental:true,
       wantedIds:()=>wantedArtIds(this.state),
       scenery:matchScenery(this.state),
+      festive:festive(),
       manifest:this.options.prefetchedManifest,
     });
     const releaseArt=()=>{
@@ -1054,12 +1056,12 @@ export default class GameScene extends Phaser.Scene {
       const vis=inView(wx,wy);
       if(r.amount<=0){
         const rest=depositArt(r.kind,r.x,r.y,biome,true);
-        if(rest&&!(vis&&builtOver(r,this.visibleEntities,e=>buildingFor(this.state,e).size)))this.art.environment(`resource:${r.id}`,this.festival?.dress(rest)??rest,wx,wy,vis,resourceLook(r.id,r.kind));
+        if(rest&&!(vis&&builtOver(r,this.visibleEntities,e=>buildingFor(this.state,e).size))){const shown=this.festival?.dress(rest)??rest;this.art.environment(`resource:${r.id}`,shown,wx,wy,vis,resourceLook(r.id,r.kind,shown!==rest));}
         return;
       }
       const environment=depositArt(r.kind,r.x,r.y,biome)!;
-      const look=resourceLook(r.id,r.kind);
-      if(this.art.environment(`resource:${r.id}`,this.festival?.dress(environment)??environment,wx,wy,vis,look)){
+      const shown=this.festival?.dress(environment)??environment,look=resourceLook(r.id,r.kind,shown!==environment);
+      if(this.art.environment(`resource:${r.id}`,shown,wx,wy,vis,look)){
         if(vis&&r.kind==='wood')this.art.lean(`resource:${r.id}`,wind&&treeLean(r.id,wx,wy,this.ambience!.time,wind));
         if(vis&&useSprites)this.sprites!.addShadow(wx,wy,depositShadow(r.kind,environment)*look.scale!);
         return;
@@ -1191,7 +1193,7 @@ export default class GameScene extends Phaser.Scene {
         if(checkEconVis&&!isVisible(this.state,this.viewSide,market.x,market.y,market.level??0))continue;
         const wx=OX+(market.x-market.y)*32,wy=OY+(market.x+market.y)*16;
         if(!inView(wx,wy))continue;
-        if(this.art.environment(`market:${market.id}`,'market',wx,wy)){
+        if(this.art.environment(`market:${market.id}`,this.festival?.dress('market')??'market',wx,wy)){
           if(useSprites)this.sprites!.addShadow(wx,wy,94);
           continue;
         }
@@ -1353,7 +1355,7 @@ export default class GameScene extends Phaser.Scene {
       const p=project(site.x,site.y),color=site.owner===null?0xe6d38a:ownershipStyle(site.owner,this.viewSide,this.appearance.current,this.state.teams).color,ruin=ruinGeometry(site);
       if(ruin){
         const stone=project(ruin.x,ruin.y);
-        if(!this.art.environment(`ruin:${ruin.site}`,'ruin-pillar',stone.x,stone.y)){
+        if(!this.art.environment(`ruin:${ruin.site}`,this.festival?.dress('ruin-pillar')??'ruin-pillar',stone.x,stone.y)){
           g.fillStyle(0x696d68).fillEllipse(stone.x,stone.y-2,ruin.radius*TILE_W,16).fillRect(stone.x-10,stone.y-49,20,46);
           g.fillStyle(0x92978d).fillTriangle(stone.x-10,stone.y-49,stone.x-3,stone.y-58,stone.x+10,stone.y-47);
           g.lineStyle(2,0x424b48).lineBetween(stone.x+2,stone.y-43,stone.x-3,stone.y-32).lineBetween(stone.x-3,stone.y-32,stone.x+4,stone.y-24);
@@ -1362,7 +1364,7 @@ export default class GameScene extends Phaser.Scene {
           {depth:p.y+1,time:this.renderTime,tint:color})){
           g.fillStyle(color).fillTriangle(p.x-9,p.y-78,p.x,p.y-109,p.x+9,p.y-78);g.lineStyle(2,0xf1efd8).strokeCircle(p.x,p.y-91,8);
         }
-      }else if(this.art.environment(`site:${site.id}`,site.kind==='village'?'village':'monster-den',p.x,p.y)){
+      }else if(this.art.environment(`site:${site.id}`,site.kind==='village'?this.festival?.dress('village')??'village':'monster-den',p.x,p.y)){
         if(this.sprites?.enabled)this.sprites.addShadow(p.x,p.y,site.kind==='village'?118:99);
         if(site.kind==='village'&&!this.art.environment(`village-banner:${site.id}`,'objective-banner',
           p.x-12,p.y-39,true,{depth:p.y+1,time:this.renderTime,tint:color,scale:.61})){

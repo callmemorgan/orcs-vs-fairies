@@ -6,10 +6,11 @@ import type { EconomyState } from '../core/economy-types';
 import type { Entity, GameState } from '../core/types';
 import { festival } from '../festival/season';
 import type ArtRuntime from './ArtRuntime';
-import { FestivalArt } from './FestivalArt';
-import { CLUSTER, FLAKES_PER_CLUSTER, clusterCount, wrap } from './FestivalSnow';
+import { FestivalArt, PROPS, roofSnow } from './FestivalArt';
+import { CLUSTER, FLAKES_PER_CLUSTER, Settling, clusterCount, wrap } from './FestivalSnow';
 import { treeCovers, treeSpot, type Obstacle, type Spot } from './FestivalTree';
-import { savesData } from './data-saver';
+import { surfaceBiome } from './Scenery';
+import { festive, snowedId } from './SnowedScenery';
 
 const FLAKES = '__ovf_festival_flakes';
 /** Under the fog and every bar, above the battlefield. */
@@ -60,13 +61,18 @@ export class FestivalScenery {
   private readonly flakes: Flake[] = [];
   private readonly trees = new Map<number, Tree>();
   private readonly glows = new Map<string, Glow>();
+  private readonly roofs: Settling;
+  /** Names of snowed models whose picture has arrived. */
+  private readonly snowed = new Map<string, string>();
+  private asked = false;
   private readonly unsubscribe: () => void;
   private clock = 0;
   private step = 0;
   private camera?: { left: number; top: number; zoom: number };
 
-  constructor(private readonly scene: Phaser.Scene, private readonly art: ArtRuntime, private readonly still: boolean, private readonly density: number, changed: () => void) {
+  constructor(private readonly scene: Phaser.Scene, private readonly art: ArtRuntime, private readonly still: boolean, private readonly density: number, private readonly changed: () => void) {
     this.pictures = new FestivalArt(art);
+    this.roofs = new Settling(still);
     this.unsubscribe = festival.subscribe(changed);
   }
 
@@ -75,7 +81,15 @@ export class FestivalScenery {
   get snow(): number { return festival.active ? 1 : 0; }
 
   /** The art ID to draw for a piece of scenery. */
-  dress(id: string): string { return festival.active ? this.pictures.snowed(id) : id; }
+  dress(id: string): string {
+    if (!festival.active) return id;
+    const known = this.snowed.get(id);
+    if (known) return known;
+    const prop = PROPS.includes(id), name = prop ? `festival-${id}` : snowedId(id);
+    if (prop && (!festive() || !this.pictures.want(id)) || !this.art.hasEnvironment(name)) return id;
+    this.snowed.set(id, name);
+    return name;
+  }
 
   /** Call once per frame. A paused match stands still. */
   advance(seconds: number): void { this.step = seconds; this.clock += seconds; }
@@ -84,8 +98,15 @@ export class FestivalScenery {
   draw(view: FestivalView): void {
     for (const glow of this.glows.values()) glow.used = false;
     if (festival.active) {
-      if (!savesData()) this.pictures.load(view.state.players.map(player => player.faction));
-      for (const entity of view.shown) if (entity.kind === 'building' && entity.hp > 0 && entity.progress >= 1) this.building(entity, view);
+      if (!this.asked && festive()) {
+        this.asked = true;
+        this.pictures.load(view.state.players.map(player => player.faction));
+        // Already there, unless the player has switched the festival on during the match.
+        this.art.requestSnowed(surfaceBiome(view.state), this.changed);
+      }
+      // A cavern has no sky.
+      this.roofs.begin();
+      if (view.level === 0) for (const entity of view.shown) if (entity.kind === 'building' && entity.hp > 0) this.building(entity, view);
       for (const id of this.trees.keys()) if (!view.shown.some(entity => entity.id === id)) this.trees.delete(id);
     }
     for (const [key, { image, used }] of this.glows) {
@@ -105,17 +126,22 @@ export class FestivalScenery {
     this.flakes.length = 0;
     this.glows.clear();
     this.trees.clear();
+    this.snowed.clear();
   }
 
   private building(entity: Entity, view: FestivalView): void {
     const at = view.at.get(entity.id), house = view.state.players[entity.side]?.faction;
     if (!at || !house) return;
-    const seen = view.inView(at.wx, at.wy);
-    const definition = entityDefinition(view.state, entity), id = `snow-${definition.artId ?? definition.id}`;
-    // Specialist, trade and modded buildings have other artwork, so there is no snow for them.
-    if (this.pictures.get(id)) {
-      this.art.environment(`festival:snow:${entity.id}`, `festival-${id}`, at.wx, at.wy, seen, { depth: at.wy + 0.01 });
-      if (seen) this.lights(`${entity.id}`, id, at.wx, at.wy, 1, 1, entity.id);
+    const seen = view.inView(at.wx, at.wy), definition = entityDefinition(view.state, entity), art = definition.artId ?? definition.id;
+    const gate = entity.role === 'gate', id = roofSnow(art, gate && entity.gateOpen);
+    // Both poses of a gate, so that its snow never blinks.
+    const ready = festive() && !!this.pictures.want(roofSnow(art)) && (!gate || !!this.pictures.want(roofSnow(art, true)));
+    // Snow settles slowly on a building that the player has seen without it.
+    const cover = this.roofs.cover(entity.id, entity.progress >= 1 && ready, this.scene.game.loop.delta / 1000);
+    if (entity.progress < 1) return;
+    if (cover > 0) {
+      this.art.environment(`festival:snow:${entity.id}`, `festival-${id}`, at.wx, at.wy, seen, { depth: at.wy + 0.01, alpha: cover });
+      if (seen) this.lights(`${entity.id}`, id, at.wx, at.wy, 1, cover, entity.id);
     }
     if (entity.role === 'hq') this.tree(entity, house, view);
   }

@@ -68,10 +68,10 @@ def tile(name):
     return result
 
 
-def thicket(trees):
+def thicket(trees, folder=SCENERY):
     cell = Image.new("RGBA", (CELL * MASTER, CELL * MASTER))
     for name, x, foot, height in trees:
-        path = SCENERY / ("temperate-pine.png" if name == "pine" else f"forest-{name}.png")
+        path = folder / ("temperate-pine.png" if name == "pine" else f"forest-{name}.png")
         with Image.open(path) as image:
             tree = image.convert("RGBA")
         top = tree.getbbox()[1]

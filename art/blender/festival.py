@@ -1,11 +1,15 @@
 """Winter festival art: snow for existing models, light strings and a decorated tree for each faction.
 
-Snowed trees keep the exact outline of the originals, so clicks still follow the visible pixels.
+Snowed trees, stumps, deposits and boulders are the models of scenery.py and dressing.py with snow mixed
+into their materials. They keep the exact outline of the originals, so clicks still follow the visible pixels.
 Snow and lights on a building are rendered alone, with the building itself cut out, and are drawn
 over the ordinary sprite. The game reads the places of the lights from meta.json to let them twinkle.
 
     blender -b --factory-startup --python-exit-code 1 -P art/blender/festival.py -- --all
     .venv/bin/python scripts/pack_festival.py
+
+Instead of --all, --asset takes names such as orc-hq, tree-orcs, forest-cedar or boulders-1, and --biome every
+model of one biome.
 """
 
 import argparse
@@ -22,15 +26,34 @@ from mathutils import Vector
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import common as C
+import dressing
 import festival_trees
+import scenery
 from sprite_render import prepare
 
 SCENES, RAW = ROOT / "scenes", ROOT / "raw/festival"
 HOUSES = {"orcs": "orc", "fairies": "fairy", "dwarves": "dwarf", "undead": "undead", "tideborn": "tideborn", "automata": "automata"}
-ROLES = ("hq", "barracks", "depot", "tower")
-SCENERY = ("tree-oak", "tree-pine", "stump", "sapling")
-# How much snow settles. Colorful roofs and leaves must stay recognizable.
-COVER = {"tree-oak": 0.45, "tree-pine": 0.41, "stump": 0.6, "sapling": 0.46}
+ROLES = ("hq", "barracks", "depot", "tower", "wall", "gate", "gate-open")
+# Buildings beside the ordinary roles, with their share of snow.
+SPECIALISTS = {
+    **{f"core-{faction}-beacon": 0.6 for faction in HOUSES},
+    "core-field-barricade": 0.6, "core-orcs-trophy-standard": 0.6, "core-fairies-enchanted-grove": 0.5, "core-dwarves-tunnel": 0.56,
+    "core-undead-necropolis-outpost": 0.6, "core-automata-power-relay": 0.55,
+    "economy-warehouse": 0.56, "economy-extractor": 0.56, "economy-deep-mine": 0.56, "lantern-hall": 0.56,
+}
+# Small props with a snowed version of their own.
+PROPS = {"sapling": 0.46, "market": 0.55, "village": 0.58, "ruin-pillar": 0.6}
+BIOMES = ("temperate", "forest", "marsh", "snow", "desert")
+SCENERY = [name for name in scenery.MODELS if name.split("-")[0] in BIOMES]
+BOULDERS = ("boulders", "boulders-1", "boulders-2")
+# Share of snow for models whose leaves catch more or less of it than most.
+COVER = {
+    "temperate-pine": 0.41, "temperate-beech": 0.52, "forest-spruce": 0.4, "forest-cedar": 0.52, "forest-maple": 0.42,
+    "marsh-willow": 0.52, "marsh-cypress": 0.53, "marsh-mangrove": 0.5, "marsh-alder": 0.5,
+    "snow-pine": 0.37, "snow-spruce": 0.37, "snow-larch": 0.36, "snow-oak": 0.52,
+}
+# What stays bare, so that a deposit is still told apart by its color.
+BARE = ("ore", "amethyst", "iris geode", "mineral amethyst")
 OVERLAY_COVER = {"orc": 0.68, "fairy": 0.54, "dwarf": 0.54, "undead": 0.65, "tideborn": 0.62, "automata": 0.53}
 # Light strings on each headquarters, as points in sprite pixels from the anchor and the sag between them.
 STRINGS = {
@@ -193,29 +216,71 @@ def light_strings(scene, house):
 
 def render(scene, name, meta, preview):
     folder = RAW.parent / "samples" if preview else RAW
-    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).parent.mkdir(parents=True, exist_ok=True)
     use_gpu(scene)
     prepare(scene, scale=2 if preview else 4, preview=preview)
     scene.render.filepath = str(folder / f"{name}.png")
     bpy.ops.render.render(write_still=True)
-    (folder / f"{name}.json").write_text(json.dumps(dict(meta, width=scene.render.resolution_x, height=scene.render.resolution_y)))
+    if meta is not None:
+        (folder / f"{name}.json").write_text(json.dumps(dict(meta, width=scene.render.resolution_x, height=scene.render.resolution_y)))
 
 
-def open_scene(name):
+def open_scene(name, frame=1):
     bpy.ops.wm.open_mainfile(filepath=str(SCENES / f"{name}.blend"))
-    bpy.context.scene.frame_set(1)
+    bpy.context.scene.frame_set(frame)
     return bpy.context.scene
 
 
-def scenery(asset, preview):
+def cover_of(asset):
+    """How much snow settles. Colorful leaves must stay recognizable, and a desert gets a dusting."""
+    trunkless = any(part in asset for part in ("-stump", "-ore", "-crystal"))
+    if asset.startswith("desert"):
+        return 0.45 if trunkless else 0.33
+    return 0.5 if "-stump" in asset else 0.58 if trunkless else COVER.get(asset, 0.45)
+
+
+def keep_bare():
+    for material in bpy.data.materials:
+        name = material.name.removeprefix("scenery ")
+        if name in BARE or name.startswith("amethyst"):
+            material["festival"] = True
+
+
+def snowed_scenery(asset, preview):
+    if asset in scenery.SAVED:
+        scene = open_scene(f"environment-{scenery.SAVED[asset]}")
+    else:
+        scenery.build(asset)
+        scene = C.setup_render(*scenery.frame_of(asset))
+    keep_bare()
+    lay_snow(cover_of(asset), alone=False, leaves=not any(part in asset for part in ("-ore", "-crystal")))
+    render(scene, f"scenery/{asset}", None, preview)
+
+
+def snowed_boulders(asset, preview):
+    if asset == "boulders":
+        scene = open_scene("environment-tile-rock")
+        for item in scene.objects:
+            if item.type == "MESH" and item.name.startswith("terrain tile"):
+                item.hide_render = True
+    else:
+        dressing.crag(int(asset[-1]) - 1, render=False)
+        scene = bpy.context.scene
+    lay_snow(0.62, alone=False)
+    render(scene, f"terrain/{asset}", None, preview)
+
+
+def prop(asset, preview):
     scene = open_scene(f"environment-{asset}")
-    lay_snow(COVER[asset], alone=False, leaves=True)
+    lay_snow(PROPS[asset], alone=False, leaves=asset == "sapling")
     render(scene, asset, {}, preview)
 
 
 def building(asset, preview):
-    scene, house = open_scene(f"building-{asset}"), asset.split("-")[0]
-    lay_snow(OVERLAY_COVER[house], alone=True)
+    # The raised gate is the sixth pose of its scene.
+    scene = open_scene(f"building-{asset.removesuffix('-open')}", 6 if asset.endswith("-open") else 1)
+    house = asset.split("-")[0]
+    lay_snow(SPECIALISTS.get(asset) or OVERLAY_COVER[house], alone=True)
     lights = light_strings(scene, house) if asset.endswith("-hq") else []
     render(scene, f"snow-{asset}", {"lights": lights}, preview)
 
@@ -234,16 +299,21 @@ def great_tree(faction, preview):
 
 
 def main():
-    buildings = [f"{house}-{role}" for house in HOUSES.values() for role in ROLES]
-    every = [*SCENERY, *buildings, *(f"tree-{faction}" for faction in HOUSES)]
+    buildings = [*(f"{house}-{role}" for house in HOUSES.values() for role in ROLES), *SPECIALISTS]
+    every = [*SCENERY, *BOULDERS, *PROPS, *buildings, *(f"tree-{faction}" for faction in HOUSES)]
     parser = argparse.ArgumentParser()
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--asset", nargs="+", choices=every, default=[])
+    parser.add_argument("--biome", nargs="+", choices=BIOMES, default=[])
     parser.add_argument("--sample", action="store_true", help="a quick preview in raw/samples")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
-    for asset in every if args.all else args.asset:
+    for asset in every if args.all else [*args.asset, *(name for name in SCENERY if name.split("-")[0] in args.biome)]:
         if asset in SCENERY:
-            scenery(asset, args.sample)
+            snowed_scenery(asset, args.sample)
+        elif asset in BOULDERS:
+            snowed_boulders(asset, args.sample)
+        elif asset in PROPS:
+            prop(asset, args.sample)
         elif asset in buildings:
             building(asset, args.sample)
         else:

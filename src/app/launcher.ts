@@ -5,6 +5,7 @@ import { MatchRecorder } from '../core/replays';
 import { createScenario, scenarioSessionForState } from '../core/scenarios';
 import type { SessionPlanning } from '../core/session-storage';
 import { ArtPrefetcher, battleArtUrls } from '../game/ArtPrefetch';
+import { festive } from '../game/SnowedScenery';
 import type { OnlineMatchConnection } from '../online/client';
 import type { OnlineRenderState } from '../online/render-state';
 import type { ChronicleData } from '../report/chronicle';
@@ -94,7 +95,7 @@ export class Launcher {
 
   async warmArt() {
     const { menu } = this.app, manifest = await loadManifest();
-    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent], this.app.skirmish.land));
+    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent], this.app.skirmish.land, festive()));
   }
 
   private panels() { return this.app.battlePanels ??= mountBattlePanels(this.app, loadedEngine()!.panels); }
