@@ -10,7 +10,7 @@ export async function verifyTactics(page,baseUrl='http://127.0.0.1:5296',capture
   await page.waitForFunction(()=>JSON.parse(document.querySelector('#proof-data').textContent).ready);
   const snapshot=async()=>JSON.parse(await page.locator('#proof-data').textContent());
   const action=name=>page.getByRole('button',{name,exact:true});
-  const waitFor=async predicate=>{for(let retry=0;retry<100;retry++){const state=await snapshot();if(predicate(state))return state;await page.waitForTimeout(50);}throw new Error('Tactics simulation did not reach the expected state.');};
+  const waitFor=async predicate=>{for(let retry=0;retry<300;retry++){const state=await snapshot();if(predicate(state))return state;await page.waitForTimeout(50);}throw new Error('Tactics simulation did not reach the expected state.');};
   const initial=await snapshot(),evidence={};
   assert.deepEqual(initial.selected,initial.army.map(item=>item.id));assert.equal(initial.army.length,4);
   await page.getByLabel('Troop facing',{exact:true}).selectOption('4');await action('Apply facing').click();

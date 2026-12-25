@@ -82,6 +82,11 @@ try {
   const built = await walls(); assert(built > had, 'The line is ordered'); assert(await page.locator('.touch-task').isVisible(), 'Another line can follow');
   await button('Cancel').tap(); await wait(200); assert.equal(await page.locator('.touch-task').isVisible(), false); evidence.wallByFinger = built - had;
 
+  // The smallest phone still shows the whole menu button when the stores are full.
+  await page.setViewportSize({ width: 667, height: 375 }); await wait(400);
+  await page.evaluate(() => document.querySelectorAll('.resource b').forEach((node, index) => { if (index < 3) node.textContent = '4321'; }));
+  const menu = await page.locator('.touch-only', { hasText: 'Menu' }).boundingBox(); assert(menu.x + menu.width <= 667, `The menu button ends at ${menu.x + menu.width}`); evidence.menuOnSmallPhone = true;
+
   assert.deepEqual(errors, []);
   await writeFile(`${out}/proof.json`, JSON.stringify(evidence, null, 2)); console.log(JSON.stringify(evidence));
 } finally {
