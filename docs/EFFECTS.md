@@ -15,17 +15,17 @@ Shots, sparks, debris, fire, magic, living water and the light of the hour are d
 
 ## Rules to keep
 
-- **Time.** Where a particle is follows from its age in match time. A pause holds everything still and 8× needs no special case. A step back, a jump of more than 2.5 seconds, another level or another player's view clears everything.
-- **Secrets.** Events count only when the player sees the place, and an ability only when its user is visible too. A shell and its smoke are drawn only above ground in sight. Everything lies under the fog.
+- **Time.** Where a particle is follows from its age in match time. A pause holds everything still and 8× needs no special case. After the last stronghold falls the match stops, but effects run on behind the result. A step back, a jump of more than 2.5 seconds, another level or another player's view clears everything.
+- **Secrets.** Events count only when the player sees the place, and an ability only when its user is visible too. One used out of sight is not shown later. A shell and its smoke are drawn only above ground in sight. Everything lies under the fog.
 - **Readability.** Bars, badges and the fog are above all effects. Ownership marks are above dust and scorched ground. Night leaves at least 60% of the brightness.
-- **Comfort.** At most three bright flashes in any second of real time; the rest become a soft glow. A unit lights up at most once in 0.42 seconds. With reduced motion there is no shake, dust, birds, moving water or tumbling debris, and less than half of the particles.
+- **Comfort.** At most three bright flashes in any second of real time; the rest become a soft glow. A unit lights up at most once in 0.42 seconds of real time, also at 8×. With reduced motion there is no shake, dust, birds, moving water or tumbling debris, and less than half of the particles.
 - **Depth.** Every layer has one fixed depth, so a moving particle never makes Phaser sort the scene again.
 
 ## Settings
 
 **Display settings** offers the amount of effects, the shaking view, and dusk and night. The amount is Full (up to 700 particles), Reduced (380) or Low (160, without shake or birds). Only Full has moving water.
 
-Automatic starts at Full and measures 120 frames at a time. Above 24 ms on average it tries one level less. If that does not shorten the frames, the effects are not the cause and they return. Below 18.5 ms it climbs again, more slowly after each failure.
+Automatic starts at Full and measures 120 frames at a time. Above 24 ms on average it tries one level less. If that does not shorten the frames, the effects are not the cause and they return, and the next try waits twice as long. Below 18.5 ms it climbs again, more slowly after each failure.
 
 ## Cost
 

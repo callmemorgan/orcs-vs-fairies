@@ -164,6 +164,13 @@ describe('effect quality', () => {
     run(governor, 33.3, 2); expect(governor.level).toBe(2);
     run(governor, 33.3, 18); expect(governor.level).toBe(2);
   });
+  it('tries less and less often on a display that is always slow', () => {
+    const governor = new EffectGovernor();
+    let tries = 0;
+    for (let i = 0; i < 700; i++) { run(governor, 33.3, 1); if (governor.level < 2) tries++; }
+    expect(tries).toBeGreaterThan(1);
+    expect(tries).toBeLessThanOrEqual(7);
+  });
   it('ignores hidden pages', () => { const governor = new EffectGovernor(); run(governor, 900, 20); expect(governor.level).toBe(2); });
   it('remembers the choice and survives a damaged one', () => {
     const saved = new Map<string, string>(), storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
@@ -298,6 +305,38 @@ describe('the spectacle', () => {
     expect(after).toBeGreaterThan(before);
     spectacle.draw(frame(state, { now: state.time + 0.15 }));
     expect(spectacle.status.particles).toBeLessThanOrEqual(after + 2);
+  });
+  it('says nothing about an ability used out of sight', () => {
+    const { scene } = fakeScene(), spectacle = new Spectacle(scene, art(), new EffectPreferences(), false), state = battle();
+    const caster = state.entities.find(e => e.side === 1 && e.role === 'special')!;
+    state.entities = [caster];
+    const draw = (after: number, shown = [caster]) => spectacle.draw(frame(state, { now: state.time + after, shown }));
+    draw(0); draw(0.05); draw(0.1, []);
+    caster.abilityReadyAt = state.time + 22;
+    draw(0.15, []); draw(0.2); draw(0.25);
+    expect(spectacle.status.particles).toBe(0);
+    caster.abilityReadyAt = state.time + 44;
+    draw(0.3);
+    expect(spectacle.status.particles).toBeGreaterThan(0);
+  });
+  it('lights a body up at most three times a second of real time, also at 8x', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    try {
+      const { scene } = fakeScene(), runtime = art(), spectacle = new Spectacle(scene, runtime, new EffectPreferences(), false), state = battle();
+      const source = state.entities.find(e => e.side === 0 && e.role === 'melee')!, target = state.entities.find(e => e.side === 1 && e.kind === 'unit')!, at = project(target.x, target.y);
+      let lit = 0, before = false;
+      for (let i = 0; i < 60; i++) {
+        clock.mockReturnValue(1000 + i * 1000 / 60);
+        spectacle.draw(frame(state, { now: state.time + i * 8 / 60 }));
+        const shown = vi.mocked(runtime.react).mock.calls.length > 0;
+        if (shown && !before) lit++;
+        before = shown;
+        vi.mocked(runtime.react).mockClear();
+        spectacle.attack(source, target, at, at, state.time + i * 8 / 60);
+      }
+      expect(lit).toBeGreaterThan(1);
+      expect(lit).toBeLessThanOrEqual(3);
+    } finally { clock.mockRestore(); }
   });
   it('draws nothing for events outside the picture', () => {
     const { scene } = fakeScene(), spectacle = new Spectacle(scene, art(), new EffectPreferences(), false), state = battle(), [unit] = state.entities;

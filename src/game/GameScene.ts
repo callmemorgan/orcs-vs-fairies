@@ -200,6 +200,7 @@ export default class GameScene extends Phaser.Scene {
   private remoteEventTick=-1;
   private remoteFrameAt=0;
   private effectTime=0;
+  private afterMatch=0;
   private blueprints:readonly ConstructionBlueprint[]=[];
   private blueprintSide:Side=0;
   private blueprintPlacement:{role:BuildingRole;point:(point:Vec)=>void;cancel:()=>void}|undefined;
@@ -977,8 +978,10 @@ export default class GameScene extends Phaser.Scene {
   }
   /** What the battle throws up, and the light of the hour. */
   private drawSpectacle(){
+    // The clock stops with the match, but the last stronghold still has to fall.
+    if(this.state.winner===null&&!this.state.draw)this.afterMatch=0;else if(!this.photoMode)this.afterMatch+=this.frameSeconds;
     // Online frames arrive in steps. Effects move on between them, but never back.
-    const ahead=this.remote?Math.min(.12,(performance.now()-this.remoteFrameAt)/1000):0,past=this.effectTime-this.renderTime-ahead,now=this.effectTime=this.remote&&past>0&&past<.25?this.effectTime:this.renderTime+ahead;
+    const lead=this.remote?Math.min(.12,(performance.now()-this.remoteFrameAt)/1000):0,ahead=lead+this.afterMatch,past=this.effectTime-this.renderTime-ahead,now=this.effectTime=this.remote&&past>0&&past<.25?this.effectTime:this.renderTime+ahead;
     const state=this.state,shown=this.visibleEntities,at=this.renderCoords,view=this.cameraBounds();
     this.spectacle?.draw({state,level:this.viewLevel,side:this.viewSide,now,shown,at,view,project,unproject,sees:place=>isVisible(state,this.viewSide,place.x,place.y,place.level??0)});
     this.livingWater?.draw(!REDUCED_MOTION&&this.spectacle?.level===2,!!this.terrainPainter?.active,this.waterTiles,view,state,this.ambience?.time??0);

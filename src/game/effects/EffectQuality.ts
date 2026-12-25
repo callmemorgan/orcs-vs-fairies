@@ -53,8 +53,8 @@ export const EFFECT_LEVELS = [{ amount: 0.25, limit: 160 }, { amount: 0.55, limi
 
 /** Frames in one measurement. Slower than SLOW on average is too slow, faster than FAST leaves room for more. */
 const WINDOW = 120, SLOW = 24, FAST = 18.5;
-/** Measurements to wait after finding that fewer effects do not help. */
-const PATIENCE = 20;
+/** Measurements to wait after finding that fewer effects do not help. Each time in a row doubles it, so that a slow display does not blink. */
+const PATIENCE = 20, MOST_PATIENCE = 160;
 
 /**
  * Chooses the level for the "auto" setting from the time between frames. It tries one level less when frames run
@@ -68,6 +68,7 @@ export class EffectGovernor {
   private wait = 0;
   private good = 0;
   private climb = 6;
+  private patience = PATIENCE;
 
   /** Call once per drawn frame with the milliseconds since the last one. */
   record(milliseconds: number): void {
@@ -82,7 +83,8 @@ export class EffectGovernor {
 
   private judge(average: number): void {
     if (this.before !== null) {
-      if (average > this.before * 0.92) { this.level = (this.level + 1) as EffectLevel; this.wait = PATIENCE; }
+      if (average > this.before * 0.92) { this.level = (this.level + 1) as EffectLevel; this.wait = this.patience; this.patience = Math.min(MOST_PATIENCE, this.patience * 2); }
+      else this.patience = PATIENCE;
       this.before = null;
       return;
     }

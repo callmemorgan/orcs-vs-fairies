@@ -32,6 +32,8 @@ const MARKS = 100;
 /** A longer step than this in match time is a jump, and what came before it is over. */
 const JUMP = 2.5;
 const BIRDS_EVERY = 18;
+/** Real milliseconds before the same body may light up again. */
+const BLINK = 420;
 
 export interface SpectacleFrame {
   state: GameState;
@@ -62,10 +64,11 @@ export class Spectacle {
   private readonly crumble: Crumble;
   private readonly flashes = new FlashLimit();
   private readonly steps = new Map<number, { x: number; y: number; foot: number }>();
-  private readonly struck = new Map<number, { born: number; dx: number; dy: number; glow: number }>();
+  private readonly struck = new Map<number, { born: number; real: number; dx: number; dy: number; glow: number }>();
   private readonly aimed = new Map<number, { point: Vec; born: number }>();
-  /** When each unit's ability is ready again, and when it was last shown being used. */
-  private readonly readyAt = new Map<number, number>();
+  /** When each unit's ability is ready again and in which picture it was last seen, and when it was last shown being used. */
+  private readonly readyAt = new Map<number, { ready: number; seen: number }>();
+  private picture = 0;
   private readonly shownCasts = new Map<number, number>();
   private frame?: SpectacleFrame;
   private seed = 1;
@@ -240,15 +243,17 @@ export class Spectacle {
   /** The body jerks away from the blow and lights up for a moment. */
   private recoil(target: Entity, angle: number, now: number, force: number): void {
     const last = this.struck.get(target.id);
-    // A crowd that hits one unit must not make it flicker.
-    if (last && now - last.born < 0.42 && now >= last.born) return;
+    // A crowd that hits one unit must not make it flicker, and neither must a replay that runs at 8x.
+    const real = performance.now();
+    if (last && real - last.real < BLINK) return;
     const push = this.still || target.kind === 'building' ? 0 : force * (target.role === 'siege' || target.role === 'cavalry' ? 1.6 : 3.2);
-    this.struck.set(target.id, { born: now, dx: Math.cos(angle) * push, dy: Math.sin(angle) * push * 0.6, glow: this.still ? 34 : target.kind === 'building' ? 26 : 74 });
+    this.struck.set(target.id, { born: now, real, dx: Math.cos(angle) * push, dy: Math.sin(angle) * push * 0.6, glow: this.still ? 34 : target.kind === 'building' ? 26 : 74 });
   }
   private react(now: number): void {
-    for (const [id, { born, dx, dy, glow: most }] of this.struck) {
+    const today = performance.now();
+    for (const [id, { born, real, dx, dy, glow: most }] of this.struck) {
       const share = (now - born) / 0.2;
-      if (share >= 1 || share < -0.5) { if (now - born > 0.42 || share < -0.5) this.struck.delete(id); continue; }
+      if (share >= 1 || share < -0.5) { if (today - real >= BLINK) this.struck.delete(id); continue; }
       const left = 1 - Math.max(0, share), glow = Math.round(left * most);
       this.art.react(`entity:${id}`, dx * left * left, dy * left * left, glow << 16 | Math.round(glow * 0.86) << 8 | Math.round(glow * 0.66));
     }
@@ -409,13 +414,15 @@ export class Spectacle {
 
   /** Abilities that arrived without an event, as orders in a replay do. A new waiting time gives them away. */
   private casts({ shown, at, state, now }: SpectacleFrame): void {
+    const last = this.picture++;
     for (const unit of shown) {
       if (unit.kind !== 'unit' || unit.hp <= 0) continue;
       const ready = Math.max(unit.abilityReadyAt ?? 0, unit.entrenchedAt ?? 0), before = this.readyAt.get(unit.id);
-      if (before === ready) continue;
-      this.readyAt.set(unit.id, ready);
+      this.readyAt.set(unit.id, { ready, seen: this.picture });
+      // One that comes back into sight may have used it where nobody was looking.
+      if (before?.seen !== last || ready <= before.ready) continue;
       const place = at.get(unit.id);
-      if (before !== undefined && ready > before && place && this.near({ x: place.wx, y: place.wy })) this.cast(unit, { x: place.wx, y: place.wy }, state, now);
+      if (place && this.near({ x: place.wx, y: place.wy })) this.cast(unit, { x: place.wx, y: place.wy }, state, now);
     }
   }
 
