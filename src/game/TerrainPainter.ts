@@ -63,7 +63,7 @@ export class TerrainPainter {
       this.upload(DRESSING_KEY, layers.dressing, state.width, state.height);
       this.width = state.width;
       this.height = state.height;
-      this.lying = snowOnLevel(this.snow, state.terrain, level);
+      this.lying = snowOnLevel(this.snow, state.terrain, level, state.world?.biome);
       this.createSurfaces(state.width, state.height);
       this.draw(this.bounds);
     } catch (error) {
@@ -81,6 +81,7 @@ export class TerrainPainter {
   /** Repaints what a terrain change affects. Returns false if a full paint is needed. */
   patch(state: GameState, level: number, hidden?: ReadonlySet<Side>): boolean {
     if (!this.active || !this.packed || !this.dressing || level !== this.level || state.width !== this.width || state.height !== this.height) return false;
+    if (snowOnLevel(this.snow, state.terrain, level, state.world?.biome) !== this.lying) return false;
     const layers = this.pack(state, level, hidden);
     if (!layers) return false;
     const areas = [changedArea(this.packed, layers.packed, state.width), changedArea(this.dressing, layers.dressing, state.width)];

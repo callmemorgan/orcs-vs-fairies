@@ -1,4 +1,5 @@
 import type { TerrainKind } from '../core/types';
+import type { Biome } from '../core/world-types';
 
 /** How far a flake drifts out of the window before it comes back on the other side. */
 const MARGIN = 64;
@@ -18,7 +19,8 @@ export function wrap(value: number, size: number): number {
 }
 
 /** No snow falls into caverns. A desert gets a dusting, and so does a map with snow valleys: units are slow there, so they must stand out. */
-export function snowOnLevel(snow: number, terrain: readonly TerrainKind[], level: number): number {
+export function snowOnLevel(snow: number, terrain: readonly TerrainKind[], level: number, biome?: Biome): number {
   if (!snow || level !== 0) return 0;
-  return terrain.includes('snow') || terrain.filter(kind => kind === 'sand').length > terrain.length * 0.35 ? snow * 0.5 : snow;
+  // Online, a tile that has not been explored counts as grass, so the biome decides first.
+  return biome === 'snow' || biome === 'desert' || terrain.includes('snow') || terrain.filter(kind => kind === 'sand').length > terrain.length * 0.35 ? snow * 0.5 : snow;
 }
