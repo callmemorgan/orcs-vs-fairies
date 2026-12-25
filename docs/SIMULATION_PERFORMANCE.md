@@ -45,8 +45,9 @@ CPU time of each step over the first 8,000 ticks, before and after the sections 
 | Large 3v3, seed 555 | 1.57 → 1.11 ms | 4.6 → 2.9 ms | 6.3 → 4.3 ms | 9.1 → 7.4 ms | 16.2 → 14.5 ms | 24 → 5 |
 | Huge, six players alone, seed 12 | 1.37 → 1.00 ms | 3.6 → 2.6 ms | 5.0 → 3.8 ms | 7.2 → 5.8 ms | 8.9 → 9.2 ms | 2 → 1 |
 | Huge 4v4, seed 4127 | 2.60 → 1.69 ms | 7.1 → 4.3 ms | 10.2 → 5.8 ms | 17.6 → 9.2 ms | 20.8 → 14.3 ms | 222 → 17 |
+| Huge 4v4, seed 9 | 2.42 → 1.59 ms | 7.0 → 4.0 ms | 9.9 → 5.8 ms | 16.6 → 9.5 ms | 19.4 → 16.2 ms | 218 → 21 |
 
-The huge 4v4 still misses the aim of 8 ms for 99.9% of its steps. In the small matches the longest step is often the first, which builds the grids.
+The huge 4v4 matches still miss the aim of 8 ms for 99.9% of steps, and one step in them took just over 16 ms. In the small matches the longest step is often the first, which builds the grids.
 
 CPU time of the main thread per frame in Chrome (production build, 1600 × 900, a 65 s run of the first scene and two of 20 s of the others), before and after:
 
