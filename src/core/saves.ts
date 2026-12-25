@@ -4,7 +4,7 @@ import { validateEconomyState } from './economy-validation';
 import { createEconomyState } from './economy-common';
 import { initializeTactics } from './tactics';
 import { initializeFactionSystems } from './faction-systems';
-import { normalizeAiConfig } from './ai-policy';
+import { AI_DIFFICULTIES, normalizeAiConfig } from './ai-policy';
 import { validateScenarioBinding } from './scenarios';
 import { validateSpecialists } from './specialist-validation';
 import { availableUnits, contentFactions, decodeContentBundle, decodeHistoricalContentBundle, migrateHistoricalContentBundle, entityDefinition, upgradesFor } from './content-registry';
@@ -178,7 +178,7 @@ function validate(envelope:unknown,version:1|2|3|4):void {
  const width=number(s.width,'state.width',8,256,true),height=number(s.height,'state.height',8,256,true),nextId=number(s.nextId,'state.nextId',1,MAX_ID,true);
  const levels=s.world===undefined?1:Array.isArray((s.world as RecordValue).levels)?((s.world as RecordValue).levels as unknown[]).length:0;if(levels<1||levels>2)bad('world.levels','expected1 or2 levels');
  const c:Context={version,state:s as unknown as GameState,levels,width,height,cells:width*height*levels,time:number(s.time,'state.time'),nextId,playerCount,maxEntities:version===1?4096:MAX_ENTITIES,entityIds:new Set(),entities:new Map(),resourceIds:new Set(),eventCount:0};
- if(version>=3)playersArray(s.aiConfigs,'state.aiConfigs',c,(v,p)=>{const config=object(v,p,['difficulty','personality','opening']);choice(config.difficulty,`${p}.difficulty`,['easy','normal','hard']);choice(config.personality,`${p}.personality`,['balanced','rush','fortify','expand','raid']);choice(config.opening,`${p}.opening`,['infantry-rush','tower-defense','fast-expansion','cavalry-raids']);});
+ if(version>=3)playersArray(s.aiConfigs,'state.aiConfigs',c,(v,p)=>{const config=object(v,p,['difficulty','personality','opening']);choice(config.difficulty,`${p}.difficulty`,AI_DIFFICULTIES);choice(config.personality,`${p}.personality`,['balanced','rush','fortify','expand','raid']);choice(config.opening,`${p}.opening`,['infantry-rush','tower-defense','fast-expansion','cavalry-raids']);});
  playersArray(s.controllers,'state.controllers',c,(v,p)=>choice(v,p,['human','ai','external']));choice(s.mapSize,'state.mapSize',['small','medium','large','huge']);number(s.mapVersion,'state.mapVersion',1,MAP_VERSION,true);
  list(s.terrain,'state.terrain',width*height,width*height).forEach((v,i)=>choice(v,`state.terrain[${i}]`,Object.keys(TERRAIN)));playersArray(s.starts,'state.starts',c,(v,p)=>point(v,p,c));flag(s.draw,'state.draw');number(s.tick,'state.tick',0,MAX_VALUE,true);number(s.time,'state.time');number(s.seed,'state.seed',0,0xffffffff,true);
  if(version>=2){

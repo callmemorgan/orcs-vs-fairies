@@ -8,6 +8,7 @@ const difficulties: Record<Difficulty, string> = {
   easy: 'Easy',
   normal: 'Normal',
   hard: 'Hard',
+  brutal: 'Brutal',
 };
 let nextId = 0;
 

@@ -21,21 +21,21 @@ function battle(difficulty:AiDifficulty='hard',mapSize:MapSize='medium',factionI
 }
 describe('AI modes in the running simulation',()=>{
  it('starts every difficulty with identical resources, troops, terrain and income',()=>{
-  const saves=(['easy','normal','hard'] as const).map(difficulty=>saveGame(createGame('orcs',4127,'fairies',{ai:[{difficulty},{difficulty}]})));
+  const saves=(['easy','normal','hard','brutal'] as const).map(difficulty=>saveGame(createGame('orcs',4127,'fairies',{ai:[{difficulty},{difficulty}]})));
   const withoutConfig=saves.map(save=>{const copy=structuredClone(save);delete (copy.state as Partial<typeof copy.state>).aiConfigs;return copy;});
-  expect(withoutConfig[1]).toEqual(withoutConfig[0]);expect(withoutConfig[2]).toEqual(withoutConfig[0]);
+  expect(withoutConfig[1]).toEqual(withoutConfig[0]);expect(withoutConfig[2]).toEqual(withoutConfig[0]);expect(withoutConfig[3]).toEqual(withoutConfig[0]);
   expect(saves.every(save=>save.state.incomeFactors.every(factor=>factor===1))).toBe(true);
  });
  it('uses the same gathering rate when given the same orders at each difficulty',()=>{
-  const states=(['easy','normal','hard'] as const).map(difficulty=>createGame('orcs',4127,'orcs',{controllers:['external','external'],ai:[{difficulty},{difficulty}]}));
+  const states=(['easy','normal','hard','brutal'] as const).map(difficulty=>createGame('orcs',4127,'orcs',{controllers:['external','external'],ai:[{difficulty},{difficulty}]}));
   for(const s of states){const worker=s.entities.find(e=>e.side===0&&e.role==='worker')!,node=s.resources.find(e=>e.kind==='wood')!;worker.x=node.x+1.1;worker.y=node.y;refreshVisibility(s);expect(issueCommand(s,0,{type:'gather',ids:[worker.id],target:node.id})).toBe(true);advance(s,20);}
   expect(states[1].players).toEqual(states[0].players);expect(states[2].players).toEqual(states[0].players);expect(states[0].players[0].wood).toBeGreaterThan(420);
  });
  it('changes real decision cadence and easy hesitation without changing simulation speed',()=>{
-  const states=(['easy','normal','hard'] as const).map(difficulty=>createGame('orcs',4127,'fairies',{controllers:['ai','external'],ai:[{difficulty}]}));
+  const states=(['easy','normal','hard','brutal'] as const).map(difficulty=>createGame('orcs',4127,'fairies',{controllers:['ai','external'],ai:[{difficulty}]}));
   for(const s of states)advance(s,15);
-  const turns=states.map(s=>captureRuntime(s).aiDecisionTurns[0]);expect(turns[0]).toBeLessThan(turns[1]);expect(turns[1]).toBeLessThan(turns[2]);
-  expect(states.map(s=>s.tick)).toEqual([300,300,300]);expect(turns[0]).toBeGreaterThanOrEqual(5);
+  const turns=states.map(s=>captureRuntime(s).aiDecisionTurns[0]);expect(turns[0]).toBeLessThan(turns[1]);expect(turns[1]).toBeLessThan(turns[2]);expect(turns[2]).toBeLessThan(turns[3]);
+  expect(states.map(s=>s.tick)).toEqual([300,300,300,300]);expect(turns[0]).toBeGreaterThanOrEqual(5);
  });
  it.each([['rush','barracks'],['expand','depot'],['raid','barracks']] as const)('commits the %s opening to a real %s foundation',(personality,role)=>{
   const s=createGame('orcs',4127,'fairies',{controllers:['external','external'],ai:[{personality}]});runAI(s,0);

@@ -13,7 +13,7 @@ const real = <T>(revision: string, name: string): T => JSON.parse(gunzipSync(rea
 const old = (version: number) => decodeReplay(readFileSync(`${process.cwd()}/tests/fixtures/legacy-replay-v${version}.json`, 'utf8'));
 
 describe('recordings from other rules', () => {
-  it.each(['4.0.2', '4.1.0', '4.2.0'].filter(revision => earlierRules(revision)))('describes a match from rules %s', revision => {
+  it.each(['4.0.2', '4.1.0', '4.2.0', '4.3.0'].filter(revision => earlierRules(revision)))('describes a match from rules %s', revision => {
     const end = real<{ time: number; tick: number; winner: number }>(revision, 'replay-result'), battle = readRecordedBattle(decodeReplay(real(revision, 'replay')));
     expect(battle).toMatchObject({ revision, mapSize: 'small', seed: 4127, mission: null, playable: true, players: [{ name: 'Ironclad', computer: true }, { side: 1 }] });
     expect(battle.reason).toContain(revision); expect(battle.reason).toContain(SIMULATION_REVISION); expect(battle.seconds).toBeCloseTo(end.time);
