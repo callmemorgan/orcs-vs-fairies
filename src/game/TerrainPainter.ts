@@ -9,6 +9,8 @@ import { SNOWED_GROUND } from './SnowedScenery';
 import { packDressing, type DressingInput } from './TerrainDressing';
 
 const MAP_KEY = '__ovf_terrain_map', DRESSING_KEY = '__ovf_terrain_dressing', NOISE_KEY = '__ovf_terrain_noise';
+/** What LivingWater reads: one texel per tile, and the noise that shapes the shore. */
+export const SHORE_TEXTURES = [MAP_KEY, NOISE_KEY] as const;
 /** Space around the map diamond, equal to the camera bounds set by GameScene. */
 const SIDE = 64, ABOVE = 160, BELOW = 160;
 const MAX_CHUNK = 4096;

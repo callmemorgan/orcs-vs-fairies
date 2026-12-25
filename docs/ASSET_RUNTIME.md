@@ -99,6 +99,7 @@ If WebGL or the sheet is unavailable, `ArtRuntime.ground` stamps the plain `tile
   Wounded creatures use the same bars and layout. A site that is being captured fills a bar in the color of whoever is taking it.
 - **Silhouettes** show selected units, and the one under the pointer, when a building or a deposit hides at least two of three points on their body. Trees fade instead, as described under [scenery](#scenery-by-biome).
 - **Ambience** ([Ambience](../src/game/Ambience.ts)) adds light on visible water, drifting cloud shadows (not in caverns) and life at finished buildings: smoke or steam from chimneys, motes around Fairy buildings, bubbles at Tideborn ones and wisps over Undead flames. `BUILDING_LIFE` holds their positions; measure them again if that art changes. At most 96 sprites per frame go to buildings. All of it, and the fog fade, is off when the system asks for reduced motion.
+- **Battle effects**, moving water and the light of the hour have [their own page](EFFECTS.md).
 
 [ResourceLook](../src/game/ResourceLook.ts) mirrors, sizes and tints each tree and deposit by its number, on top of the model that Scenery picks. `ArtRuntime.contains` applies the same mirroring and size, so clicks still follow the visible pixels. Mirroring expects the anchor in the middle of the canvas.
 

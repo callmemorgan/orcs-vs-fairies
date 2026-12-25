@@ -116,7 +116,16 @@ Point at one of your units to see its facing, the area behind its shield and nea
 on the ground. Open the tactics panel to see them for the whole selection.
 
 Water, cloud shadows and chimney smoke move gently. Turn on reduced motion in your
-system settings to switch these off, along with the fading of the fog.
+system settings to switch these off, along with the fading of the fog, the shaking view,
+marching dust and most of the debris.
+
+**Battle effects** sets how much smoke, sparks and debris a battle throws up. Automatic
+shows fewer when drawing is slow. Two more switches turn off the slight shake when shells
+land and buildings fall, and the dimmed light at dusk and night. See
+[battle effects](EFFECTS.md).
+
+While you aim an ability, a ring shows how far it reaches and another what it will cover:
+green where it can be used, red where it cannot.
 The choices apply to the battlefield and tactical map and persist on this device.
 They do not change simulation state, saves, replays or replay checksums.
 

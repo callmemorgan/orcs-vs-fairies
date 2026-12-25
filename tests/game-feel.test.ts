@@ -168,9 +168,9 @@ describe('presentation helpers', () => {
   });
   it('bounds combat effects and drops them when they end', () => {
     const effects = new CombatEffects(), g = new Proxy({}, { get: (_t, _k, self) => () => self }) as never;
-    for (let i = 0; i < 500; i++) effects.spark({ x: i, y: 0 }, 0xffffff, 10);
-    expect(effects.count).toBe(180);
-    effects.draw(g, 10.05, () => true); expect(effects.count).toBe(180);
+    for (let i = 0; i < 500; i++) effects.target({ x: i, y: 0 }, 40, 0xffffff, 10);
+    expect(effects.count).toBe(60);
+    effects.draw(g, 10.05, () => true); expect(effects.count).toBe(60);
     effects.draw(g, 11, () => true); expect(effects.count).toBe(0);
   });
   it('identifies the new rules for replays', () => { expect(SIMULATION_REVISION).toBe('4.3.0'); });

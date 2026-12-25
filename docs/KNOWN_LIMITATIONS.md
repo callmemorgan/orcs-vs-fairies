@@ -34,6 +34,12 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 - The simulation shares the browser's main thread with the interface. On large maps with many computer players a single step can still take more than 25 ms, which shows as a brief stutter. See [the measurements](SIMULATION_PERFORMANCE.md#measurements).
 - The [browser benchmark](PERFORMANCE_PROTOCOL.md) measures one 100-unit scene on the computer that runs it. It does not predict other hardware.
 
+## Battle effects
+
+- They were judged in Chrome on one computer. What the moving water costs a weak graphics chip was not measured; the automatic setting turns it off when frames run long.
+- The game reports who used an aimed ability, not where. An area aimed by somebody else, or in a replay, is shown at its user.
+- Lamps shine through a tree that stands in front of them.
+
 ## Sound
 
 - Everything is synthesised, without recorded instruments or voices. Units do not speak.
