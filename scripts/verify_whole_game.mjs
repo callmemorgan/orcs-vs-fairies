@@ -64,7 +64,7 @@ try {
   await button('Exit playback').tap(); await page.locator('.begin-match').waitFor(); evidence.replayOnPhone = true;
 
   // A wall by finger: one drag, then a second line from its corner by a tap.
-  await page.goto(`${origin}/?lab=1&faction=orcs&mapSize=small&ticks=2400`); await button('Return to battle').tap(); await wait(500);
+  await page.goto(`${origin}/?lab=1&faction=orcs&mapSize=small&seed=42&ticks=5400`); await button('Return to battle').tap(); await wait(500);
   const walls = () => page.evaluate(() => window.rts.state.entities.filter(({ side, role }) => side === 0 && role === 'wall').length), had = await walls();
   const worker = await page.evaluate(() => { const { state, camera: view } = window.rts; return state.entities.filter(({ side, role, hp }) => side === 0 && role === 'worker' && hp > 0)
     .map(({ x, y }) => [(1600 + (x - y) * 32 - view.x - view.width / 2) * view.zoom + view.width / 2, (80 + (x + y) * 16 - 8 - view.y - view.height / 2) * view.zoom + view.height / 2]); });
