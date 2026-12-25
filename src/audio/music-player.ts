@@ -1,6 +1,7 @@
 import { Composer, rehearse, type Bar, type Mood, type Note, type Style } from './composer';
 import { INSTRUMENTS, type Instrument } from './instruments';
-import { STYLES, type StyleId } from './styles';
+import { STYLES } from './styles';
+import type { StyleId } from './style-names';
 import { SoundBank } from './sound-bank';
 
 /** A bar is written this long before it sounds, which also covers a stall of the main thread. */
@@ -44,7 +45,8 @@ export class MusicPlayer {
   async prepare(mood: Mood): Promise<void> {
     const load = (notes: Iterable<Note>) => Promise.all(Array.from(notes, note => this.bank.loadNote(this.style.parts[note.part].instrument, note.midi)));
     await load(rehearse(this.style, [mood], 4));
-    void load(rehearse(this.style, MOODS, 24)).then(() => load(rehearse(this.style, ['victory', 'defeat'], 10)));
+    if (this.stopped) return;
+    void load(rehearse(this.style, MOODS, 24)).then(() => { if (!this.stopped) void load(rehearse(this.style, ['victory', 'defeat'], 10)); });
   }
   /** The recordings this style can use, for clearing out the others. */
   get wanted(): Set<string> {
@@ -62,11 +64,12 @@ export class MusicPlayer {
     // After a long stall the music carries on from here instead of rushing through what it missed.
     if (this.nextBar < now - .5) this.nextBar = now + .05;
     while (this.nextBar < until) {
-      const bar = this.composer.next(typeof mood === 'function' ? mood(this.nextBar) : mood), beat = 60 / bar.tempo;
+      const bar = this.composer.next(typeof mood === 'function' ? mood(this.nextBar) : mood), beat = 60 / bar.tempo, at = this.nextBar;
       this.quiet = this.composer.finished;
-      for (const note of bar.notes) this.play(note, this.nextBar + note.at * beat, note.beats * beat);
-      this.onBar?.(bar, this.nextBar);
+      // Move on first: a browser that refuses a note must not hear the same bar again on every tick.
       this.nextBar += bar.beats * beat;
+      for (const note of bar.notes) this.play(note, at + note.at * beat, note.beats * beat);
+      this.onBar?.(bar, at);
     }
   }
   /** The closing music has ended. */
@@ -136,7 +139,7 @@ export class MusicPlayer {
       tail = source.connect(lip);
       nodes.push(lip);
     }
-    const desk = this.desk(note.part), sway = seconds > .5 ? desk.vibrato?.depth : undefined;
+    const desk = this.desk(note.part), sway = seconds > .5 && source.detune ? desk.vibrato?.depth : undefined; // Older Safari has no detune.
     sway?.connect(source.detune);
     tail.connect(gain).connect(desk.level);
     source.start(start, offset);

@@ -53,12 +53,12 @@ export class EffectsPlayer {
   play(id: EffectId, { volume = 1, pan = 0, far = false }: Placement = {}, at = this.context.currentTime): boolean {
     const { group, gain: base, room, gap } = PLACES[id] ?? NATURE, { voices: limit, gap: spacing } = GROUPS[group], { context } = this;
     if (volume < .03 || at - (this.lastStart.get(group) ?? -Infinity) < spacing || at - (this.lastStart.get(id) ?? -Infinity) < gap) return false;
+    const buffer = this.bank.effect(id, this.random());
+    if (!buffer) return false;
     const company = [...this.voices.values()].filter(voice => voice.group === group).length;
     let loud = base * volume;
     if (company >= limit && !this.makeRoom(group, loud)) { this.dropped++; return false; }
     if (this.voices.size >= MAX_VOICES && !this.makeRoom(undefined, loud, GROUPS[group].rank)) { this.dropped++; return false; }
-    const buffer = this.bank.effect(id, this.random());
-    if (!buffer) return false;
     this.lastStart.set(group, at); this.lastStart.set(id, at);
     // Fighting voices share the space, so forty swords are not eight times as loud as five.
     if (group === 'melee' || group === 'shot') loud /= Math.sqrt(1 + company * .35);
@@ -88,15 +88,18 @@ export class EffectsPlayer {
       if (weight < least) { least = weight; quietest = source; }
     }
     if (!quietest || group && least >= loud) return false;
-    const { gain } = this.voices.get(quietest)!.gain;
+    this.fade(quietest);
+    return true;
+  }
+
+  /** Ends a voice without a click. It no longer counts, but its nodes stay until the fade is over. */
+  private fade(source: AudioBufferSourceNode) {
+    const now = this.context.currentTime, voice = this.voices.get(source)!, { gain } = voice.gain;
+    this.voices.delete(source);
     gain.setValueAtTime(gain.value, now);
     gain.linearRampToValueAtTime(0, now + .02);
-    const voice = this.voices.get(quietest)!, stolen = quietest;
-    // It no longer counts, but its nodes stay until the fade is over.
-    this.voices.delete(quietest);
-    stolen.onended = () => { for (const node of voice.nodes) node.disconnect(); };
-    stolen.stop(now + .03);
-    return true;
+    source.onended = () => { for (const node of voice.nodes) node.disconnect(); };
+    source.stop(now + .03);
   }
 
   private release(source: AudioBufferSourceNode) {
@@ -106,9 +109,14 @@ export class EffectsPlayer {
     source.onended = null;
     for (const node of voice.nodes) node.disconnect();
   }
+  /** Between two matches. */
   reset() {
-    for (const source of [...this.voices.keys()]) { try { source.stop(); } catch { /* It has already ended. */ } this.release(source); }
+    for (const source of [...this.voices.keys()]) this.fade(source);
     this.lastStart.clear();
   }
-  dispose() { this.reset(); this.far.disconnect(); }
+  dispose() {
+    for (const source of [...this.voices.keys()]) { try { source.stop(); } catch { /* It has already ended. */ } this.release(source); }
+    this.lastStart.clear();
+    this.far.disconnect();
+  }
 }

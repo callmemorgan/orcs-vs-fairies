@@ -6,7 +6,7 @@ import { Mixer } from './mixer';
 import { MusicPlayer } from './music-player';
 import { SoundBank } from './sound-bank';
 import type { SoundLevels } from './sound-settings';
-import type { StyleId } from './styles';
+import type { StyleId } from './style-names';
 
 const TICK_MS = 125;
 /** Ready before the first click or order. */
@@ -54,8 +54,9 @@ export class SoundEngine {
   setStyle(style: StyleId | undefined) {
     if (style === this.style) return;
     this.style = style;
-    if (style && style !== 'menu') for (const id of BATTLE) void this.bank.loadEffect(id);
+    // The worker makes one recording after another, so the opening bars come first.
     this.begin();
+    if (style && style !== 'menu') for (const id of BATTLE) void this.bank.loadEffect(id);
   }
   setMood(mood: Mood) {
     if (mood === this.mood) return;

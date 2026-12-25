@@ -5,6 +5,7 @@ import { EffectsPlayer, MAX_VOICES } from '../../src/audio/effects-player';
 import type { EffectId } from '../../src/audio/effects';
 import { Mixer } from '../../src/audio/mixer';
 import { MusicPlayer } from '../../src/audio/music-player';
+import { SoundEngine } from '../../src/audio/sound-engine';
 import { SoundBank } from '../../src/audio/sound-bank';
 import { DEFAULT_SOUND, SoundSettings } from '../../src/audio/sound-settings';
 import { Soundscape } from '../../src/audio/soundscape';
@@ -37,6 +38,19 @@ describe('effects', () => {
     expect(player.play('axe', { volume: 1 })).toBe(true);
     expect(player.activeVoices).toBe(7);
   });
+
+  it('fades what still sounds when a match closes', async () => {
+    const { raw, bank, player, live, end, sources } = desk();
+    await bank.loadEffect('collapse');
+    const quiet = live.size;
+    raw.currentTime = 1;
+    expect(player.play('collapse')).toBe(true);
+    player.reset();
+    expect(player.activeVoices).toBe(0);
+    expect(sources[0].stopped).toBeGreaterThan(1);
+    end();
+    expect(live.size).toBe(quiet);
+  });
 });
 
 describe('music', () => {
@@ -61,6 +75,32 @@ describe('music', () => {
     music.dispose();
     expect(live.size).toBe(before);
   });
+});
+
+it('does not start a bar over when the browser refuses a note', async () => {
+  const { context, raw, bank, mixer } = desk(), music = new MusicPlayer(context, bank, 'orcs', 1, mixer.music, mixer.musicRoom), begun: number[] = [];
+  await music.prepare('battle');
+  music.start(.1);
+  const { createBufferSource } = raw;
+  raw.createBufferSource = () => { throw new Error('No more voices'); };
+  expect(() => music.pump('battle')).toThrow();
+  raw.createBufferSource = createBufferSource;
+  music.onBar = (_bar, at) => begun.push(at);
+  raw.currentTime = 2;
+  music.pump('battle');
+  expect(begun[0]).toBeGreaterThan(1);
+  music.dispose();
+});
+
+it('makes the opening bars before the sounds of battle', async () => {
+  const { context } = desk(), asked: string[] = [], port = instantWorker(), post = port.postMessage;
+  port.postMessage = request => { asked.push(request.key); post(request); };
+  vi.stubGlobal('Worker', function () { return port; });
+  const engine = new SoundEngine(context, DEFAULT_SOUND);
+  try {
+    engine.setStyle('orcs');
+    expect(asked.findIndex(key => key.startsWith('i:'))).toBeLessThan(asked.indexOf('e:chop:0'));
+  } finally { engine.dispose(); vi.unstubAllGlobals(); }
 });
 
 describe('ambience', () => {
@@ -124,21 +164,30 @@ describe('soundscape', () => {
     sound.dispose();
   });
 
-  it('retries a refused start and sleeps in a hidden tab', async () => {
+  it('asks again when a browser refuses or ignores the first gesture', async () => {
+    const { sound, raw, opened } = setup();
+    // The press of a finger does not count in Chrome, and its request never settles.
+    raw.resume.mockImplementationOnce(() => new Promise(() => {})).mockRejectedValueOnce(new Error('Gesture blocked'));
+    press('pointerdown'); press('pointerup');
+    expect(raw.state).toBe('suspended');
+    press('click');
+    await vi.waitFor(() => expect(raw.state).toBe('running'));
+    press('keydown');
+    expect(raw.resume).toHaveBeenCalledTimes(3);
+    expect(opened).toHaveBeenCalledTimes(1);
+    sound.dispose();
+  });
+
+  it('sleeps in a hidden tab', async () => {
     const { sound, raw } = setup();
-    raw.resume.mockRejectedValueOnce(new Error('Gesture blocked'));
-    press(); press();
-    expect(raw.resume).toHaveBeenCalledTimes(1);
-    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
     press();
-    expect(raw.resume).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(raw.state).toBe('running'));
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     document.dispatchEvent(new Event('visibilitychange'));
     expect(raw.suspend).toHaveBeenCalledTimes(1);
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(raw.resume).toHaveBeenCalledTimes(3);
+    expect(raw.resume).toHaveBeenCalledTimes(2);
     hidden.mockRestore();
     sound.dispose();
   });

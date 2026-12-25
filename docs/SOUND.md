@@ -18,7 +18,7 @@ Only what the player can see makes a sound, so nothing gives away a hidden enemy
 | --- | --- |
 | `soundscape.ts` | The door to everything else: the first gesture, muting, hidden tabs, and loading the engine |
 | `sound-engine.ts` | The running parts and the timer that drives them |
-| `styles.ts`, `composer.ts` | The scores as data, and the composer that turns them into bars |
+| `styles.ts`, `style-names.ts`, `composer.ts` | The scores as data, their names, and the composer that turns them into bars |
 | `music-player.ts` | Plays the bars, about a second ahead of time |
 | `instruments.ts`, `effects.ts`, `dsp.ts` | Recipes for each recording, and the arithmetic they share |
 | `render.worker.ts`, `sound-bank.ts` | Makes recordings in a worker on first use and keeps them |

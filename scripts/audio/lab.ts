@@ -6,7 +6,8 @@ import { Mixer } from '../../src/audio/mixer';
 import { MusicPlayer } from '../../src/audio/music-player';
 import { SoundBank } from '../../src/audio/sound-bank';
 import { DEFAULT_SOUND, type SoundLevels } from '../../src/audio/sound-settings';
-import { STYLES, type StyleId } from '../../src/audio/styles';
+import { STYLES } from '../../src/audio/styles';
+import type { StyleId } from '../../src/audio/style-names';
 
 /** One rendering. Every field except the length is optional. */
 export interface SoundSpec {

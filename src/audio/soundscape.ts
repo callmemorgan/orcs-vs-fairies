@@ -4,8 +4,10 @@ import type { EffectId } from './effects';
 import type { Placement } from './effects-player';
 import type { SoundEngine } from './sound-engine';
 import { soundSettings, type SoundLevels, type SoundSettings } from './sound-settings';
-import type { StyleId } from './styles';
+import type { StyleId } from './style-names';
 
+/** A press of a finger, Escape or Shift does not count as permission yet, but lifting the finger or the next key does. */
+const GESTURES = ['pointerdown', 'pointerup', 'click', 'keydown'] as const;
 type Load = () => Promise<{ SoundEngine: new (context: AudioContext, levels: Readonly<SoundLevels>) => SoundEngine }>;
 
 /**
@@ -16,7 +18,6 @@ export class Soundscape {
   private context?: AudioContext;
   private engine?: SoundEngine;
   private loading?: Promise<void>;
-  private resuming?: AudioContext;
   private unavailable = false;
   private installed = false;
   private style: StyleId | undefined;
@@ -33,8 +34,7 @@ export class Soundscape {
   install(): boolean {
     if (this.installed || typeof document === 'undefined') return false;
     this.installed = true;
-    document.addEventListener('pointerdown', this.gesture, true);
-    document.addEventListener('keydown', this.gesture, true);
+    for (const type of GESTURES) document.addEventListener(type, this.gesture, true);
     document.addEventListener('click', this.click, true);
     document.addEventListener('visibilitychange', this.visibility);
     this.unsubscribe = this.settings.subscribe(levels => {
@@ -74,10 +74,8 @@ export class Soundscape {
     } catch { this.close(); this.unavailable = true; }
   }
   private resume() {
-    const { context } = this;
-    if (!context || context.state === 'running' || this.resuming === context) return;
-    this.resuming = context;
-    void context.resume().catch(() => { /* A later gesture can try again. */ }).finally(() => { if (this.resuming === context) this.resuming = undefined; });
+    // Chrome leaves a refused request pending for good, so every gesture asks anew.
+    if (this.context?.state !== 'running') void this.context?.resume().catch(() => { /* A later gesture can try again. */ });
   }
   private fetch() {
     const { context } = this;
@@ -97,7 +95,8 @@ export class Soundscape {
   play(id: EffectId, placement?: Placement): boolean {
     if (this.context?.state !== 'running') return false;
     this.lastCueAt = performance.now();
-    return this.engine?.play(id, placement) ?? false;
+    // Trouble with the sound must not stop the match.
+    try { return this.engine?.play(id, placement) ?? false; } catch { return false; }
   }
   reset() { this.mood = 'calm'; this.engine?.reset(); }
 
@@ -116,14 +115,13 @@ export class Soundscape {
   private close() {
     this.engine?.dispose(); this.engine = undefined;
     const { context } = this;
-    this.context = this.resuming = undefined;
+    this.context = undefined;
     if (context && context.state !== 'closed') void context.close().catch(() => {});
   }
   dispose() {
     if (this.installed) {
       this.installed = false;
-      document.removeEventListener('pointerdown', this.gesture, true);
-      document.removeEventListener('keydown', this.gesture, true);
+      for (const type of GESTURES) document.removeEventListener(type, this.gesture, true);
       document.removeEventListener('click', this.click, true);
       document.removeEventListener('visibilitychange', this.visibility);
       this.unsubscribe?.();

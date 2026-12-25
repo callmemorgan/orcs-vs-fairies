@@ -2,7 +2,7 @@ import type { Surroundings } from '../audio/ambience-player';
 import type { EffectId } from '../audio/effects';
 import { MatchMood } from '../audio/match-mood';
 import { soundscape as shared, type Soundscape } from '../audio/soundscape';
-import { styleFor } from '../audio/styles';
+import { styleFor } from '../audio/style-names';
 import { ABILITIES } from '../core/content';
 import { unitFor } from '../core/content-registry';
 import { environmentPhase } from '../core/environment';

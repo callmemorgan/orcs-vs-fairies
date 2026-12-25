@@ -1,4 +1,5 @@
 import type { Phrase, Style } from './composer';
+import type { StyleId } from './style-names';
 
 const AEOLIAN = [0, 2, 3, 5, 7, 8, 10], PHRYGIAN = [0, 1, 3, 5, 7, 8, 10], DORIAN = [0, 2, 3, 5, 7, 9, 10];
 const LYDIAN = [0, 2, 4, 6, 7, 9, 11], MIXOLYDIAN = [0, 2, 4, 5, 7, 9, 10], HARMONIC = [0, 2, 3, 5, 7, 8, 11], MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -232,12 +233,4 @@ const elderwood: Style = {
   },
 };
 
-export const STYLES = { orcs: ironclad, fairies: wildCourt, dwarves: deepforge, undead: ashenHost, tideborn, automata, menu: elderwood } as const satisfies Record<string, Style>;
-export type StyleId = keyof typeof STYLES;
-
-/** Factions from mods borrow the music of a built-in one, always the same for the same name. */
-export function styleFor(faction: string): StyleId {
-  if (Object.hasOwn(STYLES, faction)) return faction as StyleId;
-  const choices = Object.keys(STYLES).filter(id => id !== 'menu') as StyleId[];
-  return choices[[...faction].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 5) % choices.length];
-}
+export const STYLES = { orcs: ironclad, fairies: wildCourt, dwarves: deepforge, undead: ashenHost, tideborn, automata, menu: elderwood } as const satisfies Record<StyleId, Style>;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Composer, settle, type Mood, type Style } from '../../src/audio/composer';
-import { STYLES, styleFor } from '../../src/audio/styles';
+import { STYLES } from '../../src/audio/styles';
+import { styleFor } from '../../src/audio/style-names';
 
 const styles = Object.entries(STYLES) as [string, Style][];
 const moods: Mood[] = ['calm', 'tension', 'battle', 'victory', 'defeat'];
