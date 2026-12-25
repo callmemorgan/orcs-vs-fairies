@@ -32,6 +32,7 @@ vi.mock('../src/game/ArtRuntime', () => ({ default: class {
 } }));
 vi.mock('../src/game/GameAudio', () => ({ default: class { play() {} event() {} follow() {} dispose() {} reset() {} } }));
 import GameScene, { project } from '../src/game/GameScene';
+import { setInput, touchInput } from '../src/ui/touch-mode';
 
 const scenes: GameScene[] = [];
 afterEach(() => { for (const scene of scenes.splice(0)) scene.events.emit('shutdown'); vi.restoreAllMocks(); document.body.replaceChildren(); });
@@ -146,5 +147,48 @@ describe('camera', () => {
     window.dispatchEvent(new MouseEvent('mousemove', { clientX: 0, clientY: 300 }));
     settle(5); expect(camera.scrollX).toBeCloseTo(start + 48, 5);
     key('F8'); settle(10); expect(camera.scrollX).toBeLessThan(start + 48);
+  });
+});
+
+describe('touch', () => {
+  afterEach(() => setInput('mouse'));
+  function touching() {
+    const parts = setup(), { scene } = parts, canvas = scene.game.canvas; let clock = 1000;
+    const send = (type: string, x: number, y: number, id = 1) => {
+      const event = new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, cancelable: true });
+      Object.defineProperty(event, 'timeStamp', { value: clock }); canvas.dispatchEvent(event); return event;
+    };
+    const tap = (at: { x: number; y: number }) => { const p = project(at.x, at.y); clock += 900; send('pointerdown', p.x, p.y); clock += 40; send('pointerup', p.x, p.y); };
+    return { ...parts, send, tap, pass: (ms: number) => { clock += ms; } };
+  }
+  it('selects with a tap, orders with the next one, and never passes the finger on as a mouse', () => {
+    const { scene, accepts, tap, send, soldier } = touching();
+    tap(soldier); expect(scene.selected).toEqual([soldier.id]); expect(accepts).not.toHaveBeenCalled();
+    tap({ x: 14, y: 14 }); expect(accepts).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'move', ids: [soldier.id], queued: false }));
+    touchInput.adding = true; tap({ x: 15, y: 13 }); expect(accepts).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'move', queued: true }));
+    expect(send('pointerdown', 0, 0).defaultPrevented).toBe(true); expect(document.documentElement.dataset.input).toBe('touch');
+  });
+  it('attack-moves once, then goes back to plain orders', () => {
+    const { scene, accepts, tap, soldier } = touching();
+    tap(soldier); scene.beginAttackMove(); expect(scene.touchTask).toBe('attack');
+    tap({ x: 14, y: 14 }); expect(accepts.mock.calls.at(-1)![0].type).toBe('attackMove'); expect(scene.touchTask).toBeNull();
+    tap({ x: 14, y: 14 }); expect(accepts.mock.calls.at(-1)![0].type).toBe('move');
+  });
+  it('selects all of a kind with two quick taps and a box after a hold', () => {
+    const { scene, send, pass, soldier, far, archer, worker, other } = touching(), p = project(soldier.x, soldier.y);
+    for (let i = 0; i < 2; i++) { send('pointerdown', p.x, p.y); pass(40); send('pointerup', p.x, p.y); pass(100); }
+    expect(scene.selected).toEqual([soldier.id, far.id]);
+    const a = project(worker.x, worker.y), b = project(other.x, other.y); pass(1000); scene.clearSelection();
+    send('pointerdown', Math.min(a.x, b.x) - 15, Math.min(a.y, b.y) - 20); pass(400);
+    send('pointermove', Math.max(a.x, b.x) + 15, Math.max(a.y, b.y) + 8); pass(20); send('pointerup', Math.max(a.x, b.x) + 15, Math.max(a.y, b.y) + 8);
+    expect(scene.selected).toEqual([soldier.id, archer.id]); // A mixed box takes the soldiers, as with the mouse.
+  });
+  it('places a building only after the outline is confirmed', () => {
+    const { scene, accepts, tap, worker } = touching();
+    tap(worker); scene.setBuildRole('depot'); scene.update(0, 16);
+    expect(scene.touchTask).toBe('place'); expect(scene.touch!.outline).not.toBeNull();
+    tap({ x: 13.2, y: 13.4 }); expect(accepts).not.toHaveBeenCalled(); expect(scene.touch!.outline!.valid).toBe(true);
+    scene.touch!.confirm(); expect(accepts).toHaveBeenCalledWith(expect.objectContaining({ type: 'build', role: 'depot', x: 13.5, y: 13.5 }));
+    expect(scene.touchTask).toBeNull(); expect(scene.touch!.outline).toBeNull();
   });
 });

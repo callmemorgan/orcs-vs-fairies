@@ -4,8 +4,9 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 
 ## Devices and browsers
 
-- Battles need a mouse and a keyboard. A touch-only visitor gets a notice and can look around, but there are no touch controls.
-- The interface is made for 1280 × 720 and larger. Narrower windows keep every control reachable, but little of the battlefield.
+- Touch was tested in Chrome with imitated fingers at the sizes of two tablets and two phones, never on a real device. How warm a phone gets, or how smoothly it draws a large battle, is not known.
+- A phone has to be held sideways. The map and scenario editor, the settlement and economy dialogs and the online lobby open by touch, but were laid out for a larger screen.
+- With a mouse, the interface is made for 1280 × 720 and larger. Narrower windows keep every control reachable, but little of the battlefield.
 - The browser checks and screenshots all use Chrome or Chromium. Firefox and Safari are not tested.
 - The sharpness of the picture, up to 2×, is chosen when a match starts. After moving to a display with another scale, start a new match.
 - Tall trees and roofs can hide units. Marks and silhouettes help, but clicking a unit in a crowd behind them is harder.

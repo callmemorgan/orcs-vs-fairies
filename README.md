@@ -2,7 +2,7 @@
 
 A real-time strategy game that runs in the browser. Pick one of six factions, build a settlement, gather wood, ore and crystal, advance through three ages and destroy every enemy stronghold. Fight computer players, play missions and a conquest campaign, or meet other people online.
 
-**[Play it now](https://orcs-v-fairies.morganafaye.dev)** on a computer with a mouse, a keyboard and a screen of at least 1280 × 720.
+**[Play it now](https://orcs-v-fairies.morganafaye.dev)** on a computer, best with a screen of at least 1280 × 720, on a tablet, or on a phone held sideways.
 
 ![An Ironclad settlement under attack](docs/battlefield.webp)
 
@@ -30,6 +30,8 @@ A seed reproduces the terrain and resources of a map. Maps are 36, 48, 64 or 88 
 | Whole army, next idle worker | F2, period |
 | Camera | Arrows, W/S/D, middle-drag, mouse wheel, minimap |
 | Headquarters, last alert | Space, E |
+
+On a touch screen, drag to move the view and pinch to zoom. Tap a unit to select it, tap twice for all of its kind, and tap the ground or a target to give the order that fits. Hold a finger still and then drag to select everyone in a box. A strip of buttons holds the rest, and holding any button explains it. The [interface guide](docs/INTERFACE.md#touch) has the details.
 
 Every key can be changed under **Controls**. Right-click with a headquarters or barracks selected to set its rally point; new workers start gathering when it is on a deposit. Hover any command for its cost, shortcut and the reason it is unavailable. **Technologies** shows the three ages, explained in [three ages](docs/THREE_AGES.md). The [interface guide](docs/INTERFACE.md) covers the start screen, the tool rail, replays and online matches.
 

@@ -6,6 +6,7 @@ import { savesData } from '../game/data-saver';
 import { mountHud } from '../ui/Hud';
 import { mountReplayBar } from '../ui/ReplayBar';
 import type { SkirmishOptions } from '../ui/SkirmishOptions';
+import { mountTouchControls } from '../ui/TouchControls';
 import { mountWorldTools } from '../ui/WorldTools';
 import { ActiveMatch } from './active-match';
 import type { App } from './app';
@@ -67,7 +68,7 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
   app.packages = new PackageBadge(app);
   const destinations = mountDestinations(app);
   app.photo = new PhotoControls(app);
-  const worldTools = mountMatchWorldTools(app), replayBar = mountMatchReplayBar(app);
+  const worldTools = mountMatchWorldTools(app), replayBar = mountMatchReplayBar(app), touchControls = mountMatchTouchControls(app);
   installDiagnostics(app);
   if (pageOptions.qa) reportToDevelopmentServer(app);
 
@@ -86,6 +87,7 @@ export function mountApplication({ setupHost, aiOptions, biome, ...page }: Appli
     app.battlePanels?.update();
     worldTools.update();
     replayBar.update();
+    touchControls.update();
   }
   setInterval(update, UPDATE_INTERVAL_MS);
 
@@ -127,6 +129,16 @@ function mountMatchWorldTools({ root, match, online, shell }: App) {
     select: ids => match.scene?.selectEntities(ids),
     center: point => match.scene?.centerOn(point.x, point.y),
     notice: shell.notice,
+  });
+}
+
+function mountMatchTouchControls({ root, match, modals, online, sessionTools, shell }: App) {
+  return mountTouchControls({
+    root, toolbar: sessionTools.toolbar,
+    scene: () => match.scene,
+    canPause: () => !online.connection,
+    notice: shell.notice, explain: shell.explain, hideTooltip: shell.hideTooltip,
+    onHelp: open => modals.set('touch-help', open),
   });
 }
 

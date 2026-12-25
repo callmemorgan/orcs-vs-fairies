@@ -1,5 +1,6 @@
 import { FACTIONS } from '../core/content';
 import type { BuiltinFactionId, FactionId } from '../core/types';
+import { touchInput } from './touch-mode';
 import './loading-screen.css';
 
 export interface LoadingScene {
@@ -26,8 +27,24 @@ export const LOADING_TIPS: readonly string[] = [
   'Hold position with {hold|H} to keep a line of defenders at a bridge or gate.',
 ];
 
+/** For players without a keyboard. */
+export const TOUCH_TIPS: readonly string[] = [
+  'Tap Idle to find a worker with nothing to do.',
+  'Tap Army to select every soldier you command.',
+  'Hold a finger still, then drag it to select everyone in a box.',
+  'Tap a unit twice to select every unit of its kind on screen.',
+  'Select your barracks, then tap the ground to choose where recruits gather.',
+  'Attack-move with Attack. Your army fights whatever it meets instead of marching past it.',
+  'Turn Add on to line orders up one after another, or to add units to your selection.',
+  'Hold a finger on any button to read what it does and what it costs.',
+  'Hold a place on the small map to send your selection there.',
+  'Build a depot before supply runs out, or recruitment stops.',
+  'Depots near trees and deposits shorten every trip your workers make.',
+  'Town Age opens advanced troops and new strongholds. Research it at your headquarters.',
+];
+
 export function loadingTip(index: number, keyFor?: LoadingScene['keyFor']): string {
-  const tip = LOADING_TIPS[((index % LOADING_TIPS.length) + LOADING_TIPS.length) % LOADING_TIPS.length];
+  const tips = touchInput.active ? TOUCH_TIPS : LOADING_TIPS, tip = tips[((index % tips.length) + tips.length) % tips.length];
   return tip.replace(/\{(\w+)\|([^}]+)\}/g, (_, action: string, fallback: string) => keyFor?.(action) || fallback);
 }
 

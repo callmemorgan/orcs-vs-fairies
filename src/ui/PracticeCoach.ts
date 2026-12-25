@@ -2,6 +2,7 @@ import { coachAdvice, createCoachMemory, dismissCoachAdvice } from '../core/coac
 import type { CoachAdvice, CoachMemory, CoachObservation, CoachTopic } from '../core/coach';
 import type { Vec } from '../core/types';
 import { GuideProgress, GUIDE_STORAGE_KEY } from './FirstMatchGuide';
+import { inputWords } from './touch-mode';
 import './practice-coach.css';
 
 /** Seconds of match time. A match first seen after this was loaded, and its opening is over. */
@@ -71,7 +72,8 @@ export function mountPracticeCoach(root: HTMLElement, callbacks: PracticeCoachCa
     }
     const title = `Step ${steps.indexOf(current) + 1} of ${steps.length}: ${current.title}`;
     if (guideTitle.textContent !== title) guideTitle.textContent = title;
-    if (guideText.textContent !== current.message) guideText.textContent = current.message;
+    const lesson = inputWords(current.message);
+    if (guideText.textContent !== lesson) guideText.textContent = lesson;
     guideFocus = { ids: current.entityIds, point: current.point }; guideShow.disabled = !callbacks.focus || !current.entityIds.length;
     guide.hidden = false; return true;
   }
