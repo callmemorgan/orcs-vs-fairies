@@ -13,8 +13,9 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 
 ## Rules and balance
 
-- The factions are close, not equal. In 1,080 games between computer players under rules 4.3.0 their share of wins ran from 46% to 54%, but Ironclad won 68% on large maps, and Wild Court 38% there. The second player won 56%. A hard commander beat a normal one in only 64 of 120 games. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
-- A brutal commander uses a third more computing time than a hard one. See [the measurements](SIMULATION_PERFORMANCE.md#measurements).
+- The factions are close, not equal. In 270 games between computer players under rules 4.4.0 their share of wins ran from 42% (Automata) to 58% (Ironclad), and on single map sizes from 23% to 63%, with only 30 games behind each of those. See the [balance sample](AI_SKIRMISH.md#balance-sample). It says little about matches between people.
+- The step from normal to hard is large: a hard commander won 45 of 48 games against a normal one.
+- Brutal commanders field more troops and cost about a third more computing time than hard ones. See [the measurements](SIMULATION_PERFORMANCE.md#measurements).
 - Pikes, cavalry and siege engines share their base statistics across factions. They differ in name, artwork, cavalry and siege abilities, and the Automata cavalry's shield.
 - Only two technology choices exclude each other: one for ranged troops and one for pikes.
 - A wall line holds at most 24 segments.

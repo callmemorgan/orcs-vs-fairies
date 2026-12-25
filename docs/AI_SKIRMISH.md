@@ -62,7 +62,31 @@ Since rules 4.4.0 all of these turn with the base or with the direction of trave
 
 ### Balance sample
 
-@@SAMPLE@@
+Normal, balanced commanders played 270 games under rules 4.4.0, three for every ordered pairing on small, medium and large maps, each on a seed of its own that played no part in tuning (787000 to 787179, and 820000 to 820089). Between the first 180 games and the last 90, two things changed: Gravecallers raise three bodies at once instead of two, and an army no longer halts for good within reach of its next leg.
+
+| Faction | Overall | Small | Medium | Large |
+| --- | --- | --- | --- | --- |
+| Ironclad | 58% | 60% | 57% | 57% |
+| Wild Court | 49% | 50% | 60% | 37% |
+| Deepforge | 52% | 43% | 50% | 63% |
+| Ashen Host | 48% | 50% | 50% | 43% |
+| Tideborn | 51% | 33% | 60% | 60% |
+| Automata | 42% | 63% | 23% | 40% |
+
+Overall figures rest on 90 games and map figures on 30, so differences below about 10 and 18 points mean little. Every game finished, the longest in 16 minutes. The first player won 143 of the 270, and 100 of another 216 between two commanders of the same faction: 243 of 486 together. Automata on medium maps are the weakest spot and deserve a larger sample.
+
+The levels on seeds of their own, on small, medium and large maps with factions and seats swapped:
+
+| Match | Games | Won by the stronger |
+| --- | --- | --- |
+| Hard against normal | 48 | 45 (94%) |
+| Brutal against hard | 48 | 39 (81%) |
+
+On small maps the first fights come before a larger economy pays: there brutal won 8 of 16 against hard, and 31 of 32 on the other two sizes.
+
+A script that plays like a beginner, with slow orders and one late army, won 18 of 24 games against an easy commander, on the same seeds on which it won 17 under rules 4.3.0.
+
+Strength changes in 4.4.0: Gravecallers raise up to three bodies (from two) within eight tiles (from six) every 14 seconds (from 22). Before, a commander's one or two Gravecallers spent half their lives waiting to cast again. No other unit changed.
 
 #### Rules 4.3.0
 
