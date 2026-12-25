@@ -21,13 +21,13 @@ type Call = readonly [sound: EffectId, everySeconds: number, loudness: number];
 const GUSTS: Partial<Record<Bed, number>> = { wind: 4, coldwind: 3.5, leaves: 3, canopy: 2.4, water: 3.4, spray: 2.6, laps: 5, rain: 5, drizzle: 3.2, drops: 4, cave: 6 };
 /** How closely a layer follows the shared gust, and the pitch in Hz up to which it opens in a strong one. The highs come last and leave first. */
 const AIR: Partial<Record<Bed, readonly [follow: number, open: number]>> = {
-  wind: [.8, 1500], leaves: [1.2, 5200], canopy: [2.6, 11000], water: [.35, 2400], spray: [1.5, 6500], laps: [0, 3000], rain: [.4, 4500], drizzle: [1.3, 10000], drops: [0, 9000],
+  wind: [.45, 1100], leaves: [.8, 5200], canopy: [1.9, 11000], water: [.35, 2400], spray: [1.5, 6500], laps: [0, 3000], rain: [.4, 4500], drizzle: [1.3, 10000], drops: [0, 9000],
 };
 const BEDS: readonly Bed[] = ['wind', 'coldwind', 'leaves', 'canopy', 'water', 'spray', 'laps', 'rain', 'drizzle', 'drops', 'crickets', 'cave'];
 
 const DAY: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls: readonly Call[] }>> = {
   temperate: { beds: { wind: .3, leaves: .1, canopy: .05 }, calls: [['rustle', 9, .3], ['finch', 9, .5], ['thrush', 13, .55], ['warbler', 24, .35]] },
-  forest: { beds: { wind: .21, leaves: .2, canopy: .12 }, calls: [['rustle', 5, .42], ['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
+  forest: { beds: { wind: .15, leaves: .17, canopy: .12 }, calls: [['rustle', 5, .42], ['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
   desert: { beds: { wind: .4 }, calls: [['dune', 11, .7]] },
   marsh: { beds: { wind: .2, crickets: .05, water: .14 }, calls: [['frog', 5, .5], ['drip', 7, .4], ['warbler', 26, .25]] },
   snow: { beds: { coldwind: .46 }, calls: [['ice', 17, .3]] },

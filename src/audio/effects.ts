@@ -162,7 +162,7 @@ const LIBRARY = {
     },
   },
   // Ranged attacks
-  arrow: { takes: 5, make: r => layered(.4, [knock(RATE, [[r.range(170, 215), 1, .09], [r.range(350, 440), .75, .06], [r.range(700, 860), .35, .035]], r, .002), 1], [crack(r, r.range(700, 900), .012, .002), .24], [burst(r, .24, 'band', r.range(1900, 2700), r.range(.12, .2), r.range(.03, .055), r.range(3, 5), 1400), r.range(.18, .3), .03]) },
+  arrow: { takes: 5, make: r => layered(.4, [knock(RATE, [[r.range(150, 185), 1, .07], [r.range(380, 460), .5, .04]], r, .006), .9], [crack(r, 780, .012, .002), .22], [burst(r, .24, 'band', r.range(2100, 2500), .2, .05, 5, 1500), .28, .035]) },
   bolt: { takes: 5, make: r => layered(.38, [crack(r, r.range(250, 310), .045, .005), 1], [blow(r, 130, .08), .8], [burst(r, .2, 'band', 1700, .16, .03, 3, 900), .3, .03]) },
   musket: { takes: 5, make: r => saturate(layered(.8, [burst(r, .6, 'low', 5200, .26, .0006, .6, 380), 1.3], [thump(165, 48, .24), 1], [burst(r, .02, 'high', 2600, .01), .8]), 1.6) },
   harpoon: { takes: 5, make: r => layered(.46, [blow(r, 115, .11), .9], [knock(RATE, [[96, 1, .12], [290, .5, .06]], r, .008), .8], [burst(r, .32, 'band', 1200, .26, .05, 1.8, 520), .55, .03]) },

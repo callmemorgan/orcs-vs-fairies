@@ -65,9 +65,9 @@ const wildCourt: Style = {
   parts: {
     strings: { instrument: 'strings', mix: { calm: .14, tension: .22, battle: .17 }, room: .45, steady: true, play: { kind: 'pad', low: 55, voices: 4 } },
     ground: { instrument: 'cello', mix: { calm: .38, tension: .44 }, room: .3, pan: .2, steady: true, play: { kind: 'bass', low: 38, rhythms: ['6.....', '6..d..', '6...5.'], close: ['6..5..', '6..e.5'] } },
-    spur: { instrument: 'cello', mix: { battle: .84 }, room: .25, pan: .2, steady: true, play: { kind: 'riff', low: 38, hold: 1.5, figures: ['1..1.0', '1..1..', '1..3.1', '1..5..'] } },
+    spur: { instrument: 'cello', mix: { battle: .7 }, room: .25, pan: .2, steady: true, play: { kind: 'riff', low: 38, hold: 1.5, figures: ['1..1.0', '1..1..', '1..3.1', '1..5..'] } },
     harp: { instrument: 'harp', mix: { calm: .42, tension: .34 }, room: .4, pan: -.25, steady: true, rests: .14, play: { kind: 'arp', low: 55, roam: 5, hold: 2.5, shapes: [[0, 2, 3, 5, 3, 2], [0, 2, 4, 5, 4, 2], [0, 1, 3, 4, 6, 4], [0, 3, 5, -1, 4, 2]] } },
-    thicket: { instrument: 'harp', mix: { battle: .34 }, room: .35, pan: -.25, rests: .25, play: { kind: 'arp', low: 50, hold: 2, roam: 5, shapes: [[0, 2, 3, 4, 3, 2], [0, 1, 3, 4, 3, 1], [0, 2, 4, 3, 2, -1]] } },
+    thicket: { instrument: 'harp', mix: { battle: .42 }, room: .35, pan: -.25, rests: .25, play: { kind: 'arp', low: 50, hold: 2, roam: 5, shapes: [[0, 2, 3, 4, 3, 2], [0, 1, 3, 4, 3, 1], [0, 2, 4, 3, 2, -1]] } },
     /** Breath above the chase, so that it stays a hunt by moonlight and never a dance. */
     mist: { instrument: 'hollow', mix: { battle: .2 }, room: .6, pan: .3, play: { kind: 'arp', low: 67, hold: 3, shapes: [[0, -1, -1, 2, -1, -1], [2, -1, -1, 1, -1, -1]] } },
     dew: { instrument: 'chime', rests: .25, mix: { calm: .16, tension: .12 }, room: .7, pan: .4, play: { kind: 'arp', low: 79, hold: 4, shapes: [[-1, -1, 2, -1, -1, -1], [3, -1, -1, -1, 1, -1], [-1, -1, -1, 4, -1, -1]] } },
@@ -204,7 +204,7 @@ const automata: Style = {
     { chords: [1, 1, '1M', '1Ms', 5, '7M'], breaks: { 5: '8.88.8.' } },
   ],
   // The machine does not linger: it arrives, and the glass rings over the last chord.
-  victory: { scale: MAJOR, chords: ['0M', '8M', '10M', '0M', '5M', '7Ms', '0M'], melody: ['5:2 5:2 8:3', '8:2 8:2 8:3', '9:2 8:2 9:3', '10:4 9:3', '8:2 10:2 13:3', '11:2 10:2 9:3', '8:7'] },
+  victory: { scale: MAJOR, chords: ['0M', '8M', '10M', '0M', '5M', '10M', '0M'], melody: ['5:2 5:2 8:3', '8:2 8:2 8:3', '9:2 8:2 9:3', '10:4 9:3', '8:2 10:2 13:3', '11:2 9:2 14:3', '15:7'] },
   defeat: { chords: [1, 5, 3, '7M', '0m', '0m'], melody: ['8:4 5:3', '7:4 2:3', '5:4 3:3', '2:4 r:3', '3:4 2:3', '1:7'] },
   parts: {
     glass: { instrument: 'glasspad', mix: { calm: .21, tension: .26, battle: .22, victory: .12 }, room: .55, steady: true, play: { kind: 'pad', low: 57, voices: 3 } },
@@ -215,7 +215,9 @@ const automata: Style = {
     gears: { instrument: 'marimba', mix: { calm: .3, tension: .32, battle: .36 }, room: .2, pan: .32, play: { kind: 'arp', low: 57, hold: 1, shapes: [[0, 2, 1, 2, 0, 2, 1], [0, 0, 2, 2, 1, 1, 3], [0, 3, 2, 3, 1, 3, 2]] } },
     singer: { instrument: 'glass', mix: { calm: .5 }, room: .55, pan: .12, play: { kind: 'lead', octave: 2, turn: 0 } },
     piper: { instrument: 'flute', mix: { calm: .4 }, room: .5, pan: -.1, play: { kind: 'lead', octave: 1, turn: 1 } },
-    alarm: { instrument: 'horn', mix: { battle: .72 }, room: .3, play: { kind: 'lead', octave: 1 } },
+    alarm: { instrument: 'horn', mix: { battle: .72, victory: -.43 }, room: .3, play: { kind: 'lead', octave: 1 } },
+    /** Open brass only for the triumph. In battle it sounded comical. */
+    herald: { instrument: 'brass', mix: { victory: .46 }, room: .3, play: { kind: 'lead', octave: 1 } },
     prism: { instrument: 'glass', rests: .3, mix: { battle: .2, victory: .4 }, room: .4, pan: .2, play: { kind: 'lead', octave: 2 } },
     tick: { instrument: 'tick', rests: .15, mix: { calm: .16, tension: .22, battle: .13 }, room: .12, pan: .25, steady: true, play: { kind: 'drum', rhythms: ['7.5.6.5', '7.5.655'] } },
     tock: { instrument: 'tock', mix: { calm: .14, tension: .22 }, room: .15, pan: -.25, play: { kind: 'drum', rhythms: ['.4.4..4', '...5..4'] } },
