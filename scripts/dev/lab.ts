@@ -2,14 +2,14 @@ import { stateHash } from '../../src/cli/session';
 import { createPerformanceGame } from '../../src/qa/performance';
 import { advance, integer, parseScenario, scenarioUrl, setupScenario } from '../../src/qa/scenario';
 
-const usage = `npm run lab -- match [--faction orcs] [--opponent fairies] [--mapSize medium] [--seed 4127] [--ticks 1200]
+const usage = `npm run lab -- match [--faction orcs] [--opponent fairies] [--mapSize medium] [--teams 4v4] [--seed 4127] [--ticks 1200]
 npm run lab -- bench [--runs 5] [--ticks 1300]
 Add --expect SHA256 to fail on a different final state. Use npm run --silent for JSON.`;
 
 export function run([mode, ...args]: string[]) {
   if (!mode || mode === '--help') return console.log(usage);
   if (mode !== 'match' && mode !== 'bench') throw new Error(usage);
-  const allowed = mode === 'bench' ? ['runs'] : ['faction', 'opponent', 'mapSize', 'seed'];
+  const allowed = mode === 'bench' ? ['runs'] : ['faction', 'opponent', 'mapSize', 'seed', 'teams'];
   const params = new URLSearchParams();
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i].slice(2);
