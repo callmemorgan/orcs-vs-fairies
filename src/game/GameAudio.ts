@@ -184,7 +184,7 @@ export default class GameAudio {
       if (at.x > screen.left && at.x < screen.right && at.y > screen.top && at.y < screen.bottom) busy.push({ at, sound });
     }
     // Twenty workers are a busy yard, not twenty times the noise.
-    const strokes = Math.min(busy.length, 5) * seconds / STROKE;
+    const strokes = Math.min(busy.length, 3) * seconds / STROKE;
     for (let i = Math.floor(strokes) + (Math.random() < strokes % 1 ? 1 : 0); i > 0; i--) {
       const { at, sound } = busy[Math.floor(Math.random() * busy.length)];
       // Work goes on behind a battle, but nobody listens for it then.

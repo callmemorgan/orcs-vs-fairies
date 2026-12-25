@@ -1,6 +1,6 @@
 # Sound
 
-All music, effects and ambience are computed in the player's browser. There are no audio files: the code is about 25 KB compressed and arrives after the first click or key press, or never while everything is muted.
+All music, effects and ambience are computed in the player's browser. There are no audio files: the code is about 30 KB compressed and arrives after the first click or key press, or never while everything is muted.
 
 ## What plays
 
