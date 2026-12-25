@@ -28,6 +28,8 @@ const setHidden = (node: HTMLElement, hidden: boolean) => { if (node.hidden !== 
 const clock = (ticks: number) => { const seconds = Math.max(0, Math.ceil(ticks / 20)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; };
 /** Space kept between a pointer and the edge of the view. */
 const POINTER_MARGIN = 34;
+/** The name hangs below the arrow. */
+const LABEL_HEIGHT = 18;
 
 /**
  * The strip at the top of a Last Stand: which wave it is, who comes next and from where, and the boons. Arrows at the
@@ -76,10 +78,11 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
     }));
   }
   /** Follows the camera, so it runs with the screen and not with the interface's slower clock. */
+  let roof = 0;
   function placePointers() {
     frame = 0;
     if (!shown || pointers.hidden) return;
-    const { top, bottom } = callbacks.bounds(), middle = { x: innerWidth / 2, y: (top + bottom) / 2 };
+    const { top: ceiling, bottom: floor } = callbacks.bounds(), top = Math.max(ceiling, roof), bottom = Math.max(top + 120, floor - LABEL_HEIGHT), middle = { x: innerWidth / 2, y: (top + bottom) / 2 };
     shown.points.forEach((point, index) => {
       const pointer = pointers.children[index] as HTMLElement | undefined, at = callbacks.onScreen(point.x, point.y);
       if (!pointer || !at) return;
@@ -134,6 +137,8 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
     chosen.title = stand.boons.map(id => `${BOONS[id].name}: ${BOONS[id].text}`).join('\n');
     // Once raiders are here, the map and the fight itself show where they are.
     setHidden(pointers, fighting && state.tick > stand.nextTick - STAND_TIMING.patience + 20 * 20);
+    // Pointers stay clear of the bar.
+    if (!pointers.hidden) roof = bar.getBoundingClientRect().bottom;
     if (!pointers.hidden && !frame) frame = requestAnimationFrame(placePointers);
   }
   let nextKey = '', nextText = '';

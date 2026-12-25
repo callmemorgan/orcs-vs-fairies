@@ -39,9 +39,9 @@
 .stand-count strong { font: 400 30px/1 var(--font-display); color: var(--accent); }
 .stand-count small { margin-top: 2px; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
 .stand-body { display: grid; grid-template: auto auto / minmax(0, 1fr) auto; align-content: center; column-gap: 10px; min-width: 0; padding: 6px 12px; }
-.stand-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.stand-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; }
 .stand-title b { font: 400 18px/1.25 var(--font-display); color: #f8ecce; white-space: nowrap; }
-.stand-from { min-width: 0; padding: 1px 4px; overflow: hidden; border: 0; border-radius: 3px; background: none; color: #ffb79c; font: 600 13px var(--font-body); text-overflow: ellipsis; text-decoration: underline; text-decoration-color: #ffb79c80; text-underline-offset: 3px; white-space: nowrap; cursor: pointer; }
+.stand-from { min-width: 0; padding: 1px 4px; border: 0; border-radius: 3px; background: none; color: #ffb79c; font: 600 13px var(--font-body); text-align: left; text-decoration: underline; text-decoration-color: #ffb79c80; text-underline-offset: 3px; cursor: pointer; }
 .stand-from:hover { background: var(--control-hover); }
 .stand-text { grid-area: 2 / 1; margin: 1px 0 0; font-size: 12px; color: var(--ink-soft); }
 .stand-troops { grid-area: 1 / 2 / 3; display: flex; align-items: center; gap: 3px; }
@@ -122,4 +122,10 @@
   [data-input='touch'] .stand-timing strong { font-size: 17px; }
   [data-input='touch'] .stand-card { padding: 6px 8px; font-size: 11px; }
   [data-input='touch'] .stand-card b { font-size: 14px; }
+}
+/* Where there is no room for both, the wave comes before the coach. */
+@media (max-width: 1180px) { body:has(.stand-bar:not([hidden])) .practice-coach { width: calc(50vw - 282px); } }
+@media (max-width: 1000px), (max-height: 560px) { body:has(.stand-bar:not([hidden])) .practice-coach { display: none; } }
+@media (max-height: 560px) and (max-width: 960px) {
+  [data-input='touch'] .stand-bar { left: 8px; width: min(520px, 100vw - 216px); translate: none; }
 }
