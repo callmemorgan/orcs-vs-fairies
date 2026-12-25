@@ -130,7 +130,7 @@ describe('captured summons obey the current owner rules for their original defin
     expect(raised).toMatchObject({ side: 1, definitionId: FACTIONS.undead.units.melee.id, definitionFaction: 'undead', level: 1, maxHp: FACTIONS.undead.units.melee.hp, hp: FACTIONS.undead.units.melee.hp * .5, expires: s.time + 35 });
     expect(entityDefinition(s, raised).id).toBe(FACTIONS.undead.units.melee.id);
     expect(s.corpses).toHaveLength(0);
-    expect(caster.abilityReadyAt).toBe(s.time + 22);
+    expect(caster.abilityReadyAt).toBe(s.time + 14);
     expect(issueCommand(s, 1, { type: 'hold', ids: [caster.id, raised.id] })).toBe(true);
     const resumed = expectRoundTrip(s);
     expect(resumed.entities.find(e => e.id === raised.id)!.definitionId).toBe(FACTIONS.undead.units.melee.id);
