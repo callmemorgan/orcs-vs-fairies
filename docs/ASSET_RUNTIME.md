@@ -107,8 +107,8 @@ From 18 December to 6 January, by the player's local date, the game dresses up f
 - `?festival=on` and `?festival=off` override the date and the setting for one page. Benchmarks and automated browsers never show the festival without the first of these, so measurements and screenshots do not depend on the date.
 - With data saver, no festival picture is downloaded. The snow on the ground and in the air costs no download and stays. With reduced motion nothing falls and the lights are steady.
 - Snowed trees have the outline of the ordinary ones, whose mask also answers clicks. Nothing else in the festival can be clicked.
-- A festival tree stands beside every headquarters the player can see, on ground free of known deposits and buildings, or not at all. It turns transparent while a unit is behind it or a building is being placed.
-- Caverns get no snow, and a desert only a dusting. Walls, gates, specialist buildings and modded art stay as they are.
+- A festival tree stands beside every headquarters the player can see, on ground free of known deposits, buildings, sites, passages and markets, or not at all. It turns transparent while a unit, creature or salvage is behind it or a building is being placed.
+- Caverns get no snow. A desert gets only a dusting, and so does a map with snow valleys, which slow units down and must stay easy to tell apart. Walls, gates, specialist buildings and modded art stay as they are.
 - Flakes stay below the fog, badges and health bars. Each sprite carries three of them.
 
 ## Playback

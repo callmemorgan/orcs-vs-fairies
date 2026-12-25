@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { entityDefinition } from '../core/content-registry';
 import { elevationAt } from '../core/world-map';
 import { TERRAIN, terrainAt } from '../core/maps';
+import type { EconomyState } from '../core/economy-types';
 import type { Entity, GameState } from '../core/types';
 import { festival } from '../festival/season';
 import type ArtRuntime from './ArtRuntime';
@@ -42,6 +43,9 @@ export interface FestivalView {
   at: ReadonlyMap<number, { x: number; y: number; wx: number; wy: number }>;
   inView: (x: number, y: number) => boolean;
   resources: (each: (resource: { x: number; y: number; amount: number; kind: string; level?: number }) => void) => void;
+  economy?: Pick<EconomyState, 'groves' | 'markets' | 'salvage'>;
+  /** Whether this side sees a place on the shown level now. */
+  sees: (place: { x: number; y: number; level?: number }) => boolean;
   /** Whether the player is choosing a place for a building. */
   placing: boolean;
 }
@@ -133,7 +137,8 @@ export class FestivalScenery {
     const hides = view.placing || view.shown.some(unit => {
       const at = unit.kind === 'unit' && unit.hp > 0 && view.at.get(unit.id);
       return at && treeCovers(spot, at, 14, 0);
-    });
+    }) || !!view.state.world?.creatures.some(creature => creature.hp > 0 && treeCovers(spot, creature, 20, 0) && view.sees(creature)) ||
+      !!view.economy?.salvage.some(pile => treeCovers(spot, pile, 14, 0) && view.sees(pile));
     const goal = hides ? FADED : 1;
     tree.alpha = this.still ? goal : tree.alpha + Math.max(-1, Math.min(1, (goal - tree.alpha) / 0.05)) * Math.min(Math.abs(goal - tree.alpha), this.scene.game.loop.delta / 180);
     const seen = view.inView(x, y);
@@ -144,7 +149,7 @@ export class FestivalScenery {
   }
 
   /** Looks for room among the things this player knows about. */
-  private room(home: Entity, current: Spot | null, { state, level, shown, resources }: FestivalView): Spot | null {
+  private room(home: Entity, current: Spot | null, { state, level, shown, resources, economy, sees }: FestivalView): Spot | null {
     const obstacles: Obstacle[] = [];
     for (const other of shown) {
       if (other.kind === 'building' && other.id !== home.id && other.hp > 0) obstacles.push({ x: other.x, y: other.y, radius: 1.3, halfWidth: 26, height: 0 });
@@ -152,6 +157,13 @@ export class FestivalScenery {
     resources(resource => {
       if (resource.amount > 0 && (resource.level ?? 0) === level) obstacles.push({ x: resource.x, y: resource.y, radius: 0.9, halfWidth: 12, height: 0 });
     });
+    const { world } = state, passages = world?.transitions.flatMap(({ from, to }) => [from, to]) ?? [];
+    for (const place of [...world?.sites ?? [], ...passages, ...economy?.markets ?? []]) {
+      if (sees(place)) obstacles.push({ x: place.x, y: place.y, radius: 1.2, halfWidth: 30, height: 0 });
+    }
+    for (const grove of economy?.groves ?? []) {
+      if (!grove.burned && !grove.resourceId && sees(grove)) obstacles.push({ x: grove.x, y: grove.y, radius: 0.7, halfWidth: 10, height: 0 });
+    }
     const height = elevationAt(state, { x: home.x, y: home.y, level });
     const open = (x: number, y: number) => x > 0.5 && y > 0.5 && x < state.width - 0.5 && y < state.height - 0.5 &&
       TERRAIN[terrainAt(state, x, y, level)].buildable && elevationAt(state, { x, y, level }) === height;

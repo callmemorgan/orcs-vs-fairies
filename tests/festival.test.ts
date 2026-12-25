@@ -115,6 +115,8 @@ describe('snow', () => {
   it('stays out of caverns and thins out in a desert', () => {
     expect(snowOnLevel(1, ['grass', 'grass', 'sand'], 0)).toBe(1);
     expect(snowOnLevel(1, ['grass', 'sand', 'sand'], 0)).toBe(0.5);
+    // Real snow slows units down, so it must not look like the festival's.
+    expect(snowOnLevel(1, ['grass', 'grass', 'snow'], 0)).toBe(0.5);
     expect(snowOnLevel(1, ['grass'], 1)).toBe(0);
     expect(snowOnLevel(0, ['grass'], 0)).toBe(0);
   });

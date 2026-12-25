@@ -1128,7 +1128,8 @@ export default class GameScene extends Phaser.Scene {
     }
     if(this.state.world)this.drawWorldObjects(g,shape);
     this.festival?.draw({
-      state:this.state,level:this.viewLevel,shown:visEntities,at:this.renderCoords,inView,placing:!!this.buildRole||!!this.blueprintPlacement,
+      state:this.state,level:this.viewLevel,shown:visEntities,at:this.renderCoords,inView,placing:!!this.buildRole||!!this.blueprintPlacement,economy:econ,
+      sees:at=>levelOf(at)===this.viewLevel&&isVisible(this.state,this.viewSide,at.x,at.y,at.level??0),
       resources:each=>this.remoteFrame?this.remoteFrame.resourceMemory.forEach(each):this.playerView.forEachResource(this.state,each),
     });
     for(const [id,graphic] of this.worldShapes){
