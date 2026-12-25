@@ -49,6 +49,7 @@ export class BattleReports {
     const { match, online, replay } = this.app, { scene } = match, data = match.isOver || replay.player ? this.export() : undefined;
     if (!scene || !data) return;
     if (data.samples.length < 2 && !host.closest('dialog')) return;
+    host.replaceChildren();
     host.hidden = false;
     host.setAttribute('aria-busy', 'true');
     try {

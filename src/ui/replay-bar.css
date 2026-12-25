@@ -41,3 +41,6 @@
 /* Notices keep clear of the bar. */
 [data-replay] .notice { top: calc(var(--hud-top) + 92px); }
 @media (max-width: 1360px) { [data-replay] .notice { top: calc(var(--hud-top) + 132px); } }
+/* A match on the server has only the second row. */
+.replay-bar.replay-bar:has(.replay-bar-playback[hidden]) { width: max-content; }
+.replay-bar-playback[hidden] + .replay-bar-watch { padding-top: 0; border-top: 0; }
