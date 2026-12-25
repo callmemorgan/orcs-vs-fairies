@@ -69,6 +69,8 @@ try {
  await page.waitForFunction(()=>document.querySelector('.session-notice')?.textContent.includes('Replay loaded'),null,{timeout:60000});
  await page.waitForFunction(tick=>{try{return window.rts?.state.tick===tick;}catch{return false;}},fixture.initial.state.tick,{timeout:60000});
  assert.equal(await page.evaluate(()=>window.rts.state.tick),fixture.initial.state.tick);
+ // The state is there before the battlefield is. A jump made in between fails.
+ await page.waitForSelector('.loading-battle[hidden]',{state:'attached',timeout:60000});
  await page.locator('[data-session-tab="analysis"]').click();
  await page.waitForSelector('[data-session-page="analysis"] svg');
  const analysisText=await page.locator('[data-session-page="analysis"]').innerText();
