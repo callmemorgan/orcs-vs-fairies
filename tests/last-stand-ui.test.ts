@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStand, dailyStand } from '../src/core/last-stand-match';
+import { stepGame } from '../src/core/simulation';
+import { fogKey } from '../src/core/world-map';
 import { mountLastStandHud } from '../src/ui/LastStandHud';
 import { mountLastStandMenu } from '../src/ui/LastStandMenu';
 
@@ -28,6 +30,20 @@ it('announces the wave, its direction and its time, and calls it early', () => {
   expect(bar.hidden).toBe(true);
   hud.dispose();
   expect(document.querySelector('.stand-bar')).toBeNull();
+});
+
+it('names a leader on the field only while the player sees them', () => {
+  const state = stand(), { objectives: { stand: course } } = state;
+  course!.wave = course!.held = 4; course!.nextTick = state.tick + 1; stepGame(state, .05);
+  const { hud } = hudFor(state), crown = document.querySelector<HTMLElement>('.stand-crown')!, leader = state.entities.find(e => e.id === course!.leader)!;
+  expect(crown.hidden).toBe(true);
+  leader.hp = leader.maxHp / 2;
+  state.visible[0].add(fogKey(state, leader)); hud.update();
+  expect(crown.hidden).toBe(false);
+  expect(crown.textContent).toMatch(/ 50%$/);
+  leader.hp = 0; hud.update();
+  expect(crown.hidden).toBe(true);
+  hud.dispose();
 });
 
 it('offers three boons and sends the chosen one, but only for the commander', () => {

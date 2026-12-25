@@ -42,7 +42,7 @@ export function standFronts(battlefield: BattlefieldId, seed: number): (Vec & { 
 
 /**
  * The land of one stand: the stronghold in the middle, a ring of forest, water or cliffs around it, and an opening
- * in the ring for every approach. The first start belongs to the player, the last one to the raiders.
+ * in the ring for every approach. The first start belongs to the player, the second to the raiders, the third to an ally.
  */
 export function generateStandMap(battlefield: BattlefieldId, seed: number, defenders: 1 | 2): WorldMapData {
   const { biome, barrier, thickness, opening } = BATTLEFIELDS[battlefield], random = seededRandom(seed ^ 0x5ca1ab1e);
@@ -107,7 +107,7 @@ export function generateStandMap(battlefield: BattlefieldId, seed: number, defen
   const homes = defenders === 1 ? [center] : [-6.6, 6.6].map(offset => ({ x: Math.floor(CENTER + axis[0] * offset) + .5, y: Math.floor(CENTER + axis[1] * offset) + .5 }));
   for (const home of homes) {
     paint(home, 5.2, ground);
-    starts.push({ ...home, level: 0, slot: starts.length });
+    starts.push({ ...home, level: 0, slot: 0 });
     for (const [dx, dy, kind, amount] of [[-4, 4, 'wood', 3200], [-2, 6, 'wood', 3200], [-5, 1, 'wood', 3200], [5, -3, 'ore', 3400], [6, 0, 'ore', 3400], [5, 4, 'crystal', 900]] as const) deposit(home.x + dx, home.y + dy, kind, amount);
   }
   // Rich deposits lie outside the ring, between the roads. The raiders keep their camp at one of them.
@@ -123,7 +123,9 @@ export function generateStandMap(battlefield: BattlefieldId, seed: number, defen
     for (const [dx, dy, kind, amount] of [[-3.5, -1, 'wood', 3600], [3.5, -1, 'ore', 3000], [0, 3.8, 'crystal', 600]] as const) deposit(camp.x + dx, camp.y + dy, kind, amount);
   }
   const camp = camps[seed % camps.length];
-  starts.push({ x: camp.x, y: camp.y, level: 0, slot: starts.length });
+  // Raiders are always the second player, and an ally the third, so that their colors stay the same.
+  starts.splice(1, 0, { x: camp.x, y: camp.y, level: 0, slot: 1 });
+  starts.forEach((start, slot) => { start.slot = slot; });
   for (let i = 0; i < SIZE; i++) for (const tile of [i, (SIZE - 1) * SIZE + i, i * SIZE, i * SIZE + SIZE - 1]) terrain[tile] = 'rock';
   // Neighbouring tiles may differ by one step, or nobody could walk between them.
   for (let pass = 0; pass < 2; pass++) { const before = [...elevation]; for (let tile = SIZE; tile < SIZE * (SIZE - 1); tile++) for (const other of [tile - 1, tile + 1, tile - SIZE, tile + SIZE]) elevation[tile] = Math.min(elevation[tile], before[other] + 1); }

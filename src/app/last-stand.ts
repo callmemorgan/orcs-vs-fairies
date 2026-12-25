@@ -74,8 +74,8 @@ export class LastStand {
   private setupOf(state: GameState): Omit<StandSetup, 'seed'> | undefined {
     const { stand } = state.rules ?? {}, factions = state.players.map(player => player.faction);
     if (!stand || !factions.every(faction => Object.hasOwn(FACTIONS, faction))) return undefined;
-    const [faction, ...others] = factions as BuiltinFactionId[], raiders = others.pop()!;
-    return { faction, raiders, ...(others.length ? { ally: others[0] } : {}), ...stand };
+    const [faction, raiders, ally] = factions as BuiltinFactionId[];
+    return { faction, raiders, ...(ally ? { ally } : {}), ...stand };
   }
 
   /** What the result card says, once the stronghold has fallen. */

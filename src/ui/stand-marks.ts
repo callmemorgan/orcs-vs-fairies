@@ -1,4 +1,4 @@
-import { STAND_TIMING, standFrontsOf, standWave } from '../core/last-stand';
+import { standArrival, standFrontsOf, standWave } from '../core/last-stand';
 import type { GameState } from '../core/types';
 
 /** Red arrows on the tactical map where the next wave arrives, and quiet dots at the other roads. */
@@ -6,8 +6,7 @@ export function drawStandFronts(context: CanvasRenderingContext2D, state: GameSt
   const stand = state.objectives?.stand;
   if (!stand || stand.phase === 'fallen') return;
   const fronts = standFrontsOf(state), size = context.canvas.width, middle = size / 2;
-  const fighting = stand.phase === 'fight', arrived = fighting && state.tick > stand.nextTick - STAND_TIMING.patience + 400;
-  const active = arrived ? [] : standWave(state, fighting ? stand.wave : stand.wave + 1).fronts, pulse = .85 + .15 * Math.sin(state.time * 5);
+  const arrival = standArrival(state, stand), active = arrival === undefined ? [] : standWave(state, arrival).fronts, pulse = .85 + .15 * Math.sin(state.time * 5);
   fronts.forEach((front, index) => {
     const x = front.x / state.width * size, y = front.y / state.height * size;
     context.save();

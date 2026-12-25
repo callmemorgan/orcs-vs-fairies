@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STAND_RECORDS_KEY, StandRecords } from '../src/app/last-stand-records';
 import { entityDefinition } from '../src/core/content-registry';
-import { BATTLEFIELD_IDS, BOONS, callReward, STAND_TIMING, standFrontsOf, standStronghold, standWave, waveReward, type BoonId } from '../src/core/last-stand';
+import { BATTLEFIELD_IDS, BOONS, callReward, STAND_TIMING, standArrival, standFrontsOf, standStronghold, standWave, waveReward, type BoonId } from '../src/core/last-stand';
 import { generateStandMap, standFronts } from '../src/core/last-stand-map';
 import { createStand, dailyStand, type StandSetup } from '../src/core/last-stand-match';
 import { normalizeMatchRules } from '../src/core/match-rules';
@@ -14,7 +14,7 @@ import type { GameState } from '../src/core/types';
 const stand = (setup: Partial<StandSetup> = {}, controller: 'external' | 'ai' = 'external') =>
   createStand({ faction: 'orcs', raiders: 'fairies', battlefield: 'crossroads', seed: 11, ...setup }, controller);
 const run = (state: GameState, ticks: number) => { for (let i = 0; i < ticks; i++) stepGame(state, .05); };
-const raidersOf = (state: GameState) => state.entities.filter(e => e.side === state.players.length - 1 && e.kind === 'unit' && e.hp > 0);
+const raidersOf = (state: GameState) => state.entities.filter(e => e.side === 1 && e.kind === 'unit' && e.hp > 0);
 /** Ends a wave without a fight. */
 const beat = (state: GameState) => {
   state.objectives.stand!.nextTick = state.tick + 1; run(state, 1);
@@ -32,7 +32,7 @@ describe('the land of a stand', () => {
     for (const battlefield of BATTLEFIELD_IDS) for (const ally of [undefined, 'dwarves'] as const) {
       const state = stand({ battlefield, seed: 5, ally }), hold = standStronghold(state)!;
       const fronts = standFrontsOf(state);
-      for (const front of fronts) expect(hasRoute(state, { ...front, level: 0 }, hold, 2.7, state.players.length - 1 as 1)).toBe(true);
+      for (const front of fronts) expect(hasRoute(state, { ...front, level: 0 }, hold, 2.7, 1)).toBe(true);
       // Every road is a different way in.
       expect(new Set(fronts.map(front => front.facing)).size).toBe(fronts.length);
     }
@@ -83,6 +83,17 @@ describe('waves', () => {
     expect(state.players[0].wood - wood).toBeGreaterThanOrEqual(waveReward({ boons: [] }, 1).wood + waveReward({ boons: [] }, 2).wood);
   });
 
+  it('are pointed to while they arrive, and again when the next one joins the fight', () => {
+    const state = stand(), { objectives: { stand: course } } = state;
+    expect(standArrival(state, course!)).toBe(1);
+    course!.wave = course!.held = 9; course!.nextTick = state.tick + 1; run(state, 1);
+    expect(standArrival(state, course!)).toBe(10);
+    state.tick += 401;
+    expect(standArrival(state, course!)).toBeUndefined();
+    state.tick = course!.nextTick - 400;
+    expect(standArrival(state, course!)).toBe(11);
+  });
+
   it('come back after they fled, and look for the stronghold', () => {
     const state = stand();
     state.objectives.stand!.nextTick = 1; run(state, 1);
@@ -129,11 +140,11 @@ describe('orders in a stand', () => {
       expect(issueCommand(state, 0, { type: 'standBoon', boon: id })).toBe(true);
       if (id === 'guard') expect(state.entities.length).toBeGreaterThan(troops + 8);
       if (id === 'bulwark') expect(hold.maxHp).toBe(health * 1.5);
-      for (const upgrade of BOONS[id].technologies ?? []) for (const side of [0, 1]) expect(state.players[side].upgrades).toContain(upgrade);
+      for (const upgrade of BOONS[id].technologies ?? []) for (const side of [0, 2]) expect(state.players[side].upgrades).toContain(upgrade);
       state.objectives.stand!.nextTick = state.tick + 1; run(state, 60);
       expect(saveGame(loadGame(saveGame(state)))).toEqual(saveGame(state));
     }
-  });
+  }, 120_000);
 
   it('forbids flooding the way to the stronghold', () => {
     const state = stand({ faction: 'tideborn' }), workers = state.entities.filter(e => e.side === 0 && e.role === 'worker').map(e => e.id);

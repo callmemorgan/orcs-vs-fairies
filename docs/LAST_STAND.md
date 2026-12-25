@@ -10,7 +10,7 @@ A stand is a survival match with `rules.stand` (`battlefield`, and `daily` for t
 | `src/core/last-stand.ts` | Waves, timing, boons, raider orders, validation |
 | `src/core/last-stand-match.ts` | Starting a stand, and the stand of a day |
 | `src/app/last-stand.ts`, `last-stand-records.ts` | Start, result, horns, best results |
-| `src/ui/LastStandMenu.ts`, `LastStandHud.ts`, `stand-marks.ts` | Dialog, wave strip, arrows on the tactical map |
+| `src/ui/LastStandMenu.ts`, `LastStandHud.ts`, `stand-marks.ts` | Dialog, wave strip, the leader's name on the field, arrows on the tactical map |
 
 ## Course
 
@@ -25,12 +25,12 @@ Waves beaten by computer defenders with the fortify personality, all with curren
 
 | Defender | Normal, alone | Easy, alone | Normal, with an ally |
 | --- | --- | --- | --- |
-| Ironclad | 11, 13, 13, 14, 17 | 3, 4, 4 | 11, 11, 14 |
-| Wild Court | 11, 13, 15 | 4, 7, 8 | 13, 14, 17 |
-| Deepforge | 10, 10, 13, 14, 14, 16 | 6, 8, 8 | 11, 14, 14 |
-| Ashen Host | 14, 14, 14, 17, 18 | 3, 4, 6 | 13, 15, 20 |
-| Tideborn | 6, 7, 10, 14, 15, 16, 19 | 4, 4, 6 | 13, 18, 19 |
-| Automata | 11, 14, 14, 15 | 4, 7, 9 | 12, 13, 16 |
+| Ironclad | 11, 13, 13, 14, 17 | 3, 4, 4 | 9 |
+| Wild Court | 11, 13, 15 | 4, 7, 8 | 18 |
+| Deepforge | 10, 10, 13, 14, 14, 16 | 6, 8, 8 | 16 |
+| Ashen Host | 14, 14, 14, 17, 18 | 3, 4, 6 | 13 |
+| Tideborn | 6, 7, 10, 14, 15, 16, 19 | 4, 4, 6 | 9 |
+| Automata | 11, 14, 14, 15 | 4, 7, 9 | 14 |
 
 Normal games last 11 to 26 minutes. A defender who gives no orders at all falls in about three and a half minutes, after one wave at most.
 

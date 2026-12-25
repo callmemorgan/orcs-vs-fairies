@@ -1,7 +1,8 @@
-import { contentAssetUrl } from '../core/content-registry';
-import { BOONS, callReward, STAND_TIMING, standCommander, type BoonId, type StandCommand } from '../core/last-stand';
+import { contentAssetUrl, entityDefinition } from '../core/content-registry';
+import { BOONS, callReward, STAND_TIMING, standArrival, standCommander, type BoonId, type StandCommand } from '../core/last-stand';
 import { isCrewless } from '../core/tactics';
-import type { GameState, Side } from '../core/types';
+import type { Entity, GameState, Side } from '../core/types';
+import { fogKey } from '../core/world-map';
 import { describeWave, troopList, type WaveView } from './stand-text';
 import './last-stand.css';
 
@@ -40,7 +41,7 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
   const body = make('div', 'stand-body'), title = make('div', 'stand-title'), name = make('b'), from = make('button', 'stand-from'), text = make('p', 'stand-text'), troops = make('div', 'stand-troops');
   const timing = make('div', 'stand-timing'), timer = make('strong'), timerLabel = make('small'), call = make('button', 'stand-call', 'Call now');
   const offer = make('section', 'stand-offer'), offerTitle = make('button', 'stand-offer-title'), cards = make('div', 'stand-cards'), chosen = make('p', 'stand-chosen');
-  const pointers = make('div', 'stand-pointers'), status = make('p', 'stand-status');
+  const pointers = make('div', 'stand-pointers'), arrows = make('div'), crown = make('div', 'stand-crown'), status = make('p', 'stand-status');
   bar.setAttribute('aria-label', 'Last Stand'); bar.hidden = true;
   from.type = call.type = offerTitle.type = 'button';
   from.title = 'Look at the place where they arrive';
@@ -48,10 +49,10 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
   status.setAttribute('role', 'status');
   count.append(number, held); title.append(name, from); body.append(title, text, troops); timing.append(timerLabel, timer, call);
   offer.append(offerTitle, cards); bar.append(count, body, timing, offer, chosen, status);
-  pointers.setAttribute('aria-hidden', 'true'); pointers.hidden = true;
+  pointers.setAttribute('aria-hidden', 'true'); pointers.hidden = true; pointers.append(arrows, crown);
   root.append(bar, pointers);
 
-  let shown: WaveView | undefined, current: GameState | undefined, key = '', offerKey = '', open = true, frame = 0, look = 0;
+  let shown: WaveView | undefined, pointed: WaveView | undefined, leader: Entity | undefined, current: GameState | undefined, key = '', offerKey = '', open = true, frame = 0, look = 0;
   from.addEventListener('click', () => { const point = shown?.points[look++ % shown.points.length]; if (point) callbacks.center(point.x, point.y); });
   call.addEventListener('click', () => { if (callbacks.canCommand()) callbacks.command({ type: 'standCall' }); });
   offerTitle.addEventListener('click', () => { open = !open; showCards(); });
@@ -66,7 +67,9 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
       return item;
     }));
     troops.setAttribute('aria-label', troopList(wave));
-    pointers.replaceChildren(...wave.points.map(() => { const pointer = make('div', 'stand-pointer'); pointer.append(make('i'), make('span', '', `Wave ${wave.number}`)); return pointer; }));
+  }
+  function paintPointers(wave: WaveView) {
+    arrows.replaceChildren(...wave.points.map(() => { const pointer = make('div', 'stand-pointer'); pointer.append(make('i'), make('span', '', `Wave ${wave.number}`)); return pointer; }));
   }
   function paintOffer(ids: readonly BoonId[]) {
     cards.replaceChildren(...ids.map(id => {
@@ -81,10 +84,10 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
   let roof = 0;
   function placePointers() {
     frame = 0;
-    if (!shown || pointers.hidden) return;
+    if (pointers.hidden) return;
     const { top: ceiling, bottom: floor } = callbacks.bounds(), top = Math.max(ceiling, roof), bottom = Math.max(top + 120, floor - LABEL_HEIGHT), middle = { x: innerWidth / 2, y: (top + bottom) / 2 };
-    shown.points.forEach((point, index) => {
-      const pointer = pointers.children[index] as HTMLElement | undefined, at = callbacks.onScreen(point.x, point.y);
+    pointed?.points.forEach((point, index) => {
+      const pointer = arrows.children[index] as HTMLElement | undefined, at = callbacks.onScreen(point.x, point.y);
       if (!pointer || !at) return;
       const dx = at.x - middle.x, dy = at.y - middle.y, reachX = innerWidth / 2 - POINTER_MARGIN - 14, reachY = (bottom - top) / 2 - POINTER_MARGIN;
       const share = Math.min(1, reachX / Math.max(1, Math.abs(dx)), reachY / Math.max(1, Math.abs(dy)));
@@ -93,16 +96,25 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
       pointer.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
       (pointer.firstElementChild as HTMLElement).style.rotate = `${share === 1 ? 90 : Math.atan2(dy, dx) * 180 / Math.PI}deg`;
     });
+    const feet = leader && callbacks.onScreen(leader.x, leader.y);
+    if (feet) crown.style.transform = `translate(${Math.round(feet.x)}px, ${Math.round(feet.y)}px)`;
     frame = requestAnimationFrame(placePointers);
+  }
+  /** Names the leader on the field, as soon as the player sees them. */
+  function markLeader(state: GameState, id: number | null) {
+    const side = callbacks.side();
+    leader = id === null ? undefined : state.entities.find(e => e.id === id && e.hp > 0 && state.teams[e.side] !== state.rules.survival.defenderTeam && state.visible[side]?.has(fogKey(state, e)));
+    setHidden(crown, !leader);
+    if (leader) setText(crown, `${entityDefinition(state, leader).name} ${Math.ceil(leader.hp / leader.maxHp * 100)}%`);
   }
 
   function update(visible = true) {
     const state = callbacks.state(), stand = visible ? state?.objectives.stand : undefined;
     if (!state || !stand || stand.phase === 'fallen') {
-      setHidden(bar, true); setHidden(pointers, true); shown = current = undefined; key = offerKey = '';
+      setHidden(bar, true); setHidden(pointers, true); shown = pointed = current = leader = undefined; key = offerKey = '';
       return;
     }
-    if (state !== current) { current = state; key = offerKey = ''; open = true; }
+    if (state !== current) { current = state; pointed = undefined; key = offerKey = ''; open = true; }
     setHidden(bar, false);
     const fighting = stand.phase === 'fight', left = stand.nextTick - state.tick, wave = fighting ? stand.wave : stand.wave + 1;
     const nextKey = `${wave}:${stand.phase}`;
@@ -136,7 +148,11 @@ export function mountLastStandHud(root: HTMLElement, callbacks: StandHudCallback
     setText(chosen, stand.boons.map(id => BOONS[id].name).join(' · '));
     chosen.title = stand.boons.map(id => `${BOONS[id].name}: ${BOONS[id].text}`).join('\n');
     // Once raiders are here, the map and the fight itself show where they are.
-    setHidden(pointers, fighting && state.tick > stand.nextTick - STAND_TIMING.patience + 20 * 20);
+    const arrival = standArrival(state, stand);
+    markLeader(state, stand.leader);
+    setHidden(pointers, arrival === undefined && !leader);
+    if (arrival === undefined) { if (pointed) { pointed = undefined; arrows.replaceChildren(); } }
+    else if (pointed?.number !== arrival) paintPointers(pointed = arrival === wave ? shown! : describeWave(state, arrival));
     // Pointers stay clear of the bar.
     if (!pointers.hidden) roof = bar.getBoundingClientRect().bottom;
     if (!pointers.hidden && !frame) frame = requestAnimationFrame(placePointers);

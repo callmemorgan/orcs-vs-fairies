@@ -201,6 +201,16 @@ export function waveReward(stand: Pick<StandState, 'boons'>, wave: number): Cost
 /** What calling the next wave early pays: the time that is left, turned into supplies. */
 export const callReward = (ticks: number): Cost => { const seconds = Math.max(0, Math.floor(ticks / SECOND)); return { wood: seconds * 3, ore: seconds * 2, crystal: 0 }; };
 
+/** How long arrows point to an arrival: after a wave came, and before one that joins a fight. */
+const ARROWS = 20 * SECOND;
+const patienceOf = (wave: number) => STAND_TIMING.patience + Math.min(wave, 20) * STAND_TIMING.patienceEach;
+/** The wave whose arrival is worth pointing at now, if any. */
+export function standArrival(s: Pick<GameState, 'tick'>, stand: StandState): number | undefined {
+  if (stand.phase === 'fallen') return undefined;
+  if (stand.phase === 'prepare' || stand.nextTick - s.tick <= ARROWS) return stand.wave + 1;
+  return s.tick - (stand.nextTick - patienceOf(stand.wave)) <= ARROWS ? stand.wave : undefined;
+}
+
 function boonUseful(s: GameState, stand: StandState, id: BoonId): boolean {
   const boon = BOONS[id];
   if (stand.boons.includes(id) && !boon.repeats) return false;
@@ -277,7 +287,7 @@ function goalOf(s: GameState, raider: Entity, hold: Entity, arriving: boolean): 
 function release(s: GameState, stand: StandState, hold: Entity, actions: Actions) {
   const plan = standWave(s, ++stand.wave), side = raiderSide(s), fronts = standFrontsOf(s), player = s.players[side];
   stand.phase = 'fight';
-  stand.nextTick = s.tick + STAND_TIMING.patience + Math.min(stand.wave, 20) * STAND_TIMING.patienceEach;
+  stand.nextTick = s.tick + patienceOf(stand.wave);
   for (const [wave, upgrade] of [...LESSONS, [14, Object.values(SPECIALIST_TECH).find(id => Object.hasOwn(upgradesFor(s, side), id))] as const]) if (upgrade && stand.wave >= wave && Object.hasOwn(upgradesFor(s, side), upgrade) && !player.upgrades.includes(upgrade)) player.upgrades.push(upgrade);
   // Their engines pay for special shells.
   player.wood = player.ore = 400; player.crystal = stand.wave >= 10 ? 60 : 0;

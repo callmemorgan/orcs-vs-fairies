@@ -50,9 +50,9 @@ export interface HudCallbacks {
   toggleMuted:()=>void; isMuted:()=>boolean; isPaused?:()=>boolean; side?:()=>Side;level?:()=>number; bindingLabel?:(action:string)=>string;
   /** Each player's totals once the match has ended. */
   matchResult?:()=>PlayerResult[];
-  /** Present only while the current match can be played again or watched. */
   /** Words for the end of a match that nobody wins, such as a Last Stand. */
   outcome?:()=>{title:string;eyebrow:string;description:string;again:string}|undefined;
+  /** Present only while the current match can be played again or watched. */
   rematch?:()=>(()=>void)|undefined; watchReplay?:()=>(()=>void)|undefined; showReport?:(host:HTMLElement)=>void; openAnalysis?:()=>void;
   cameraCorners:()=>Array<{x:number;y:number}>; groups:()=>Record<string,number[]>; recallGroup:(group:string)=>void;
 }

@@ -16,11 +16,11 @@ export interface StandSetup {
 }
 
 export function createStand({ faction, raiders, battlefield, seed, ally, daily }: StandSetup, controller: Controller = 'human', ai?: Partial<AiConfig>): GameState {
-  const defenders: MatchPlayerConfig[] = [{ id: 0, teamId: 0, factionId: faction, controller, ai }];
-  if (ally) defenders.push({ id: 1, teamId: 0, factionId: ally, controller: 'ai', ai: { difficulty: 'normal', personality: 'fortify' } });
+  const players: MatchPlayerConfig[] = [{ id: 0, teamId: 0, factionId: faction, controller, ai }, { id: 1, teamId: 1, factionId: raiders, controller: 'ai' }];
+  if (ally) players.push({ id: 2, teamId: 0, factionId: ally, controller: 'ai', ai: { difficulty: 'normal', personality: 'fortify' } });
   return createMatch({
     map: { seed, size: 'large', biome: BATTLEFIELDS[battlefield].biome, world: generateStandMap(battlefield, seed, ally ? 2 : 1) },
-    players: [...defenders, { id: defenders.length as 1 | 2, teamId: 1, factionId: raiders, controller: 'ai' }],
+    players,
     rules: {
       mode: 'survival', standardDefeat: false, startingAge: 2, friendlyFire: false,
       startingResources: { wood: 450, ore: 280, crystal: 40 }, stand: { battlefield, ...(daily ? { daily } : {}) },

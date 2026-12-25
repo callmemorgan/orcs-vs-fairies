@@ -79,6 +79,10 @@
 .stand-pointer::before { content: ''; position: absolute; top: -21px; left: -21px; width: 42px; height: 42px; border-radius: 50%; background: #0a1110b0; animation: stand-soon 1.6s ease-in-out infinite; }
 .stand-pointer span { position: absolute; top: 20px; left: 0; translate: -50% 0; padding: 0 6px; border-radius: 3px; background: #0a1110c0; color: #ffd9c8; font: 600 11px/17px var(--font-body); white-space: nowrap; }
 
+/* The leader's name and health, at their feet */
+.stand-crown { position: absolute; top: 16px; left: 0; width: max-content; padding: 1px 8px; border: 1px solid #ffcf70; border-radius: 3px; background: #0a1110d0; color: #ffe5ab; font: 600 12px/18px var(--font-body); translate: -50% 0; white-space: nowrap; }
+.stand-crown[hidden] { display: none; }
+
 @media (max-width: 1360px) {
   .stand-bar { top: calc(var(--hud-top) + 36px); width: min(560px, 100vw - 120px); }
   [data-replay] .stand-bar { top: calc(var(--hud-top) + 128px); }
