@@ -33,7 +33,7 @@ A seed reproduces the terrain and resources of a map. Maps are 36, 48, 64 or 88 
 
 On a touch screen, drag to move the view and pinch to zoom. Tap a unit to select it, tap twice for all of its kind, and tap the ground or a target to give the order that fits. Hold a finger still and then drag to select everyone in a box. A strip of buttons holds the rest, and holding any button explains it. The [interface guide](docs/INTERFACE.md#touch) has the details.
 
-Every key can be changed under **Controls**. Right-click with a headquarters or barracks selected to set its rally point; new workers start gathering when it is on a deposit. Hover any command for its cost, shortcut and the reason it is unavailable. **Technologies** shows the three ages, explained in [three ages](docs/THREE_AGES.md). The [interface guide](docs/INTERFACE.md) covers the start screen, the tool rail, replays and online matches.
+Every key can be changed under **Controls**. Right-click with a headquarters or barracks selected to set its rally point; new workers start gathering when it is on a deposit. Hover any command for its cost, shortcut and the reason it is unavailable. **Technologies** shows the three ages, explained in [three ages](docs/THREE_AGES.md). After a battle, the report shows what decided it, and a click on any moment plays it again. In replays, **Director** moves the camera to the action. The [interface guide](docs/INTERFACE.md) covers the start screen, the tool rail, replays and online matches.
 
 ## Run it locally
 

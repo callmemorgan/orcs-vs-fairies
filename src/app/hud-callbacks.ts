@@ -22,6 +22,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     isPaused: () => match.scene?.paused ?? false,
     isMuted: () => match.scene?.muted ?? false,
     isReplay: () => !!replay.player,
+    showsAlerts: () => !replay.player || !replay.everyone,
     isInspection: () => !!replay.player || !!match.scene?.readOnly,
     canCommand: () => !!match.scene && !match.scene.readOnly && !match.scene.photoMode && !match.isEliminated && !match.isOver,
     canPause: () => !online.connection,
@@ -94,6 +95,7 @@ export function createHudCallbacks(app: App): HudCallbacks {
     rematch: () => match.scene && app.skirmish.rematch(match.scene.state),
     watchReplay: () => match.scene && match.recorder && !match.recorder.failure ? () => replay.watchRecording() : undefined,
     matchResult: () => match.scene && match.recorder ? summarizeMatch(recordedAnalysis(app), match.side) : [],
+    showReport: host => { void app.reports.show(host); },
     openAnalysis: () => root.querySelector<HTMLButtonElement>('[data-session-tool="analysis"]')?.click(),
   };
 }

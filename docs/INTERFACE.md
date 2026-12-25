@@ -91,7 +91,22 @@ A new building starts as an outline on open ground near the middle of the view. 
 
 ## After a battle
 
-The result card shows the battle time and, for each player, resources gathered, most units (workers included), losses and technologies from the recorded analysis. **Rematch** repeats a skirmish with the same setup and seed, so it is missing after a loaded save or mission. **Watch replay** plays the recording from its start. Online matches show the result without these extras.
+The result card shows the battle time and, for each player, resources gathered, most units (workers included), losses and technologies from the recorded analysis. **Rematch** repeats a skirmish with the same setup and seed, so it is missing after a loaded save or mission. **Watch replay** plays the recording from its start.
+
+The battle report fills the rest of the card. It has a timeline of army, income, buildings and enemy value destroyed for every player, the key moments, the best soldier, up to four awards, and losses and kills by unit type. Choosing a moment, or a point on the chart, opens the replay a few seconds before it. Lines differ in dash pattern as well as color, the arrow keys move along the chart, and a table repeats it in words.
+
+| Module | Responsibility |
+| --- | --- |
+| `src/report/chronicle.ts` | Writes the match down. It reads the state after each step and never changes it. |
+| `src/report/story.ts` | Key moments, the turning point, awards and the best soldier |
+| `src/ui/BattleReport.ts` | The panel, downloaded when it is first shown |
+| `src/app/battle-reports.ts` | Connects them to the match, the result card and the replay bar |
+
+The chronicle keeps at most 241 samples; when there are more, it drops every second one and samples half as often. It covers every player, so `BattleReports.show` refuses while a match runs. Loading a save replays its recording to check it, and that rebuilds the chronicle; a save without a usable recording starts a new one, and the report says when it began. An online client records only the sides the server discloses in full, so its report has no enemy lines and no awards.
+
+- **Turning point:** the winners' share of the fighting strength of the two strongest teams last rose above half here. If they led all along, it is the battle that cost the others the most in comparison, called the decisive battle.
+- **Battle:** three or more deaths within 13 tiles, with pauses of at most 12 seconds. A longer siege is split every 90 seconds.
+- **Awards:** only for a clear first place. A tie gives none.
 
 ## Missions and online matches
 
@@ -101,7 +116,13 @@ A player who has the Online dialog open follows the host into the match when it 
 
 ### Playback
 
-`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider, five speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The Replay page keeps the same controls and adds perspective and export.
+`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider with a mark for each battle, six speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The camera stays where it was. A long jump uses the nearest earlier autosave or checkpoint. The Replay page keeps the same controls and adds export.
+
+The second row is about watching. **View** shows the battle as one player saw it, or everything; a replay opens with everything (`src/game/EveryoneView.ts`). Saves and bug reports made from a replay always hold the replayed match itself. **Next battle** jumps to the next large fight, and **Report** opens the battle report.
+
+**Director** moves the camera (`src/game/Director.ts` picks the shots, `src/game/DirectorCamera.ts` moves). Fights, sieges, new ages and new strongholds heat up the place where they happen. A shot stays at least 4.5 seconds unless something much bigger starts, glides to nearby places and cuts to distant ones, and with nothing to see it visits the armies in turn. **Follow** limits it to one player. Any movement of the camera by the viewer switches the director off at once. With reduced motion it only cuts. It uses the state on screen, so it never goes where the chosen view cannot see.
+
+A spectator of an online match gets the same row without playback: the server's delay, **Director**, and **View** for another player. Each view needs the server's permission, there is no view of everything, and the battle report appears when the match is over.
 
 ## Adding a tool
 

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
-import { mountReplayBar, type ReplayBarOptions } from '../src/ui/ReplayBar';
+import { mountReplayBar, type ReplayBarOptions, type SpectatorStatus } from '../src/ui/ReplayBar';
 import type { SessionReplayStatus } from '../src/ui/SessionTools';
 
 afterEach(() => document.body.replaceChildren());
@@ -87,4 +87,44 @@ it('keeps battlefield keys working while a button on the bar has the focus', () 
   for (const key of ['p', ' ', 'ArrowLeft']) play.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   position.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
   expect(heard).toEqual(['p', 'ArrowLeft']);
+});
+
+it('lets the viewer choose the camera and the view, and marks the battles', () => {
+  document.body.replaceChildren();
+  let watching: SpectatorStatus = { director: false, follow: null, players: [{ id: 0, name: 'Orcs' }, { id: 1, name: 'Fairies' }], view: 'everyone', canViewEveryone: true, nextBattle: true, report: true };
+  let status: SessionReplayStatus | null = { initialTick: 0, tick: 200, totalTicks: 1000, playing: true, speed: 1, perspective: 0 };
+  const battles = [{ start: 500, end: 600, lostValue: [100, 300] }];
+  const direct = vi.fn((on: boolean, follow: SpectatorStatus['follow']) => { watching = { ...watching, director: on, follow: on ? follow : null }; });
+  const options = { status: () => status, spectator: () => watching, moments: () => ({ battles }) as never, direct, nextBattle: vi.fn(), setView: vi.fn(), openReport: vi.fn(), setPlaying: vi.fn(), setSpeed: vi.fn(), seek: vi.fn(async () => {}), exit: vi.fn(), onError: vi.fn() };
+  const bar = mountReplayBar(document.body, options), el = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+  bar.update();
+  const mark = el('.replay-bar-marks i');
+  expect([mark.style.left, mark.style.width]).toEqual(['50%', '10%']);
+  const follow = el<HTMLSelectElement>('.replay-bar-follow'), view = el<HTMLSelectElement>('.replay-bar-view'), director = el('.replay-bar-director');
+  expect(Array.from(view.options).map(option => option.text)).toEqual(['Everyone', 'Orcs', 'Fairies']);
+  follow.value = '1';
+  follow.dispatchEvent(new Event('change'));
+  expect(direct).toHaveBeenLastCalledWith(true, 1);
+  expect(director.getAttribute('aria-pressed')).toBe('true');
+  // The viewer moved the camera. The choice of player stays for the next time.
+  watching = { ...watching, director: false, follow: null };
+  bar.update();
+  expect([director.getAttribute('aria-pressed'), follow.value]).toEqual(['false', '1']);
+  director.click();
+  expect(direct).toHaveBeenLastCalledWith(true, 1);
+  view.value = '0';
+  view.dispatchEvent(new Event('change'));
+  expect(options.setView).toHaveBeenLastCalledWith(0);
+  el('.replay-bar-next').click();
+  el('.replay-bar-report').click();
+  expect([options.nextBattle, options.openReport].map(run => run.mock.calls.length)).toEqual([1, 1]);
+
+  // A match on the server has no playback, no view of everything and no report before its end.
+  status = null;
+  watching = { ...watching, view: 0, canViewEveryone: false, report: false, delaySeconds: 30 };
+  bar.update();
+  expect(el('.replay-bar').hidden).toBe(false);
+  expect([el('.replay-bar-playback').hidden, el('.replay-bar-next').hidden, el('.replay-bar-report').hidden]).toEqual([true, true, true]);
+  expect(el('.replay-bar-live').textContent).toBe('Live, 30 s delay');
+  expect(Array.from(view.options).map(option => option.text)).toEqual(['Orcs', 'Fairies']);
 });

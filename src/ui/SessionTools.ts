@@ -9,9 +9,9 @@ type MaybePromise<T> = T | Promise<T>;
 type ActionResult = MaybePromise<void | boolean>;
 export interface SessionSave { id:string; name:string; savedAt:string | number; tick?:number; autosave?:boolean }
 export interface SessionAutosave { enabled:boolean; intervalSeconds:number }
-export type ReplaySpeed = .25 | .5 | 1 | 2 | 4;
+export type ReplaySpeed = .25 | .5 | 1 | 2 | 4 | 8;
 export interface SessionReplayPlayer { id:Side; name?:string }
-export interface SessionReplayStatus { tick:number; initialTick:number; totalTicks:number; playing:boolean; speed:ReplaySpeed; perspective:Side; roster?:ReadonlyArray<SessionReplayPlayer>; playerNames?:string[] }
+export interface SessionReplayStatus { tick:number; initialTick:number; totalTicks:number; playing:boolean; speed:ReplaySpeed; perspective:Side; everyone?:boolean; jump?:number; roster?:ReadonlyArray<SessionReplayPlayer>; playerNames?:string[] }
 export interface SessionAnalysisPlayer { wood:number; ore:number; crystal:number; army:number; losses:number; gathered?:number; buildings?:number; armyValue?:number; buildingLosses?:number; lostValue?:number }
 export interface SessionAnalysisSample { tick:number; time:number; players:SessionAnalysisPlayer[] }
 export interface SessionTechnologyTiming { side:Side; tick:number; time:number; name:string }
@@ -172,7 +172,7 @@ export function mountSessionTools(root:HTMLElement,callbacks:SessionToolsCallbac
   const replayPanel=panels.get('replay')!,replayDetails=create('p'),play=button('Play replay',()=>{const current=callbacks.getReplay();if(current)void run(()=>callbacks.setReplayPlaying(!current.playing),undefined,play);});
   const seek=create('input');seek.type='range';seek.min='0';seek.step='1';seek.setAttribute('aria-label','Replay tick');
   seek.addEventListener('change',()=>{const current=callbacks.getReplay();if(current){const target=Number(seek.value);if(Number.isInteger(target)&&target>=current.initialTick&&target<=current.totalTicks)void run(()=>callbacks.seekReplay(target));}});
-  const speed=create('select');speed.setAttribute('aria-label','Replay speed');for(const n of [.25,.5,1,2,4]){const option=create('option',`${n}×`);option.value=String(n);speed.append(option);}speed.addEventListener('change',()=>{if(callbacks.getReplay())void run(()=>callbacks.setReplaySpeed(Number(speed.value) as ReplaySpeed));});
+  const speed=create('select');speed.setAttribute('aria-label','Replay speed');for(const n of [.25,.5,1,2,4,8]){const option=create('option',`${n}×`);option.value=String(n);speed.append(option);}speed.addEventListener('change',()=>{if(callbacks.getReplay())void run(()=>callbacks.setReplaySpeed(Number(speed.value) as ReplaySpeed));});
   const perspective=create('select');perspective.setAttribute('aria-label','Replay perspective');
   let perspectiveKey='',replayBoundsKey='';
   function replayRoster(replay:SessionReplayStatus):SessionReplayPlayer[] {

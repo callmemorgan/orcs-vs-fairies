@@ -166,13 +166,16 @@ export function decodeReplay(input:unknown):ReplayArchive {
 
 export function replayRulesCompatible(archive:ReplayArchive):boolean {return archive.initial.version===SAVE_VERSION&&(archive.simulationRevision??LEGACY_SIMULATION_REVISIONS[archive.initial.version])===SIMULATION_REVISION;}
 
+interface Checkpoint {save:ReturnType<typeof saveGame>;history:ReplayArchive;cursor:number;offset:number}
+const MAX_CHECKPOINTS=16;
+
 export class ReplayPlayer {
   readonly archive:ReplayArchive;
   state:GameState;
   private cursor=0;
   private stepOffset=0;
   private recorder:MatchRecorder;
-  private checkpoints:Array<{save:ReturnType<typeof saveGame>;history:ReplayArchive;cursor:number;offset:number}>=[];
+  private checkpoints:Checkpoint[]=[];
   constructor(input:unknown){this.archive=decodeReplay(input);if(!replayRulesCompatible(this.archive))throw new Error(`This replay uses simulation version ${this.archive.initial.version}, rules ${this.archive.simulationRevision}. This build plays version ${SAVE_VERSION}, rules ${SIMULATION_REVISION}. Its saved match can be loaded with new replay history.`);this.state=loadGame(this.archive.initial);this.recorder=new MatchRecorder(this.state);this.settleCommands();}
   get finished(){return this.cursor===this.archive.actions.length;}
   /** Recompute charts from playback rather than trusting imported chart values. */
@@ -199,11 +202,31 @@ export class ReplayPlayer {
       if(this.stepOffset===action.ticks){this.cursor++;this.stepOffset=0;this.settleCommands();}
       if((this.state.tick-this.archive.initial.state.tick)%600===0&&!this.checkpoints.some(c=>c.save.state.tick===this.state.tick)){
         const save=saveGame(this.state);
-        this.checkpoints.push({save,history:this.recorder.export(save),cursor:this.cursor,offset:this.stepOffset});
-        if(this.checkpoints.length>16)this.checkpoints.shift();
+        this.keepCheckpoint({save,history:this.recorder.export(save),cursor:this.cursor,offset:this.stepOffset});
       }
     }
     return advanced;
+  }
+  /** Past the limit, drops the one with the closest neighbors, so any time stays within reach. */
+  private keepCheckpoint(checkpoint:Checkpoint){
+    const list=this.checkpoints,tick=(c:Checkpoint|undefined)=>c?.save.state.tick;
+    list.push(checkpoint);list.sort((a,b)=>tick(a)!-tick(b)!);
+    if(list.length<=MAX_CHECKPOINTS)return;
+    let closest=0,smallest=Infinity;
+    for(let i=0;i<list.length-1;i++){const gap=tick(list[i+1])!-(tick(list[i-1])??this.archive.initial.state.tick);if(gap<smallest){smallest=gap;closest=i;}}
+    list.splice(closest,1);
+  }
+  /** Adds a save made while this same match was played, with the recording up to it, as a place to seek from. */
+  addCheckpoint(save:ReturnType<typeof saveGame>,history:ReplayArchive):boolean {
+    const {actions}=this.archive,last=history.actions.length-1,own=history.actions[last],recorded=actions[last];
+    if(save.state.tick!==history.finalTick||history.finalTick>this.archive.finalTick||last<0||!recorded||recorded.type!==own.type)return false;
+    if(this.checkpoints.some(c=>c.save.state.tick===save.state.tick))return false;
+    if(own.type==='advance'){
+      const whole=(recorded as {ticks:number}).ticks;
+      if(own.ticks>whole)return false;
+      this.keepCheckpoint({save,history,cursor:own.ticks===whole?last+1:last,offset:own.ticks===whole?0:own.ticks});
+    }else this.keepCheckpoint({save,history,cursor:last+1,offset:0});
+    return true;
   }
   reset(){this.recorder.dispose();this.state=loadGame(this.archive.initial);this.recorder=new MatchRecorder(this.state);this.cursor=0;this.stepOffset=0;this.settleCommands();}
   dispose(){this.recorder.dispose();}

@@ -68,7 +68,7 @@ export function mountSessionToolsHost(app: App) {
     photo: () => { match.scene?.setPhotoMode(!match.scene.photoMode); },
     bugReport: description => {
       if (!match.scene) throw new Error('Start or load a match first.');
-      return createBugReport(description, match.scene.state, saves.archive(), {
+      return createBugReport(description, saves.state, saves.archive(), {
         renderDensity: match.density, viewport: { width: innerWidth, height: innerHeight },
         fps: match.game?.loop.actualFps, art: match.scene.artStatus, userAgent: navigator.userAgent,
       }, __OVF_BUILD_ID__, app.battlePanels?.planning.snapshot() ?? undefined);

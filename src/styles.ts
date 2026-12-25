@@ -20,6 +20,7 @@ import './ui/factionChrome.css';
 import './ui/resource-icons.css';
 import './ui/loading-screen.css';
 import './ui/match-result.css';
+import './ui/battle-report.css';
 import './ui/display-settings.css';
 import './ui/sound-settings.css';
 import './ui/minimap-alerts.css';
