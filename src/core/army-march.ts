@@ -48,5 +48,7 @@ export function nextLeg(s:GameState,side:Side,marchers:readonly Entity[],target:
 export function offCourse(marchers:readonly Entity[],to:Vec,armySize:number,last:boolean):Entity[] {
  const spread=groupRadius(armySize);
  const astray=marchers.filter(e=>e.order.type!=='attackMove'&&distance(e,to)>spread||e.order.type==='attackMove'&&distance(e.order,to)>spread+1.5);
- return !astray.length||last?astray:[...marchers];
+ if(last)return astray;
+ // An army that has halted within reach of a short leg would otherwise stand there for good.
+ return astray.length||marchers.every(e=>e.order.type==='idle')?[...marchers]:[];
 }

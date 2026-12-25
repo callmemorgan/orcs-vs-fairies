@@ -118,3 +118,33 @@ describe('wall lines', () => {
     expect(wallLabel(plan, { wood: 0, ore: 500, crystal: 0 })).toEqual({ text: '4 segments · 120 wood, 100 ore\nNot enough wood', ok: false });
   });
 });
+
+describe('a gate in a finished wall', () => {
+  /** A row of finished walls at y 14.5 with a worker of side 0 beside it. */
+  const wall = (side: Side = 0) => {
+    const s = field(), worker = spawnEntity(s, 0, 'unit', 'worker', 14, 17);
+    const segments = Array.from({ length: 7 }, (_, i) => spawnEntity(s, side, 'building', 'wall', 10.5 + i, 14.5));
+    refreshVisibility(s);
+    return { s, worker, segments, build: { type: 'build', ids: [worker.id], role: 'gate', x: 13, y: 14 } as Command };
+  };
+  it('takes the place of the segments under it, without counting them as lost', () => {
+    const { s, worker, segments, build } = wall(), wood = s.players[0].wood;
+    expect(issueCommand(s, 0, build)).toBe(true); expect(s.players[0].wood).toBe(wood - 90);
+    const events = []; for (let i = 0; i < 40 * 20; i++) { stepGame(s, .05); events.push(...s.events); }
+    const standing = s.entities.filter(e => e.role === 'wall').map(e => e.id);
+    expect(standing).toEqual(segments.filter(e => e.x !== 12.5 && e.x !== 13.5).map(e => e.id));
+    expect(events.some(e => e.type === 'death')).toBe(false);
+    expect(s.entities.find(e => e.role === 'gate')).toMatchObject({ progress: 1, x: 13, y: 14 });
+    expect(hasRoute(s, worker, { x: 13, y: 11 }, .5, 0)).toBe(true);
+  });
+  it('survives a save made right after the order', () => {
+    const { s, build } = wall(); issueCommand(s, 0, build);
+    const saved = loadGame(saveGame(s)); stepGame(s, .05); stepGame(saved, .05);
+    expect(saved.entities.filter(e => e.role === 'wall').map(e => e.id)).toEqual(s.entities.filter(e => e.role === 'wall').map(e => e.id));
+  });
+  it('leaves unfinished walls, those of others and every other building alone', () => {
+    const { s, segments, build } = wall(); segments[2].progress = .5; expect(issueCommand(s, 0, build)).toBe(false);
+    const foreign = wall(2); expect(issueCommand(foreign.s, 0, foreign.build)).toBe(false);
+    const tower = wall(); expect(issueCommand(tower.s, 0, { ...tower.build, role: 'tower', x: 13.5, y: 14.5 } as Command)).toBe(false);
+  });
+});

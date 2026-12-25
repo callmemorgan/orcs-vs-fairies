@@ -57,3 +57,43 @@ export function trophyStandard(s:GameState,side:Side,army:readonly Entity[],seen
  const bearer=army.find(e=>(e.factionState?.trophyKills??0)>=2&&seen.some(enemy=>distance(e,enemy)<CHANT_REACH)&&army.filter(other=>distance(e,other)<CHANT_REACH).length>=CHANT_FIGHTERS);
  return bearer&&{type:'trophyStandard',ids:[bearer.id]};
 }
+
+/** A shooter in a fight, and everything the choice of its target needs. */
+export interface Shooter { unit:Entity; range:number; damage:number }
+/** Seconds of reloading left at which there is time to step back, the distance that calls for it, and the step. */
+const KITE_RELOAD=.45,KITE_DISTANCE=2.6,KITE_STEP=2;
+/** What a shot at this enemy is worth, apart from how close it is to falling. */
+const PREY:Partial<Record<string,number>>={special:1.35,siege:1.3,ranged:1.2,worker:.5};
+/**
+ * Orders for archers and casters in a fight. They share out targets, so that weak ones fall before they strike again
+ * and no volley is wasted on somebody who is already as good as dead.
+ */
+export function volley(shooters:readonly Shooter[],hostiles:readonly Entity[],kite:boolean):Command[] {
+ const orders:Command[]=[],chosen=new Map<number,number[]>(),promised=new Map<number,number>(),loose:Entity[]=[];
+ for(const {unit,range,damage} of shooters){
+  if(unit.entrenchedAt!==undefined||!['idle','attackMove','attack','move'].includes(unit.order.type))continue;
+  const near=hostiles.filter(e=>e.kind==='unit'&&distance(unit,e)<=range);
+  if(kite&&unit.cooldown>KITE_RELOAD){
+   const close=near.filter(e=>e.role!=='worker'&&e.role!=='siege'&&distance(unit,e)<KITE_DISTANCE).sort((a,b)=>distance(unit,a)-distance(unit,b)||a.id-b.id)[0];
+   if(close){
+    const away=distance(unit,close)||1;
+    orders.push({type:'move',ids:[unit.id],x:unit.x+(unit.x-close.x)/away*KITE_STEP,y:unit.y+(unit.y-close.y)/away*KITE_STEP,...(unit.level===undefined?{}:{level:unit.level})});continue;
+   }
+  }
+  let best:Entity|undefined,most=0;
+  for(const e of near){
+   const left=e.hp+(e.shield??0)*1.4-(promised.get(e.id)??0);if(left<=0)continue;
+   // Staying on a target saves the way to the next one.
+   const value=(PREY[e.role]??1)*(unit.order.type==='attack'&&unit.order.target===e.id?1.15:1)/(left+damage*2);
+   if(value>most||value===most&&best&&e.id<best.id){most=value;best=e;}
+  }
+  if(!best){if(unit.order.type==='attack'&&hostiles.some(e=>e.id===(unit.order as {target:number}).target&&e.kind==='unit'))loose.push(unit);continue;}
+  promised.set(best.id,(promised.get(best.id)??0)+damage);
+  if(unit.order.type==='attack'&&unit.order.target===best.id)continue;
+  const group=chosen.get(best.id);if(group)group.push(unit.id);else chosen.set(best.id,[unit.id]);
+ }
+ for(const [target,ids] of chosen)orders.push({type:'attack',ids,target});
+ // A target that got away is not worth a chase into the enemy's ranks.
+ for(const unit of loose)orders.push({type:'attackMove',ids:[unit.id],x:unit.x,y:unit.y,...(unit.level===undefined?{}:{level:unit.level})});
+ return orders;
+}

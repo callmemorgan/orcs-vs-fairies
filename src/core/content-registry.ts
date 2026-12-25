@@ -151,7 +151,10 @@ const DEFAULT_REGISTRY:Registry=indexRegistry(FACTIONS,BUILTIN_EXTRA_ART,UPGRADE
  * Built-in content of earlier releases that differs from today's only in balance and in technologies that were added.
  * A match pinned to it continues under the present rules, like a match without mods.
  */
-const SUPERSEDED_BASE_CONTENT_HASHES:ReadonlySet<unknown>=new Set(['b94a68becfa84de014b063df4f553c3dba5d780089f8e60a329d0c6cd9c0af10']); // 4.1.0 and 4.2.0
+const SUPERSEDED_BASE_CONTENT_HASHES:ReadonlySet<unknown>=new Set([
+ 'b94a68becfa84de014b063df4f553c3dba5d780089f8e60a329d0c6cd9c0af10', // 4.1.0 and 4.2.0
+ '9ab5d280d75b23f9695c03cfab77a2273358e72a1953a92f5250f99fdcdc5cf4', // 4.3.0
+]);
 /** The SAVE3 content snapshot is admitted separately from current publications. */
 export const LEGACY_BASE_CONTENT_HASH=contentHash({FACTIONS:LEGACY_FACTIONS,UPGRADES:LEGACY_UPGRADES,ECONOMY:LEGACY_ECONOMY,ABILITIES:LEGACY_ABILITIES});
 const LEGACY_BASE:Registry=freeze(indexRegistry(JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(LEGACY_FACTIONS).map(([id,f])=>[id,{...f,unitDefinitions:Object.values(f.units),buildingDefinitions:Object.values(f.buildings)}])))),{},JSON.parse(JSON.stringify(LEGACY_UPGRADES)),false));

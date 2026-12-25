@@ -8,7 +8,15 @@ const difficulties: Record<Difficulty, string> = {
   easy: 'Easy',
   normal: 'Normal',
   hard: 'Hard',
+  brutal: 'Brutal',
 };
+const difficultyDescriptions: Record<Difficulty, string> = {
+  easy: 'Leaves you alone for five minutes, then sends small parties.',
+  normal: 'Builds up steadily and attacks with a mixed army.',
+  hard: 'Turns its whole income into troops, shares out its targets and raids outer depots.',
+  brutal: 'Grows without a pause, strikes with large armies and keeps its archers out of reach.',
+};
+const FAIR_PLAY = 'Without a selected handicap, the AI uses the same starting resources, costs, and gathering rules at every difficulty.';
 let nextId = 0;
 
 function copyConfig(config: AiConfig): AiConfig {
@@ -26,6 +34,7 @@ export class SkirmishOptions {
   private readonly difficulty: HTMLSelectElement;
   private readonly personality: HTMLSelectElement;
   private readonly opening: HTMLSelectElement;
+  private readonly difficultyDescription: HTMLElement;
   private readonly personalityDescription: HTMLElement;
   private readonly openingPlan: HTMLElement;
   private readonly openingWeakness: HTMLElement;
@@ -48,7 +57,7 @@ export class SkirmishOptions {
     const resources = document.createElement('p');
     resources.id = `${prefix}-resources`;
     resources.className = 'skirmish-ai-resources';
-    resources.textContent = 'Without a selected handicap, the AI uses the same starting resources, costs, and gathering rules at every difficulty.';
+    this.difficultyDescription = resources;
     this.difficulty.setAttribute('aria-describedby', resources.id);
 
     this.personalityDescription = document.createElement('p');
@@ -145,6 +154,7 @@ export class SkirmishOptions {
     this.difficulty.value = this.config.difficulty;
     this.personality.value = this.config.personality;
     this.opening.value = this.config.opening;
+    this.difficultyDescription.textContent = `${difficultyDescriptions[this.config.difficulty]} ${FAIR_PLAY}`;
     this.personalityDescription.textContent = AI_PERSONALITIES[this.config.personality].description;
     const opening = AI_OPENINGS[this.config.opening];
     this.openingPlan.textContent = `Opening plan: ${opening.plan}`;

@@ -1,6 +1,7 @@
 import type { BuildingRole, Entity, FactionDef, UnitRole, Vec } from './types';
 
-export type AiDifficulty = 'easy' | 'normal' | 'hard';
+export type AiDifficulty = 'easy' | 'normal' | 'hard' | 'brutal';
+export const AI_DIFFICULTIES:readonly AiDifficulty[] = ['easy','normal','hard','brutal'];
 export type AiPersonality = 'balanced' | 'rush' | 'fortify' | 'expand' | 'raid';
 export type AiOpening = 'infantry-rush' | 'tower-defense' | 'fast-expansion' | 'cavalry-raids';
 export interface AiConfig { difficulty:AiDifficulty; personality:AiPersonality; opening:AiOpening }
@@ -24,6 +25,16 @@ export interface AiProfile {
  attackSizeFactor:number; waveIntervalFactor:number; expansionWorkers:number; scoutAt:number;
  /** An easy commander leaves a beginner time to build, and sends small parties that grow slowly. */
  gentle?:GentlePace;
+ /** A driven commander turns its whole income into workers, housing, barracks and troops. */
+ drive?:Drive;
+}
+export interface Drive {
+ /** Workers that a balanced commander wants in each age, most barracks, and foundations that may be under construction at once. */
+ workers:readonly [number,number,number]; barracks:number; sites:number;
+ /** Seconds until the first tower, and how much larger than usual an attack is. */
+ towerAt:number; wave:number; waveInterval:number;
+ /** Archers and casters share out their targets. `kite`: they also step back between shots from anybody too close. */
+ kite?:boolean;
 }
 export interface GentlePace {
  /** Seconds until the first attack, and until each age may be researched. */
@@ -35,27 +46,30 @@ export const gentleSize=(first:number,growth:number,time:number,from=0)=>first+M
 export function normalizeAiConfig(input?:Partial<AiConfig>):AiConfig {
  if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['difficulty','personality','opening'].includes(key))))throw new Error('Invalid AI configuration.');
  const difficulty=input?.difficulty??DEFAULT_AI_CONFIG.difficulty,personality=input?.personality??DEFAULT_AI_CONFIG.personality;
- if(!['easy','normal','hard'].includes(difficulty))throw new Error('Unknown AI difficulty.');
+ if(!AI_DIFFICULTIES.includes(difficulty))throw new Error('Unknown AI difficulty.');
  if(!Object.hasOwn(AI_PERSONALITIES,personality))throw new Error('Unknown AI personality.');
  const opening=input?.opening??AI_PERSONALITIES[personality].opening;
  if(!Object.hasOwn(AI_OPENINGS,opening))throw new Error('Unknown AI opening.');
  return {difficulty,personality,opening};
 }
-const AI_DIFFICULTY_PROFILES:Record<AiDifficulty,Pick<AiProfile,'decisionInterval'|'mistakeEvery'|'counterStrength'|'trainingQueue'|'retreatHealth'|'retreatRatio'|'regroupSeconds'|'gentle'>> = {
+const AI_DIFFICULTY_PROFILES:Record<AiDifficulty,Pick<AiProfile,'decisionInterval'|'mistakeEvery'|'counterStrength'|'trainingQueue'|'retreatHealth'|'retreatRatio'|'regroupSeconds'|'gentle'|'drive'>> = {
  easy:{decisionInterval:2.8,mistakeEvery:5,counterStrength:0,trainingQueue:1,retreatHealth:.18,retreatRatio:2.5,regroupSeconds:24,gentle:Object.freeze({peaceUntil:330,townAgeAt:300,citadelAgeAt:840,party:3,partyGrowth:110,army:4,armyGrowth:55})},
  normal:{decisionInterval:1,mistakeEvery:0,counterStrength:.65,trainingQueue:2,retreatHealth:.3,retreatRatio:1.65,regroupSeconds:18},
+ brutal:{decisionInterval:.5,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12,drive:Object.freeze({workers:[20,30,34],barracks:9,sites:3,towerAt:240,wave:1.4,waveInterval:.75,kite:true} as const)},
  // A third troop in the queue ties up money that the economy needs sooner.
- hard:{decisionInterval:.55,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12},
+ hard:{decisionInterval:.55,mistakeEvery:0,counterStrength:1.25,trainingQueue:2,retreatHealth:.4,retreatRatio:1.35,regroupSeconds:12,drive:Object.freeze({workers:[14,20,26],barracks:5,sites:1,towerAt:120,wave:1.15,waveInterval:1} as const)},
 };
+/** Workers of a balanced commander in the first age. Other personalities want more or fewer at every level. */
+export const DEFAULT_WORKERS=13;
 const AI_PERSONALITY_PROFILES:Record<AiPersonality,Pick<AiProfile,'workerTarget'|'attackSizeFactor'|'waveIntervalFactor'|'expansionWorkers'|'scoutAt'>> = {
- balanced:{workerTarget:13,attackSizeFactor:1,waveIntervalFactor:1,expansionWorkers:13,scoutAt:65},
+ balanced:{workerTarget:DEFAULT_WORKERS,attackSizeFactor:1,waveIntervalFactor:1,expansionWorkers:13,scoutAt:65},
  rush:{workerTarget:9,attackSizeFactor:.65,waveIntervalFactor:.55,expansionWorkers:16,scoutAt:35},
  fortify:{workerTarget:13,attackSizeFactor:1.4,waveIntervalFactor:1.4,expansionWorkers:15,scoutAt:80},
  expand:{workerTarget:17,attackSizeFactor:1.2,waveIntervalFactor:1.2,expansionWorkers:10,scoutAt:45},
  raid:{workerTarget:12,attackSizeFactor:.55,waveIntervalFactor:.55,expansionWorkers:13,scoutAt:35},
 };
 const AI_PROFILE_CACHE:Record<string,Readonly<AiProfile>>=Object.create(null);
-for(const d of ['easy','normal','hard'] as AiDifficulty[])for(const p of ['balanced','rush','fortify','expand','raid'] as AiPersonality[]){
+for(const d of AI_DIFFICULTIES)for(const p of ['balanced','rush','fortify','expand','raid'] as AiPersonality[]){
  AI_PROFILE_CACHE[`${d}:${p}`]=Object.freeze({...AI_DIFFICULTY_PROFILES[d],...AI_PERSONALITY_PROFILES[p]});
 }
 export function aiProfile(config:AiConfig):AiProfile {

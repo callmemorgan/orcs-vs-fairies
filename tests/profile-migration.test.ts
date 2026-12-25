@@ -13,7 +13,7 @@ import { solveMission } from '../scripts/scenarios/mission-strategy';
 import { solveConquest, steerConquest } from '../scripts/scenarios/conquest-strategy';
 
 /** Profiles that the released game wrote under each revision. See their provenance file. */
-const REVISIONS = ['4.0.2', '4.1.0', '4.2.0'] as const;
+const REVISIONS = ['4.0.2', '4.1.0', '4.2.0', '4.3.0'] as const;
 const OLDER = REVISIONS.filter(revision => earlierRules(revision));
 const real = <T>(revision: string, name: string): T => JSON.parse(gunzipSync(readFileSync(new URL(`./fixtures/rules-revisions/${revision}/${name}.json.gz`, import.meta.url))).toString());
 const save3 = <T>(name: string): T => JSON.parse(readFileSync(new URL(`./fixtures/scenario-save3-3.2/${name}.json`, import.meta.url), 'utf8'));

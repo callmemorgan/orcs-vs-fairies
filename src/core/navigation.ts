@@ -12,6 +12,8 @@ const buildingRadius = (s: GameState, e: Entity) => buildingFor(s, e).size / 2 +
 
 const NEIGHBOR_DX = [1, -1, 0, 0, 1, 1, -1, -1];
 const NEIGHBOR_DY = [0, 0, 1, -1, 1, -1, 1, -1];
+/** The neighbours in search order, and the same order turned by half a turn. */
+const SEARCH_ORDER = [0, 1, 2, 3, 4, 5, 6, 7], TURNED_ORDER = [1, 0, 3, 2, 7, 6, 5, 4];
 
 /** The team that a mover belongs to, for the gates it may pass. Everything else, like a creature, belongs to nobody. */
 type Mover = number | undefined;
@@ -583,10 +585,17 @@ function stepCosts(cell: number, speeds?: Partial<Record<TerrainKind, number>>):
   return costs;
 }
 
+/**
+ * Many ways are equally short, and a point can lie between two cells. Trips towards the top left decide such ties the
+ * other way round than trips towards the bottom right, so that opposite corners of a map get the same routes.
+ */
+const isTurned = (from: Vec, to: Vec) => to.y < from.y || to.y === from.y && to.x < from.x;
+
 /** Open cells that a unit standing at a point can step onto directly. */
-function startCells(s: GameState, grid: Grid, from: Vec, side?: Side): number[] {
+function startCells(s: GameState, grid: Grid, from: Vec, turned: boolean, side?: Side): number[] {
   const { cell, level, width, height, blocked } = grid;
-  const sx = Math.floor(from.x / cell), sy = Math.floor(from.y / cell), start = sy * width + sx;
+  const cellAt = (at: number) => turned ? Math.max(0, Math.ceil(at / cell) - 1) : Math.floor(at / cell);
+  const sx = cellAt(from.x), sy = cellAt(from.y), start = sy * width + sx;
   const starts: number[] = [];
   if (!blocked[start] && segmentWalkableCoords(s, from.x, from.y, (sx + 0.5) * cell, (sy + 0.5) * cell, level, side)) {
     starts.push(start);
@@ -627,7 +636,7 @@ export function hasRoute(s: GameState, from: Vec, to: Vec, reach: number, side?:
   if (!searchable(from, to, reach)) return false;
   for (const cell of [0.5, 0.25]) {
     const grid = gridFor(s, cell, levelOf(from), side), regions = regionsOf(grid);
-    const starts = startCells(s, grid, from, side), goals = goalCells(grid, to, goalReach(reach));
+    const starts = startCells(s, grid, from, isTurned(from, to), side), goals = goalCells(grid, to, goalReach(reach));
     // A unit that already stands on a goal cell may get an empty route.
     if (goals.some(k => starts.includes(k))) return route(s, from, to, reach, side).length > 0;
     if (goals.some(goal => starts.some(start => regions[start] === regions[goal]))) return true;
@@ -642,7 +651,7 @@ export function hasRoute(s: GameState, from: Vec, to: Vec, reach: number, side?:
 export function routeEnds(s: GameState, from: Vec, to: Vec, reach: number, side?: Side): Vec[] | undefined {
   if (!searchable(from, to, reach)) return undefined;
   const level = levelOf(from), grid = gridFor(s, 0.5, level, side), { cell, width } = grid, regions = regionsOf(grid);
-  const starts = startCells(s, grid, from, side), goals = goalCells(grid, to, goalReach(reach));
+  const starts = startCells(s, grid, from, isTurned(from, to), side), goals = goalCells(grid, to, goalReach(reach));
   if (!starts.length || goals.some(k => starts.includes(k)) || starts.some(k => regions[k] !== regions[starts[0]])) return undefined;
   const ends = goals.filter(k => regions[k] === regions[starts[0]]);
   if (!ends.length) return undefined;
@@ -665,7 +674,7 @@ function routeOnGrid(s: GameState, from: Vec, to: Vec, reach: number, cell: numb
 
 function searchGrid(s: GameState, grid: Grid, from: Vec, to: Vec, reach: number, side: Side | undefined, settle: boolean): Vec[] {
   const { cell, level, width } = grid, fromX = from.x, fromY = from.y, toX = to.x, toY = to.y;
-  const starts = startCells(s, grid, from, side);
+  const turned = isTurned(from, to), starts = startCells(s, grid, from, turned, side);
   if (!starts.length) return [];
 
   const regions = regionsOf(grid), search = searchBuffers(grid);
@@ -711,15 +720,17 @@ function searchGrid(s: GameState, grid: Grid, from: Vec, to: Vec, reach: number,
     heapScore[i] = value;
   };
 
+  const order = turned ? TURNED_ORDER : SEARCH_ORDER;
+  if (turned) starts.reverse();
   for (let idx = 0; idx < starts.length; idx++) {
     const k = starts[idx];
     const kx = (k % width + 0.5) * cell, ky = (Math.floor(k / width) + 0.5) * cell;
-    const g = length2D(fromX - kx, fromY - ky);
+    const g = Math.fround(length2D(fromX - kx, fromY - ky));
     score[k] = g;
     parent[k] = -1;
     seenStamp[k] = stamp;
     const h = Math.max(0, length2D(kx - toX, ky - toY) - rr) / 1.15;
-    push(k, g + h);
+    push(k, Math.fround(g + h));
   }
 
   const speeds = side !== undefined ? factionFor(s, side).terrainSpeeds : undefined;
@@ -762,7 +773,8 @@ function searchGrid(s: GameState, grid: Grid, from: Vec, to: Vec, reach: number,
       if (remaining <= nearest) break;
     }
 
-    for (let dir = 0; dir < 8; dir++) {
+    for (let at = 0; at < 8; at++) {
+      const dir = order[at];
       if (!(mask & (1 << dir))) continue;
       const nx = x + NEIGHBOR_DX[dir], ny = y + NEIGHBOR_DY[dir], n = ny * width + nx;
       if (closedStamp[n] === stamp) continue;
@@ -772,7 +784,8 @@ function searchGrid(s: GameState, grid: Grid, from: Vec, to: Vec, reach: number,
         score[n] = value;
         parent[n] = k;
         const h = Math.max(0, length2D((nx + 0.5) * cell - toX, (ny + 0.5) * cell - toY) - rr) / 1.15;
-        push(n, value + h);
+        // Rounding keeps equal estimates equal wherever on the map they were made.
+        push(n, Math.fround(value + h));
       }
     }
   }
