@@ -94,7 +94,7 @@ export class Launcher {
 
   async warmArt() {
     const { menu } = this.app, manifest = await loadManifest();
-    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent]));
+    if (manifest && !this.busy) this.art.request(battleArtUrls(manifest, [menu.faction, menu.opponent], this.app.skirmish.land));
   }
 
   private panels() { return this.app.battlePanels ??= mountBattlePanels(this.app, loadedEngine()!.panels); }

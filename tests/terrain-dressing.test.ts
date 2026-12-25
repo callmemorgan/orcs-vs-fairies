@@ -37,10 +37,12 @@ it('covers some of the open ground and leaves roads, water and rock with their b
 });
 
 it('suits the terrain, the shore, the cavern and the faction that lives there', () => {
-  expect(new Set(names(field(40, 'snow')).filter(Boolean))).toEqual(new Set(['frost-grass', 'pebbles', 'twigs']));
+  expect(new Set(names(field(40, 'snow')).filter(Boolean))).toEqual(new Set(['frost-grass', 'pebbles', 'twigs', 'snowy-shrub', 'snow-mound', 'winter-berries']));
   expect(names(field(40, 'grass'))).not.toContain('bones');
+  expect(names(field(40, 'sand'))).toContain('prickly-pear');
+  expect(names(field(40, 'mud'))).toContain('cattails');
   expect(names({ ...field(20, 'grass'), homes: [{ x: 10, y: 10, faction: 'undead' }] })).toContain('bones');
-  expect(names({ ...field(40, 'road'), cavern: true })).toContain('glowcaps');
+  expect(names({ ...field(40, 'road'), cavern: true })).toEqual(expect.arrayContaining(['glowcaps', 'stalagmites']));
   expect(names(field(40, 'road')).every(name => name === null)).toBe(true);
   const coast = field(40, 'sand'), terrain = coast.terrain.map((kind, tile) => tile % 4 === 0 ? 'water' as const : kind);
   expect(names({ ...coast, terrain })).toContain('driftwood');
@@ -56,7 +58,7 @@ it('uses the sheet layout of the packing script', () => {
   expect(number(/DRESSING_COLUMNS = (\d+), \((\d+), (\d+)\), (\d+)/)).toEqual([SHEET.dressY, SHEET.dressWidth, SHEET.dressHeight, SHEET.dressColumns]);
   const image = readFileSync('public/assets/terrain-sheet.webp'), bits = image.readUInt32LE(21);
   expect([(bits & 0x3fff) + 1, (bits >> 14 & 0x3fff) + 1]).toEqual([SHEET.width * SHEET_DENSITY, SHEET.height * SHEET_DENSITY]);
-  expect(Object.keys(SHEET_SLOTS)).toHaveLength(17);
+  expect(Object.keys(SHEET_SLOTS)).toHaveLength(22);
 });
 
 it('varies deposits by their number and keeps each one stable', () => {

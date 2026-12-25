@@ -48,7 +48,7 @@ fail() { printf 'Asset generation failed: %s\n' "$1" >&2; exit 1; }
 command -v flock >/dev/null 2>&1 || fail 'flock is missing; install util-linux before running this script.'
 if [[ "$pack_only" == false ]]; then
   command -v blender >/dev/null 2>&1 || fail 'Blender is missing from PATH.'
-  for generator in environment buildings units expansion world_expansion ui_orders progression fortifications companions commander_portraits dressing; do
+  for generator in environment buildings units expansion world_expansion ui_orders progression fortifications companions commander_portraits scenery dressing; do
     [[ -f "art/blender/$generator.py" ]] || fail "Missing art/blender/$generator.py."
   done
   [[ -f art/blender/common.py ]] || fail 'Missing art/blender/common.py.'
@@ -58,7 +58,7 @@ if [[ "$from_scenes" == true ]]; then
     [[ -f "$file" ]] || fail "Missing $file for the saved scene export."
   done
 fi
-for script in pack_assets pack_companions pack_terrain validate_assets; do
+for script in pack_assets pack_companions pack_scenery pack_terrain validate_assets; do
   [[ -f "scripts/$script.py" ]] || fail "Missing scripts/$script.py."
 done
 
@@ -83,7 +83,10 @@ if [[ "$pack_only" == false ]]; then
         --python "art/blender/$generator.py" -- --all 2>&1 | tee "$log_dir/$generator.log"
     done
   fi
-  # The terrain tiles and the thicket's pine come from the environment scenes, so this runs after them.
+  printf 'Generating the trees and deposits of every biome...\n'
+  blender --background --factory-startup --python-exit-code 1 \
+    --python art/blender/scenery.py 2>&1 | tee "$log_dir/scenery.log"
+  # The terrain tiles come from the environment scenes, so this runs after them.
   printf 'Generating terrain sheet masters...\n'
   blender --background --factory-startup --python-exit-code 1 \
     --python art/blender/dressing.py 2>&1 | tee "$log_dir/dressing.log"
@@ -91,7 +94,13 @@ fi
 printf 'Packing all asset kinds...\n'
 "$python_bin" scripts/pack_assets.py --kinds units buildings environment 2>&1 | tee "$log_dir/pack.log"
 "$python_bin" scripts/pack_companions.py 2>&1 | tee "$log_dir/companions-pack.log"
-if [[ -d art/blender/raw/terrain ]]; then
+if [[ -d art/blender/raw/scenery ]]; then
+  "$python_bin" scripts/pack_scenery.py 2>&1 | tee "$log_dir/scenery-pack.log"
+else
+  printf 'No scenery masters in art/blender/raw/scenery. Run art/blender/scenery.py, then scripts/pack_scenery.py.\n' >&2
+  exit 1
+fi
+if [[ -d art/blender/raw/terrain && -d art/blender/raw/scenery ]]; then
   "$python_bin" scripts/pack_terrain.py 2>&1 | tee "$log_dir/terrain-pack.log"
 else
   printf 'No terrain masters in art/blender/raw/terrain. Keeping the current terrain sheet.\n'

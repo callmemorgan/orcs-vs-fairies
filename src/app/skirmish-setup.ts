@@ -36,6 +36,8 @@ export class SkirmishSetup {
     });
   }
 
+  /** The land the next match takes place on. */
+  get land() { return this.biome(); }
   get opponentAi() { return this.ai.value; }
   /** The installed mods, or null without any. */
   installedContent() { return this.library.list().length ? this.library.bundle() : null; }

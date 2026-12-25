@@ -13,7 +13,7 @@ def validate():
     m=json.loads((OUT/'manifest.json').read_text());assert m['schemaVersion']==1
     required_units=[f'{f}-{r}' for f in ['orc','fairy','dwarf','undead','tideborn','automata'] for r in ['worker','melee','ranged','special','spear','cavalry','siege']]
     required_buildings=[f'{f}-{r}' for f in ['orc','fairy','dwarf','undead','tideborn','automata'] for r in ['hq','depot','barracks','tower','wall','gate']]
-    required_env=['tile-grass-'+str(i) for i in range(4)]+['tile-dirt-'+str(i) for i in range(3)]+['tile-stone','tree-pine','tree-oak','ore','stump','ruin-pillar','ruin-ring','crystal','reeds','tile-water','tile-shallows','tile-mud','tile-rock','tile-bridge']
+    required_env=['tile-grass-'+str(i) for i in range(4)]+['tile-dirt-'+str(i) for i in range(3)]+['tile-stone','ruin-pillar','ruin-ring','reeds','tile-water','tile-shallows','tile-mud','tile-rock','tile-bridge']
     required_units.extend(UNITS)
     required_buildings.extend(BUILDINGS)
     required_env.extend(PROPS)
@@ -71,6 +71,19 @@ def validate():
             assert im.size==(w*count,h),aid
             for i in range(count):
                 assert im.crop((w*i,0,w*(i+1),h)).convert('RGBA').getbbox(),(aid,i)
+    # Every biome needs its trees with their stumps, and its deposits. Models may not overlap on their sheet.
+    for biome in ('temperate','forest','desert','marsh','snow','cavern'):
+        models={aid[len(biome)+1:]:a for aid,a in m['assets'].items() if a.get('biome')==biome}
+        assert any(k.startswith('stump') for k in models) and any(k.startswith('ore-') for k in models) and any(k.startswith('crystal-') for k in models),biome
+        image=Image.open(OUT/f'scenery-{biome}.avif').convert('RGBA');decoded+=image.width*image.height*4;used=[]
+        for aid,a in models.items():
+            assert a['image']==f'/assets/scenery-{biome}.avif',aid
+            x,y,w,h,left,top=a['crop']
+            assert x>=0 and y>=0 and x+w<=image.width and y+h<=image.height,aid
+            assert left>=0 and top>=0 and left+w<=a['width'] and top+h<=a['height'] and 2*a['anchor'][0]==a['width'],aid
+            assert image.crop((x,y,x+w,y+h)).getchannel('A').getextrema()[1]>250,f'Empty {aid}'
+            assert all(x+w<=X or X+W<=x or y+h<=Y or Y+H<=y for X,Y,W,H in used),f'Overlap {biome}-{aid}'
+            used.append((x,y,w,h))
     for aid in BANNERS+SEALS+[f'{house}-commander' for house in HOUSES]:
         with Image.open(OUT/f'cosmetic-{aid}.webp') as im:
             assert im.size==(160,160) and im.convert('RGBA').getbbox(),aid

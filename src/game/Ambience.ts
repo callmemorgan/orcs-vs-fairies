@@ -43,6 +43,9 @@ export class Ambience {
   constructor(private readonly sprites: SceneSprites, private readonly still: boolean) {}
 
   advance(seconds: number): void { this.clock += seconds; }
+  get time(): number { return this.clock; }
+  /** Strength of the breeze in the trees. Caverns have none, and nothing sways with reduced motion. */
+  wind(open: boolean, windy: boolean): number { return this.still || !open ? 0 : windy ? 1.8 : 1; }
 
   water(tiles: readonly WaterTile[], view: WorldView, shown: (tile: number) => boolean): void {
     if (this.still) return;

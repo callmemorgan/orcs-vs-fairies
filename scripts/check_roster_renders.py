@@ -54,6 +54,8 @@ def check(full=False, exact=False):
     colors = {}
     samples = {}
     for name, asset in manifest["assets"].items():
+        if "biome" in asset:
+            continue
         if asset["kind"] == "environment":
             with Image.open(ASSETS / Path(asset["image"]).name) as sprite:
                 w, h = asset["width"], asset["height"]
@@ -117,7 +119,7 @@ def check(full=False, exact=False):
     color_failures = {key: value for key, value in colors.items() if value > limit}
     assert not color_failures, color_failures
     if exact:
-        print("Detail grids", check_detail(manifest["assets"], ASSETS, OUT / "renders"))
+        print("Detail grids", check_detail({k: v for k, v in manifest["assets"].items() if "biome" not in v}, ASSETS, OUT / "renders"))
 
 
 if __name__ == "__main__":
