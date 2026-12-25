@@ -78,32 +78,32 @@ export default class GameAudio {
   /** True on a page with nothing but a battlefield. The application keeps its sound between matches. */
   private readonly alone: boolean;
 
-  constructor(private readonly sound: Soundscape = shared) { this.alone = sound.install(); }
+  constructor(private readonly soundscape: Soundscape = shared) { this.alone = soundscape.install(); }
 
-  get muted() { return this.sound.settings.value.muted; }
-  toggleMuted() { this.sound.settings.set({ muted: !this.muted }); return this.muted; }
-  get status() { return this.sound.status; }
+  get muted() { return this.soundscape.settings.value.muted; }
+  toggleMuted() { this.soundscape.settings.set({ muted: !this.muted }); return this.muted; }
+  get status() { return this.soundscape.status; }
 
   /** Sounds that belong to the player rather than to a place on the map. */
   play(cue: GameCue) {
     switch (cue) {
-      case 'selection': this.sound.play('select'); return;
-      case 'build': this.sound.play('finished'); return;
-      case 'train': this.sound.play(this.view ? KITS[styleFor(this.view.state.players[this.view.side].faction) as BuiltinFactionId].recruit : 'finished'); return;
+      case 'selection': this.soundscape.play('select'); return;
+      case 'build': this.soundscape.play('finished'); return;
+      case 'train': this.soundscape.play(this.view ? KITS[styleFor(this.view.state.players[this.view.side].faction) as BuiltinFactionId].recruit : 'finished'); return;
       case 'research': {
         const age = this.view ? playerAge(this.view.state.players[this.view.side]) : this.age;
-        this.sound.play(age > this.age ? 'age' : 'learned');
+        this.soundscape.play(age > this.age ? 'age' : 'learned');
         this.age = age;
         return;
       }
       case 'victory': case 'defeat':
         this.result = cue;
-        this.sound.setMood(cue);
+        this.soundscape.setMood(cue);
         // Without music a short sign still marks the end.
-        if (!this.sound.settings.value.music) this.sound.play(cue === 'victory' ? 'age' : 'curse');
+        if (!this.soundscape.settings.value.music) this.soundscape.play(cue === 'victory' ? 'age' : 'curse');
         return;
-      case 'alert': this.mood.blow(2); this.sound.play('alert'); return;
-      default: this.sound.play(cue);
+      case 'alert': this.mood.blow(2); this.soundscape.play('alert'); return;
+      default: this.soundscape.play(cue);
     }
   }
 
@@ -137,12 +137,12 @@ export default class GameAudio {
     const passed = Math.min(1, (now - this.lastFollow) / 1000), first = !this.view, view = this.view = look(), { state, side } = view;
     this.lastFollow = now;
     if (first) this.age = playerAge(state.players[side]);
-    this.sound.setStyle(styleFor(state.players[side].faction));
-    this.sound.setPaused(view.paused && !this.result);
+    this.soundscape.setStyle(styleFor(state.players[side].faction));
+    this.soundscape.setPaused(view.paused && !this.result);
     if (now >= this.nextSurvey) { this.nextSurvey = now + 900; this.survey(view); }
     const mood = this.mood.update(state.time);
     if (this.result && state.winner === null && !state.draw) this.result = undefined;
-    if (!this.result) this.sound.setMood(mood);
+    if (!this.result) this.soundscape.setMood(mood);
     if (!view.paused && !this.result) this.work(view, passed);
   }
 
@@ -157,7 +157,7 @@ export default class GameAudio {
       biome: state.world?.biome ?? 'temperate', night: phase.day === 'night' || phase.day === 'dusk', weather: phase.weather, underground: view.level > 0,
       water: this.water, closeness: Math.max(.35, Math.min(1, view.zoom)),
     };
-    this.sound.setPlace(place);
+    this.soundscape.setPlace(place);
   }
 
   private waterOnScreen({ screen, terrainAt }: SoundView): number {
@@ -196,14 +196,14 @@ export default class GameAudio {
   private placed(sound: EffectId, at: Vec, loud = 1) {
     const { view } = this;
     if (!view) return;
-    if (!view.screen) { this.sound.play(sound, { volume: loud }); return; }
+    if (!view.screen) { this.soundscape.play(sound, { volume: loud }); return; }
     const { left, right, top, bottom } = view.screen, half = (right - left) / 2, outside = Math.hypot(Math.max(left - at.x, 0, at.x - right), Math.max(top - at.y, 0, at.y - bottom));
     const distance = outside / half, volume = loud * Math.max(.45, Math.min(1.1, .35 + view.zoom * .65)) * (outside > 0 ? .55 * Math.exp(-distance * 1.4) : 1);
-    this.sound.play(sound, { volume, pan: (at.x - left) / half - 1, far: distance > .15 });
+    this.soundscape.play(sound, { volume, pan: (at.x - left) / half - 1, far: distance > .15 });
   }
 
   /** Another match begins in the same scene. */
-  reset() { this.mood.reset(); this.result = undefined; this.view = undefined; this.nextFollow = this.nextSurvey = this.nextGround = 0; this.sound.reset(); }
+  reset() { this.mood.reset(); this.result = undefined; this.view = undefined; this.nextFollow = this.nextSurvey = this.nextGround = 0; this.soundscape.reset(); }
   /** The match closes and the start screen's music returns. */
-  dispose() { this.reset(); this.sound.setPlace(undefined); this.sound.setPaused(false); this.sound.setStyle('menu'); if (this.alone) this.sound.dispose(); }
+  dispose() { this.reset(); this.soundscape.setPlace(undefined); this.soundscape.setPaused(false); this.soundscape.setStyle('menu'); if (this.alone) this.soundscape.dispose(); }
 }
