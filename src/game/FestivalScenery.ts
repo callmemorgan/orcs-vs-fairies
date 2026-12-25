@@ -6,7 +6,7 @@ import type { Entity, GameState } from '../core/types';
 import { festival } from '../festival/season';
 import type ArtRuntime from './ArtRuntime';
 import { FestivalArt } from './FestivalArt';
-import { flakeCount, wrap } from './FestivalSnow';
+import { CLUSTER, FLAKES_PER_CLUSTER, clusterCount, wrap } from './FestivalSnow';
 import { treeCovers, treeSpot, type Obstacle, type Spot } from './FestivalTree';
 import { savesData } from './data-saver';
 
@@ -26,6 +26,9 @@ const LAYERS = [
   { share: 0.36, size: 6.6, fall: 42, wind: 0.85, follow: 1, alpha: 0.72 },
   { share: 0.14, size: 11, fall: 68, wind: 1.35, follow: 1.3, alpha: 0.5 },
 ] as const;
+
+/** Variants of each layer, and texels for each CSS pixel. */
+const VARIANTS = 2, FINE = 2;
 
 interface Flake { image: Phaser.GameObjects.Image; x: number; y: number; sway: number; layer: typeof LAYERS[number] }
 interface Tree { spot: Spot | null; alpha: number; checked: number }
@@ -213,7 +216,7 @@ export class FestivalScenery {
   private flakeSheet(): boolean {
     const { textures } = this.scene;
     if (textures.exists(FLAKES)) return true;
-    const texture = textures.createCanvas(FLAKES, 192, 96);
+    const cell = CLUSTER * FINE, texture = textures.createCanvas(FLAKES, cell * LAYERS.length + 96, cell * VARIANTS);
     if (!texture) return false;
     const pen = texture.getContext();
     const blob = (x: number, y: number, radius: number, stops: readonly (readonly [number, string])[]) => {
@@ -222,13 +225,20 @@ export class FestivalScenery {
       pen.fillStyle = soft;
       pen.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     };
-    // A crisp flake, a soft one for the near layer, and a wide pool of light for the ground.
-    blob(16, 16, 15, [[0, 'ff'], [0.45, 'f0'], [0.8, '60'], [1, '00']]);
-    blob(48, 16, 15, [[0, 'c0'], [0.4, '90'], [1, '00']]);
-    blob(144, 48, 47, [[0, 'c0'], [0.5, '50'], [1, '00']]);
-    texture.add('flake', 0, 0, 0, 32, 32);
-    texture.add('soft', 0, 32, 0, 32, 32);
-    texture.add('pool', 0, 96, 0, 96, 96);
+    LAYERS.forEach(({ size }, layer) => {
+      for (let variant = 0; variant < VARIANTS; variant++) {
+        for (let i = 0; i < FLAKES_PER_CLUSTER; i++) {
+          const seed = layer * 7 + variant * 3 + i + 1, radius = size * FINE / 2 * (0.8 + 0.4 * (seed * 0.37 % 1));
+          const x = layer * cell + radius + (cell - radius * 2) * (seed * 0.7548777 % 1), y = variant * cell + radius + (cell - radius * 2) * (seed * 0.5698403 % 1);
+          // The near layer is out of focus.
+          blob(x, y, radius, layer === 2 ? [[0, 'c0'], [0.4, '90'], [1, '00']] : [[0, 'ff'], [0.45, 'f0'], [0.8, '60'], [1, '00']]);
+        }
+        texture.add(`${layer}-${variant}`, 0, layer * cell, variant * cell, cell, cell);
+      }
+    });
+    // A wide pool of light for the ground.
+    blob(cell * LAYERS.length + 48, 48, 47, [[0, 'c0'], [0.5, '50'], [1, '00']]);
+    texture.add('pool', 0, cell * LAYERS.length, 0, 96, 96);
     texture.refresh();
     return true;
   }
@@ -245,12 +255,12 @@ export class FestivalScenery {
     const last = this.camera, moved = last && last.zoom === zoom;
     const dx = moved ? (view.left - last.left) * zoom : 0, dy = moved ? (view.top - last.top) * zoom : 0;
     this.camera = { left: view.left, top: view.top, zoom };
-    const count = flakeCount(width, height);
+    const count = clusterCount(width, height), scale = 1 / FINE / zoom;
     while (this.flakes.length > count) this.flakes.pop()!.image.destroy();
     while (this.flakes.length < count) {
-      const i = this.flakes.length, place = (i * 0.618034) % 1, pick = (i * 0.7548777) % 1;
-      const layer = pick < LAYERS[0].share ? LAYERS[0] : pick < LAYERS[0].share + LAYERS[1].share ? LAYERS[1] : LAYERS[2];
-      const image = this.scene.add.image(0, 0, FLAKES, layer === LAYERS[2] ? 'soft' : 'flake').setDepth(FLAKE_DEPTH).setAlpha(layer.alpha);
+      const i = this.flakes.length, place = (i * 0.7548777) % 1, pick = (i * 0.618034) % 1;
+      const kind = pick < LAYERS[0].share ? 0 : pick < LAYERS[0].share + LAYERS[1].share ? 1 : 2, layer = LAYERS[kind];
+      const image = this.scene.add.image(0, 0, FLAKES, `${kind}-${i % VARIANTS}`).setDepth(FLAKE_DEPTH).setAlpha(layer.alpha);
       this.flakes.push({ image, layer, x: place * width, y: ((i * 0.5698403) % 1) * height, sway: place * 40 });
     }
     const gust = 15 + 9 * Math.sin(this.clock * 0.17) + 5 * Math.sin(this.clock * 0.41);
@@ -259,7 +269,6 @@ export class FestivalScenery {
       flake.x = wrap(flake.x + (gust * layer.wind + Math.sin(this.clock * 1.1 + flake.sway) * 9) * this.step - dx * layer.follow, width);
       flake.y = wrap(flake.y + layer.fall * (0.85 + (flake.sway % 1) * 0.3) * this.step - dy * layer.follow, height);
       image.setPosition(view.left + flake.x / zoom, view.top + flake.y / zoom);
-      const scale = layer.size / 32 / zoom;
       if (image.scaleX !== scale) image.setScale(scale);
     }
   }

@@ -1,11 +1,14 @@
 import type { TerrainKind } from '../core/types';
 
 /** How far a flake drifts out of the window before it comes back on the other side. */
-const MARGIN = 16;
+const MARGIN = 64;
 
-/** How many flakes suit a window, in CSS pixels. */
-export function flakeCount(width: number, height: number): number {
-  return Math.round(Math.min(260, Math.max(90, width * height / 7000)));
+/** One sprite carries this many flakes, scattered over a square of CLUSTER pixels. */
+export const FLAKES_PER_CLUSTER = 3, CLUSTER = 112;
+
+/** How many sprites of snow suit a window, in CSS pixels. */
+export function clusterCount(width: number, height: number): number {
+  return Math.round(Math.min(260, Math.max(90, width * height / 7000)) / FLAKES_PER_CLUSTER);
 }
 
 /** Wraps a screen position into the window and its margin. */

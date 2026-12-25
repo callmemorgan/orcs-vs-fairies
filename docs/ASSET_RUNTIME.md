@@ -92,6 +92,25 @@ If WebGL or the sheet is unavailable, `ArtRuntime.ground` stamps the plain `tile
 
 [ResourceLook](../src/game/ResourceLook.ts) mirrors, sizes and tints each tree and deposit by its number. `ArtRuntime.contains` applies the same mirroring and size, so clicks still follow the visible pixels. Mirroring expects the anchor in the middle of the canvas.
 
+## Winter festival
+
+From 18 December to 6 January, by the player's local date, the game dresses up for a winter festival. It is only decoration: nothing in it reaches the simulation, saves, replays or the minimap. **Display settings** has a switch for it, which also works during a match.
+
+| Part | Where |
+| --- | --- |
+| Dates, setting and page option | [season.ts](../src/festival/season.ts) |
+| Snowy start screen and frosted panels, downloaded only while it is on | [look.ts](../src/festival/look.ts), [festival.css](../src/festival/festival.css) |
+| Falling snow, snowed trees and roofs, lights and festival trees | [FestivalScenery](../src/game/FestivalScenery.ts) |
+| Snow on the ground | `uSnow` in [TerrainShader](../src/game/TerrainShader.ts), painted once with the ground |
+| Pictures: about 100 KB for a match between two factions | [FestivalArt](../src/game/FestivalArt.ts), `public/assets/festival`, close-ups in `public/assets/detail` |
+
+- `?festival=on` and `?festival=off` override the date and the setting for one page. Benchmarks and automated browsers never show the festival without the first of these, so measurements and screenshots do not depend on the date.
+- With data saver, no festival picture is downloaded. The snow on the ground and in the air costs no download and stays. With reduced motion nothing falls and the lights are steady.
+- Snowed trees have the outline of the ordinary ones, whose mask also answers clicks. Nothing else in the festival can be clicked.
+- A festival tree stands beside every headquarters the player can see, on ground free of known deposits and buildings, or not at all. It turns transparent while a unit is behind it or a building is being placed.
+- Caverns get no snow, and a desert only a dusting. Walls, gates, specialist buildings and modded art stay as they are.
+- Flakes stay below the fog, badges and health bars. Each sprite carries three of them.
+
 ## Playback
 
 | Kind | Saved timeline | Runtime |

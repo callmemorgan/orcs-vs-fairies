@@ -119,6 +119,10 @@ system settings to switch these off, along with the fading of the fog.
 The choices apply to the battlefield and tactical map and persist on this device.
 They do not change simulation state, saves, replays or replay checksums.
 
+**Winter festival** switches the seasonal snow and lights off or on. They appear from
+18 December to 6 January and change nothing but the picture. See
+[runtime artwork](ASSET_RUNTIME.md#winter-festival).
+
 `AppearancePreferences` can be injected through `GameSceneOptions.appearance` and
 the third argument of `mountShell`. Both default to `appearancePreferences`.
 `shell.openDisplaySettings()` lets an application action or controller menu open

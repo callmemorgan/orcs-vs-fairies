@@ -48,8 +48,8 @@ export function mountFestivalLook(menu: HTMLElement): void {
     pen.fillStyle = '#ffffff';
     const seconds = now / 1000, count = Math.min(190, Math.round(width * height / 9000));
     for (let i = 0; i < count; i++) {
-      const depth = (i * 0.7548777) % 1, size = 0.7 + depth * depth * 2.4, pace = 14 + depth * 34;
-      const x = ((i * 0.618034 % 1) * (width + 60) + seconds * (5 + depth * 12) + Math.sin(seconds * 0.8 + i) * 12) % (width + 60) - 30;
+      const depth = (i * 0.618034) % 1, size = 0.7 + depth * depth * 2.4, pace = 14 + depth * 34;
+      const x = ((i * 0.7548777 % 1) * (width + 60) + seconds * (5 + depth * 12) + Math.sin(seconds * 0.8 + i) * 12) % (width + 60) - 30;
       const y = ((i * 0.5698403 % 1) * (height + 20) + seconds * pace) % (height + 20) - 10;
       pen.globalAlpha = 0.25 + depth * 0.5;
       pen.beginPath();

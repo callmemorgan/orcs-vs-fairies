@@ -228,6 +228,17 @@ blender -b --factory-startup --python-exit-code 1 -P art/blender/dressing.py
 
 Add `-- --asset bones` to the first command to render one detail. Models are rebuilt from Python each time, so changes made in Blender to a `dressing-*.blend` file are lost. A new detail goes at the end of `DRESSING` in the packing script and in [TerrainDressing](../src/game/TerrainDressing.ts); a test compares both lists and the sheet layout. The wrapper runs both steps after the other models. With `--pack-only` it keeps the current sheet when there are no terrain masters.
 
+## Winter festival art
+
+[festival.py](../art/blender/festival.py) adds snow and light strings to the saved scenes of trees and buildings, and [festival_trees.py](../art/blender/festival_trees.py) models one festival tree for each faction. On a building only the snow and the lights are rendered, with the building itself cut out. These pictures are not in the manifest, and `generate_assets.sh` does not make them. Run this again after changing the scene of a tree, headquarters, barracks, depot or tower:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P art/blender/festival.py -- --all
+.venv/bin/python scripts/pack_festival.py
+```
+
+Use `--sample --asset orc-hq tree-orcs` for quick previews in `art/blender/raw/samples`. `STRINGS` holds the course of each light string in sprite pixels from the anchor.
+
 ## Scenery review
 
 The environment models use `scenery_forms.py` for tapered branches, folded blades, pine fans and layered oak foliage. These helpers are confined to scenery generation. `environment.py` preserves the world expansion's environment entries when updating the raw manifest, so a targeted tree export does not drop the water, crystal or reed entries.

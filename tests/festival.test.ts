@@ -4,7 +4,7 @@ import { FACTIONS } from '../src/core/content';
 import type { FactionId } from '../src/core/types';
 import { FESTIVAL_STORAGE_KEY, Festival, forcedFestival, inSeason } from '../src/festival/season';
 import { festivalPictures, type FestivalPicture } from '../src/game/FestivalArt';
-import { flakeCount, snowOnLevel, wrap } from '../src/game/FestivalSnow';
+import { clusterCount, snowOnLevel, wrap } from '../src/game/FestivalSnow';
 import { treeCovers, treeSpot, type Obstacle } from '../src/game/FestivalTree';
 
 const christmas = () => new Date(2026, 11, 24), summer = () => new Date(2026, 6, 1);
@@ -120,10 +120,10 @@ describe('snow', () => {
   });
 
   it('keeps a bounded number of flakes inside the window', () => {
-    expect([flakeCount(640, 360), flakeCount(3840, 2160)]).toEqual([90, 260]);
-    for (const value of [-5000, -17, 0, 815, 817, 99999]) {
-      expect(wrap(value, 800)).toBeGreaterThanOrEqual(-16);
-      expect(wrap(value, 800)).toBeLessThan(816);
+    expect([clusterCount(640, 360), clusterCount(3840, 2160)]).toEqual([30, 87]);
+    for (const value of [-5000, -65, 0, 863, 865, 99999]) {
+      expect(wrap(value, 800)).toBeGreaterThanOrEqual(-64);
+      expect(wrap(value, 800)).toBeLessThan(864);
     }
   });
 });
