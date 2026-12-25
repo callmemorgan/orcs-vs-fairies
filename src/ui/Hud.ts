@@ -240,7 +240,7 @@ export function mountHud(frame:StartMenu,appearance:AppearancePreferences=appear
       if(!cachedBounds||cachedBounds.replay!==replay){
         const bottom=tacticalBar.getBoundingClientRect().top;let top=resourceBar.getBoundingClientRect().bottom;
         // The playback bar lies over the field too. On a phone its second row is at the bottom.
-        if(replay)for(const row of root.querySelectorAll('.replay-bar-row')){const box=row.getBoundingClientRect();if(box.height&&box.bottom<innerHeight/2)top=Math.max(top,box.bottom+6);}
+        if(replay)for(const row of Array.from(root.querySelectorAll('.replay-bar-row'))){const box=row.getBoundingClientRect();if(box.height&&box.bottom<innerHeight/2)top=Math.max(top,box.bottom+6);}
         if(top||bottom)cachedBounds={top,bottom,replay};
         return {top,bottom};
       }

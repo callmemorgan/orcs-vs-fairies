@@ -133,7 +133,7 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] [data-replay] .notice { top: calc(var(--hud-top) + var(--replay-room, 118px)) !important; }
 /* Watching needs no orders. The strip keeps its height, so the panels above it stay where they are. */
 [data-input='touch'] [data-replay] .touch-strip { height: 48px; pointer-events: none; }
-[data-input='touch'] [data-replay] .touch-keys { display: none; }
+[data-input='touch'] [data-replay] :is(.touch-keys, .objective-tag) { display: none; }
 
 /* Start screen */
 [data-input='touch'] .menu-guide:not(.touch-guide) { display: none; }

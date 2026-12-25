@@ -231,8 +231,8 @@ export function renderBattleReport(host: HTMLElement, options: BattleReportOptio
   // Key moments ----------------------------------------------------------
   const story = make('section', 'report-moments'), list = make('ol');
   story.append(make('h3', '', 'Key moments'), list);
-  if (options.watch) story.append(make('p', 'report-hint', 'Choose a moment to watch it in the replay.'));
-  if (!moments.length) list.append(make('li', 'report-note', 'Nobody drew a sword.'));
+  if (options.watch && moments.length) story.append(make('p', 'report-hint', 'Choose a moment to watch it in the replay.'));
+  if (!moments.length) list.append(make('li', 'report-note', data.samples[0]?.time > 5 ? `Nothing of note since ${matchDuration(data.samples[0].time)}, where this record begins.` : 'Nobody drew a sword.'));
   for (const moment of moments) {
     const item = make('li'), row = options.watch ? button('report-moment', () => show(moment)) : make('div', 'report-moment');
     if (moment.side !== undefined) row.style.setProperty('--player', color(moment.side));

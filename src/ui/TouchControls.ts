@@ -158,7 +158,7 @@ export function mountTouchControls(options: TouchControlsOptions) {
   // The menu's buttons are close together, and a battle cannot be brought back.
   const leaving = document.createElement('dialog'); leaving.className = 'touch-help touch-leave'; leaving.setAttribute('aria-labelledby', 'touch-leave-title');
   leaving.innerHTML = '<h2 id="touch-leave-title">Leave this battle?</h2><p></p><footer><button type="button" class="primary" autofocus>Stay</button><button type="button" class="small-button">Leave</button></footer>';
-  const [stay, leave] = leaving.querySelectorAll('button');
+  const [stay, leave] = Array.from(leaving.querySelectorAll('button'));
   stay.addEventListener('click', () => leaving.close());
   leave.addEventListener('click', () => { leaving.close(); press_('#restart-button')(); });
   leaving.addEventListener('close', () => options.onDialog('touch-leave', false));
