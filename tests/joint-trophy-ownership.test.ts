@@ -49,7 +49,7 @@ describe('historical lethal-hit ownership', () => {
     const resumed = loadGame(saveGame(s)), events = advance(s, 1.1); advance(resumed, 1.1);
     expect(victim.hp).toBe(0); expect(gun.factionState?.trophyKills ?? 0).toBe(trophies);
     expect(gun.veteran?.experience ?? 0).toBe(xp); expect(s.factionSystems!.fury[1]).toBeCloseTo(fury[1], 6);
-    expect(s.factionSystems!.fury[0] - fury[0]).toBeCloseTo(.6, 6);
+    expect(s.factionSystems!.fury[0] - fury[0]).toBeCloseTo(.175, 6);
     expect(events.filter(e => e.type === 'death' && e.source === victim.id)).toHaveLength(1);
     expect(events.find(e => e.type === 'attack' && e.target === victim.id && e.source === gun.id)).toMatchObject({ side: 0, amount: 5 });
     expect(victim.lastAttacker).toBe(gun.id); expect(s.corpses.filter(c => c.id === victim.id)).toHaveLength(1);

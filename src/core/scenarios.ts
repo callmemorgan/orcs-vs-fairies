@@ -360,7 +360,7 @@ export function scenarioCommandPermitted(state: GameState, side: Side, command: 
   const session = scenarioSessionForState(state); if (!session || isScenarioScriptedCommand(state)) return true;
   if (!scenarioRulesCompatibility(session).compatible) return false;
   if (side !== 0 || session.runtime.outcome !== 'playing') return false;
-  if (side === 0 && ['build', 'research', 'buildEconomy', 'plantGrove', 'specializeSettlement', 'engineerBuild'].includes(command.type) && session.definition.rules.fixedArmy) return false;
+  if (side === 0 && ['build', 'buildWall', 'research', 'buildEconomy', 'plantGrove', 'specializeSettlement', 'engineerBuild'].includes(command.type) && session.definition.rules.fixedArmy) return false;
   return !(side === 0 && (command.type === 'train' || command.type === 'trainCaravan' || command.type === 'recruitVillage') && (session.definition.rules.fixedArmy || session.runtime.reinforcementRemaining <= 0));
 }
 

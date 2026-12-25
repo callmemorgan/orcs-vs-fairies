@@ -8,7 +8,9 @@ Each player has a difficulty, personality and opening. Set these through `MatchP
 | --- | --- | --- | --- | --- |
 | Easy | 2.8 seconds | Every fifth decision | 1 | Stays with its opening composition |
 | Normal | 1 second | None | 2 | Adjusts composition after scouting |
-| Hard | 0.55 seconds | None | 3 | Makes larger composition adjustments |
+| Hard | 0.55 seconds | None | 2 | Makes larger composition adjustments |
+
+An easy commander is meant for a first match. It does not attack for five and a half minutes, and then sends three fighters at first and one more about every two minutes. Its whole army starts at four and grows by one each minute, it reaches Town Age after five minutes and Citadel Age after fourteen, and it hires no commander. The numbers are the `gentle` profile in `src/core/ai-policy.ts`.
 
 Difficulty does not change starting resources, gathering rates, costs, damage, health or population limits. Explicit match handicaps remain separate. Easy hesitation emits a message in the match events. Every AI order passes the same command validation as a human order.
 
@@ -36,13 +38,40 @@ Soldiers left idle in the field rejoin the attack instead of waiting for the nex
 
 ### Attack waves
 
-Units differ widely in speed, so an army sent straight at a distant base arrives one unit at a time. Normal and hard commanders therefore march in short legs measured from the main body, and fast troops wait at the end of each leg. On contact, or within 13 tiles of the target, everyone attacks. Raiders, allied waves and easy commanders go straight in.
+Units differ widely in speed, so an army sent straight at a distant base arrives one unit at a time. Normal and hard commanders therefore march in short legs measured from the main body, and fast troops wait at the end of each leg. On contact, or within 13 tiles of the target, everyone attacks. Raiders and easy commanders go straight in. Allied armies march as described [below](#allied-armies).
 
 A wave grows with the travel time to the enemy, because reinforcements take as long to follow. It should also outnumber the fighters seen in the last 90 seconds. Both rules lapse after two wave intervals, so a commander never waits forever. Walls and distant expansions no longer hold up housing and barracks, a rich commander raises two buildings at once, a builder that cannot reach its enclosed site is released, and a barracks trains something else while crystal is short.
 
 At most one computer player decides in a simulation step; see `docs/SIMULATION_PERFORMANCE.md`.
 
 ### Balance sample
+
+Normal, balanced commanders played 1,080 games under the final 4.3.0 rules, in two samples of 540: six for every ordered pairing on small, medium and large maps, each on a seed of its own (50000 to 50539, and 910000 to 910539). No seed was used while tuning, and nothing that affects normal commanders was changed afterwards.
+
+| Faction | Overall | Small | Medium | Large |
+| --- | --- | --- | --- | --- |
+| Ironclad | 54% | 45% | 49% | 68% |
+| Wild Court | 52% | 60% | 58% | 38% |
+| Deepforge | 50% | 48% | 43% | 58% |
+| Ashen Host | 46% | 54% | 39% | 46% |
+| Tideborn | 50% | 42% | 58% | 49% |
+| Automata | 48% | 51% | 52% | 41% |
+
+Overall figures rest on 360 games and map figures on 120, so differences below about 5 and 9 points mean little. In a single sample one map figure can stray much further: Ashen Host won 50% and then 28% on medium maps. Every game finished, the longest in 22 minutes. Ironclad's advantage on large maps showed in both samples, so it is real. The first player won 479 games (44%), which is more than chance explains; the cause is not known.
+
+Tuning first used a few seeds for all pairings. That misled: Automata won 42% on one set of three seeds and about 65% on another, with only one point of melee damage added between them. Repeat the sample, or take another, with:
+
+```sh
+node scripts/dev/balance.mjs --from 50000 --games 6 --sizes small,medium,large --jobs 6
+```
+
+Strength changes in 4.3.0: Fury adds up to 25% damage and 10% attack speed (from 40% and 15%), and the shared Fury for chants builds at .035 for each point of damage (from .12), because commanders now use chants. A point of unit shield stops 1.4 damage (from 1.25). Thunderlocks reload in 1.45 seconds (from 1.7) and Prism Archers in 1.5 (from 1.6). Harpooners deal 19 damage (from 20) and reload in 1.5 seconds (from 1.45).
+
+Hard commanders used to queue three troops at each barracks, which tied up money the economy needed: against normal ones they won 15 of 49 games. With two in the queue they won 64 of 120 on medium maps that played no part in that choice, from both seats. The hard level is therefore at best a little stronger than the normal one against another computer player.
+
+A script that plays like a beginner, with slow orders and one late army, won 17 of 24 games against an easy commander. It won none of 12 against the easy commander of 4.2.0, and none of 12 against a normal one.
+
+#### Rules 4.2.0
 
 Rules 4.2.0 were tuned on seeds 5, 11 and 42. The resulting rules then played 240 games on seeds 606, 1701, 3141 and 8675, which no earlier run had used: every ordered pairing on small and medium maps.
 
@@ -72,8 +101,7 @@ By map size, 4.1.0 ran from 23% to 85%. Deepforge's 18% on medium maps was mostl
 
 Small strength changes came with these rules. Fury builds at .14 for each attack (from .11). A point of unit shield stops 1.25 damage, and a machine repairs 4 hit points a second once its shield is full again. Ward Engines cast by themselves only when several allies need the charge. Illusions have 30% of the original's health (from 40%), and Tidecallers reach 3.5 tiles (from 5). Faction definitions did not change, so the built-in content hash is the same.
 
-#### Earlier rules
-
+#### Rules 4.1.0 and before
 
 Normal, Balanced commanders played every ordered cross-faction pairing on small and medium maps. The rules-4.0.2 sample covers seeds 11, 42 and 77 and stops at 30 minutes. The rules-4.1.0 sample adds seeds 2024 and 4127, which were not used while tuning. Each cell is the share of games won; an unfinished game counts as half.
 
@@ -90,13 +118,27 @@ Five of the 179 earlier games were unfinished; none of the 300 later ones were, 
 
 A second check used seeds 901 and 5150, with 120 games under each set of rules. Win shares ran from 23% to 85% under 4.0.2 and from 38% to 60% under 4.1.0: Ironclad 48%, Wild Court 60%, Deepforge 53%, Ashen Host 38%, Tideborn 58%, Automata 45%. Every game finished, the longest in 25 minutes. Automata won 80% on small maps but only 10% on medium ones. This check includes the abandoned-engine rule; the 300-game sample was played before it.
 
+### Choices in the field
+
+Barracks research the technology that helps the most troops for its price. Exclusive choices follow the personality: rushers and raiders take the fast branch. Headquarters add Masonry and Tower Crews when a commander has two towers or a fortify personality, and otherwise only out of a surplus.
+
+Normal and hard commanders send idle troops at home to an expansion, outer depot or worker under attack, once enough of them are there to win. Badly hurt soldiers at home rest beside a Moonwell and miss the next attack until they are fit. Ironclad commanders spend shared Fury on war chants and raise trophy standards in a fight. Commander and cavalry abilities wait for a moment that is worth the cooldown: a heal for real wounds, a drain for the weakest soldier, a leap at archers and engines.
+
+A hard commander also sends up to five idle riders against outer depots and the workers around them. They look for workers first, turn back when as many soldiers appear, and come home.
+
 ## Allied coordination
 
 Two or more living allied AI commanders coordinate from reports of their own available troops, visible threats, remembered buildings and public starting positions. The planner never reads a full match. One commander scouts at a time, and one can reserve an observed expansion deposit. Scout reservations last 30 seconds and expansion reservations last 45 seconds.
 
-A shared attack needs at least two owners and four combined fighters. Every owner must already know the target's coordinates. A wave waits at least three seconds, has a 12-second deadline, and issues all participating owners' ordinary attack-move commands in the same simulation step. If a commander has enough troops for its ordinary solo wave but no shared attack forms, it waits at most 12 seconds beyond its wave deadline before attacking a location it already knows. Death, elimination, a request or an emergency defense can remove troops from a pending wave. A commander that cannot recover its income keeps its final assault and leaves coordination; a remaining commander resumes ordinary solo waves.
+### Allied armies
+
+A shared attack needs at least two owners and four combined fighters, and each brings at least 60% of its ordinary army unless it has waited for two wave intervals. Every owner must already know the target's coordinates. A wave waits at least three seconds, has a 12-second deadline, and starts all participating armies in the same simulation step. If a commander has enough troops for its ordinary solo wave but no shared attack forms, it waits at most 12 seconds beyond its wave deadline before attacking a location it already knows. Death, elimination, a request or an emergency defense can remove troops from a pending wave. A commander that cannot recover its income keeps its final assault and leaves coordination; a remaining commander resumes ordinary solo waves.
 
 A commander can report a visible threat near its headquarters and ask allied troops to help at that waypoint. This communication works when shared vision is disabled. The recipient receives attack-move coordinates, but gains no enemy entity, targetable enemy ID, observed-unit memory, recruitment counter information or visible fog tiles. Moving the reported enemy through the fog does not update the recipient's knowledge.
+
+The armies then march together (`src/core/team-march.ts`). They meet about 20 tiles short of the target, and whoever has the shorter way sets out later, so that they arrive within seconds of each other. From there they advance as one army in short legs. A threat at home turns back only troops within 22 tiles, unless the base is outnumbered.
+
+Commanders also join a human ally, or any other allied player that is not a computer. When at least four of that player's soldiers head for a known enemy base, each ally with three free soldiers follows, says so in a notice, and paces its march to arrive with them. It goes home if the other player breaks off before the fight. A commander knows only what its team's shared sight shows, so this does not work with shared sight off.
 
 ## Ally requests
 

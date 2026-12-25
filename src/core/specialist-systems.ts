@@ -182,14 +182,33 @@ export function runSpecialistAI(s:GameState,side:Side,issue:(command:Command)=>b
   const ability=def.ability;
   if(!ability||!allAbilities.has(ability as SpecialistAbility)||(actor.abilityReadyAt??0)>s.time)continue;
   hostiles??=s.entities.filter(e=>e.hp>0&&!allied(s,{side},e)&&visible(s,side,e));
-  const enemy=hostiles.filter(e=>dist(actor,e)<=(actor.role==='siege'?def.range+2:8)).sort((a,b)=>dist(actor,a)-dist(actor,b)||a.id-b.id)[0];
+  const reach=actor.role==='siege'?def.range+2:8,enemies=hostiles.filter(e=>dist(actor,e)<=reach).sort((a,b)=>dist(actor,a)-dist(actor,b)||a.id-b.id),enemy=enemies[0];
   if(!enemy)continue;
-  const ally=actors.filter(e=>dist(actor,e)<=8).sort((a,b)=>a.hp/a.maxHp-b.hp/b.maxHp||a.id-b.id)[0];
-  if(ability==='soul-drain'||ability==='admiral-wave')issue({type:'ability',ids:[actor.id],target:enemy.id});
-  else if(ability==='thane-ward')issue({type:'ability',ids:[actor.id],target:ally.id});
-  else if(ability==='prime-shield'){const machine=actors.find(e=>e.maxShield&&dist(actor,e)<=8&&(e.shield??0)<e.maxShield);if(machine)issue({type:'ability',ids:[actor.id],target:machine.id});}
-  else if(ability==='iron-command'||ability==='queen-step')issue({type:'ability',ids:[actor.id],x:actor.x,y:actor.y,...(actor.level===undefined?{}:{level:actor.level})});
-  else if(ability==='forest-leap'||ability==='shield-dash'){const length=dist(actor,enemy),travel=Math.min(length-1,ability==='forest-leap'?4:3);if(travel>0)issue({type:'ability',ids:[actor.id],x:actor.x+(enemy.x-actor.x)/length*travel,y:actor.y+(enemy.y-actor.y)/length*travel,...(actor.level===undefined?{}:{level:actor.level})});}
-  else issue({type:'ability',ids:[actor.id]});
+  const at=actor.level===undefined?{}:{level:actor.level},friends=actors.filter(e=>dist(actor,e)<=8),soldiers=enemies.filter(e=>active(e)&&e.role!=='worker');
+  const missing=(e:Entity,most:number)=>Math.min(most,e.maxHp-e.hp),cast=(where:object={})=>{issue({type:'ability',ids:[actor.id],...where});};
+  const towards=(e:Entity,travel:number)=>{const length=dist(actor,e);return {x:actor.x+(e.x-actor.x)/length*travel,y:actor.y+(e.y-actor.y)/length*travel,...at};};
+  // Each ability waits for the moment that its cooldown is worth.
+  switch(ability){
+   case 'iron-command':if(friends.filter(e=>e.role!=='worker'&&dist(actor,e)<=5).length>=3)cast({x:actor.x,y:actor.y,...at});break;
+   case 'queen-step':
+    if(actor.hp<actor.maxHp*.35&&soldiers.length)cast(towards(soldiers[0],-6));
+    else if(friends.filter(e=>dist(actor,e)<=4).reduce((sum,e)=>sum+missing(e,35),0)>=70)cast({x:actor.x,y:actor.y,...at});
+    break;
+   case 'thane-ward':{const hurt=friends.filter(e=>e.maxHp-e.hp>=50).sort((a,b)=>a.hp/a.maxHp-b.hp/b.maxHp||a.id-b.id)[0];if(hurt&&soldiers.length)cast({target:hurt.id});break;}
+   case 'soul-drain':{const victim=soldiers.filter(e=>dist(actor,e)<=7).sort((a,b)=>a.hp-b.hp||a.id-b.id)[0];if(victim)cast({target:victim.id});break;}
+   case 'admiral-wave':{
+    let best:Entity|undefined,most=90;
+    for(const center of [...friends,...soldiers]){let value=0;for(const e of friends)if(dist(e,center)<=4)value+=missing(e,50);for(const e of soldiers)if(dist(e,center)<=4)value+=35;if(value>most){most=value;best=center;}}
+    if(best)cast({x:best.x,y:best.y,...at});break;
+   }
+   case 'prime-shield':{const machine=friends.filter(e=>e.maxShield&&e.maxShield-(e.shield??0)>=25).sort((a,b)=>a.hp-b.hp||a.id-b.id)[0];if(machine)cast({target:machine.id});break;}
+   case 'terror':if(soldiers.filter(e=>e.role!=='siege'&&dist(actor,e)<=4).length>=2)cast();break;
+   case 'forest-leap':case 'shield-dash':{
+    // Riders jump at archers, casters and engines, not into a wall of pikes.
+    const prey=enemies.find(e=>['ranged','special','siege','worker'].includes(e.role)),length=prey?dist(actor,prey):0;
+    if(prey&&length>2.5)cast(towards(prey,Math.min(length-1,ability==='forest-leap'?4:3)));break;
+   }
+   default:cast();
+  }
  }
 }

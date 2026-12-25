@@ -1,4 +1,5 @@
 import { canObserveTacticalEntity, isCrewless } from '../core/tactics';
+import { WallPlacement } from './WallPlacement';
 import { drawTacticsOverlay } from './TacticsOverlay';
 import { Ambience } from './Ambience';
 import { activityOf, planStatusBars, type StatusPlan, type StatusSubject } from './StatusBars';
@@ -8,7 +9,7 @@ import { wantedArtIds } from './ArtDemand';
 import { SceneSprites } from './SceneSprites';
 import GameAudio,{type SoundView} from './GameAudio';
 import type { Side, GameState, BuildingRole, Command, Entity, ResourceNode, Vec } from '../core/types';
-import { canPlace, isHostile, isVisible, issueCommand, stepGame } from '../core/simulation';
+import { canPlace, emplaced, isHostile, isVisible, issueCommand, stepGame } from '../core/simulation';
 import { PlayerView } from '../core/observation';
 import { publicObjectives } from '../core/objectives';
 import { buildingFor, entityDefinition, factionFor, unitFor } from '../core/content-registry';
@@ -74,6 +75,7 @@ export default class GameScene extends Phaser.Scene {
   public state:GameState;
   public selected:number[]=[];
   public buildRole:BuildingRole|null=null;
+  private wallPlacement?:WallPlacement;
   public buildDefinitionId:string|undefined;
   private _paused=false;
   get paused(){return this._paused;}
@@ -333,9 +335,10 @@ export default class GameScene extends Phaser.Scene {
       const pos=unproject(world.x,world.y);
       if(this.placeBlueprint(pos))return;
       if(this.completeTargetAt(world.x,world.y))return;
+      if(WallPlacement.handles(this.state,this.viewSide,this.buildRole,this.buildDefinitionId)){this.orderWall(unproject(drag.wx,drag.wy),pos,this.queueModifier(this.input.activePointer.event));return;}
       if(this.buildRole){
-        const role=this.buildRole;
-        if(this.command({type:'build',ids:this.selected,role,definitionId:this.buildDefinitionId,x:role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y:role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,level:this.viewLevel})) {this.setBuildRole(null);this.options.onNotice('Construction ordered.');this.audio?.play('order');}
+        const role=this.buildRole,queued=this.queueModifier(this.input.activePointer.event);
+        if(this.command({type:'build',...(queued?{queued}:{}),ids:this.selected,role,definitionId:this.buildDefinitionId,x:role==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y:role==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,level:this.viewLevel})) {this.setBuildRole(null);this.options.onNotice('Construction ordered.');this.audio?.play('order');}
         else this.options.onNotice('Cannot build here. Select a worker and check resources and space.');
         return;
       }
@@ -438,7 +441,14 @@ export default class GameScene extends Phaser.Scene {
   public recallGroup(key:string){const ids=this.controlGroups()[key];if(ids?.length)this.select(ids);}
   public selectEntities(ids:number[]){const first=this.state.entities.find(e=>ids.includes(e.id)&&e.side===this.viewSide&&e.hp>0);if(first&&levelOf(first)!==this.viewLevel)this.setViewLevel(levelOf(first));this.select(ids.filter(id=>this.state.entities.some(e=>e.id===id&&e.hp>0&&this.visible(e))));}
   public beginAttackMove(){if(!this.canCommand||!this.selected.length)return;this.setBuildRole(null);this.attackMode=true;this.options.onNotice('Attack move: click a destination.');}
-  public setBuildRole(role:BuildingRole|null,definitionId?:string){this.buildRole=role&&this.canCommand?role:null;this.buildDefinitionId=this.buildRole?definitionId:undefined;this.attackMode=false;this.targetMode=null;}
+  public setBuildRole(role:BuildingRole|null,definitionId?:string){if(this.buildRole&&!role)this.drag=null;this.buildRole=role&&this.canCommand?role:null;this.buildDefinitionId=this.buildRole?definitionId:undefined;this.attackMode=false;this.targetMode=null;}
+  /** Build a wall between two points of the map. With `keep` the next line can follow and the workers build both. */
+  public orderWall(from:Vec,to:Vec,keep=false):boolean {
+    const ok=this.command({type:'buildWall',ids:this.selected,x:from.x,y:from.y,toX:to.x,toY:to.y,level:this.viewLevel,...(keep?{queued:true}:{})});
+    if(ok&&!keep)this.setBuildRole(null);
+    this.options.onNotice(ok?'Wall ordered.':'Cannot build this wall. Select a worker and check resources, length and space.');
+    if(ok)this.audio?.play('order');return ok;
+  }
   public useAbility():boolean {
     if(!this.canCommand)return false;
     const casters=this.state.entities.filter(e=>this.selected.includes(e.id)&&e.side===this.viewSide&&e.hp>0&&e.kind==='unit'&&!e.illusion&&unitFor(this.state,e).ability&&(e.abilityReadyAt??0)<=this.state.time);
@@ -1482,7 +1492,7 @@ export default class GameScene extends Phaser.Scene {
         else this.drawBadge(g,cx,badgeY,building,shape,fillColor,strokeColor);
       }
       if(unit.entrenchedAt!==undefined){
-        const ready=this.state.time-unit.entrenchedAt>=3;marks.lineStyle(ready?3:1,0xedc675,ready?.7:.4).strokeEllipse(cx,cy+1,58,29);
+        const ready=emplaced(this.state,unit);marks.lineStyle(ready?3:1,0xedc675,ready?.7:.4).strokeEllipse(cx,cy+1,58,29);
         if(unit.role==='special'&&sel.has(unit.id)){
           const range=unitFor(this.state,unit).range+(ready?3:0);
           marks.lineStyle(1,0xedc675,.3).strokeEllipse(cx,cy,range*64*Math.SQRT2,range*32*Math.SQRT2);
@@ -1521,7 +1531,9 @@ export default class GameScene extends Phaser.Scene {
     if(useSprites)this.drawStatus(inView);
     this.combatEffects.draw(g,this.renderTime,inView);
     if(this.drag&&world&&Math.hypot(p.x-this.drag.x,p.y-this.drag.y)>this.dragThreshold&&!this.buildRole&&!this.targetMode){g.lineStyle(1,0xe5dca6).strokeRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);g.fillStyle(0xd6e9a5,.12).fillRect(this.drag.wx,this.drag.wy,world.x-this.drag.wx,world.y-this.drag.wy);}
-    if(this.buildRole&&world){const pos=unproject(world.x,world.y);const x=this.buildRole==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=this.buildRole==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y);const valid=canPlace(this.state,this.viewSide,this.buildRole,x,y,this.buildDefinitionId,this.viewLevel);const size=buildingFor(this.state,this.viewSide,this.buildRole,this.buildDefinitionId).size;this.diamond(g,q.x,q.y,size*64,size*32,valid?0xa6d99a:0xe27964,.5);}
+    const wallLine=!!world&&WallPlacement.handles(this.state,this.viewSide,this.buildRole,this.buildDefinitionId);
+    if(wallLine){const to={...unproject(world!.x,world!.y),level:this.viewLevel},from=this.drag?{...unproject(this.drag.wx,this.drag.wy),level:this.viewLevel}:to;(this.wallPlacement??=new WallPlacement(this,MARKER_DEPTH)).draw(this.state,this.viewSide,from,to,this.time.now/1000,(x,y,color,alpha)=>{const q=project(x,y);this.diamond(g,q.x,q.y,64,32,color,alpha);},world!);}else this.wallPlacement?.hide();
+    if(this.buildRole&&world&&!wallLine){const pos=unproject(world.x,world.y);const x=this.buildRole==='gate'?Math.round(pos.x):Math.floor(pos.x)+.5,y=this.buildRole==='gate'?Math.round(pos.y):Math.floor(pos.y)+.5,q=project(x,y);const valid=canPlace(this.state,this.viewSide,this.buildRole,x,y,this.buildDefinitionId,this.viewLevel);const size=buildingFor(this.state,this.viewSide,this.buildRole,this.buildDefinitionId).size;this.diamond(g,q.x,q.y,size*64,size*32,valid?0xa6d99a:0xe27964,.5);}
     if(this.targetMode&&world){const pos=unproject(world.x,world.y),q=project(Math.floor(pos.x)+.5,Math.floor(pos.y)+.5),visible=isVisible(this.state,this.viewSide,pos.x,pos.y,this.viewLevel);if(this.targetMode.kind==='bridge')for(const dx of [-1,0,1]){const tile=project(Math.floor(pos.x)+.5+dx,Math.floor(pos.y)+.5);this.diamond(g,tile.x,tile.y,64,32,visible?0xa6d99a:0xe27964,.5);}else if(this.targetMode.kind==='barricade')this.diamond(g,q.x,q.y,64,32,visible?0xa6d99a:0xe27964,.5);else g.lineStyle(2,visible?0xf4d77f:0xe27964,.9).strokeCircle(world.x,world.y,14).lineBetween(world.x-20,world.y,world.x+20,world.y).lineBetween(world.x,world.y-20,world.x,world.y+20);}
     if(touched&&!this.drag)this.drawOutline(g,touched.world);
     if(this.markers.length){

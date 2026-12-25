@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BASE_CONTENT_HASH, CONTENT_ENGINE_VERSION, LEGACY_BASE_CONTENT_HASH, availableUnits, buildingFor, contentHash, createContentBundle, decodeContentBundle, decodeHistoricalContentBundle, migrateHistoricalContentBundle, unitFor, upgradesFor } from '../src/core/content-registry';
+import { FACTIONS } from '../src/core/content';
 import type { ContentBundle } from '../src/core/content-registry';
 import type { GameState } from '../src/core/types';
 
@@ -21,11 +22,13 @@ describe('historical built-in content admission',()=>{
   expect(()=>buildingFor(state,1,'depot','economy:warehouse')).toThrow('absent');
   expect(Object.keys(upgradesFor(state,1)).some(id=>id.startsWith('core:'))).toBe(false);
  });
+ // Rules 4.3.0 retuned these built-in units. Everything else keeps its published values.
+ const retuned=(id:string)=>{const now=Object.values(FACTIONS).flatMap(f=>Object.values(f.units)).find(d=>d.id===id);return ['dwarf-ranged','tideborn-ranged','automata-ranged','orc-melee'].includes(id)&&now?{cooldown:now.cooldown,damage:now.damage,description:now.description}:{};};
  it('repins only a migrated copy and preserves every existing definition and publication identity',()=>{
   const source=fixture(),raw=JSON.stringify(source.game.state.content),old=decodeHistoricalContentBundle(source.game.state.content),content=migrateHistoricalContentBundle(source.game.state.content);
   expect(content.baseHash).toBe(BASE_CONTENT_HASH);expect(content.engineVersion).toBe(3);expect(CONTENT_ENGINE_VERSION).toBe(3);
   expect(content.packages).toEqual(old.packages);expect(content.packages[0].hash).toBe('4990360f2ca64c5235f67ac69f91bf43b101bb05e9ef90eb47bb0e6aee98f2be');
-  for(const side of [0,1] as const){const before={...source.game.state,content:old} as GameState,after={...source.game.state,content} as GameState,research=upgradesFor(after,side);for(const d of availableUnits(before,side))expect(unitFor(after,side,d.role,d.id)).toMatchObject(d);for(const [id,d] of Object.entries(upgradesFor(before,side)))expect(research[id as keyof typeof research]).toMatchObject(d);}
+  for(const side of [0,1] as const){const before={...source.game.state,content:old} as GameState,after={...source.game.state,content} as GameState,research=upgradesFor(after,side);for(const d of availableUnits(before,side))expect(unitFor(after,side,d.role,d.id)).toMatchObject({...d,...retuned(d.id)});for(const [id,d] of Object.entries(upgradesFor(before,side)))expect(research[id as keyof typeof research]).toMatchObject(d);}
   expect(JSON.stringify(source.game.state.content)).toBe(raw);expect(()=>decodeContentBundle(old)).toThrow('built-in content');
  });
  it('rejects unrecognized snapshots and broken original bundle or package hashes',()=>{

@@ -9,6 +9,7 @@ Caches described here are derived from the state. They are not saved, and deleti
 `src/core/navigation.ts` searches half-tile cells, then quarter-tile cells when the first search fails. Each `GameState` object keeps one grid per map level and cell size.
 
 - **The grid is updated in place.** When a building, gate, deposit or tile changes, only the cells around it are recomputed. Every cell stores a bit for each direction a unit can leave in, so a search tests no geometry.
+- **A team with gates has its own grid.** In it those gates are open ground. All other movers share the grid in which gates are walls, so a match without gates keeps one grid.
 - **Connected regions answer reachability.** `hasRoute()` compares region numbers instead of searching. A search with no reachable goal returns at once. `approachRoute()` first works out the closest reachable distance and stops at the first cell that has it.
 - **Finished paths are kept until the ground changes.** Computer players ask about the same trips repeatedly in one decision. `route()` returns a new copy each time, because units remove the points they pass.
 - **Solids are looked up by tile.** During a step, `walkable()` and `segmentWalkable()` test only the buildings and deposits that touch the tile. Hit points, amounts and gates are read live. Use `groundTester()` to test many points of a state outside a step.
@@ -38,5 +39,7 @@ Those runs still had one step above 60 ms: the first in which all computer playe
 | Large 2v2, seed 91 | 11 ms | 7 ms | 44 ms | 35 ms |
 
 The matches themselves differ between the rules, so this compares similar games, not identical ones. The average step costs about the same (4v4: 1.9 ms before, 2.2 ms after).
+
+Rules 4.3.0 add gates that admit one team, allied marches and new choices for commanders. Average CPU time of a step in the first seven minutes, old and new rules taking turns twice on a busy machine: 0.58 ms before and 0.59 ms after over four medium 1v1 matches, and 1.23 ms before and 1.13 ms after over two large 2v2 matches. A second navigation grid is kept only for a team that owns a finished gate.
 
 To check that a change keeps results, compare the `hash` of `npm run --silent lab -- match` across factions, sizes and seeds before and after. `tests/navigation-grid.test.ts` compares updated grids with new ones.
