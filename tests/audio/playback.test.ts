@@ -39,6 +39,23 @@ describe('effects', () => {
     expect(player.activeVoices).toBe(7);
   });
 
+  it('makes the blows of a crowd quieter and shorter and adds a distant bed, but leaves a duel alone', async () => {
+    const { raw, bank, player, sources } = desk();
+    for (const id of ['axe', 'thorn', 'throng'] as const) await bank.loadEffect(id);
+    const fight = (blows: number, gap: number) => { for (let i = 0; i < blows; i++) { raw.currentTime += gap; if (gap > .2) for (const source of sources) source.onended?.(); player.play(i % 2 ? 'axe' : 'thorn', { volume: .9 }); } };
+    fight(10, .5);
+    expect(player.played.throng).toBeUndefined();
+    expect(sources.every(source => source.stopped === undefined)).toBe(true);
+    sources.length = 0;
+    fight(120, .025);
+    expect(player.played.throng).toBeGreaterThan(1);
+    expect(sources.at(-1)!.stopped! - raw.currentTime).toBeLessThan(.5);
+    // The crowd is forgotten soon after it is gone.
+    player.reset(); sources.length = 0;
+    fight(1, 8);
+    expect(sources[0].stopped).toBeUndefined();
+  });
+
   it('fades what still sounds when a match closes', async () => {
     const { raw, bank, player, live, end, sources } = desk();
     await bank.loadEffect('collapse');
@@ -116,7 +133,7 @@ describe('ambience', () => {
     const { context, raw, bank, mixer, player, live } = desk(), ambience = new AmbiencePlayer(context, bank, mixer, player, () => .5), before = live.size;
     ambience.set(meadow);
     ambience.tick();
-    await vi.waitFor(() => { ambience.tick(); expect(ambience.activeBeds).toBe(2); });
+    await vi.waitFor(() => { ambience.tick(); expect(ambience.activeBeds).toBe(3); });
     ambience.set(undefined);
     raw.currentTime += 5;
     ambience.tick();

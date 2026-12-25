@@ -12,7 +12,7 @@ const TICK_MS = 125;
 /** Ready before the first click or order. */
 const FIRST: readonly EffectId[] = ['click', 'select', 'order', 'denied', 'place'];
 const BATTLE: readonly EffectId[] = [
-  'alert', 'finished', 'learned', 'chop', 'mine', 'crystal', 'build', 'blade', 'axe', 'hammer', 'bone', 'thorn', 'shell', 'piston', 'wall', 'arrow', 'bolt', 'musket', 'harpoon', 'beam', 'orb',
+  'alert', 'finished', 'learned', 'chop', 'mine', 'crystal', 'build', 'blade', 'axe', 'hammer', 'bone', 'thorn', 'shell', 'piston', 'wall', 'throng', 'arrow', 'bolt', 'musket', 'harpoon', 'beam', 'orb',
   'fallen', 'fallenFairy', 'fallenBones', 'fallenMachine', 'cannon', 'catapult', 'impact', 'collapse', 'cast', 'heal', 'curse', 'ward', 'horn', 'age',
 ];
 

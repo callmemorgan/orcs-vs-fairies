@@ -142,6 +142,16 @@ export function struck(rate: number, seconds: number, partials: readonly Overton
   return out;
 }
 
+/**
+ * Something dry and stiff is hit. A burst of noise goes through resonances that lose 60 dB in `decay` seconds,
+ * so the ear hears wood, bone or hide but no note: the pitches do not agree and none of them lasts.
+ */
+export function knock(rate: number, bodies: readonly Overtone[], random: Random, contact = .004): Float32Array {
+  const seconds = Math.max(...bodies.map(([, , decay]) => decay)) * 1.2 + contact, out = silence(rate, seconds), hit = shape(noise(rate, seconds, random), rate, .0004, contact);
+  for (const [hz, level, decay] of bodies) mix(out, filter(hit.slice(), rate, 'band', hz, Math.max(.6, hz * decay * .455)), level * Math.sqrt(1 + hz * decay * .3));
+  return fadeEnd(out, rate, seconds * .2);
+}
+
 /** A tone that slides from one pitch to another. `bend` below 1 does most of the slide early. */
 export function sweep(rate: number, seconds: number, from: number, to: number, bend = 1, overtones: readonly number[] = [1]): Float32Array {
   const out = silence(rate, seconds);
@@ -154,7 +164,7 @@ export function sweep(rate: number, seconds: number, from: number, to: number, b
 }
 
 /** A plucked string: a burst of noise that circulates in a delay as long as one vibration. */
-export function pluck(rate: number, seconds: number, hz: number, random: Random, { bright = .5, decay = 3, position = .2 } = {}): Float32Array {
+export function pluck(rate: number, seconds: number, hz: number, random: Random, { bright = .5, decay = 3, position = .2, touch = .0018, top = 16 } = {}): Float32Array {
   const period = rate / hz, damping = .5 - bright * .45, whole = Math.floor(period - damping - .4), fraction = period - damping - whole;
   const allpass = (1 - fraction) / (1 + fraction), line = new Float32Array(whole), out = silence(rate, seconds), keep = .001 ** (period / rate / decay);
   let smooth = 0;
@@ -175,9 +185,9 @@ export function pluck(rate: number, seconds: number, hz: number, random: Random,
     if (++at === whole) at = 0;
   }
   // A finger takes a moment to let go. Without it every note begins with a click.
-  const rise = Math.round(rate * .0018);
+  const rise = Math.round(rate * touch);
   for (let i = 0; i < rise; i++) out[i] *= .5 - .5 * Math.cos(Math.PI * i / rise);
-  return filter(out, rate, 'low', Math.min(6500, hz * 16), .6);
+  return filter(out, rate, 'low', Math.min(6500, hz * top), .6);
 }
 
 export function saturate(samples: Float32Array, drive: number): Float32Array {

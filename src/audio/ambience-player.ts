@@ -15,22 +15,26 @@ export interface Surroundings {
   /** 1 close to the ground, less from high above. */
   closeness: number;
 }
-type Bed = 'wind' | 'coldwind' | 'leaves' | 'water' | 'rain' | 'crickets' | 'cave';
+type Bed = 'wind' | 'coldwind' | 'leaves' | 'canopy' | 'water' | 'spray' | 'laps' | 'rain' | 'drizzle' | 'drops' | 'crickets' | 'cave';
 type Call = readonly [sound: EffectId, everySeconds: number, loudness: number];
-/** Seconds between gusts, for the beds that come and go. The loops themselves are too short to vary. */
-const GUSTS: Partial<Record<Bed, number>> = { wind: 4, coldwind: 3.5, leaves: 3, water: 2.6, cave: 6 };
-const BEDS: readonly Bed[] = ['wind', 'coldwind', 'leaves', 'water', 'rain', 'crickets', 'cave'];
+/** Seconds between changes, for the beds that come and go. The loops themselves are too short to vary. */
+const GUSTS: Partial<Record<Bed, number>> = { wind: 4, coldwind: 3.5, leaves: 3, canopy: 2.4, water: 3.4, spray: 2.6, laps: 5, rain: 5, drizzle: 3.2, drops: 4, cave: 6 };
+/** How closely a layer follows the shared gust, and the pitch in Hz up to which it opens in a strong one. The highs come last and leave first. */
+const AIR: Partial<Record<Bed, readonly [follow: number, open: number]>> = {
+  wind: [.8, 1500], leaves: [1.2, 5200], canopy: [2.6, 11000], water: [.35, 2400], spray: [1.5, 6500], laps: [0, 3000], rain: [.4, 4500], drizzle: [1.3, 10000], drops: [0, 9000],
+};
+const BEDS: readonly Bed[] = ['wind', 'coldwind', 'leaves', 'canopy', 'water', 'spray', 'laps', 'rain', 'drizzle', 'drops', 'crickets', 'cave'];
 
 const DAY: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls: readonly Call[] }>> = {
-  temperate: { beds: { wind: .3, leaves: .1 }, calls: [['finch', 9, .5], ['thrush', 13, .55], ['warbler', 24, .35]] },
-  forest: { beds: { wind: .2, leaves: .26 }, calls: [['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
+  temperate: { beds: { wind: .3, leaves: .1, canopy: .05 }, calls: [['rustle', 9, .3], ['finch', 9, .5], ['thrush', 13, .55], ['warbler', 24, .35]] },
+  forest: { beds: { wind: .21, leaves: .28, canopy: .17 }, calls: [['rustle', 4, .55], ['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
   desert: { beds: { wind: .4 }, calls: [['dune', 11, .7]] },
   marsh: { beds: { wind: .2, crickets: .05, water: .14 }, calls: [['frog', 5, .5], ['drip', 7, .4], ['warbler', 26, .25]] },
   snow: { beds: { coldwind: .46 }, calls: [['ice', 17, .3]] },
 };
 const NIGHT: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls: readonly Call[] }>> = {
   temperate: { beds: { wind: .22, crickets: .12 }, calls: [['owl', 24, .5]] },
-  forest: { beds: { wind: .16, leaves: .14, crickets: .14 }, calls: [['owl', 17, .6]] },
+  forest: { beds: { wind: .16, leaves: .14, canopy: .06, crickets: .14 }, calls: [['owl', 17, .6]] },
   desert: { beds: { wind: .33, crickets: .07 }, calls: [['dune', 19, .5]] },
   marsh: { beds: { wind: .16, crickets: .16, water: .12 }, calls: [['frog', 3.2, .6], ['owl', 40, .35]] },
   snow: { beds: { coldwind: .54 }, calls: [['ice', 25, .25]] },
@@ -38,21 +42,25 @@ const NIGHT: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls:
 
 /** Loudness of every bed and the calls in between. Exported for tests. */
 export function scenery(place: Surroundings): { beds: Record<Bed, number>; calls: readonly Call[] } {
-  const beds: Record<Bed, number> = { wind: 0, coldwind: 0, leaves: 0, water: 0, rain: 0, crickets: 0, cave: 0 };
+  const beds = Object.fromEntries(BEDS.map(bed => [bed, 0])) as Record<Bed, number>;
   if (place.underground) { beds.cave = .42; return { beds, calls: [['drip', 3.5, .7]] }; }
   const { beds: base, calls } = (place.night ? NIGHT : DAY)[place.biome];
   Object.assign(beds, base);
   beds.water = Math.min(.6, beds.water + Math.sqrt(place.water) * .75) * place.closeness;
-  if (place.weather === 'rain') { beds.rain = .38; beds.crickets *= .2; }
-  else if (place.weather === 'wind') { for (const bed of ['wind', 'coldwind', 'leaves'] as const) beds[bed] *= 1.9; }
-  else if (place.weather === 'fog') { beds.wind *= .5; beds.leaves *= .4; }
+  beds.spray = beds.water * .4; beds.laps = beds.water * .7;
+  if (place.weather === 'rain') { beds.rain = .38; beds.drizzle = .26; beds.drops = .24 * place.closeness; beds.crickets *= .2; }
+  else if (place.weather === 'wind') { for (const bed of ['wind', 'coldwind', 'leaves', 'canopy'] as const) beds[bed] *= 1.9; }
+  else if (place.weather === 'fog') { beds.wind *= .5; beds.leaves *= .4; beds.canopy *= .2; }
   const wet = place.weather === 'rain', shore: readonly Call[] = place.water > .12 && !place.night && place.biome !== 'snow' ? [['gull', 21, .3]] : [];
   return { beds, calls: wet ? calls.filter(([sound]) => sound === 'frog' || sound === 'drip') : [...calls, ...shore] };
 }
 
 /** Quiet loops for the place on screen, with a bird or a frog now and then. */
 export class AmbiencePlayer {
-  private readonly beds = new Map<Bed, { source?: AudioBufferSourceNode; gain: GainNode; target: number; gust: number }>();
+  private readonly beds = new Map<Bed, { source?: AudioBufferSourceNode; gain: GainNode; target: number; gust: number; tone?: BiquadFilterNode }>();
+  /** The strength of the wind that all layers feel, and when it changes. A lull is 0 and a strong gust 1. */
+  private air = .5;
+  private nextAir = 0;
   private place?: Surroundings;
   private readonly nextCall = new Map<EffectId, number>();
 
@@ -66,6 +74,12 @@ export class AmbiencePlayer {
   /** Call a few times a second. */
   tick() {
     const now = this.context.currentTime, scene = this.place && scenery(this.place);
+    if (now >= this.nextAir) {
+      const lull = this.air > .3 && this.random() < .35;
+      this.air = lull ? this.random() * .12 : .25 + this.random() * .75;
+      this.nextAir = now + (lull ? 2.5 : 1.6) + this.random() * 4.5;
+      for (const bed of this.beds.values()) bed.gust = Math.min(bed.gust, now + this.random() * 1.2);
+    }
     for (const id of BEDS) this.fade(id, scene?.beds[id] ?? 0, now);
     for (const [sound, every, loud] of scene?.calls ?? []) {
       const due = this.nextCall.get(sound);
@@ -89,7 +103,11 @@ export class AmbiencePlayer {
       if (!buffer) return;
       bed.source = this.context.createBufferSource();
       bed.source.buffer = buffer; bed.source.loop = true;
-      bed.source.connect(bed.gain);
+      if (AIR[id]) {
+        const tone = bed.tone = this.context.createBiquadFilter();
+        tone.type = 'lowpass'; tone.Q.value = .4; tone.frequency.value = AIR[id][1] * .6;
+        bed.source.connect(tone).connect(bed.gain);
+      } else bed.source.connect(bed.gain);
       bed.source.start(now, this.random() * buffer.duration);
       bed.target = 0;
     }
@@ -99,15 +117,22 @@ export class AmbiencePlayer {
       bed.gain.gain.setTargetAtTime(target, now, 1.6);
     } else if (target && GUSTS[id] && now >= bed.gust) {
       bed.gust = now + GUSTS[id] * (.5 + this.random());
-      bed.gain.gain.setTargetAtTime(target * (.55 + this.random() * .9), now, 1.1);
+      const air = AIR[id];
+      if (!air) bed.gain.gain.setTargetAtTime(target * (.55 + this.random() * .9), now, 1.1);
+      else {
+        // Gusts rise faster than they die down, and every layer adds something of its own.
+        const [follow, open] = air, force = (.35 + this.air * 1.15) ** follow * (.6 + this.random() * .8), slow = .7 + this.random() * .9;
+        bed.gain.gain.setTargetAtTime(target * force, now, slow);
+        bed.tone!.frequency.setTargetAtTime(open * (.3 + .7 * this.air) * (.75 + this.random() * .35), now, slow);
+      }
     } else if (!target && bed.gain.gain.value < .0005) {
-      bed.source.stop(); bed.source.disconnect(); bed.gain.disconnect();
+      bed.source.stop(); bed.source.disconnect(); bed.tone?.disconnect(); bed.gain.disconnect();
       this.beds.delete(id);
     }
   }
 
   dispose() {
-    for (const { source, gain } of this.beds.values()) { source?.stop(); source?.disconnect(); gain.disconnect(); }
+    for (const { source, gain, tone } of this.beds.values()) { source?.stop(); source?.disconnect(); tone?.disconnect(); gain.disconnect(); }
     this.beds.clear();
   }
 }
