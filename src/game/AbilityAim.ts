@@ -27,11 +27,11 @@ export function drawAbilityAim(g: Phaser.GameObjects.Graphics, { state, ids, abi
     // A whole army of rings would say nothing.
     if (ids.length <= 4) {
       g.fillStyle(REACH, 0.05).fillEllipse(centre.x, centre.y, wide, wide / 2);
-      g.lineStyle(2, REACH, 0.55).strokeEllipse(centre.x, centre.y, wide, wide / 2);
+      g.lineStyle(2, REACH, 0.55).strokeEllipse(centre.x, centre.y, wide, wide / 2, 96);
     }
   }
   if (!area) return;
   const color = inReach && visible ? GOOD : BAD, to = project(point.x, point.y), wide = area * 64 * Math.SQRT2;
   g.fillStyle(color, 0.16).fillEllipse(to.x, to.y, wide, wide / 2);
-  g.lineStyle(3, color, 0.85).strokeEllipse(to.x, to.y, wide, wide / 2);
+  g.lineStyle(3, color, 0.85).strokeEllipse(to.x, to.y, wide, wide / 2, 96);
 }

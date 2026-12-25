@@ -15,7 +15,7 @@ const paletteLabels: Record<PaletteId, string> = {
   deuteranopia: 'Deuteranopia (red-green)',
   tritanopia: 'Tritanopia (blue-yellow)',
 };
-const effectLabels: Record<EffectChoice, string> = { auto: 'Automatic', full: 'Full', reduced: 'Reduced', low: 'Low' };
+const effectLabels: Record<EffectChoice, string> = { auto: 'Automatic (fewer when drawing is slow)', full: 'Full', reduced: 'Reduced', low: 'Low' };
 const relationLabels = { own: 'Your units', ally: 'Allied units', enemy: 'Enemy units' } as const;
 const previewTeams = [0, 0, 1, 2, 3, 4, 5, 6] as const;
 let nextDialogId = 0;
