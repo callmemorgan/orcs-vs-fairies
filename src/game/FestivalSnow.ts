@@ -24,3 +24,28 @@ export function snowOnLevel(snow: number, terrain: readonly TerrainKind[], level
   // Online, a tile that has not been explored counts as grass, so the biome decides first.
   return biome === 'snow' || biome === 'desert' || terrain.includes('snow') || terrain.filter(kind => kind === 'sand').length > terrain.length * 0.35 ? snow * 0.5 : snow;
 }
+
+/** Seconds until a roof is white. */
+const SETTLE_SECONDS = 1.4;
+
+/** How far snow has settled on each building. One that is white when the player first sees it stays white. */
+export class Settling {
+  private last = new Map<number, number>();
+  private next = new Map<number, number>();
+
+  constructor(private readonly still: boolean) {}
+
+  /** Call before the buildings of a frame. It forgets those that were out of sight in the last one. */
+  begin(): void {
+    [this.last, this.next] = [this.next, this.last];
+    this.next.clear();
+  }
+
+  /** The opacity of the snow on a building, from 0 to 1. `ready` is false for a building site or a missing picture. */
+  cover(id: number, ready: boolean, seconds: number): number {
+    const before = this.last.get(id);
+    const cover = !ready ? 0 : before === undefined || this.still ? 1 : Math.min(1, before + seconds / SETTLE_SECONDS);
+    this.next.set(id, cover);
+    return cover;
+  }
+}

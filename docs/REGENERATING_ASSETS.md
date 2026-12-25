@@ -241,7 +241,9 @@ Add `-- --asset bones` to the first command to render one detail. Models are reb
 
 ## Winter festival art
 
-[festival.py](../art/blender/festival.py) adds snow and light strings to the saved scenes of trees and buildings, and [festival_trees.py](../art/blender/festival_trees.py) models one festival tree for each faction. On a building only the snow and the lights are rendered, with the building itself cut out. These pictures are not in the manifest, and `generate_assets.sh` does not make them. Run this again after changing the scene of a tree, headquarters, barracks, depot or tower:
+[festival.py](../art/blender/festival.py) adds snow and light strings to the saved scenes of buildings and props and to the models of `scenery.py` and `dressing.py`, and [festival_trees.py](../art/blender/festival_trees.py) models one festival tree for each faction. On a building only the snow and the lights are rendered, with the building itself cut out. These pictures are not in the manifest, and `generate_assets.sh` does not make them.
+
+`pack_festival.py` gives each snowed sheet the layout of the ordinary one from the manifest, and refuses a model whose outline has moved. It needs the masters of `scenery.py` and `dressing.py` too, so run it again after `pack_scenery.py`. Run both commands after changing a building, a tree, a stump, a deposit or a boulder. `--biome forest` or `--asset orc-gate` renders less, and `--only scenery`, `--only ground` or `--picture snow-orc-gate` packs less:
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 -P art/blender/festival.py -- --all

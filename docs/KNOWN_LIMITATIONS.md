@@ -43,5 +43,5 @@ What the game does not do, or does not do well, as of December 2026 and rules re
 ## Artwork
 
 - Rendering a model twice does not give identical pixels. Most differences are one or two color values.
-- During the winter festival walls, gates, specialist buildings and modded art have no snow on them. A headquarters with no free ground beside it has no festival tree.
+- During the winter festival modded art, monster dens and passages have no snow on them. A headquarters with no free ground beside it has no festival tree.
 - After changing sprites, regenerate with the original lossless masters where possible. Otherwise neighbors on the same sheet are compressed a second time. See [sheet encoding](REGENERATING_ASSETS.md#sheet-encoding).

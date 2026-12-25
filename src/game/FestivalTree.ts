@@ -28,3 +28,9 @@ export function treeSpot(home: Spot, obstacles: readonly Obstacle[], open: (x: n
   if (current && fits(current)) return current;
   return PLACES.map(({ x, y }) => ({ x: home.x + x, y: home.y + y })).find(fits) ?? null;
 }
+
+/** Pixels from a unit's middle to its back, and whether that lies in front of the unit or behind it. */
+export function onBack(facing: number): { x: number; y: number; depth: number } {
+  const angle = facing * Math.PI / 4, reach = 0.3, dx = -Math.cos(angle) * reach, dy = -Math.sin(angle) * reach;
+  return { x: (dx - dy) * 32, y: (dx + dy) * 16, depth: dx + dy > 1e-6 ? 0.01 : -0.01 };
+}

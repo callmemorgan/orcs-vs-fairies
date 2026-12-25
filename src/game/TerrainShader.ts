@@ -9,6 +9,8 @@ export const SHEET = {
   dressY: 230, dressWidth: 48, dressHeight: 32, dressColumns: 12, dressX: 24, dressFoot: 24,
 } as const;
 export const SHEET_DENSITY = 2;
+/** The first cell that festival/ground.avif shows under snow, in one row that ends with the last cell. */
+export const SNOWED_FROM = 15, SNOWED_CELLS = 7;
 export const SHEET_SLOTS = {
   water: 0, shallows: 1, ice: 2, mud: 3, road: 4, sand: 5, rock: 6, snow: 7, grass: 8, forest: 9,
   grass1: 10, grass2: 11, grass3: 12, road1: 13, road2: 14, stones: 15, thicket: 16,
@@ -40,6 +42,11 @@ uniform vec4 uBounds;
 uniform float uSoft;
 // Snow on grass, roads and rock, from 0 to 1.
 uniform float uSnow;
+// Boulders and thickets under snow, and 1 once that picture is there.
+uniform sampler2D uWinter;
+uniform float uWinterReady;
+// Color cast of the rock.
+uniform vec3 uStone;
 
 vec4 cell(vec2 c) {
   c = clamp(c, vec2(0.0), uGrid - 1.0);
@@ -53,6 +60,10 @@ vec3 noise(vec2 m, float repeatTiles) {
 vec4 sheet(float slot, vec2 local) {
   vec2 p = vec2(mod(slot, ${SHEET.columns}.0), floor(slot / ${SHEET.columns}.0)) * ${SHEET.cell}.0 + vec2(${SHEET.centerX}.0, ${SHEET.centerY}.0) + local;
   return texture2D(uSheet, vec2(p.x / ${SHEET.width}.0, 1.0 - p.y / ${SHEET.height}.0));
+}
+vec4 winter(float slot, vec2 local) {
+  vec2 p = vec2((slot - ${SNOWED_FROM}.0) * ${SHEET.cell}.0 + ${SHEET.centerX}.0, ${SHEET.centerY}.0) + local;
+  return texture2D(uWinter, vec2(p.x / ${SHEET.cell * SNOWED_CELLS}.0, 1.0 - p.y / ${SHEET.cell}.0));
 }
 vec3 mean(float slot) {
   return texture2D(uSheet, vec2((slot + 0.5) * ${SHEET.meanSize}.0 / ${SHEET.width}.0, 1.0 - (${SHEET.meanY}.0 + ${SHEET.meanSize / 2}.0) / ${SHEET.height}.0)).rgb;
@@ -133,7 +144,7 @@ vec3 land(float code, float variant, float motif, vec2 local, vec3 grain) {
   if (same(code, 8.0) > 0.5 && variant > 0.5) slot = 9.0 + variant;
   if (same(code, 4.0) > 0.5 && variant > 1.5) slot = 11.0 + variant;
   vec3 plain = mean(code);
-  if (same(code, 6.0) > 0.5) return plain * vec3(0.66, 0.65, 0.60) * (0.72 + grain.r * 0.42);
+  if (same(code, 6.0) > 0.5) return plain * uStone * vec3(0.66, 0.65, 0.60) * (0.72 + grain.r * 0.42);
   if (same(code, 9.0) > 0.5) return mix(plain, sheet(slot, local).rgb, motif) * 0.84;
   // Fade the repeated motif by a different amount in each tile.
   return mix(plain * (0.95 + grain.g * 0.1), sheet(slot, local).rgb, motif);
@@ -266,13 +277,24 @@ void main() {
     p.x += fract(tile.b * 0.391) * 8.0 - 4.0;
     // Three groups of boulders and four mixtures of trees.
     float kind = fract(tile.b * 0.291), slot = overlay > 1.5 ? 16.0 + floor(kind * 4.0) : kind < 0.2 ? 15.0 : kind < 0.6 ? 20.0 : 21.0;
-    vec4 object = sheet(slot, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
+    vec2 spot = clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0));
+    vec4 object = sheet(slot, spot);
     if (object.a <= 0.0) continue;
     float shade = (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2);
-    vec3 solid = object.rgb / object.a;
-    // The lit upper sides of boulders and boughs carry snow.
-    float top = smoothstep(overlay < 1.5 ? 0.50 : 0.22, overlay < 1.5 ? 0.66 : 0.40, dot(solid, vec3(0.3, 0.6, 0.1)) + (grain.b - 0.5) * 0.14);
-    ground = mix(ground, mix(solid * shade, snow * 1.06, top * uSnow * 0.82), object.a);
+    vec3 solid = object.rgb / object.a, hue = overlay < 1.5 ? uStone : vec3(1.0);
+    vec3 lit = solid * hue * shade;
+    vec4 frosted = uSnow > 0.0 && uWinterReady > 0.5 ? winter(slot, spot) : vec4(0.0);
+    if (frosted.a > 0.0) {
+      vec3 cold = frosted.rgb / frosted.a;
+      // Snow is brighter than any bare rock. It takes neither its color nor all of the shade.
+      float white = smoothstep(0.70, 0.92, dot(cold, vec3(0.3, 0.6, 0.1)));
+      lit = mix(lit, cold * mix(hue * shade, vec3(0.90 + 0.1 * shade), white), min(1.0, uSnow * 1.4));
+    } else {
+      // Without that picture, the lit upper sides turn white.
+      float top = smoothstep(overlay < 1.5 ? 0.50 : 0.22, overlay < 1.5 ? 0.66 : 0.40, dot(solid, vec3(0.3, 0.6, 0.1)) + (grain.b - 0.5) * 0.14);
+      lit = mix(lit, snow * 1.06, top * uSnow * 0.82);
+    }
+    ground = mix(ground, lit, object.a);
   }
 
   float clear_ = smoothstep(0.0, 1.0, clamp(edge / 1.15, 0.0, 1.0) * (0.65 + coarse.r * 0.8));

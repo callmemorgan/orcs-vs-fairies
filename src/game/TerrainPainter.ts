@@ -5,6 +5,7 @@ import { NOISE_SIZE, terrainNoise } from './TerrainNoise';
 import { TERRAIN_FRAGMENT } from './TerrainShader';
 import { TERRAIN_SHEET } from './ArtDemand';
 import { snowOnLevel } from './FestivalSnow';
+import { SNOWED_GROUND } from './SnowedScenery';
 import { packDressing, type DressingInput } from './TerrainDressing';
 
 const MAP_KEY = '__ovf_terrain_map', DRESSING_KEY = '__ovf_terrain_dressing', NOISE_KEY = '__ovf_terrain_noise';
@@ -18,6 +19,9 @@ const MAX_CHUNK = 4096;
 const PATCH = 500, PATCH_DENSITY = 2;
 /** The most patches kept: 92 MiB, or 46 MiB on a device with little memory. A screen that shows more at once may keep up to 153 MiB. */
 const PATCHES = 24, FEW_PATCHES = 12, MANY_PATCHES = 40;
+
+/** The rock of a desert is as red as its deposits. */
+const RED_ROCK = [1.36, 0.90, 0.68], ROCK = [1, 1, 1];
 
 interface Chunk extends PixelRect { surface: Phaser.GameObjects.RenderTexture }
 interface Patch extends Chunk { /** Order of last use, to replace the oldest. */ used: number }
@@ -48,6 +52,7 @@ export class TerrainPainter {
   snow = 0;
   /** The same for the painted level. */
   private lying = 0;
+  private stone = ROCK;
 
   constructor(private readonly scene: Phaser.Scene, private readonly ox: number, private readonly oy: number) {}
 
@@ -64,6 +69,7 @@ export class TerrainPainter {
       this.width = state.width;
       this.height = state.height;
       this.lying = snowOnLevel(this.snow, state.terrain, level, state.world?.biome);
+      this.stone = level === 0 && state.world?.biome === 'desert' ? RED_ROCK : ROCK;
       this.createSurfaces(state.width, state.height);
       this.draw(this.bounds);
     } catch (error) {
@@ -239,6 +245,7 @@ export class TerrainPainter {
       const surface = this.scene.add.renderTexture(this.ox + rect.x, this.oy + rect.y, rect.width, rect.height).setOrigin(0, 0).setDepth(-100);
       this.chunks.push({ ...rect, surface });
     }
+    const frosted = this.lying > 0 && this.scene.textures.exists(SNOWED_GROUND.key);
     this.shader = this.scene.make.shader({
       key: 'ovf-terrain', x: 0, y: 0, width: 1, height: 1,
       config: {
@@ -246,10 +253,11 @@ export class TerrainPainter {
         initialUniforms: {
           uMap: 0, uSheet: 1, uNoise: 2, uDressing: 3, uGrid: [width, height],
           uBounds: [bounds.x, bounds.y, bounds.width, bounds.height], uRect: [0, 0, 1, 1], uSoft: 1, uSnow: this.lying,
+          uWinter: 4, uWinterReady: frosted ? 1 : 0, uStone: this.stone,
         },
       },
     } as Phaser.Types.GameObjects.Shader.ShaderConfig, false).setOrigin(0, 0);
-    this.shader.setTextures([MAP_KEY, TERRAIN_SHEET.key, NOISE_KEY, DRESSING_KEY]);
+    this.shader.setTextures([MAP_KEY, TERRAIN_SHEET.key, NOISE_KEY, DRESSING_KEY, frosted ? SNOWED_GROUND.key : TERRAIN_SHEET.key]);
   }
 
   private draw(area: PixelRect): void {
