@@ -9,8 +9,8 @@ export interface CameraFrame { /** Screen pixels between the interface at the to
 const GLIDE = .85, ZOOM_GLIDE = 1.3;
 /** A new shot further away than this many screens is a cut. */
 const CUT_SCREENS = 1.6;
-/** Ignores a subject that wanders less than this part of the screen, so the camera rests. */
-const REST = .07, REST_REDUCED = .28;
+/** Ignores a subject that wanders less than this part of the screen, so the camera rests. Each reduced step is a cut, so they are rarer, but the screen is low and the subject must stay on it. */
+const REST = .07, REST_REDUCED = .2;
 const ZOOM_REST = .14;
 /** Differences below this come from rounding, not from the viewer. */
 const TOUCH = .75, ZOOM_TOUCH = .002;
@@ -57,7 +57,7 @@ export class DirectorCamera {
 
     const { rest } = this, screen = camera.width / goal.zoom;
     const next = rest?.key !== goal.key, away = this.fresh ? Infinity : Math.hypot(goal.x - this.x.value, goal.y - this.y.value);
-    if (!rest || next || Math.hypot(goal.x - rest.x, goal.y - rest.y) > screen * (this.reduced ? REST_REDUCED : REST)) this.rest = { ...goal, zoom: rest && !next && Math.abs(goal.zoom / rest.zoom - 1) < ZOOM_REST ? rest.zoom : goal.zoom };
+    if (!rest || next || Math.hypot(goal.x - rest.x, (goal.y - rest.y) * (this.reduced ? 2 : 1)) > screen * (this.reduced ? REST_REDUCED : REST)) this.rest = { ...goal, zoom: rest && !next && Math.abs(goal.zoom / rest.zoom - 1) < ZOOM_REST ? rest.zoom : goal.zoom };
     else if (Math.abs(goal.zoom / rest.zoom - 1) >= ZOOM_REST) this.rest = { ...rest, zoom: goal.zoom };
     const target = this.rest!;
     this.fresh = false;

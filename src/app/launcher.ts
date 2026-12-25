@@ -147,6 +147,7 @@ export class Launcher {
         shell.ready();
         if (briefing) match.refreshHud();
         replay.ready();
+        app.camera.ready();
         if (match.scene && scenarioSessionForState(match.scene.state)) match.overlay = new runtime.ScenarioOverlay(match.scene, runtime.project);
         if (inspectionReason) shell.notice(inspectionReason);
       },

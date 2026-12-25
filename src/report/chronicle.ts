@@ -242,7 +242,10 @@ export class Chronicle {
     if (id !== undefined) this.remembered?.delete(id);
     if (!victim || victim.decoy) return;
     const { side, value } = victim;
-    this.tally(victim).lost++;
+    const tally = this.tally(victim);
+    tally.lost++;
+    // Troops that changed sides were not recruited here, but this player did field them.
+    if (victim.kind === 'unit' && tally.lost > tally.fielded && data.known.includes(side)) tally.fielded = tally.lost;
     this.totals[side].lost += value;
     // A text names another cause, such as drowning. Fire and falling shells still belong to whoever hit last.
     const blamed = event.text === undefined || dead?.lastDamagedAt === state.time;
@@ -259,9 +262,9 @@ export class Chronicle {
     if (killer && by !== undefined) {
       this.totals[by].destroyed += value;
       if (!killer.decoy) {
-        const tally = this.tally(killer);
-        tally.kills++;
-        tally.killValue += value;
+        const credit = this.tally(killer);
+        credit.kills++;
+        credit.killValue += value;
         if (killer.kind === 'unit') {
           const record = this.record(killerId!, killer);
           if (victim.kind === 'unit') record.kills++; else record.buildings++;
@@ -278,8 +281,8 @@ export class Chronicle {
     if (!record) return;
     records.delete(id!);
     record.died = state.time;
-    const own = [...data.fallen.filter(other => other.side === record.side), record].sort(byRecord).slice(0, FALLEN_PER_SIDE);
-    data.fallen = [...data.fallen.filter(other => other.side !== record.side), ...own];
+    const best = [...data.fallen.filter(other => other.side === record.side), record].sort(byRecord).slice(0, FALLEN_PER_SIDE);
+    data.fallen = [...data.fallen.filter(other => other.side !== record.side), ...best];
   }
 
   private battleAt(x: number, y: number, level: number): ChronicleBattle {

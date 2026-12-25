@@ -27,6 +27,7 @@ export class SpectatorCamera {
   private clock = 0;
   private nextLook = 0;
   private goal?: { key: string; x: number; y: number; level: number; reach: number };
+  private resumeWith?: Side | null;
   private asked?: { x: number; y: number; level: number; until: number };
 
   constructor(private readonly app: App) {}
@@ -40,6 +41,7 @@ export class SpectatorCamera {
     const { scene } = this.app.match;
     if (!scene || !this.available) return;
     this.director.setFocus(focus);
+    this.asked = undefined;
     this.goal = undefined;
     this.nextLook = 0;
     if (!this.motion) this.motion = new DirectorCamera(matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -49,6 +51,19 @@ export class SpectatorCamera {
   }
 
   stop() { this.on = false; }
+
+  /** Goes on in the next view of the same match, once that is on screen. */
+  keepFor(run: () => Promise<void>) {
+    const focus = this.active ? this.focus : undefined;
+    return run().then(() => { this.resumeWith = focus; });
+  }
+
+  /** Called when the battlefield is on screen. */
+  ready() {
+    const { resumeWith } = this;
+    this.resumeWith = undefined;
+    if (resumeWith !== undefined) this.start(resumeWith);
+  }
 
   /** A new match or none. */
   reset() {
@@ -68,7 +83,7 @@ export class SpectatorCamera {
   }
 
   /** Stays on the place of a moment the viewer chose before looking for more. */
-  hold(x: number, y: number, level: number) { this.asked = { x, y, level, until: this.clock + KEEP }; }
+  hold(x: number, y: number, level: number) { if (this.active) this.asked = { x, y, level, until: this.clock + KEEP }; }
 
   observe(state: GameState, events?: readonly GameEvent[]) {
     if (this.available) this.director.observe(state, this.app.match.side, events, this.app.replay.player ? this.app.replay.speed : 1);

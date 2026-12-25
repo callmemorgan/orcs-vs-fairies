@@ -27,6 +27,8 @@ const INCOME_WINDOW = 60;
 const OTHER_BATTLES = 4;
 const MAX_AWARDS = 4;
 const AGE_GROUP = 4;
+/** Seconds ahead of the next player that make the first one worth an award. */
+const MIN_AGE_LEAD = 5;
 /** With fewer troops on the field than this, a lead means nothing yet. */
 const MIN_STRENGTH = 500;
 
@@ -94,7 +96,7 @@ function turningPoint(data: ChronicleData): StoryMoment | undefined {
 }
 
 function battleDetail(data: ChronicleData, battle: ChronicleBattle): string {
-  const lines = battle.losses.flatMap((losses, side) => losses ? [`${data.players[side].name} ${losses}`] : []);
+  const lines = battle.losses.flatMap((losses, side) => losses ? [`${losses} by ${data.players[side].name}`] : []);
   return `Lost: ${lines.join(', ')}. Worth ${count(battleValue(battle))} in all.`;
 }
 
@@ -124,7 +126,7 @@ function groupAges(data: ChronicleData, events: StoryMoment[]): StoryMoment[] {
   const kept = events.filter(event => event.kind !== 'townAge' && event.kind !== 'citadelAge');
   for (const [kind, title] of [['townAge', 'Town Age'], ['citadelAge', 'Citadel Age']] as const) {
     const reached = events.filter(event => event.kind === kind);
-    if (reached.length) kept.push({ ...reached[0], title: `${data.players[reached[0].side!].name} first in the ${title}`, detail: reached.length > 1 ? `Then ${reached.slice(1).map(event => `${data.players[event.side!].name} ${matchDuration(event.time)}`).join(', ')}.` : 'Nobody else got there.' });
+    if (reached.length) kept.push({ ...reached[0], title: `${data.players[reached[0].side!].name} first in the ${title}`, detail: reached.length > 1 ? `Then ${reached.slice(1).map(event => `${data.players[event.side!].name} at ${matchDuration(event.time)}`).join(', ')}.` : 'Nobody else got there.' });
   }
   return kept;
 }
@@ -171,7 +173,7 @@ export function awards(data: ChronicleData): Award[] {
   give('Best economy', leader(players.map(player => player.gathered), 1), side => `Gathered ${count(players[side].gathered)}.`);
   const reached = (kind: MomentKind) => data.moments.filter(moment => moment.kind === kind);
   const [first, second] = reached('citadelAge').length ? reached('citadelAge') : reached('townAge');
-  if (first && first.tick !== second?.tick) give(`First to the ${first.kind === 'citadelAge' ? 'Citadel' : 'Town'} Age`, first.side, () => `Reached it at ${matchDuration(first.time)}${second ? `, ${matchDuration(second.time - first.time)} before anyone else` : '; nobody else did'}.`);
+  if (first && (!second || second.time - first.time >= MIN_AGE_LEAD)) give(`First to the ${first.kind === 'citadelAge' ? 'Citadel' : 'Town'} Age`, first.side, () => `Reached it at ${matchDuration(first.time)}${second ? `, ${matchDuration(second.time - first.time)} before anyone else` : '; nobody else did'}.`);
   const peak = players.map((_, side) => Math.max(...data.samples.map(sample => sample.players[side].army)));
   give('Largest army', leader(peak, 300), side => `Worth ${count(peak[side])} at its peak.`);
   const held = players.map((_, side) => Math.max(...data.samples.map(sample => sample.players[side].strongholds)));

@@ -109,6 +109,10 @@ it('tells the story: the turning point, one defeat and honest awards', () => {
   expect(bestSoldier(data)!.entity).toBe(7);
   expect(bestSoldier(data, 1)!.entity).toBe(9);
   expect(metricSeries(data, 'income', 0).at(-1)).toBeCloseTo(600);
+  expect(moments[2].detail).toContain('Lost: 2 by Orcs, 10 by Fairies.');
+  // A second or two ahead is no achievement.
+  data.moments.push({ kind: 'townAge', side: 1, tick: 1220, time: 61, x: 1, y: 1, level: 0 });
+  expect(awards(data).map(award => award.title)).not.toContain('First to the Town Age');
   // Equal players share no first place.
   const even = story();
   for (const sample of even.samples) sample.players[1] = { ...sample.players[0] };

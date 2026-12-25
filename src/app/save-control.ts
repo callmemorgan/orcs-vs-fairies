@@ -30,12 +30,19 @@ export class SaveControl {
     return match.recorder.export();
   }
 
+  /** The simulated state. A replay may have a view without fog on screen, which no recording matches. */
+  get state(): GameState {
+    const { match, replay } = this.app;
+    if (!match.scene) throw new Error('Start or load a match first.');
+    return replay.player?.state ?? match.scene.state;
+  }
+
   file(): SessionFile {
     const { match, online, replay, battlePanels, campaign } = this.app;
     if (!match.scene) throw new Error('Start or load a match first.');
     if (online.connection) throw new Error('Online matches are saved by the server. Local save exports are available for local matches.');
     const archive = match.scene.readOnly && !replay.player ? undefined : this.archive();
-    return createSessionFile(match.scene.state, archive, battlePanels?.planning.snapshot() ?? undefined, campaign.snapshot());
+    return createSessionFile(this.state, archive, battlePanels?.planning.snapshot() ?? undefined, campaign.snapshot());
   }
 
   setAutosave(settings: ReturnType<SaveRepository['getAutosave']>) {

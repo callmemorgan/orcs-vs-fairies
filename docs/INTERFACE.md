@@ -91,9 +91,9 @@ A player who has the Online dialog open follows the host into the match when it 
 
 ### Playback
 
-`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider with a mark for each battle, six speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. A long jump uses the nearest earlier autosave or checkpoint. The Replay page keeps the same controls and adds export.
+`src/ui/ReplayBar.ts` shows a bar under the resource bar while a replay is on screen: play or pause, a slider with a mark for each battle, six speeds and **Exit**. The arrow keys move the slider five seconds, and Page Up and Page Down thirty. A jump carries on playing if the replay was playing, and the button starts over once the recording has ended. The camera stays where it was. A long jump uses the nearest earlier autosave or checkpoint. The Replay page keeps the same controls and adds export.
 
-The second row is about watching. **View** shows the battle as one player saw it, or everything; a replay opens with everything (`src/game/EveryoneView.ts`). **Next battle** jumps to the next large fight, and **Report** opens the battle report.
+The second row is about watching. **View** shows the battle as one player saw it, or everything; a replay opens with everything (`src/game/EveryoneView.ts`). Saves and bug reports made from a replay always hold the replayed match itself. **Next battle** jumps to the next large fight, and **Report** opens the battle report.
 
 **Director** moves the camera (`src/game/Director.ts` picks the shots, `src/game/DirectorCamera.ts` moves). Fights, sieges, new ages and new strongholds heat up the place where they happen. A shot stays at least 4.5 seconds unless something much bigger starts, glides to nearby places and cuts to distant ones, and with nothing to see it visits the armies in turn. **Follow** limits it to one player. Any movement of the camera by the viewer switches the director off at once. With reduced motion it only cuts. It uses the state on screen, so it never goes where the chosen view cannot see.
 

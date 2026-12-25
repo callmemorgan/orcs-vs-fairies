@@ -60,7 +60,7 @@ export class OnlineMatch {
     const { request } = this;
     if (request?.role !== 'spectator' || !this.connection || side === this.render?.localSide) return;
     try {
-      await this.join({ ...request, perspective: side });
+      await this.app.camera.keepFor(() => this.join({ ...request, perspective: side }));
     } catch (error) {
       this.app.shell.notice(errorText(error, 'That view is not available.'));
     }

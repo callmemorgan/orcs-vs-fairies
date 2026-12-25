@@ -4,6 +4,7 @@ import type { ReplayArchive } from '../core/replays';
 import type { SaveEnvelope } from '../core/saves';
 import { isGameOver } from '../core/simulation';
 import type { GameState, Side } from '../core/types';
+import { fogKey, levelOf } from '../core/world-map';
 import { EveryoneView } from '../game/EveryoneView';
 import { Chronicle, type ChronicleData } from '../report/chronicle';
 import type { ReplaySpeed, SessionReplayStatus } from '../ui/SessionTools';
@@ -179,7 +180,11 @@ export class ReplayControl {
     if (!match.scene || this.player !== target) { candidate.dispose(); throw new Error('Replay is no longer active.'); }
     target.dispose();
     this.player = candidate;
-    match.scene.restart(this.view(candidate.state));
+    // The viewer keeps looking at the same place.
+    const { scene } = match, { viewLevel } = scene, { scrollX, scrollY } = scene.cameras.main;
+    scene.restart(this.view(candidate.state));
+    scene.setViewLevel(viewLevel);
+    scene.cameras.main.setScroll(scrollX, scrollY);
     this.app.camera.jumped();
     match.scene.paused = true;
     match.scene.inputBlocked = modals.blocksInput;
@@ -209,7 +214,20 @@ export class ReplayControl {
     this.everyone = false;
     scene.state = this.view(this.player.state);
     scene.viewSide = side;
+    if (!this.app.camera.active) this.leaveDarkness();
     this.app.camera.jumped();
+  }
+
+  /** A player's view starts at their base when the present place is still unexplored for them. */
+  private leaveDarkness() {
+    const { scene } = this.app.match, corners = this.app.hud.cameraCorners();
+    if (!scene || !corners.length) return;
+    const { state, viewLevel, viewSide } = scene, { x, y } = state.starts[viewSide], level = levelOf(state.starts[viewSide]);
+    const middle = { level: viewLevel, x: corners.reduce((sum, corner) => sum + corner.x, 0) / corners.length, y: corners.reduce((sum, corner) => sum + corner.y, 0) / corners.length };
+    const onMap = middle.x >= 0 && middle.y >= 0 && middle.x < state.width && middle.y < state.height;
+    if (onMap && state.explored[viewSide].has(fogKey(state, middle))) return;
+    scene.setViewLevel(level);
+    scene.centerOn(x, y);
   }
 
   /** The resource bar shows the player that the camera follows, unless the view belongs to another. */
