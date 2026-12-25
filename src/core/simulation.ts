@@ -37,6 +37,7 @@ import { generateMatchMap, terrainAt, TERRAIN } from './maps';
 import { notifyCommand, notifyStep } from './history-hooks';
 import { validateCommand } from './commands';
 import { BIOMES, elevationAt, fogKey, generatedMapFromWorld, generateWorldMap, highGroundDamageFactor, highGroundRangeBonus, highGroundSightBonus, initializeWorld, levelOf, sameLevel, setWorldTerrain, terrainLineOfSight, terrainLineOfSightCoords, terrainRevision } from './world-map';
+import { beginNear, endNear, entitiesNear, noteMoved } from './near-index';
 import { beginActiveIndex, bumpVisibilityRevision, endActiveIndex, getActiveIndex, getEntityById, getResourceById, indexSpawnedEntity } from './step-cache';
 import { collapseBridge, issueWorldAction, processWorldAction, stepWorldActions } from './world-actions';
 import { environmentalMovementFactor, environmentalSightFactor, issueEnvironmentCommand, projectileEnvironment, stepEnvironment, igniteWorldAt } from './environment';
@@ -213,8 +214,11 @@ function unionTiles(sets:readonly Iterable<number>[],buffer:Uint8Array):number[]
  for(const set of sets)for(const tile of set)if(!buffer[tile]){buffer[tile]=1;tiles.push(tile);}
  return tiles;
 }
-/** The explored sets as the last refresh left them. Those of one group hold the same ground. */
-const exploredGroups=new WeakMap<Set<number>,{size:number;group:Set<number>}>();
+/**
+ * The explored sets as the last refresh left them, with one entry per tile, which is cheaper to ask than the set.
+ * Sets of one group hold the same ground.
+ */
+const exploredGround=new WeakMap<Set<number>,{size:number;group:Set<number>;tiles:Uint8Array}>();
 /** Allies who share vision see the same tiles, so they share one set. */
 function fillVisible(sets:Set<number>[],members:readonly Side[],tiles:readonly number[]):void{
  const first=members[0];let set=sets[first];
@@ -299,24 +303,30 @@ export function refreshVisibility(s:GameState):void{
   for(const id of tileCache.keys())if(!liveIds.has(id))tileCache.delete(id);
  }
  // Most tiles were explored before, so collect the few that were not.
- const settled=expSets.map(set=>{const known=exploredGroups.get(set);return known?.size===set.size?known.group:undefined;});
- const discovered=found.map((tiles,side)=>{const explored=expSets[side],added:number[]=[];for(const tile of tiles)if(!explored.has(tile)){explored.add(tile);added.push(tile);}return added;});
+ const ground=expSets.map(set=>{
+  const known=exploredGround.get(set);if(known?.size===set.size&&known.tiles.length===seenBy.length)return known;
+  const tiles=new Uint8Array(seenBy.length);for(const tile of set)tiles[tile]=1;
+  const read={size:set.size,group:set,tiles};exploredGround.set(set,read);return read;
+ });
+ const explore=(side:number,tile:number)=>{const {tiles}=ground[side];if(tiles[tile])return false;tiles[tile]=1;expSets[side].add(tile);return true;};
+ const discovered=found.map((tiles,side)=>{const added:number[]=[];for(let k=0;k<tiles.length;k++)if(explore(side,tiles[k]))added.push(tiles[k]);return added;});
  const seenTeams=new Set<number>();
  for(let i=0;i<playerCount;i++){
   const team=teams[i],members:Side[]=[];
   if(seenTeams.has(team))continue;
   if(s.sharedVision){seenTeams.add(team);for(let side=i;side<playerCount;side++)if(teams[side]===team)members.push(side as Side);}
-  if(members.length<=1){fillVisible(visSets,[i as Side],found[i]);continue;}
+  if(members.length<=1){fillVisible(visSets,[i as Side],found[i]);ground[i].group=expSets[i];continue;}
   fillVisible(visSets,members,unionTiles(members.map(side=>found[side]),seenBy));
   // Allies who already knew the same ground only need each other's discoveries.
-  if(settled[i]&&members.every(side=>settled[side]===settled[i])){
-   for(const side of members)for(const ally of members)if(ally!==side)for(const tile of discovered[ally])expSets[side].add(tile);
+  if(members.every(side=>ground[side].group===ground[i].group)){
+   for(const side of members)for(const ally of members)if(ally!==side)for(const tile of discovered[ally])explore(side,tile);
   }else{
    const explored=unionTiles(members.map(side=>expSets[side]),seenBy);
-   for(const side of members)if(expSets[side].size<explored.length)for(const tile of explored)expSets[side].add(tile);
+   for(const side of members)if(expSets[side].size<explored.length)for(const tile of explored)explore(side,tile);
   }
-  for(const side of members)exploredGroups.set(expSets[side],{size:expSets[side].size,group:expSets[i]});
+  for(const side of members)ground[side].group=expSets[i];
  }
+ for(let side=0;side<playerCount;side++)ground[side].size=expSets[side].size;
  bumpVisibilityRevision(s);
 }
 function updatePopulation(s:GameState):void{
@@ -421,7 +431,7 @@ function placeFoundation(s:GameState,side:Side,def:BuildingDef,at:Vec,level:numb
  const shoves:{e:Entity;x:number;y:number}[]=[];
  for(const u of overlapping){const dest=shovePoint(s,{side,role:def.role,definitionId},at.x,at.y,def.size,level);if(!dest)return undefined;shoves.push({e:u,...dest});}
  p.wood-=def.cost.wood;p.ore-=def.cost.ore;p.crystal-=def.cost.crystal;const b=spawnEntity(s,side,'building',def.role,at.x,at.y,0,definitionId,level);recordEconomyPaid(s,b,def.cost);
- for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;invalidateNavigation(s,shove.e);}
+ for(const shove of shoves){shove.e.x=shove.x;shove.e.y=shove.y;noteMoved(shove.e);invalidateNavigation(s,shove.e);}
  return b;
 }
 function applyCommand(s:GameState,side:Side,c:Command):boolean{
@@ -703,9 +713,10 @@ function resolveProjectiles(s:GameState):void {
  s.projectiles=pending;
 }
 function die(s:GameState,e:Entity,text?:string,sourceSide?:Side):void{if(e.animation==='death')return;const carried=e.carried;onEconomyDeath(s,e,economyHooks);for(const body of [...e.factionState?.corpseCargo??[],...e.factionState?.deliveredCorpses??[]])if(body.expires>s.time)s.corpses.push({...body,x:e.x,y:e.y,level:e.level});if(e.factionState){delete e.factionState.corpseCargo;delete e.factionState.deliveredCorpses;}if(sourceSide!==undefined)recordFactionDeath(s,e,sourceSide);recordTacticsDeath(s,e);commanderDied(s,e);commanderArtifact(s,e);dropArtifacts(s,e);if(s.specialists)s.specialists.structures=s.specialists.structures.filter(item=>item.entityId!==e.id);if(e.kind==='building')refundQueue(s,e);if(e.kind==='unit'&&!e.illusion&&!e.raised)s.corpses.push({id:e.id,x:e.x,y:e.y,...(e.level===undefined?{}:{level:e.level}),expires:s.time+45});e.hp=0;e.animation='death';e.animTime=0;e.order={type:'idle'};delete e.orderQueue;runtime(s).queuedGather.delete(e.id);e.path=[];const event=emit(s,'death',e,undefined,text);if(carried>0)event.amount=carried;}
+const nearEnemies:Entity[]=[];
 function enemy(s:GameState,e:Entity,max:number,onlyInRange=false):Entity|undefined{
  let best:Entity|undefined,bestDist=Infinity;
- const entities=s.entities,teams=s.teams,eTeam=teams[e.side],ex=e.x,ey=e.y,eLevel=e.level??0,eSide=e.side;
+ const entities=entitiesNear(s,e.x,e.y,max+3,nearEnemies),teams=s.teams,eTeam=teams[e.side],ex=e.x,ey=e.y,eLevel=e.level??0,eSide=e.side;
  const aabbMax=max+3;
  for(let i=0;i<entities.length;i++){
   const b=entities[i];
@@ -969,7 +980,7 @@ function resolveHits(s:GameState):void{
 /** An engine that changes hands inside a gate would be stuck there. */
 function leaveGate(s:GameState,e:Entity):void {
  if(walkable(s,e.x,e.y,levelOf(e),e.side))return;
- const free=openDestination(s,e,e,e.side);if(free){e.x=free.x;e.y=free.y;invalidateNavigation(s,e);}
+ const free=openDestination(s,e,e,e.side);if(free){e.x=free.x;e.y=free.y;noteMoved(e);invalidateNavigation(s,e);}
 }
 function moveNeutral(s:GameState,actor:Entity|NeutralCreature,to:Vec,dt:number,reach:number):boolean {
  if('side' in actor)return move(s,actor,to,dt,reach);if(!sameLevel(actor,to))return false;
@@ -1090,8 +1101,10 @@ function applyStep(s:GameState,dt:number):void{
   // Alternate the order. Whoever moves second may shoot first at a unit that just came into range, and players' units
   // stand in the list in the order of their corners.
   const forward=s.tick%2===0;
+  beginNear(s);let previous:Entity|undefined;
   for(let i=0;i<stepCount;i++){
    const e=entities[forward?i:stepCount-1-i];
+   if(previous)noteMoved(previous);previous=e;
    e.animTime+=dt;
    if(e.hp<=0){if(e.kind==='building'&&e.queue.length)refundQueue(s,e);continue;}
    if(e.expires&&s.time>=e.expires){die(s,e);continue;}
@@ -1160,6 +1173,7 @@ function applyStep(s:GameState,dt:number):void{
    else if(o.type==='attackMove'&&movementOrder(s,e,o,dt,.65))finishOrder(s,e);
    if(isCavalry)updateCharge(s,e,beforePos,dt);
   }
+  endNear();
   if(s.world){stepWorldActions(s);stepNeutralWorld(s,dt,hooks.neutral);}
   resolveProjectiles(s);resolveHits(s);updateBeacons(s);refreshFormations(s);
   if(s.economy)for(let i=0;i<s.entities.length;i++){const actor=s.entities[i];if(actor.hp<=0)onEconomyDeath(s,actor,economyHooks);}
@@ -1169,7 +1183,7 @@ function applyStep(s:GameState,dt:number):void{
   }
   separateUnits(s);
   const {gates}=getActiveIndex(s)!;if(gates.length&&s.tick%GATE_TICKS===0)stepGates(s,gates);
- }finally{endActiveIndex(s);}
+ }finally{endNear();endActiveIndex(s);}
  {
   let dropDead=false;
   for(let i=0;i<s.entities.length;i++){const e=s.entities[i];if(e.hp<=0&&e.animTime>=1.2){dropDead=true;break;}}
@@ -1224,7 +1238,7 @@ function hasRecoverableAiIncome(s:GameState,side:Side,owned=s.entities.filter(e=
  const value=computeRecoverableAiIncome(s,side,owned,plan);scope.set(side,{key,value});return value;
 }
 /** A worker this close to a deposit most often has a clear line to it. */
-const NEARBY_WORKER=4;
+const NEARBY_WORKER=5;
 interface AiRecoveryViewCache { exploredSize:number; worldRev:number; terrainRev:number; terrainRef:GameState['terrain']; view:GameState }
 const aiRecoveryViews=new WeakMap<GameState,Map<Side,AiRecoveryViewCache>>();
 interface AiRecruitPlan { definitions:UnitDef[]; recruits:UnitDef[]; workers:Entity[]; depots:Entity[]; buildings:Entity[] }
@@ -1292,60 +1306,65 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[],{defini
  // Workers share deposits, and deposits share places to stand at.
  const delivered=new Map<string,boolean>();
  const delivery=(from:Vec):boolean=>{const key=`${from.x},${from.y},${from.level??0}`;let value=delivered.get(key);if(value===undefined)delivered.set(key,value=canDeliver(from));return value;};
- const canDeliver=(from:Vec):boolean=>{
-  const depot=depots.filter(b=>sameLevel(b,from)).sort((a,b)=>distance(from,a)-distance(from,b))[0];
-  if(!depot)return false;
+ const nearestDepot=(from:Vec):Entity|undefined=>depots.filter(b=>sameLevel(b,from)).sort((a,b)=>distance(from,a)-distance(from,b))[0];
+ const deliversDirectly=(from:Vec,depot:Entity):boolean=>{
   const reach=radius(s,depot)+1,d=distance(from,depot);
   if(d<=reach)return true;
   const approach={x:depot.x+(from.x-depot.x)/d*reach,y:depot.y+(from.y-depot.y)/d*reach,...(from.level===undefined?{}:{level:from.level})};
-  return segmentWalkable(view,from,approach,side)||hasRoute(view,from,depot,reach,side);
+  return segmentWalkable(view,from,approach,side);
+ };
+ const canDeliver=(from:Vec):boolean=>{
+  const depot=nearestDepot(from);
+  return !!depot&&(deliversDirectly(from,depot)||hasRoute(view,from,depot,radius(s,depot)+1,side));
  };
  const cargo:Cost={wood:0,ore:0,crystal:0};
- const harvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
-  if(!sameLevel(from,node))return undefined;
-  const d=distance(from,node);if(d<=1.2&&walkable(view,from.x,from.y,levelOf(from),side))return from;
-  const approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
-  if(segmentWalkable(view,from,approach,side))return approach;
+ const distantHarvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
   const endpoint=route(view,from,node,1.1,side).at(-1);if(!endpoint)return undefined;
   if(distance(endpoint,node)<=1.2)return endpoint;
   return route(view,from,node,1,side).at(-1);
  };
- /** The answer of canHarvest() for a worker beside a deposit or with a clear line to it, or undefined. */
- const harvestsDirectly=(from:Vec,node:ResourceNode):boolean|undefined=>{
-  if(!sameLevel(from,node))return false;
-  const d=distance(from,node);if(d<=1.2&&walkable(view,from.x,from.y,levelOf(from),side))return delivery(from);
+ /** Where a worker beside a deposit, or with a clear line to it, stands to gather. */
+ const directHarvestPoint=(from:Vec,node:ResourceNode):Vec|undefined=>{
+  if(!sameLevel(from,node))return undefined;
+  const d=distance(from,node);if(d<=1.2&&walkable(view,from.x,from.y,levelOf(from),side))return from;
   const approach={x:node.x+(from.x-node.x)/d*1.1,y:node.y+(from.y-node.y)/d*1.1,...(node.level===undefined?{}:{level:node.level})};
-  return segmentWalkable(view,from,approach,side)?delivery(approach):undefined;
+  return segmentWalkable(view,from,approach,side)?approach:undefined;
  };
  const canHarvest=(from:Vec,node:ResourceNode):boolean=>{
-  const direct=harvestsDirectly(from,node);if(direct!==undefined)return direct;
+  if(!sameLevel(from,node))return false;
+  const direct=directHarvestPoint(from,node);if(direct)return delivery(direct);
   // Most often every place to stand at a deposit can deliver, so no search is needed to pick one.
   const ends=distance(from,node)>1.2?routeEnds(view,from,node,1.1,side):undefined;
   if(ends?.some(end=>distance(end,node)<=1.2)&&ends.every(delivery))return true;
-  const point=harvestPoint(from,node);return !!point&&delivery(point);
+  const point=distantHarvestPoint(from,node);return !!point&&delivery(point);
  };
- // Any worker will do. One that already stands near the deposit answers without a search.
+ // Any worker will do, and the answers are kept: the budgets share their workers.
  const harvestable=new Map<Vec[],Map<ResourceNode,boolean>>();
  const someHarvest=(collectors:Vec[],node:ResourceNode):boolean=>{
   let known=harvestable.get(collectors);if(!known)harvestable.set(collectors,known=new Map());
   let value=known.get(node);
-  if(value===undefined)known.set(node,value=collectors.some(worker=>distance(worker,node)<NEARBY_WORKER&&harvestsDirectly(worker,node))||collectors.some(worker=>canHarvest(worker,node)));
+  if(value===undefined)known.set(node,value=collectors.some(worker=>canHarvest(worker,node)));
   return value;
  };
+ /** Deposits that a worker nearby plainly gathers from. Finding them needs no map of the ground. */
+ const plainlyHarvest=(collectors:Vec[],node:ResourceNode):boolean=>collectors.some(worker=>{
+  if(distance(worker,node)>NEARBY_WORKER)return false;
+  const point=directHarvestPoint(worker,node),depot=point&&nearestDepot(point);return !!depot&&deliversDirectly(point!,depot);
+ });
  // Each deposit and each cargo load is finite and can be counted only once.
- const enough=()=>budgets.some(budget=>{
+ const enough=(harvests:typeof someHarvest)=>budgets.some(budget=>{
   const obtainable:Cost={wood:budget.bank.wood+cargo.wood,ore:budget.bank.ore+cargo.ore,crystal:budget.bank.crystal+cargo.crystal};
   for(const kind of kinds){
    const required=Math.max(...recruits.map(d=>d.cost[kind]));if(obtainable[kind]>=required)continue;
    for(const node of nodes.filter(n=>n.kind===kind)){
-    if(someHarvest(budget.collectors,node))obtainable[kind]+=node.amount*s.incomeFactors[side];
+    if(harvests(budget.collectors,node))obtainable[kind]+=node.amount*s.incomeFactors[side];
     if(obtainable[kind]>=required)break;
    }
   }
   return recruits.some(d=>kinds.every(kind=>obtainable[kind]>=d.cost[kind]));
  });
- // More cargo never makes the answer worse, so it matters only when the deposits alone are not enough.
- if(enough())return true;
+ // More deposits and cargo never make the answer worse. The plain ones are most often enough.
+ if(enough(plainlyHarvest)||enough(someHarvest))return true;
  for(const worker of workers){
   if(worker.carried<=0||!delivery(worker))continue;
   const gathering=worker.order.type==='gather',available=worker.order.type==='idle'||gathering;
@@ -1356,7 +1375,7 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[],{defini
   const trigger=available&&nodes.some(node=>sameLevel(node,worker)&&(node.kind!==worker.carriedKind||canHarvest(worker,node)));
   if(returning||trigger)cargo[worker.carriedKind]+=worker.carried*s.incomeFactors[side];
  }
- return kinds.some(kind=>cargo[kind]>0)&&enough();
+ return kinds.some(kind=>cargo[kind]>0)&&enough(someHarvest);
  }
 }
 function coordinatedAiTeam(s:GameState,side:Side):boolean {

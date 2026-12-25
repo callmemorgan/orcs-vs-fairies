@@ -1,3 +1,4 @@
+import { noteMoved } from './near-index';
 import { length2D } from './geometry';
 import { unitFor } from './content-registry';
 import { openDestination, walkable } from './navigation';
@@ -47,7 +48,7 @@ function evacuateBridge(s:GameState,bridge:WorldBridge,hooks:WorldActionHooks):v
    const points:Vec[]=[];for(let y=Math.floor(unit.y)-ring;y<=Math.floor(unit.y)+ring;y++)for(let x=Math.floor(unit.x)-ring;x<=Math.floor(unit.x)+ring;x++)if(walkable(s,x+.5,y+.5,bridge.level))points.push({x:x+.5,y:y+.5,level:bridge.level});
    escape=points.sort((a,b)=>distance(unit,a)-distance(unit,b))[0];
   }
-  if(escape){unit.x=escape.x;unit.y=escape.y;unit.hp=Math.max(1,unit.hp-unit.maxHp*.25);s.events.push({type:'message',side:unit.side,x:unit.x,y:unit.y,level:levelOf(unit),source:unit.id,text:'Bridge destroyed: survivors reached the bank with injuries.'});}
+  if(escape){unit.x=escape.x;unit.y=escape.y;noteMoved(unit);unit.hp=Math.max(1,unit.hp-unit.maxHp*.25);s.events.push({type:'message',side:unit.side,x:unit.x,y:unit.y,level:levelOf(unit),source:unit.id,text:'Bridge destroyed: survivors reached the bank with injuries.'});}
   else if(hooks.die){hooks.die(unit,'A unit drowned when the bridge collapsed.');}
   else{unit.hp=0;unit.animation='death';unit.animTime=0;s.events.push({type:'death',side:unit.side,x:unit.x,y:unit.y,level:levelOf(unit),source:unit.id,text:'A unit drowned when the bridge collapsed.'});if(!unit.illusion&&!unit.raised)s.corpses.push({id:unit.id,x:unit.x,y:unit.y,level:levelOf(unit),expires:s.time+45});}
   unit.order={type:'idle'};delete unit.orderQueue;unit.path=[];hooks.interrupt?.(unit);
