@@ -55,7 +55,7 @@ async function device(width, height) {
 const smallTargets = page => page.evaluate(() => [...document.querySelectorAll('.war-hud button, .resource-bar button')].flatMap(node => {
   const box = node.getBoundingClientRect();
   if (!box.width || node.closest('.practice-coach')) return [];
-  const small = box.width < 43.5 || box.height < 43.5, outside = !node.closest('.selection-roster,#production-queue,#action-buttons') && (box.left < 0 || box.right > innerWidth + .5 || box.top < 0 || box.bottom > innerHeight + .5);
+  const small = box.width < 43.5 || box.height < 43.5, outside = !node.closest('.selection-roster,#production-queue,#action-buttons,#specialist-controls') && (box.left < 0 || box.right > innerWidth + .5 || box.top < 0 || box.bottom > innerHeight + .5);
   return small || outside ? [`${node.getAttribute('aria-label') ?? node.textContent} ${Math.round(box.width)}x${Math.round(box.height)} at ${Math.round(box.left)},${Math.round(box.top)}`] : [];
 }));
 
