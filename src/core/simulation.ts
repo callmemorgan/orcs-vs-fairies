@@ -219,6 +219,11 @@ function unionTiles(sets:readonly Iterable<number>[],buffer:Uint8Array):number[]
  * Sets of one group hold the same ground.
  */
 const exploredGround=new WeakMap<Set<number>,{size:number;group:object;tiles:Uint8Array}>();
+/** One entry per tile, not zero where the player has explored. Do not change it. */
+function exploredTiles(s:GameState,side:Side):Uint8Array {
+ const set=s.explored[side],known=exploredGround.get(set);if(known?.size===set.size)return known.tiles;
+ const tiles=new Uint8Array(s.width*s.height*(s.world?.levels.length??1));for(const tile of set)tiles[tile]=1;return tiles;
+}
 /** Allies who share vision see the same tiles, so they share one set. */
 function fillVisible(sets:Set<number>[],members:readonly Side[],tiles:readonly number[]):void{
  const first=members[0];let set=sets[first];
@@ -1272,8 +1277,8 @@ function computeRecoverableAiIncome(s:GameState,side:Side,owned:Entity[],{defini
  let cachedView=viewMap.get(side);
  const viewEntities=s.entities.filter(e=>e.side===side||isVisible(s,side,e.x,e.y,levelOf(e)));
  if(!cachedView||cachedView.exploredSize!==known.size||cachedView.worldRev!==worldRev||cachedView.terrainRev!==tRev||cachedView.terrainRef!==s.terrain){
-  const terrain=s.terrain.map((tile,index)=>known.has(index)?tile:'grass');
-  const world=s.world?{...s.world,levels:s.world.levels.map(level=>({...level,terrain:level.terrain.map((tile,index)=>known.has(level.id*cells+index)?tile:'grass'),elevation:level.elevation.map((height,index)=>known.has(level.id*cells+index)?height:0)}))}:undefined;
+  const seen=exploredTiles(s,side),terrain=s.terrain.map((tile,index)=>seen[index]?tile:'grass');
+  const world=s.world?{...s.world,levels:s.world.levels.map(level=>({...level,terrain:level.terrain.map((tile,index)=>seen[level.id*cells+index]?tile:'grass'),elevation:level.elevation.map((height,index)=>seen[level.id*cells+index]?height:0)}))}:undefined;
   if(cachedView){
    Object.assign(cachedView.view,s,{entities:viewEntities,resources:nodes,terrain,world});
    cachedView.exploredSize=known.size;cachedView.worldRev=worldRev;cachedView.terrainRev=tRev;cachedView.terrainRef=s.terrain;
