@@ -3,16 +3,21 @@ import { UNPITCHED, type InstrumentId } from './instruments';
 
 export type Mood = 'calm' | 'tension' | 'battle' | 'victory' | 'defeat';
 /** The moods that blend into each other. Victory and defeat play once and then leave quiet. */
-export type Blend = Record<'calm' | 'tension' | 'battle', number>;
+export type Blend = Record<'calm' | 'tension' | 'battle' | 'victory', number>;
 
-/** A degree of the scale from 1, or semitones above the tonic with M, m or 5 for the chord's kind, such as '8M'. */
-export type Chord = number | `${number}${'M' | 'm' | '5'}`;
+/**
+ * A degree of the scale from 1, or semitones above the tonic with M, m or 5 for the chord's kind, such as '8M'.
+ * An s at the end suspends it: the fourth holds the place of the third and gives way in the second half of the bar.
+ */
+export type Chord = number | `${number}s` | `${number}${'M' | 'm' | '5'}${'' | 's'}`;
 export interface Phrase {
   chords: readonly Chord[];
   /** One string per bar with `degree:beats`. 8 is the octave of 1 and `r` is a rest. */
   melody?: readonly string[];
   /** Semitones of another scale, for a change of light. */
   scale?: readonly number[];
+  /** Bars, from 0, in which the accompaniment stops and everybody strikes this rhythm together. The tune may go on alone. */
+  breaks?: Readonly<Record<number, string>>;
 }
 
 /**
@@ -22,10 +27,12 @@ export interface Phrase {
 export type Pattern =
   | { kind: 'pad'; low: number; voices: number; /** Strike again this often per bar. */ times?: number }
   | { kind: 'drone'; notes: readonly number[]; bars?: number }
-  | { kind: 'bass'; low: number; rhythms: readonly string[] }
-  | { kind: 'arp'; low: number; /** Steps up the chord, from its lowest tone. -1 rests. */ shapes: readonly (readonly number[])[]; hold?: number }
+  | { kind: 'bass'; low: number; rhythms: readonly string[]; /** For the last bar of a phrase. */ close?: readonly string[] }
+  /** A short figure that insists. Digits are steps of the scale from the root of the chord, 0 is the step below it, and anything else is silent. */
+  | { kind: 'riff'; low: number; figures: readonly string[]; hold?: number }
+  | { kind: 'arp'; low: number; /** Steps up the chord, from its lowest tone. -1 rests. */ shapes: readonly (readonly number[])[]; hold?: number; /** Semitones by which a phrase may begin higher or lower. */ roam?: number }
   | { kind: 'stab'; low: number; voices: number; rhythms: readonly string[]; hold?: number }
-  | { kind: 'drum'; rhythms: readonly string[]; fill?: string; /** Two pitches make a high and a low drum: letters play the second. */ notes?: readonly number[] }
+  | { kind: 'drum'; rhythms: readonly string[]; fill?: string; /** Two pitches make a high and a low drum: letters play the second. */ notes?: readonly number[]; /** Takes to choose from, on the notes above the first. */ takes?: number }
   | { kind: 'lead'; octave: number; /** Take turns with the other leads. */ turn?: number };
 export interface Part {
   instrument: InstrumentId;
@@ -36,6 +43,8 @@ export interface Part {
   room?: number;
   /** Always present. Other parts sometimes rest for a while. */
   steady?: boolean;
+  /** How likely this part is to rest for a whole phrase, steady or not. For sounds that tire the ear. */
+  rests?: number;
   play: Pattern;
 }
 export interface Style {
@@ -54,15 +63,17 @@ export interface Style {
   parts: Readonly<Record<string, Part>>;
   /** Evens out the styles. */
   trim?: number;
+  /** Evens out how loudly a match ends. */
+  ending?: { victory: number; defeat: number };
 }
 
 export interface Note { at: number; beats: number; midi: number; velocity: number; part: string }
 export interface Bar { notes: Note[]; beats: number; tempo: number; mood: Mood; /** Pitch classes that belong to the harmony. */ chord: number[]; phraseStart: boolean }
 
-const SILENT: Blend = { calm: 0, tension: 0, battle: 0 };
+const SILENT: Blend = { calm: 0, tension: 0, battle: 0, victory: 0 };
 const SETTINGS: Record<Mood, Blend> = {
-  calm: { calm: 1, tension: 0, battle: 0 }, tension: { calm: .35, tension: 1, battle: 0 }, battle: { calm: 0, tension: .25, battle: 1 },
-  victory: { calm: .85, tension: 0, battle: .75 }, defeat: { calm: 1.15, tension: 0, battle: 0 },
+  calm: { ...SILENT, calm: 1 }, tension: { ...SILENT, calm: .35, tension: 1 }, battle: { ...SILENT, tension: .25, battle: 1 },
+  victory: { ...SILENT, calm: 1.15, battle: .6, victory: 1 }, defeat: { ...SILENT, calm: 1.15 },
 };
 /** Change of each mood's weight per bar. A battle arrives quickly and leaves slowly. */
 const RISE = .67, FALL = .34;
@@ -70,8 +81,8 @@ const RISE = .67, FALL = .34;
 const mod = (value: number, by: number) => ((value % by) + by) % by;
 
 function chordTones(chord: Chord, scale: readonly number[]): number[] {
-  if (typeof chord === 'number') return [0, 2, 4].map(third => { const step = chord - 1 + third; return scale[step % scale.length] + 12 * Math.floor(step / scale.length); });
-  const root = parseInt(chord, 10), kind = chord.at(-1);
+  if (typeof chord === 'number' || /^\d+s?$/.test(chord)) return [0, 2, 4].map(third => { const step = parseInt(String(chord), 10) - 1 + third; return scale[step % scale.length] + 12 * Math.floor(step / scale.length); });
+  const root = parseInt(chord, 10), kind = chord.replace('s', '').at(-1);
   return kind === '5' ? [root, root + 7] : [root, root + (kind === 'M' ? 4 : 3), root + 7];
 }
 
@@ -94,6 +105,8 @@ export class Composer {
   private lead = true;
   private turn = 0;
   private resting = new Set<string>();
+  /** Octave or inversion in which each roaming part begins this phrase. */
+  private readonly shift = new Map<string, number>();
   private last = -1;
   /** Phrases since the last pause for breath. */
   private busy = 0;
@@ -116,22 +129,25 @@ export class Composer {
       this.begin(family);
     }
     const { style, phrase, random } = this, target = SETTINGS[mood], blend = this.blend;
-    for (const key of ['calm', 'tension', 'battle'] as const) {
+    for (const key of ['calm', 'tension', 'battle', 'victory'] as const) {
       if (closing) blend[key] = target[key];
       else blend[key] += Math.max(-FALL, Math.min(RISE, target[key] - blend[key]));
     }
-    const last = this.bar === this.length - 1, scale = phrase.scale ?? style.scale;
-    const tones = chordTones(phrase.chords[this.bar % phrase.chords.length], scale), classes = tones.map(tone => mod(tone + style.tonic, 12));
-    const heat = Math.min(1, blend.battle + blend.tension * .25);
+    const last = this.bar === this.length - 1, scale = phrase.scale ?? style.scale, chord = phrase.chords[this.bar % phrase.chords.length], broken = phrase.breaks?.[this.bar];
+    const tones = chordTones(chord, scale), classes = tones.map(tone => mod(tone + style.tonic, 12)), held = String(chord).endsWith('s') ? [classes[0], mod(classes[0] + 5, 12), classes[2]] : classes;
+    const weight = mood === 'victory' || mood === 'defeat' ? style.ending?.[mood] ?? 1 : 1, heat = Math.min(1, blend.battle + blend.tension * .25);
     const result: Bar = { notes: [], beats: style.beats, tempo: style.tempo + (style.battleTempo - style.tempo) * heat, mood, chord: classes, phraseStart: this.bar === 0 };
     if (closing && last) result.tempo *= .8;
     if (!this.ended) for (const [name, part] of Object.entries(style.parts)) {
-      let loud = Object.entries(part.mix).reduce((sum, [key, share]) => sum + (share ?? 0) * blend[key as keyof Blend], 0);
+      let loud = Object.entries(part.mix).reduce((sum, [key, share]) => sum + (share ?? 0) * blend[key as keyof Blend], 0) * weight;
       if (loud < .02 || this.resting.has(name)) continue;
-      // The last bar of an ending only holds its chord.
-      if (closing && last && part.play.kind !== 'pad' && part.play.kind !== 'drone' && part.play.kind !== 'lead') continue;
+      const { kind } = part.play;
+      if (closing && kind === 'riff') continue;
       const before = result.notes.length;
-      this.write(result.notes, name, part, classes, tones[0], scale, last);
+      // The last bar of an ending holds its chord over one deep stroke.
+      if (closing && last && kind !== 'pad' && kind !== 'drone' && kind !== 'lead') {
+        if (kind === 'bass' || part.steady && kind === 'drum') this.write(result.notes, name, part, classes, held, tones[0], scale, '9');
+      } else this.write(result.notes, name, part, classes, held, tones[0], scale, broken);
       for (let i = before; i < result.notes.length; i++) {
         const note = result.notes[i];
         note.velocity = Math.min(1.2, note.velocity * loud * random.range(.9, 1.06));
@@ -150,6 +166,7 @@ export class Composer {
     this.bar = 0;
     this.resting.clear();
     this.breath = false;
+    for (const [name, { play }] of Object.entries(style.parts)) if (play.kind === 'arp' && play.roam) this.shift.set(name, random.pick([0, 0, play.roam, -play.roam]));
     if (family === 'victory' || family === 'defeat') {
       this.phrase = style[family];
       this.length = this.phrase.chords.length;
@@ -191,11 +208,14 @@ export class Composer {
   /** Lets some of the parts that are not steady sit out until the next phrase. */
   private rest(share: number) {
     for (const [name, part] of Object.entries(this.style.parts)) if (!part.steady && part.play.kind !== 'lead' && this.random.chance(share)) this.resting.add(name);
+    for (const [name, { rests = 0 }] of Object.entries(this.style.parts)) if (rests && this.random.chance(rests)) this.resting.add(name);
   }
 
-  private write(out: Note[], part: string, { play }: Part, classes: number[], root: number, scale: readonly number[], last: boolean) {
-    const { style, random } = this, { beats } = style;
-    const rhythm = (options: readonly string[]) => options[this.pickFor(part, options.length)];
+  private write(out: Note[], part: string, { play }: Part, classes: number[], held: number[], root: number, scale: readonly number[], broken?: string) {
+    const { style, random } = this, { beats } = style, last = this.bar === this.length - 1, middle = beats / 2;
+    /** The chord at a moment of the bar: a suspension resolves in the middle. */
+    const now = (at: number) => at < middle - .01 ? held : classes;
+    const rhythm = (options: readonly string[]) => broken ?? options[this.pickFor(part, options.length)];
     const strokes = (line: string, stroke: (at: number, strength: number, second: boolean, gap: number) => void) => {
       const step = beats / line.length;
       for (let i = 0; i < line.length; i++) {
@@ -208,42 +228,66 @@ export class Composer {
     };
     switch (play.kind) {
       case 'pad': {
-        const notes = ladder(classes, play.low, play.voices), times = play.times ?? 1;
-        for (let i = 0; i < times; i++) for (const midi of notes) out.push({ at: i * beats / times, beats: beats / times, midi, velocity: .9, part });
+        if (broken) return;
+        const notes = ladder(classes, play.low, play.voices), times = held === classes ? play.times ?? 1 : 1;
+        for (let i = 0; i < times; i++) for (const midi of notes) {
+          if (held !== classes && mod(midi, 12) === classes[1]) {
+            const above = midi + mod(held[1] - classes[1], 12);
+            out.push({ at: 0, beats: middle, midi: above, velocity: .95, part }, { at: middle, beats: middle, midi, velocity: .8, part });
+          } else out.push({ at: i * beats / times, beats: beats / times, midi, velocity: .9, part });
+        }
         return;
       }
       case 'drone': {
         const bars = play.bars ?? 1;
+        if (broken) return;
         if (this.bar % bars === 0) for (const semitones of play.notes) out.push({ at: 0, beats: beats * Math.min(bars, this.length - this.bar), midi: style.tonic + semitones, velocity: .9, part });
         return;
       }
       case 'bass': {
         const base = play.low + mod(style.tonic + root - play.low, 12), fifth = classes.includes(mod(base + 7, 12)) ? base + 7 : base + 12;
-        strokes(rhythm(play.rhythms), (at, velocity, second, gap) => out.push({ at, beats: gap * .92, midi: second ? fifth : base, velocity, part }));
+        strokes(last && !broken && play.close ? play.close[this.pickFor(part, play.close.length)] : rhythm(play.rhythms), (at, velocity, second, gap) => out.push({ at, beats: gap * (broken && broken.length > 1 ? .5 : .92), midi: second ? fifth : base, velocity, part }));
+        return;
+      }
+      case 'riff': {
+        const base = play.low + mod(style.tonic + root - play.low, 12), steps = scale.map(tone => mod(tone - root, 12)), near = (from: number) => steps.find(tone => tone === from || tone === from + 1) ?? from + 1;
+        // Chord tones come from the chord, which may be borrowed, and the steps between them from the scale.
+        const above = (tone: number) => mod(tone - classes[0], 12), offsets = (at: number) => [near(10) - 12, 0, near(1), above(now(at)[1]), 5, above(classes[2]), near(8), near(10), 12];
+        const line = broken ? broken.replace(/[1-9a-i]/g, '1') : play.figures[this.pickFor(part, play.figures.length)], step = beats / line.length;
+        for (let i = 0; i < line.length; i++) {
+          const digit = line.charCodeAt(i) - 48;
+          if (digit < 0 || digit > 8) continue;
+          const midi = base + offsets(i * step)[digit], first = i === 0 || line[i - 1] === '.';
+          out.push({ at: i * step, beats: step * (play.hold ?? .6), midi: midi < 33 ? midi + 12 : midi, velocity: i === 0 ? 1 : first ? .86 : .74, part });
+        }
         return;
       }
       case 'arp': {
-        const shape = play.shapes[this.pickFor(part, play.shapes.length)], step = beats / shape.length, notes = ladder(classes, play.low, Math.max(...shape) + 1);
+        const shape = play.shapes[this.pickFor(part, play.shapes.length)], step = beats / shape.length, low = play.low + (this.shift.get(part) ?? 0), count = Math.max(...shape) + 1, before = ladder(held, low, count), after = ladder(classes, low, count);
+        if (broken) return;
         shape.forEach((index, i) => {
           if (index < 0 || random.chance(.05)) return;
-          out.push({ at: i * step, beats: step * (play.hold ?? 1), midi: notes[index], velocity: i === 0 ? .95 : i % 2 ? .66 : .78, part });
+          out.push({ at: i * step, beats: step * (play.hold ?? 1), midi: (now(i * step) === held ? before : after)[index], velocity: i === 0 ? .95 : i % 2 ? .66 : .78, part });
         });
         return;
       }
       case 'stab': {
-        const notes = ladder(classes, play.low, play.voices);
-        strokes(rhythm(play.rhythms), (at, velocity, _second, gap) => { for (const midi of notes) out.push({ at, beats: Math.min(gap, play.hold ?? 1), midi, velocity, part }); });
+        const before = ladder(held, play.low, play.voices), after = ladder(classes, play.low, play.voices);
+        strokes(rhythm(play.rhythms), (at, velocity, _second, gap) => {
+          const until = held === classes || at >= middle - .01 ? gap : Math.min(gap, middle - at);
+          for (const midi of now(at) === held ? before : after) out.push({ at, beats: Math.min(until, play.hold ?? 1), midi, velocity, part });
+        });
         return;
       }
       case 'drum': {
-        const line = last && play.fill ? play.fill : rhythm(play.rhythms), [first, second] = play.notes ?? [UNPITCHED];
-        strokes(line, (at, velocity, other) => out.push({ at, beats: .5, midi: other ? second ?? first : first, velocity, part }));
+        const line = !broken && last && play.fill ? play.fill : rhythm(play.rhythms), [first, second] = play.notes ?? [UNPITCHED];
+        strokes(line, (at, velocity, other) => out.push({ at, beats: .5, midi: (other ? second ?? first : first) + (play.takes ? Math.floor(random.next() * play.takes) : 0), velocity, part }));
         return;
       }
       case 'lead': {
         const bar = this.phrase.melody?.[this.bar % this.phrase.melody.length];
         if (!bar || !this.lead || play.turn !== undefined && play.turn !== this.turn % this.leads) return;
-        this.melody(out, part, bar, play.octave, classes, scale);
+        this.melody(out, part, bar, play.octave, now, scale);
       }
     }
   }
@@ -259,16 +303,16 @@ export class Composer {
     return new Set(Object.values(this.style.parts).flatMap(({ play }) => play.kind === 'lead' && play.turn !== undefined ? [play.turn] : [])).size || 1;
   }
 
-  private melody(out: Note[], part: string, line: string, octave: number, classes: readonly number[], scale: readonly number[]) {
+  private melody(out: Note[], part: string, line: string, octave: number, chord: (at: number) => readonly number[], scale: readonly number[]) {
     let at = 0;
     for (const token of line.trim().split(/\s+/)) {
       const [name, duration] = token.split(':'), beats = Number(duration);
       if (name !== 'r') {
         const degree = parseInt(name, 10) - 1;
         const pitch = (step: number) => this.style.tonic + 12 * octave + scale[mod(step, scale.length)] + 12 * Math.floor(step / scale.length);
-        const midi = beats >= 1 || at % 2 === 0 ? settle(pitch(degree), classes) : pitch(degree);
-        // A long note sometimes turns to its neighbour before it moves on.
-        const turn = beats >= 1.5 && this.random.chance(.2) ? .5 : 0;
+        const midi = beats >= 1 || at % 2 === 0 ? settle(pitch(degree), chord(at)) : pitch(degree);
+        // A long note sometimes turns to its neighbour before it moves on, but never the last one of a match.
+        const final = (this.family === 'victory' || this.family === 'defeat') && this.bar === this.length - 1, turn = beats >= 1.5 && this.random.chance(.2) && !final ? .5 : 0;
         out.push({ at, beats: (beats - turn) * .96, midi, velocity: at === 0 ? .95 : .84, part });
         if (turn) out.push({ at: at + beats - turn, beats: turn * .9, midi: pitch(degree + (this.random.chance(.6) ? 1 : -1)), velocity: .7, part });
       }

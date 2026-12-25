@@ -40,6 +40,19 @@ describe('instruments', () => {
     }
   });
 
+  it.each(['clatter', 'bones'] as const)('%s is a few dry knocks and no bubble', id => {
+    for (let take = 0; take < 5; take++) {
+      const { rate, channels: [sound] } = renderInstrument(id, 60 + take), block = Math.round(rate * .005), levels: number[] = [];
+      for (let i = 0; i + block <= sound.length; i += block) levels.push(Math.hypot(...sound.subarray(i, i + block)));
+      // From its loudest moment a knock is 20 dB down within 60 ms, or the next one has begun.
+      const top = levels.indexOf(Math.max(...levels));
+      expect(Math.min(...levels.slice(top, top + 12))).toBeLessThan(levels[top] * .1);
+      // No single pitch carries the sound.
+      const range = Array.from({ length: 120 }, (_, i) => strength(sound, rate, 150 * 2 ** (i / 24)) ** 2), sum = range.reduce((a, b) => a + b, 0);
+      expect(Math.max(...range) / sum).toBeLessThan(.2);
+    }
+  });
+
   it('serves a note from a recording close to it', () => {
     for (const [id, { step }] of instruments) for (let midi = 36; midi < 96; midi++) if (step) expect(Math.abs(recordedNote(id, midi) - midi)).toBeLessThanOrEqual(step / 2);
   });

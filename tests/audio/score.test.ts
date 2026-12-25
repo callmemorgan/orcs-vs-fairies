@@ -46,6 +46,30 @@ describe.each(styles)('the music of %s', (_id, style) => {
     }
   });
 
+  it('resolves every suspension down to the third, and breaks off together in battle', () => {
+    let suspended = 0, broken = 0;
+    for (const { notes, chord, beats } of bars(style, 'battle', 200)) {
+      const pads = notes.filter(({ part }) => style.parts[part].play.kind === 'pad');
+      for (const note of pads) if (!chord.includes(note.midi % 12)) {
+        suspended++;
+        expect(note.beats).toBeCloseTo(beats / 2);
+        expect(pads.some(({ part, midi, at }) => part === note.part && [1, 2].includes(note.midi - midi) && chord.indexOf(midi % 12) === 1 && Math.abs(at - beats / 2) < .1)).toBe(true);
+      }
+      if (!pads.length) broken++;
+    }
+    if (style === STYLES.menu) return;
+    expect(suspended).toBeGreaterThan(5);
+    expect(broken / 200).toBeGreaterThan(.08);
+    expect(broken / 200).toBeLessThan(.35);
+  });
+
+  it('closes a victory on its tonic', () => {
+    const composer = new Composer(style, 6), played = style.victory.chords.map(() => composer.next('victory')), end = played.at(-1)!, tonic = style.tonic % 12;
+    expect(end.chord[0]).toBe(tonic);
+    for (const { midi } of end.notes.filter(({ part }) => style.parts[part].play.kind === 'lead')) expect(midi % 12).toBe(tonic);
+    expect(end.notes.some(({ part, beats }) => style.parts[part].play.kind === 'bass' && beats > style.beats * .8)).toBe(true);
+  });
+
   it('repeats itself exactly for the same seed and differs for another', () => {
     expect(bars(style, 'calm', 20, 1)).toEqual(bars(style, 'calm', 20, 1));
     expect(bars(style, 'calm', 20, 1)).not.toEqual(bars(style, 'calm', 20, 2));
@@ -87,6 +111,15 @@ describe.each(styles)('the music of %s', (_id, style) => {
       expect(composer.next('calm').notes.length).toBeGreaterThan(0);
     }
   });
+});
+
+it('lets the parts that tire the ear rest for whole phrases', () => {
+  for (const [style, part] of [[STYLES.orcs, 'bones'], [STYLES.automata, 'box'], [STYLES.undead, 'bones'], [STYLES.fairies, 'harp']] as const) {
+    let still = 0, most = 0, heard = 0;
+    for (const { notes } of bars(style, 'calm', 400)) if (notes.some(note => note.part === part)) { still = 0; heard++; } else most = Math.max(most, ++still);
+    expect(most, part).toBeGreaterThanOrEqual(8);
+    expect(heard, part).toBeGreaterThan(80);
+  }
 });
 
 it('moves a held note away from a semitone clash only', () => {
