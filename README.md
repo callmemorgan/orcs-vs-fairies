@@ -67,7 +67,7 @@ npm run --silent lab -- match --faction dwarves --opponent undead --mapSize smal
 
 This plays two minutes with computer players and prints a summary with a link that opens the same moment, paused, on the development server. Add `--expect <hash>` to fail when the final state changes. `npm run --silent lab -- bench --runs 5 --ticks 1300` times a 100-unit battle; [simulation performance](docs/SIMULATION_PERFORMANCE.md) explains the targets.
 
-With the development server running, this saves a picture of each page. The script's header explains its options.
+With the development server running, this saves a picture of each page. The script's header explains its options. Add `&festival=on` to see the [winter festival](docs/ASSET_RUNTIME.md#winter-festival), which automated browsers otherwise never show.
 
 ```sh
 node scripts/dev/shots.mjs work/shots 'menu|/' 'battle|/?lab=1&faction=orcs&ticks=7000'

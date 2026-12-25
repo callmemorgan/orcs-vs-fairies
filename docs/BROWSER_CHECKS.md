@@ -21,4 +21,6 @@ The runner starts its own servers on free ports and stops them afterwards. Logs,
 
 ## Adding one
 
+The [winter festival](ASSET_RUNTIME.md#winter-festival) is off in automated browsers. A check that is about it opens the page with `?festival=on`.
+
 Name it `scripts/verify_NAME.mjs`, read the page address from its first argument, and exit with an error when something is wrong. Then list it in [checks.mjs](../scripts/verify-browser/checks.mjs). The runner refuses to start while a script is missing from that list. Scripts under `RETIRED` there produced the evidence in `docs/evidence` and need inputs that this repository no longer generates.
