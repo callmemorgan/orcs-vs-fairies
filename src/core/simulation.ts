@@ -218,7 +218,7 @@ function unionTiles(sets:readonly Iterable<number>[],buffer:Uint8Array):number[]
  * The explored sets as the last refresh left them, with one entry per tile, which is cheaper to ask than the set.
  * Sets of one group hold the same ground.
  */
-const exploredGround=new WeakMap<Set<number>,{size:number;group:Set<number>;tiles:Uint8Array}>();
+const exploredGround=new WeakMap<Set<number>,{size:number;group:object;tiles:Uint8Array}>();
 /** Allies who share vision see the same tiles, so they share one set. */
 function fillVisible(sets:Set<number>[],members:readonly Side[],tiles:readonly number[]):void{
  const first=members[0];let set=sets[first];
@@ -306,7 +306,7 @@ export function refreshVisibility(s:GameState):void{
  const ground=expSets.map(set=>{
   const known=exploredGround.get(set);if(known?.size===set.size&&known.tiles.length===seenBy.length)return known;
   const tiles=new Uint8Array(seenBy.length);for(const tile of set)tiles[tile]=1;
-  const read={size:set.size,group:set,tiles};exploredGround.set(set,read);return read;
+  const read={size:set.size,group:{},tiles};exploredGround.set(set,read);return read;
  });
  const explore=(side:number,tile:number)=>{const {tiles}=ground[side];if(tiles[tile])return false;tiles[tile]=1;expSets[side].add(tile);return true;};
  const discovered=found.map((tiles,side)=>{const added:number[]=[];for(let k=0;k<tiles.length;k++)if(explore(side,tiles[k]))added.push(tiles[k]);return added;});
@@ -315,16 +315,18 @@ export function refreshVisibility(s:GameState):void{
   const team=teams[i],members:Side[]=[];
   if(seenTeams.has(team))continue;
   if(s.sharedVision){seenTeams.add(team);for(let side=i;side<playerCount;side++)if(teams[side]===team)members.push(side as Side);}
-  if(members.length<=1){fillVisible(visSets,[i as Side],found[i]);ground[i].group=expSets[i];continue;}
+  if(members.length<=1){fillVisible(visSets,[i as Side],found[i]);ground[i].group={};continue;}
   fillVisible(visSets,members,unionTiles(members.map(side=>found[side]),seenBy));
   // Allies who already knew the same ground only need each other's discoveries.
   if(members.every(side=>ground[side].group===ground[i].group)){
    for(const side of members)for(const ally of members)if(ally!==side)for(const tile of discovered[ally])explore(side,tile);
   }else{
-   const explored=unionTiles(members.map(side=>expSets[side]),seenBy);
-   for(const side of members)if(expSets[side].size<explored.length)for(const tile of explored)explore(side,tile);
+   const explored=unionTiles(members.map(side=>expSets[side]),seenBy),group={};
+   for(const side of members){
+    if(expSets[side].size<explored.length)for(const tile of explored)explore(side,tile);
+    ground[side].group=group;
+   }
   }
-  for(const side of members)ground[side].group=expSets[i];
  }
  for(let side=0;side<playerCount;side++)ground[side].size=expSets[side].size;
  bumpVisibilityRevision(s);

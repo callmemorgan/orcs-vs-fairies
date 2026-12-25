@@ -22,6 +22,7 @@ import { ruinGeometry } from '../core/ruins';
 import { ControlProfiles, inputIsSuppressed } from './Controls';
 import type { ControlAction, KeyboardState } from './Controls';
 import { GamepadController } from './Gamepad';
+import { StepPacer } from './StepPacer';
 import { CameraMotion, edgeDirection } from './CameraMotion';
 import { TouchControl, type Placement } from './TouchControl';
 import { touchInput } from '../ui/touch-mode';
@@ -176,7 +177,7 @@ export default class GameScene extends Phaser.Scene {
   private pan:{x:number;y:number}|null=null;
   private attackMode=false;
   private targetMode:{kind:'ability'|'fieldRepair'|'bridge'|'barricade';ids:number[]}|null=null;
-  private accumulated=0;
+  private readonly pacer=new StepPacer();
   private fogClock=0;
   private attackedNoticeAt=new Map<number,number>();
   private buildingAlertAt=-Infinity;
@@ -513,7 +514,7 @@ export default class GameScene extends Phaser.Scene {
   }
   private raiseAlert(at:Vec){this.lastAlert={x:at.x,y:at.y,level:levelOf(at)};this.audio?.play('alert');}
   public centerOn(x:number,y:number){this.motion?.stop();const q=project(x,y),camera=this.cameras.main;camera.centerOn(q.x,q.y);const bounds=this.photoMode?undefined:this.options.viewBounds?.();if(bounds)camera.scrollY+=(camera.height/2-(bounds.top+bounds.bottom)/2)/camera.zoom;}
-  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.accumulated=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects.clear();this.motion.stop();this.lastAlert=null;this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
+  public restart(state:GameState){this.setPhotoMode(false);this.audio?.reset();this.resultSoundPlayed=false;this.art.reset();this.sprites?.reset();this.state=state;this.viewLevel=levelOf(state.starts[this.viewSide]);this.playerView=new PlayerView(this.viewSide);this.paused=false;this.pacer.owed=0;this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=state.time;this.attackedNoticeAt.clear();this.buildingAlertAt=-Infinity;this.workerAlertAt=-Infinity;this.groups={};this.markers=[];this.combatEffects.clear();this.motion.stop();this.lastAlert=null;this.heldKeys.clear();this.controller.reset();this.controllerCursor=null;this.lastGroundState=null;this.lastGroundTerrain=null;this.lastGroundTiles=[];this.lastGroundElev=[];this.lastFogVisRev=-1;this.lastSelectionCheckTick=-1;this.setBuildRole(null);this.select([]);this.drawGround();this.drawFog();this.centerOn(this.state.starts[this.viewSide].x,this.state.starts[this.viewSide].y);}
   public holdPosition(){if(!this.command({type:'hold',ids:this.selected}))return false;this.attackMode=false;this.setBuildRole(null);this.audio?.play('order');this.options.onNotice('Holding position: attack in range without pursuing.');return true;}
   private select(ids:number[],audible=true){const changed=ids.length!==this.selected.length||ids.some((id,index)=>id!==this.selected[index]);if(changed){this.targetMode=null;this.nextPlanAt=0;}this.selected=ids;this.selectedSet.clear();for(let i=0;i<ids.length;i++)this.selectedSet.add(ids[i]);this.options.onSelection(ids);if(audible&&changed&&ids.length)this.audio?.play('selection');}
   private key(e:KeyboardEvent){
@@ -717,17 +718,16 @@ export default class GameScene extends Phaser.Scene {
     if(!this.paused){this.ambience?.advance(this.frameSeconds);this.festival?.advance(this.frameSeconds);}
     const simulating=this.simulationEnabled&&!this.paused&&(this.state.winner===null&&!this.state.draw);
     if(simulating){
-      this.accumulated+=Math.min(delta/1000,.15);
-      while(this.accumulated>=.05&&this.state.winner===null&&!this.state.draw){
+      for(let steps=this.pacer.frame(delta/1000);steps>0&&this.state.winner===null&&!this.state.draw;steps--){
         this.snapshotPrevPositions();
         stepGame(this.state,.05);
-        this.accumulated-=.05;
+        this.pacer.stepped();
         this.processEvents();
         this.options.onStep?.(this.state);
       }
       const running=this.state.winner===null&&!this.state.draw;
-      this.renderAlpha=running&&this.prevPos.size>0?Math.max(0,Math.min(1,this.accumulated/.05)):1;
-      this.renderTime=this.state.time+(running?this.accumulated:0);
+      this.renderAlpha=running&&this.prevPos.size>0?this.pacer.progress:1;
+      this.renderTime=this.state.time+(running?this.pacer.owed:0);
     }else if(this.playback&&this.prevPos.size>0){
       this.renderAlpha=this.playback();
       this.renderTime=this.state.time+this.renderAlpha*.05;

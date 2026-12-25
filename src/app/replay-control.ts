@@ -25,6 +25,8 @@ const KEPT_SAVES = 10;
 const LEAD_IN = 3 * TICKS_PER_SECOND;
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
+/** An autosave as text, `{ save, archive }`, which is only read when the match is watched again. */
+export interface KeptSave { tick: number; text: string }
 export interface VerifiedArchive { archive: ReplayArchive; player: ReplayPlayer; complete: boolean; chronicle: ChronicleData }
 
 /** Simulates a whole recording and fails if it does not match its checksums. This also rebuilds its battle report. */
@@ -55,7 +57,7 @@ export class ReplayControl {
   /** The battlefield has loaded and can be redrawn. */
   private shown = false;
   private everyoneView = new EveryoneView();
-  private saves: { save: SaveEnvelope; archive: ReplayArchive }[] = [];
+  private saves: KeptSave[] = [];
   /** A recording from other rules. It is described, not played, so the battle on screen goes on. */
   recorded?: { battle: RecordedBattle; archive: ReplayArchive };
   private pendingTicks = 0;
@@ -82,11 +84,11 @@ export class ReplayControl {
   view(state: GameState): GameState { return this.everyone ? this.everyoneView.of(state) : state; }
 
   /** Remembers an autosave of the running match. Keeps them spread over the whole match. */
-  keepSave(save: SaveEnvelope, archive: ReplayArchive) {
+  keepSave(save: KeptSave) {
     const { saves } = this;
-    saves.push({ save, archive });
+    saves.push(save);
     if (saves.length <= KEPT_SAVES) return;
-    const gap = (index: number) => saves[index + 1].archive.finalTick - (saves[index - 1]?.archive.finalTick ?? 0);
+    const gap = (index: number) => saves[index + 1].tick - (saves[index - 1]?.tick ?? 0);
     let closest = 0;
     for (let index = 1; index < saves.length - 1; index++) if (gap(index) < gap(closest)) closest = index;
     saves.splice(closest, 1);
@@ -124,7 +126,10 @@ export class ReplayControl {
     if (!match.recorder || !match.scene) return;
     try {
       const perspective = match.side, player = new ReplayPlayer(match.recorder.export()), chronicle = reports.export();
-      for (const { save, archive } of this.saves) player.addCheckpoint(save, archive);
+      for (const kept of this.saves) {
+        const { save, archive } = JSON.parse(kept.text) as { save: SaveEnvelope; archive: ReplayArchive };
+        player.addCheckpoint(save, archive);
+      }
       match.supersede();
       campaign.clear();
       this.perspective = perspective;
