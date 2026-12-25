@@ -197,6 +197,8 @@ export default class GameScene extends Phaser.Scene {
   private markers:{x:number;y:number;born:number;attack:boolean}[]=[];
   private remoteFrame:OnlineRenderState|undefined;
   private remoteEventTick=-1;
+  private remoteFrameAt=0;
+  private effectTime=0;
   private blueprints:readonly ConstructionBlueprint[]=[];
   private blueprintSide:Side=0;
   private blueprintPlacement:{role:BuildingRole;point:(point:Vec)=>void;cancel:()=>void}|undefined;
@@ -208,7 +210,7 @@ export default class GameScene extends Phaser.Scene {
     if(!this.remote||frame.localSide!==this.viewSide)throw new Error('Online frame has a different match perspective.');
     const terrainChanged=this.state.terrain.some((tile,i)=>tile!==frame.state.terrain[i]);
     applyOnlineRenderState(this.state,frame);this.remoteFrame=frame;
-    this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=this.state.time;
+    this.prevPos.clear();this.renderCoords.clear();this.renderAlpha=1;this.renderTime=this.state.time;this.remoteFrameAt=performance.now();
     const events=frame.observedEvents.filter(event=>event.tick>this.remoteEventTick);
     if(this.actors){if(terrainChanged)this.drawGround();this.processEvents(events.map(event=>({type:event.type as GameEvent['type'],x:event.x,y:event.y,...(event.level===undefined?{}:{level:event.level}),side:event.side??this.viewSide,source:event.source,target:event.target,text:event.text,amount:event.amount,resource:event.resource as GameEvent['resource']})));this.drawFog();}
     this.remoteEventTick=Math.max(this.remoteEventTick,frame.state.tick);
@@ -974,9 +976,11 @@ export default class GameScene extends Phaser.Scene {
   }
   /** What the battle throws up, and the light of the hour. */
   private drawSpectacle(){
+    // Online frames arrive in steps. Effects move on between them, but never back.
+    const ahead=this.remote?Math.min(.12,(performance.now()-this.remoteFrameAt)/1000):0,past=this.effectTime-this.renderTime-ahead,now=this.effectTime=this.remote&&past>0&&past<.25?this.effectTime:this.renderTime+ahead;
     const state=this.state,shown=this.visibleEntities,at=this.renderCoords,view=this.cameraBounds();
-    this.spectacle?.draw({state,level:this.viewLevel,side:this.viewSide,now:this.renderTime,shown,at,view,project,unproject,sees:place=>isVisible(state,this.viewSide,place.x,place.y,place.level??0)});
-    this.livingWater?.draw(!REDUCED_MOTION&&(this.spectacle?.level??0)>0,!!this.terrainPainter?.active,this.waterTiles,view,state,this.ambience?.time??0);
+    this.spectacle?.draw({state,level:this.viewLevel,side:this.viewSide,now,shown,at,view,project,unproject,sees:place=>isVisible(state,this.viewSide,place.x,place.y,place.level??0)});
+    this.livingWater?.draw(!REDUCED_MOTION&&this.spectacle?.level===2,!!this.terrainPainter?.active,this.waterTiles,view,state,this.ambience?.time??0);
     // Caverns have no sky.
     const phase=state.world&&this.viewLevel===0&&effectPreferences.value.night?this.remoteFrame?.worldPhase??environmentPhase(state):undefined;
     this.dayLight?.draw({state,shown,at,view,project,progress:phase?.dayProgress,resources:each=>this.remoteFrame?this.remoteFrame.resourceMemory.forEach(each):this.playerView.forEachResource(state,each)},this.ambience?.time??0);

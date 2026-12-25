@@ -265,6 +265,17 @@ describe('the spectacle', () => {
     low.draw(frame(again));
     expect(play(low, again, 160)).toBeLessThan(full * 0.6);
   });
+  it('starts afresh for another player, except where a replay shows everything', () => {
+    for (const everyone of [false, true]) {
+      const { scene } = fakeScene(), spectacle = new Spectacle(scene, art(), new EffectPreferences(), false), state = battle(), everything = new Set<number>();
+      const seen = { ...state, visible: everyone ? state.players.map(() => everything) : state.visible }, [unit] = state.entities, at = project(unit.x, unit.y);
+      spectacle.draw(frame(seen));
+      spectacle.event({ type: 'death', side: 0, x: unit.x, y: unit.y, source: unit.id }, unit, at, seen);
+      expect(spectacle.status.particles).toBeGreaterThan(0);
+      spectacle.draw(frame(seen, { side: 1 }));
+      expect(spectacle.status.particles > 0).toBe(everyone);
+    }
+  });
   it('never shakes the view with reduced motion or when that is turned off', () => {
     for (const [still, wanted] of [[true, true], [false, false]] as const) {
       const { scene, shake } = fakeScene(), settings = new EffectPreferences(), state = battle();

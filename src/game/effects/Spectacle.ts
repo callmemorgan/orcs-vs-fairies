@@ -70,6 +70,7 @@ export class Spectacle {
   private frame?: SpectacleFrame;
   private seed = 1;
   private drawnAt = 0;
+  private everyone = false;
   private birdsAt = -Infinity;
   private shakenAt = -Infinity;
 
@@ -113,8 +114,10 @@ export class Spectacle {
   draw(frame: SpectacleFrame): void {
     if (!this.ready || !frame.view) return;
     const last = this.frame;
-    // Effects belong to one view of one stretch of the match.
-    if (last && (last.level !== frame.level || last.side !== frame.side || frame.now < last.now - 0.06 || frame.now > last.now + JUMP)) this.clear();
+    // Effects belong to one view of one stretch of the match. A replay may follow another player without changing what it sees.
+    const { visible } = frame.state, everyone = visible.length > 1 && visible[0] === visible[1];
+    if (last && (last.level !== frame.level || everyone !== this.everyone || last.side !== frame.side && !everyone || frame.now < last.now - 0.25 || frame.now > last.now + JUMP)) this.clear();
+    this.everyone = everyone;
     this.frame = frame;
     const real = performance.now();
     this.governor.record(real - this.drawnAt);
