@@ -36,4 +36,6 @@ Measured on 24 December 2026 in headless Chrome at 1600 × 900: processor time o
 | `?benchmark=1` fixture, 100 units | 1.67–1.75 ms, 3.1 draw calls | 1.31–1.40 ms, 5.0 draw calls |
 | 100 tougher units, siege, burning buildings, water in view | 1.85–2.36 ms, 3.8 draw calls | 1.94–2.65 ms, 8.7 draw calls |
 
+A second measurement of the heavier scene gave 2.31–2.50 ms before and 2.59–3.10 ms now. At 8× playback it was 4.07–4.45 ms before and 5.00–5.24 ms now. So a full battle costs about half a millisecond more, and one millisecond at 8×.
+
 The first is cheaper than before because shots and puffs are no longer drawn as vector shapes. Time on the graphics processor was not measured.
