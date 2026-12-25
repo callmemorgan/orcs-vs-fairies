@@ -6,6 +6,7 @@ import { isGameOver } from '../core/simulation';
 import type { GameState, Side } from '../core/types';
 import { fogKey, levelOf } from '../core/world-map';
 import { EveryoneView } from '../game/EveryoneView';
+import type GameScene from '../game/GameScene';
 import { Chronicle, type ChronicleData } from '../report/chronicle';
 import type { ReplaySpeed, SessionReplayStatus } from '../ui/SessionTools';
 import type { ReplayMoment } from './battle-reports';
@@ -50,6 +51,8 @@ export class ReplayControl {
   /** The recording reaches the end of its match. */
   complete = false;
   private playWhenReady: ReplayMoment | true | false = false;
+  /** The battlefield has loaded and can be redrawn. */
+  private shown = false;
   private everyoneView = new EveryoneView();
   private saves: { save: SaveEnvelope; archive: ReplayArchive }[] = [];
   private pendingTicks = 0;
@@ -64,6 +67,7 @@ export class ReplayControl {
   begin(player: ReplayPlayer | undefined) {
     this.player?.dispose();
     this.player = player;
+    this.shown = false;
     this.playing = false;
     this.pendingTicks = 0;
     if (!player) this.saves = [];
@@ -89,6 +93,7 @@ export class ReplayControl {
   /** Called when the battlefield is on screen. */
   ready() {
     const { scene } = this.app.match, start = this.playWhenReady;
+    this.shown = true;
     if (scene && this.player) scene.playback = () => this.progress();
     this.playWhenReady = false;
     if (!start || !this.player || !scene) return;
@@ -180,16 +185,22 @@ export class ReplayControl {
     if (!match.scene || this.player !== target) { candidate.dispose(); throw new Error('Replay is no longer active.'); }
     target.dispose();
     this.player = candidate;
-    // The viewer keeps looking at the same place.
-    const { scene } = match, { viewLevel } = scene, { scrollX, scrollY } = scene.cameras.main;
-    scene.restart(this.view(candidate.state));
-    scene.setViewLevel(viewLevel);
-    scene.cameras.main.setScroll(scrollX, scrollY);
+    this.show(match.scene, this.view(candidate.state));
     this.app.camera.jumped();
     match.scene.paused = true;
     match.scene.inputBlocked = modals.blocksInput;
     this.pendingTicks = 0;
     this.sync();
+  }
+
+  /** Puts another time on screen. The viewer keeps looking at the same place. */
+  private show(scene: GameScene, state: GameState) {
+    // While the artwork loads there is nothing to redraw. The scene starts with whatever state it has then.
+    if (!this.shown) { scene.state = state; return; }
+    const { viewLevel } = scene, { scrollX, scrollY } = scene.cameras.main;
+    scene.restart(state);
+    scene.setViewLevel(viewLevel);
+    scene.cameras.main.setScroll(scrollX, scrollY);
   }
 
   setPlaying(playing: boolean) {
@@ -214,7 +225,7 @@ export class ReplayControl {
     this.everyone = false;
     scene.state = this.view(this.player.state);
     scene.viewSide = side;
-    if (!this.app.camera.active) this.leaveDarkness();
+    if (this.shown && !this.app.camera.active) this.leaveDarkness();
     this.app.camera.jumped();
   }
 
