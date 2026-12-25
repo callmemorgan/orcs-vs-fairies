@@ -145,14 +145,14 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
 [data-input='touch'] [data-screen='menu'] .session-toolbar .tool-group > button { min-height: 44px; }
 
 /* Help, and the note for a phone held upright */
-.touch-help { box-sizing: border-box; width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 16px); padding: 18px 22px; overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-panel); }
-.touch-help::backdrop { background: var(--scrim); }
-.touch-help h2 { margin: 0 0 10px; font-size: 25px; color: var(--ink); }
-.touch-help dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 22px; margin: 0 0 14px; }
-.touch-help dl > div { padding: 8px 0; border-top: 1px solid var(--edge-soft); }
-.touch-help dt { font: 600 14px var(--font-body); color: var(--accent); }
-.touch-help dd { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--ink-soft); }
-.touch-help .primary { width: 100%; min-height: 48px; padding: 10px; }
+:is(.touch-help, .touch-leave) { box-sizing: border-box; width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 16px); padding: 18px 22px; overflow: auto; border: 1px solid var(--edge); border-radius: var(--radius-panel); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-panel); }
+:is(.touch-help, .touch-leave)::backdrop { background: var(--scrim); }
+:is(.touch-help, .touch-leave) h2 { margin: 0 0 10px; font-size: 25px; color: var(--ink); }
+:is(.touch-help, .touch-leave) dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 22px; margin: 0 0 14px; }
+:is(.touch-help, .touch-leave) dl > div { padding: 8px 0; border-top: 1px solid var(--edge-soft); }
+:is(.touch-help, .touch-leave) dt { font: 600 14px var(--font-body); color: var(--accent); }
+:is(.touch-help, .touch-leave) dd { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--ink-soft); }
+:is(.touch-help, .touch-leave) .primary { width: 100%; min-height: 48px; padding: 10px; }
 .touch-leave { width: min(420px, calc(100vw - 24px)); }
 .touch-leave p { margin: 0 0 16px; color: var(--ink-soft); }
 .touch-leave footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -259,10 +259,10 @@ html:not([data-input='touch']) :is(.touch-strip, .touch-only, .touch-extras, .to
   [data-input='touch'] .session-tabs { flex-shrink: 0; flex-wrap: nowrap; overflow-x: auto; padding: 6px 0; }
   [data-input='touch'] .session-tabs button { flex: 0 0 auto; }
   [data-input='touch'] .technology-tree { width: calc(100vw - 16px - var(--safe-left) - var(--safe-right)); max-height: calc(100dvh - 12px); padding: 10px 14px; }
-  .touch-help { padding: 10px 16px; }
-  .touch-help h2 { margin-bottom: 4px; font-size: 20px; }
-  .touch-help dl { margin-bottom: 8px; }
-  .touch-help dl > div { padding: 5px 0; }
+  :is(.touch-help, .touch-leave) { padding: 10px 16px; }
+  :is(.touch-help, .touch-leave) h2 { margin-bottom: 4px; font-size: 20px; }
+  :is(.touch-help, .touch-leave) dl { margin-bottom: 8px; }
+  :is(.touch-help, .touch-leave) dl > div { padding: 5px 0; }
 }
 @media (max-height: 599px) and (max-width: 760px) {
   [data-input='touch'] { --touch-map: 92px; --touch-commands: 196px; }

@@ -156,7 +156,7 @@ export function mountTouchControls(options: TouchControlsOptions) {
   help.addEventListener('close', () => { try { storage?.setItem(TOUCH_HELP_KEY, 'seen'); } catch { /* Shown again next time. */ } options.onDialog('touch-help', false); });
   const turn = make('div', 'touch-turn'); turn.innerHTML = '<div><i></i><strong>Turn your phone sideways</strong><p>The battlefield needs the width.</p></div>';
   // The menu's buttons are close together, and a battle cannot be brought back.
-  const leaving = document.createElement('dialog'); leaving.className = 'touch-help touch-leave'; leaving.setAttribute('aria-labelledby', 'touch-leave-title');
+  const leaving = document.createElement('dialog'); leaving.className = 'touch-leave'; leaving.setAttribute('aria-labelledby', 'touch-leave-title');
   leaving.innerHTML = '<h2 id="touch-leave-title">Leave this battle?</h2><p></p><footer><button type="button" class="primary" autofocus>Stay</button><button type="button" class="small-button">Leave</button></footer>';
   const [stay, leave] = Array.from(leaving.querySelectorAll('button'));
   stay.addEventListener('click', () => leaving.close());
