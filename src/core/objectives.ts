@@ -4,8 +4,9 @@ import { fogKey, levelOf, sameLevel } from './world-map';
 import { walkable } from './navigation';
 import { isCrewless } from './tactics';
 import type { Command, Entity, GameState, Side, TeamId, UnitRole, Vec } from './types';
+import { initializeStand, stepStand } from './last-stand';
 import { definitionAllowed, validateModeRoster, type ObjectiveState } from './match-rules';
-interface Actions {spawn:(s:GameState,side:Side,kind:Entity['kind'],role:UnitRole,x:number,y:number,progress?:number,definitionId?:string,level?:number)=>Entity;command:(s:GameState,side:Side,c:Command)=>boolean}
+interface Actions {spawn:(s:GameState,side:Side,kind:Entity['kind'],role:Entity['role'],x:number,y:number,progress?:number,definitionId?:string,level?:number)=>Entity;command:(s:GameState,side:Side,c:Command)=>boolean}
 const alive=(e:Entity)=>e.hp>0&&!e.illusion;
 function freePoint(s:GameState,point:Vec,offset=0):Vec {
  const level=levelOf(point);
@@ -28,11 +29,12 @@ function objectiveOrder(s:GameState,unit:Entity,target:Vec,command:Actions['comm
 }
 function placeRelic(relic:ObjectiveState['relics'][number],point:Vec){relic.x=point.x;relic.y=point.y;if(point.level===undefined)delete relic.level;else relic.level=point.level;}
 export function emptyObjectives(s:Pick<GameState,'width'|'height'> & Partial<Pick<GameState,'world'>>):ObjectiveState {return {hill:{x:Math.floor(s.width/2)+.5,y:Math.floor(s.height/2)+.5,...(s.world?{level:0}:{}),ownerTeam:null,captureTeam:null,captureTicks:0,holdTicks:0,contested:false},relics:[],relicHoldTicks:Array(8).fill(0),survival:{wave:0,nextWaveTick:0,spawnedIds:[],phase:'waiting'}};}
-export function initializeObjectives(s:GameState):void {
+export function initializeObjectives(s:GameState,actions:Pick<Actions,'spawn'>):void {
  s.objectives=emptyObjectives(s);s.objectives.hill={...s.objectives.hill,...freePoint(s,s.objectives.hill)};
  if(s.rules.mode==='relic')for(let i=0;i<s.rules.relic.count;i++){const [dx,dy]=DIRECTIONS_32[Math.round(i*32/s.rules.relic.count)%32],point=freePoint(s,{x:s.width/2+dx*6,y:s.height/2+dy*6},i);s.objectives.relics.push({id:i+1,...point,carrierId:null,heldTeam:null});}
  if(s.rules.mode==='survival'){
   validateModeRoster(s);
+  if(s.rules.stand){initializeStand(s,actions);return;}
   // The wave roster is a published replacement for the opposing starting base/army.
   s.entities=s.entities.filter(e=>s.teams[e.side]===s.rules.survival.defenderTeam);s.objectives.survival.nextWaveTick=s.tick+s.rules.survival.intervalTicks;
  }
@@ -50,6 +52,7 @@ export function dropRelic(s:GameState,side:Side,id:number):boolean {
 }
 export function evaluateObjectives(s:GameState,actions:Actions):void {
  if(s.winner!==null||s.draw)return;
+ if(s.rules.stand){stepStand(s,actions);return;}
  if(s.rules.mode==='hill'){
   const h=s.objectives.hill,present=[...new Set(s.entities.filter(e=>alive(e)&&e.kind==='unit'&&!s.eliminated[e.side]&&distance(e,h)<=s.rules.hill.radius).map(e=>s.teams[e.side]))];
   h.contested=present.length>1;

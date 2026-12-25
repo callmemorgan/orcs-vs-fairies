@@ -113,6 +113,10 @@ it('tells the story: the turning point, one defeat and honest awards', () => {
   // A second or two ahead is no achievement.
   data.moments.push({ kind: 'townAge', side: 1, tick: 1220, time: 61, x: 1, y: 1, level: 0 });
   expect(awards(data).map(award => award.title)).not.toContain('First to the Town Age');
+  // Waves of raiders own nothing, so they never come back from behind.
+  const raid = story();
+  for (const sample of raid.samples) Object.assign(sample.players[0], { gathered: 0, strongholds: 0 });
+  expect(awards(raid).map(award => award.title)).not.toContain('Comeback');
   // Equal players share no first place.
   const even = story();
   for (const sample of even.samples) sample.players[1] = { ...sample.players[0] };

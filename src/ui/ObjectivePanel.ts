@@ -4,6 +4,8 @@ import type { Command, FactionId, GameState, Side } from '../core/types';
 import { PlayerView } from '../core/observation';
 import { legalDraftChoices, type DraftState } from '../core/match-rules';
 import { definitionName, MATCH_MODE_NAMES, type MatchRulesValue } from './MatchRules';
+import { standLines } from './stand-text';
+import type { StandState } from '../core/last-stand';
 import './objective-panel.css';
 
 export type DraftView = DraftState;
@@ -17,6 +19,7 @@ export interface ObjectiveView {
     relics: Array<{ id: number; x: number | null; y: number | null; level?:number; carrierId: number | null; heldTeam: Side | null }>;
     relicHoldTicks: number[];
     survival: { wave: number; nextWaveTick: number; spawnedIds: number[]; phase: 'waiting' | 'fighting' | 'recovery' | 'complete' };
+    stand?: StandState;
   };
   entities: Array<{ id: number; side: Side; kind: string; role: string; x: number; y: number; level?:number; hp: number; illusion?: boolean }>;
   result?: { finished: boolean; outcome?: string|null }; winner?: Side | null; draw?: boolean; teams?: Side[];
@@ -146,7 +149,7 @@ export function mountObjectivePanel(root: HTMLElement, options: ObjectivePanelOp
       if(launch){launch.hidden=!current||!rules;launch.disabled=options.blocked?.()??false;if(launch.disabled)show(false);const state=options.getState();if(state!==lastState||!observed&&current){lastState=state;observed=!!current;show(!!rules?.draft.enabled&&current?.draft?.status==='drafting'&&(options.canSubmit?.()??true));}if(!current){observed=false;show(false);}}
       if (!current || !rules) return;
       const objectives = current.objectives, mode = rules.mode, team = current.teamId ?? current.teams?.[side()] ?? side();
-      const nextHeading = MATCH_MODE_NAMES[mode];
+      const nextHeading = rules.stand ? 'Last Stand' : MATCH_MODE_NAMES[mode];
       if (heading.textContent !== nextHeading) heading.textContent = nextHeading;
       progress.hidden = true;
       relics.hidden = mode !== 'relic';
@@ -159,7 +162,9 @@ export function mountObjectivePanel(root: HTMLElement, options: ObjectivePanelOp
         progress.hidden = false; progress.max = rules.hill.holdTicks; progress.value = hill.holdTicks; progress.setAttribute('aria-label', 'Hill victory progress');
         nextDetailLines.push(`Hold: ${seconds(hill.holdTicks)} / ${seconds(rules.hill.holdTicks)} · Capture: ${seconds(hill.captureTicks)} / ${seconds(rules.hill.captureTicks)}`, `Hill at ${hill.x.toFixed(1)}, ${hill.y.toFixed(1)} · Radius ${rules.hill.radius}`);
       }
-      if (mode === 'survival' && objectives) {
+      const stand = standLines(current);
+      if (stand) { nextStatus = stand.status; nextDetailLines.push(...stand.details); }
+      if (mode === 'survival' && objectives && !stand) {
         const wave = objectives.survival; nextStatus = `Wave ${wave.wave} / ${rules.survival.waveCount} · ${wave.phase === 'complete' ? (current.result?.outcome === 'win' ? 'All waves cleared' : 'Survival ended') : wave.phase === 'fighting' ? 'Defeat the wave' : wave.phase === 'recovery' ? 'Recover and prepare' : 'Preparing first wave'}`;
         progress.hidden = false; progress.max = rules.survival.waveCount; progress.value = Math.max(0, wave.wave - (wave.phase === 'fighting' ? 1 : 0)); progress.setAttribute('aria-label', 'Survival waves cleared');
         nextDetailLines.push(`${teamName(rules.survival.defenderTeam)} defending${wave.phase === 'waiting' || wave.phase === 'recovery' ? ` · Next wave in ${seconds(wave.nextWaveTick - current.tick)}` : ''}`);

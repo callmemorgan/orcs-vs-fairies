@@ -1,7 +1,9 @@
 import { FACTIONS } from '../core/content';
+import { BATTLEFIELDS, type BattlefieldId } from '../core/last-stand-map';
+import { createStand } from '../core/last-stand-match';
 import { MAP_SIZES } from '../core/maps';
 import { createGame, isGameOver, stepGame } from '../core/simulation';
-import type { FactionId, GameState, MapSize } from '../core/types';
+import type { BuiltinFactionId, FactionId, GameState, MapSize } from '../core/types';
 import { BIOMES } from '../core/world-map';
 import type { Biome } from '../core/world-types';
 
@@ -13,6 +15,9 @@ export interface Scenario {
   ticks: number;
   /** A generated world with caverns. Without it, the classic map. */
   biome?: Biome;
+  /** A Last Stand on this battlefield instead of a skirmish. */
+  stand?: BattlefieldId;
+  ally?: BuiltinFactionId;
 }
 
 function choice<T extends string>(value: string, options: Record<T, unknown>): T {
@@ -38,6 +43,8 @@ export function parseScenario(params: URLSearchParams): Scenario {
     seed: integer('seed', params.get('seed') ?? '4127', 0xffffffff),
     ticks: integer('ticks', params.get('ticks') ?? '0', 54000),
     ...(biome === null ? {} : { biome: choice(biome, Object.fromEntries(BIOMES.map(id => [id, id])) as Record<Biome, Biome>) }),
+    ...(params.has('stand') ? { stand: choice(params.get('stand')!, BATTLEFIELDS) } : {}),
+    ...(params.has('ally') ? { ally: choice(params.get('ally')!, FACTIONS) as BuiltinFactionId } : {}),
   };
 }
 
@@ -47,7 +54,8 @@ export function scenarioUrl(scenario: Scenario) {
   return url.href;
 }
 
-export function setupScenario({ faction, opponent, mapSize, seed, biome }: Scenario) {
+export function setupScenario({ faction, opponent, mapSize, seed, biome, stand, ally }: Scenario) {
+  if (stand) return createStand({ faction: faction as BuiltinFactionId, raiders: opponent as BuiltinFactionId, battlefield: stand, seed, ally }, 'ai', { personality: 'fortify' });
   return createGame(faction, seed, opponent, { mapSize, biome, controllers: ['ai', 'ai'] });
 }
 

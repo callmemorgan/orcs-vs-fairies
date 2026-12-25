@@ -162,7 +162,9 @@ export function awards(data: ChronicleData): Award[] {
 
   const lead = winnersShare(data).filter(item => item.time > data.startTime + (data.endTime - data.startTime) * .1);
   const lowest = lead.reduce<Lead | undefined>((worst, item) => !worst || item.share < worst.share ? item : worst, undefined);
-  if (lowest && lowest.share <= .4) {
+  // Raiders who come in waves have nothing between them, so their victory is no comeback.
+  const settled = data.players.some((player, side) => player.team === data.winningTeam && (players[side].gathered > 0 || data.samples.some(sample => sample.players[side].strongholds > 0)));
+  if (settled && lowest && lowest.share <= .4) {
     const winners = data.players.filter(player => player.team === data.winningTeam).length;
     give('Comeback', data.players.findIndex(player => player.team === data.winningTeam) as Side,
       () => `${winners > 1 ? 'With allies, won' : 'Won'} after holding only ${Math.round(lowest.share * 100)}% of the fighting strength at ${matchDuration(lowest.time)}.`);

@@ -8,6 +8,7 @@ import { ArtPrefetcher, battleArtUrls } from '../game/ArtPrefetch';
 import { festive } from '../game/SnowedScenery';
 import type { OnlineMatchConnection } from '../online/client';
 import type { OnlineRenderState } from '../online/render-state';
+import { standTitle } from '../ui/stand-text';
 import type { ChronicleData } from '../report/chronicle';
 import { awaitsBriefing } from './active-match';
 import type { App } from './app';
@@ -117,7 +118,7 @@ export class Launcher {
     this.app.shell.showGame(state.players[side]?.faction ?? state.players[0].faction, {
       opponents: state.players.map(player => player.faction).filter((_, index) => index !== side),
       // An online match does not disclose its seed.
-      place: state.scenario?.definition.title ?? (online ? size : `${size} · seed ${state.seed}`),
+      place: state.scenario?.definition.title ?? standTitle(state.rules) ?? (online ? size : `${size} · seed ${state.seed}`),
       keyFor: action => this.app.hud.bindingLabel?.(action).replace('Period', '. (period)').replace('Left Shift / Right Shift', 'Shift'),
     });
   }

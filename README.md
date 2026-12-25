@@ -17,6 +17,10 @@ A real-time strategy game that runs in the browser. Pick one of six factions, bu
 
 A seed reproduces the terrain and resources of a map. Maps are 36, 48, 64 or 88 tiles square, with rotationally symmetric starts.
 
+## Last Stand
+
+**Last Stand** on the start screen needs no setup. One stronghold, alone or with a computer ally, holds out against waves of raiders until it falls. Every wave is announced with its troops and its direction, a few waves bring a choice of one of three boons, and every fifth has a warlord. The browser keeps your best result for each faction and battlefield, and **Today's stand** is the same battle for everybody that day. [How it works](docs/LAST_STAND.md).
+
 ## How to play
 
 | Action | Default |
