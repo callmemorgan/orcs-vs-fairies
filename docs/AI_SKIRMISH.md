@@ -46,6 +46,31 @@ At most one computer player decides in a simulation step; see `docs/SIMULATION_P
 
 ### Balance sample
 
+Normal, balanced commanders played 540 games under the final 4.3.0 rules: six for every ordered pairing on small, medium and large maps, each on a seed of its own from 50000 to 50539. No seed was used while tuning, and nothing was changed afterwards.
+
+| Faction | Overall | Small | Medium | Large |
+| --- | --- | --- | --- | --- |
+| Ironclad | 54% | 47% | 43% | 72% |
+| Wild Court | 52% | 60% | 52% | 43% |
+| Deepforge | 50% | 50% | 43% | 57% |
+| Ashen Host | 49% | 53% | 50% | 43% |
+| Tideborn | 48% | 38% | 62% | 43% |
+| Automata | 48% | 52% | 50% | 42% |
+
+Overall figures rest on 180 games and map figures on 60, so differences below about 7 and 13 points mean little. Every game finished, the longest in 22 minutes. Ironclad's advantage on large maps also showed in the tuning samples, so it is real. The first player won 232 games (43%), which is more than chance explains; an earlier sample of 270 gave 48%.
+
+Tuning first used a few seeds for all pairings. That misled: Automata won 42% on one set of three seeds and about 65% on another, with only one point of melee damage added between them. Repeat the sample, or take another, with:
+
+```sh
+node scripts/dev/balance.mjs --from 50000 --games 6 --sizes small,medium,large --jobs 6
+```
+
+Strength changes in 4.3.0: Fury adds up to 25% damage and 10% attack speed (from 40% and 15%), and the shared Fury for chants builds at .035 for each point of damage (from .12), because commanders now use chants. A point of unit shield stops 1.4 damage (from 1.25). Thunderlocks reload in 1.45 seconds (from 1.7) and Prism Archers in 1.5 (from 1.6). Harpooners deal 19 damage (from 20) and reload in 1.5 seconds (from 1.45).
+
+A script that plays like a beginner, with slow orders and one late army, won 9 of 12 games against an easy commander. It won none of 12 against the easy commander of 4.2.0, and none of 12 against a normal one.
+
+#### Rules 4.2.0
+
 Rules 4.2.0 were tuned on seeds 5, 11 and 42. The resulting rules then played 240 games on seeds 606, 1701, 3141 and 8675, which no earlier run had used: every ordered pairing on small and medium maps.
 
 | Faction | Overall | Small | Medium |
@@ -74,8 +99,7 @@ By map size, 4.1.0 ran from 23% to 85%. Deepforge's 18% on medium maps was mostl
 
 Small strength changes came with these rules. Fury builds at .14 for each attack (from .11). A point of unit shield stops 1.25 damage, and a machine repairs 4 hit points a second once its shield is full again. Ward Engines cast by themselves only when several allies need the charge. Illusions have 30% of the original's health (from 40%), and Tidecallers reach 3.5 tiles (from 5). Faction definitions did not change, so the built-in content hash is the same.
 
-#### Earlier rules
-
+#### Rules 4.1.0 and before
 
 Normal, Balanced commanders played every ordered cross-faction pairing on small and medium maps. The rules-4.0.2 sample covers seeds 11, 42 and 77 and stops at 30 minutes. The rules-4.1.0 sample adds seeds 2024 and 4127, which were not used while tuning. Each cell is the share of games won; an unfinished game counts as half.
 
