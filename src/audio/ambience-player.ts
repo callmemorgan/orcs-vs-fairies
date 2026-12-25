@@ -27,7 +27,7 @@ const BEDS: readonly Bed[] = ['wind', 'coldwind', 'leaves', 'canopy', 'water', '
 
 const DAY: Readonly<Record<Biome, { beds: Partial<Record<Bed, number>>; calls: readonly Call[] }>> = {
   temperate: { beds: { wind: .3, leaves: .1, canopy: .05 }, calls: [['rustle', 9, .3], ['finch', 9, .5], ['thrush', 13, .55], ['warbler', 24, .35]] },
-  forest: { beds: { wind: .21, leaves: .28, canopy: .17 }, calls: [['rustle', 4, .55], ['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
+  forest: { beds: { wind: .21, leaves: .28, canopy: .17 }, calls: [['rustle', 5, .42], ['finch', 7, .5], ['thrush', 8, .6], ['warbler', 12, .4]] },
   desert: { beds: { wind: .4 }, calls: [['dune', 11, .7]] },
   marsh: { beds: { wind: .2, crickets: .05, water: .14 }, calls: [['frog', 5, .5], ['drip', 7, .4], ['warbler', 26, .25]] },
   snow: { beds: { coldwind: .46 }, calls: [['ice', 17, .3]] },
@@ -48,7 +48,7 @@ export function scenery(place: Surroundings): { beds: Record<Bed, number>; calls
   Object.assign(beds, base);
   beds.water = Math.min(.6, beds.water + Math.sqrt(place.water) * .75) * place.closeness;
   beds.spray = beds.water * .4; beds.laps = beds.water * .7;
-  if (place.weather === 'rain') { beds.rain = .38; beds.drizzle = .26; beds.drops = .24 * place.closeness; beds.crickets *= .2; }
+  if (place.weather === 'rain') { beds.rain = .38; beds.drizzle = .26; beds.drops = .19 * place.closeness; beds.crickets *= .2; }
   else if (place.weather === 'wind') { for (const bed of ['wind', 'coldwind', 'leaves', 'canopy'] as const) beds[bed] *= 1.9; }
   else if (place.weather === 'fog') { beds.wind *= .5; beds.leaves *= .4; beds.canopy *= .2; }
   const wet = place.weather === 'rain', shore: readonly Call[] = place.water > .12 && !place.night && place.biome !== 'snow' ? [['gull', 21, .3]] : [];

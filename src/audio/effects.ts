@@ -137,7 +137,14 @@ const LIBRARY = {
   axe: { takes: 5, make: r => layered(.42, [whoosh(r, .1, 500, 1200), .25], [blow(r, r.range(92, 118), .16), 1.1, .04], [crack(r, r.range(270, 340), .035, .008), .9, .04], [burst(r, .07, 'band', 900, .05), .45, .042], [metal(r, 1300, 4600, 9, .1), .13, .042]) },
   hammer: { takes: 5, make: r => layered(.5, [blow(r, r.range(74, 90), .2), 1.2, .03], [crack(r, 230, .05, .01), .8, .03], [burst(r, .06, 'low', 1500, .04), .5, .03], [metal(r, 900, 3600, 10, .18), .22, .032]) },
   bone: { takes: 5, make: r => layered(.32, [whoosh(r, .08, 700, 1500), .15], [crack(r, r.range(520, 680), .028, .002), 1, .03], [crack(r, r.range(900, 1300), .02, .0015), 1, .03 + r.range(.014, .03)], [blow(r, 150, .07), .25, .03]) },
-  thorn: { takes: 5, make: r => layered(.36, [whoosh(r, .1, 900, 2200), .22], [crack(r, r.range(420, 540), .04, .003), 1, .045], [burst(r, .02, 'high', 1800, .012), .35, .045], [debris(r, .17, 5, 1300, 2800, .012), .4, .055], [blow(r, 165, .07), .7, .045]) },
+  thorn: { takes: 5, make: r => {
+    // A green stem tears, faster and faster, and then the thorn strikes.
+    const out = silence(RATE, .42);
+    for (let i = 0; i < 7; i++) mix(out, burst(r, .03, 'band', r.range(1100, 2300), .016, .001, 1.4), .25 + i * .07, RATE, .085 * (1 - (1 - i / 7) ** 1.7) + r.range(0, .004));
+    mix(out, crack(r, r.range(420, 540), .04, .003), 1, RATE, .095);
+    mix(out, debris(r, .2, 6, 900, 2300, .014), .45, RATE, .105);
+    return mix(out, blow(r, 165, .08), .8, RATE, .095);
+  } },
   shell: { takes: 5, make: r => layered(.42, [blow(r, r.range(98, 122), .15), 1, .02], [burst(r, .15, 'band', 850, .1, .005, .9, 420), .6, .022], [crack(r, r.range(360, 460), .032), .7, .02]) },
   piston: { takes: 5, make: r => layered(.42, [burst(r, .1, 'high', 3200, .07, .012), .13], [blow(r, r.range(88, 106), .13), 1, .05], [crack(r, r.range(300, 380), .045), .8, .05], [metal(r, 1500, 4800, 9, .12), .18, .052]) },
   wall: { takes: 4, make: r => layered(.6, [blow(r, r.range(66, 82), .24), 1.2], [burst(r, .16, 'low', 900, .1), .6], [debris(r, .45, 6, 240, 700, .035), .6, .03]) },
@@ -155,7 +162,7 @@ const LIBRARY = {
     },
   },
   // Ranged attacks
-  arrow: { takes: 5, make: r => layered(.4, [knock(RATE, [[r.range(150, 185), 1, .07], [r.range(380, 460), .5, .04]], r, .006), .9], [crack(r, 780, .012, .002), .22], [burst(r, .24, 'band', r.range(2100, 2500), .2, .05, 5, 1500), .28, .035]) },
+  arrow: { takes: 5, make: r => layered(.4, [knock(RATE, [[r.range(170, 215), 1, .09], [r.range(350, 440), .75, .06], [r.range(700, 860), .35, .035]], r, .002), 1], [crack(r, r.range(700, 900), .012, .001), .4], [burst(r, .2, 'band', r.range(1700, 2700), r.range(.08, .15), r.range(.02, .045), r.range(2.5, 5), 1300), r.range(.1, .22), .03]) },
   bolt: { takes: 5, make: r => layered(.38, [crack(r, r.range(250, 310), .045, .005), 1], [blow(r, 130, .08), .8], [burst(r, .2, 'band', 1700, .16, .03, 3, 900), .3, .03]) },
   musket: { takes: 5, make: r => saturate(layered(.8, [burst(r, .6, 'low', 5200, .26, .0006, .6, 380), 1.3], [thump(165, 48, .24), 1], [burst(r, .02, 'high', 2600, .01), .8]), 1.6) },
   harpoon: { takes: 5, make: r => layered(.46, [blow(r, 115, .11), .9], [knock(RATE, [[96, 1, .12], [290, .5, .06]], r, .008), .8], [burst(r, .32, 'band', 1200, .26, .05, 1.8, 520), .55, .03]) },
@@ -179,7 +186,7 @@ const LIBRARY = {
 
   // Work
   chop: { takes: 5, make: r => layered(.4, [blow(r, r.range(125, 150), .1), 1], [knock(RATE, [[r.range(190, 230), 1, .08], [r.range(330, 390), .8, .06], [r.range(620, 740), .35, .035]], r, .007), 1], [debris(r, .12, 5, 700, 1500, .018), 1.1, .018], [burst(r, .08, 'band', 1200, .06, .004), .4, .012]) },
-  mine: { takes: 5, make: r => layered(.5, [knock(RATE, [[r.range(300, 370), 1, .05], [r.range(780, 960), .8, .035], [r.range(2100, 2600), .35, .02]], r, .003), 1], [blow(r, 120, .08), .6], [metal(r, 1700, 4200, 5, .12), .12], [debris(r, .4, 8, 420, 1300, .02), .4, .05]) },
+  mine: { takes: 5, make: r => layered(.5, [knock(RATE, [[r.range(300, 370), 1, .05], [r.range(780, 960), .8, .035], [r.range(2100, 2600), .35, .02]], r, .003), 1], [blow(r, 120, .08), .6], [metal(r, 1900, 5200, 7, .2), .26], [debris(r, .45, 12, 380, 1500, .02), .85, .06]) },
   crystal: { takes: 5, make: r => layered(.8, [bell(r.range(1480, 1620), .7, r), .8], [bell(r.range(2650, 2900), .5, r), .4, .012], [burst(r, .02, 'high', 3500, .01), .4]) },
   build: { takes: 5, make: r => layered(.3, [crack(r, r.range(430, 520), .045), 1], [blow(r, 140, .07), .6], [burst(r, .02, 'high', 2000, .01), .15]) },
   // The end of a unit or a building
@@ -195,7 +202,7 @@ const LIBRARY = {
   fallenMachine: { takes: 4, make: r => layered(1.15, [shape(sweep(RATE, .75, r.range(480, 560), 58, .8, [.6, .3, .25, .15]), RATE, .004, .7), .45], [blow(r, 84, .2), 1, .37], [burst(r, .2, 'low', 1300, .12, .003), .6, .37], [metal(r, 800, 3400, 14, .2), .25, .375], [debris(r, .4, 6, 320, 1100, .035), .6, .45], [burst(r, .4, 'high', 4200, .3, .03), .12, .1]) },
   collapse: { takes: 3, make: r => saturate(layered(3.2, [thump(72, 26, 1.8), 1.2], [burst(r, 2.8, 'low', 1500, 1.9, .02, .6, 120), 1.5], [debris(r, 2.5, 30, 160, 800, .04), 1.3], [blow(r, 62, .4), 1, .55], [blow(r, 55, .45), .9, 1.05]), 1.5) },
   // The world
-  wind: { takes: 1, loop: true, make: r => bed(r, hz => 1 / (1 + (hz / 260) ** 1.6) * (hz > 60 ? 1 : 0) + .16 * Math.exp(-(((hz - 720) / 240) ** 2)), .15) },
+  wind: { takes: 1, loop: true, make: r => bed(r, hz => 1 / (1 + (hz / 260) ** 1.6) * (hz > 60 ? 1 : 0) + .07 * Math.exp(-(((hz - 720) / 260) ** 2)), .15) },
   coldwind: { takes: 1, loop: true, make: r => bed(r, hz => .7 / (1 + (hz / 220) ** 1.5) * (hz > 60 ? 1 : 0) + .5 * Math.exp(-(((hz - 610) / 70) ** 2)) + .3 * Math.exp(-(((hz - 930) / 90) ** 2)), .2) },
   leaves: { takes: 1, loop: true, make: r => bed(r, hz => hz < 250 ? 0 : .5 * Math.exp(-(((hz - 1300) / 900) ** 2)) + .12 * Math.exp(-(((hz - 3000) / 1200) ** 2)), .35) },
   water: { takes: 1, loop: true, make: r => bed(r, hz => hz < 120 ? 0 : 1 / (1 + (hz / 420) ** 2), .5) },
@@ -207,8 +214,8 @@ const LIBRARY = {
   drops: {
     takes: 1, loop: true, make: r => {
       const out = silence(RATE, 9), wrap = (drop: Float32Array, loud: number) => { const from = Math.floor(r.next() * out.length); for (let i = 0; i < drop.length; i++) out[(from + i) % out.length] += drop[i] * loud; };
-      for (let i = 0; i < 90; i++) wrap(crack(r, 500 * 5 ** r.next(), r.range(.008, .02), r.range(.002, .007)), .12 + r.next() ** 3 * .45);
-      for (let i = 0; i < 9; i++) { const hz = r.range(700, 1300); wrap(shape(sweep(RATE, .07, hz, hz * 1.35, .8), RATE, .004, .05), r.range(.05, .16)); }
+      for (let i = 0; i < 110; i++) wrap(r.chance(.65) ? burst(r, .03, 'band', 900 * 4 ** r.next(), r.range(.008, .02), .0015, .7) : crack(r, 450 * 4 ** r.next(), r.range(.004, .009), r.range(.002, .006)), .12 + r.next() ** 3 * .45);
+      for (let i = 0; i < 5; i++) { const hz = r.range(600, 1100); wrap(shape(sweep(RATE, .05, hz, hz * 1.25, .8), RATE, .004, .03), r.range(.03, .08)); }
       return out;
     },
   },
@@ -238,10 +245,10 @@ const LIBRARY = {
   /** One branch moves and is still again. */
   rustle: {
     takes: 4, make: r => {
-      const long = r.range(.5, 1.3), out = silence(RATE, long + .1), count = Math.round(long * 34);
+      const long = r.range(.5, 1.3), out = silence(RATE, long + .1), count = Math.round(long * 46);
       for (let i = 0; i < count; i++) {
-        const at = r.next(), hz = r.range(1400, 4600);
-        mix(out, fadeEnd(burst(r, .07, 'band', hz, r.range(.02, .06), .008, 1.1), RATE, .03), Math.sin(Math.PI * at) * r.range(.15, 1), RATE, at * long);
+        const at = r.next(), hz = r.range(1200, 3600);
+        mix(out, fadeEnd(burst(r, .13, 'band', hz, r.range(.04, .1), .024, .7), RATE, .04), Math.sin(Math.PI * at) * r.range(.15, 1), RATE, at * long);
       }
       return out;
     },

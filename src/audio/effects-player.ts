@@ -84,7 +84,7 @@ export class EffectsPlayer {
     this.lastStart.set(group, at); this.lastStart.set(id, at); this.lastTake.set(id, buffer);
     // Fighting voices share the space, so forty swords are not eight times as loud as five.
     if (group === 'melee' || group === 'shot') loud /= Math.sqrt(1 + company * .35);
-    if (fighting) loud *= 1 - dense * .5; else if (group === 'heavy') loud *= 1 - dense * .3;
+    if (fighting) loud *= 1 - dense * .62; else if (group === 'heavy') loud *= 1 - dense * .45;
     const away = far || fighting && this.random() < dense * .5;
     const source = context.createBufferSource(), gain = context.createGain(), place = context.createStereoPanner(), nodes: AudioNode[] = [source, gain, place];
     source.buffer = buffer;
