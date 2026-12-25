@@ -250,7 +250,7 @@ void main() {
     p = vec2(mod(tile.b, 2.0) > 0.5 ? -p.x : p.x, p.y) / size;
     p.x += fract(tile.b * 0.391) * 8.0 - 4.0;
     // Three groups of boulders and four mixtures of trees.
-    float kind = fract(tile.b * 0.291), slot = overlay > 1.5 ? 16.0 + floor(kind * 4.0) : kind < 0.4 ? 15.0 : kind < 0.7 ? 20.0 : 21.0;
+    float kind = fract(tile.b * 0.291), slot = overlay > 1.5 ? 16.0 + floor(kind * 4.0) : kind < 0.2 ? 15.0 : kind < 0.6 ? 20.0 : 21.0;
     vec4 object = sheet(slot, clamp(p, vec2(-35.0, -47.0), vec2(35.0, 23.0)));
     if (object.a <= 0.0) continue;
     float shade = (0.80 + 0.30 * fract(tile.b * 0.617)) * (0.90 + patches * 0.2);

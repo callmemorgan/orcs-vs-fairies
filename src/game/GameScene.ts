@@ -216,7 +216,7 @@ export default class GameScene extends Phaser.Scene {
     if(enabled){this.photoPreviousPause=this.paused;this.paused=true;this.setBuildRole(null);this.drag=null;this.pan=null;}
     else this.paused=this.photoPreviousPause;
     this._photoMode=enabled;this.options.onPhotoMode?.(enabled);this.options.onPause?.(this.paused);this.events.emit('photomode',enabled);
-    if(this.actors){this.drawSceneObjects();}
+    if(this.actors){if(enabled)this.art.veilTrees([],true);this.drawSceneObjects();}
   }
   public togglePause(){if(this.remote){this.options.onNotice('The online match clock keeps running.');return;}if(this.photoMode||this.state.winner!==null||this.state.draw)return;this.paused=!this.paused;this.options.onPause?.(this.paused);}
   public command(command:Command):boolean {if(!this.canCommand)return false;if(command.type==='stop'||command.type==='hold')this.setBuildRole(null);return this.options.onCommand?.(this.viewSide,command)??issueCommand(this.state,this.viewSide,command);}

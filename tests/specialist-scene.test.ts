@@ -30,7 +30,7 @@ vi.mock('phaser', () => {
 });
 vi.mock('../src/game/ArtRuntime', () => ({ default: class {
   enabled = false; loaded = true; dispose() {} ground = vi.fn(); preload() {} ready() {} reset() {} begin() {} end() {}
-  top() { return null; } contains() { return null; } entity() { return true; } environment() { return true; }
+  top() { return null; } contains() { return null; } entity() { return true; } environment() { return true; } lean() {} veilTrees() {}
 } }));
 vi.mock('../src/game/GameAudio', () => ({ default: class { play() {} dispose() {} reset() {} } }));
 import GameScene, { project } from '../src/game/GameScene';
