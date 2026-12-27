@@ -51,6 +51,15 @@ pub fn Setup.valid_draft(s: Setup) -> bool {
     true
 }
 
+/// The starting soldier is the first troop this army drafted.
+pub fn Setup.starter(s: Setup, side: u64) -> Role {
+    let count = s.seats.len()
+    for i in count..s.picks.len() {
+        if drafting_side(i,count) == side && s.picks[i] is .Troop(role) { return role }
+    }
+    .Melee
+}
+
 pub fn Setup.allows(s: Setup, side: u64, choice: Pick) -> bool {
     s.picks.is_empty() || !in_pool(choice) || picked(s.picks,s.seats.len(),side,choice)
 }

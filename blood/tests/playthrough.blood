@@ -233,6 +233,9 @@ test "both paths through all six campaigns keep progress across restarts and ign
                     app.click(.Campaign)
                     app.click(.Chapter(chapter))
                     app.click(.LaunchChapter)
+                    app.advance(0.25)
+                    assert app.screen == .Briefing && app.session.game.tick == 0
+                    app.click(.Close)
                     assert app.screen == .Battle
                     let index = app.book.chapter(FACTIONS[i], chapter)
                     play_mission(mut app.session, app.book.missions[index])

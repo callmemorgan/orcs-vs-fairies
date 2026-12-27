@@ -79,12 +79,12 @@ Select one of the six faction cards, then **Begin skirmish**. For a first openin
 | --- | --- |
 | Click, box-select, double-click | Select one, a group or the same type on screen |
 | Right-click | Give a contextual order or set a rally point |
-| Shift | Add units to selection or queue orders |
-| A, H, X, Q, F | Attack-move, hold, stop, use ability, choose formation |
+| Shift | Add units to selection or queue orders. A queued order interrupts gathering. |
+| E, H, X, Q, F | Attack-move, hold, stop, use ability, choose formation |
 | Z, C, B, V, N, M | Use the pictured build or recruitment choices |
 | Ctrl + digit, digit twice | Assign a group, then recall and center it |
-| Space, period, F2, E | Headquarters, idle worker, army, last alert |
-| Arrow keys, middle drag, wheel | Pan or zoom the camera |
+| Space, period, F2, backquote | Headquarters, idle worker, army, last alert. Press Space or F2 twice to select headquarters or center the army. |
+| W A S D, arrow keys, middle drag, wheel, Page Up and Page Down | Pan or zoom the camera |
 | T, U, O | Technologies, switch map level, mission objectives |
 | F3, F4, F6 | Production, workers, allies |
 | F5, F9 | Save and resume the current local match |
@@ -96,7 +96,7 @@ Use **Controls** for two shortcut profiles, faction colors, health bars, motion,
 
 ## Saves, replays and diagnostics
 
-A save contains the match setup, accepted orders with their tick and side, the ending tick and a simulation checksum. Loading reconstructs the match in batches. A completed replay is stored separately from the resumable save. Local battles autosave every minute of simulation time and when leaving through the pause menu or closing the game. Use **Save** before replacing a battle.
+A save contains the match setup, accepted orders with their tick and side, the ending tick, a simulation checksum, your control groups and the camera position. Loading reconstructs the match in batches. A completed replay is stored separately from the resumable save. Local battles autosave every minute of simulation time and when leaving through the pause menu or closing the game. Use **Save** before replacing a battle.
 
 | Host | Storage |
 | --- | --- |

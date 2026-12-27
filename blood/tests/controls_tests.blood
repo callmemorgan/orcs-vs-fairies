@@ -1,0 +1,137 @@
+namespace ovf
+
+priv fn battle(faction: Faction) -> Client {
+    let app = Client.new(5)
+    app.setup.seats[0].faction = faction
+    app.start()
+    app
+}
+
+test "WASD always moves the camera and never issues orders" {
+    let app = battle(.Orcs)
+    let c = Canvas {}
+    app.army()
+    assert app.primary() != 0
+    let army = app.selection.clone()
+    let middle = point(18.0,18.0)
+    for (key, back) in [(65u64,68u64),(87u64,83u64)] {
+        app.camera.focus = middle
+        app.input(c,Art {},4,0.0,0.0,key,0,0.0)
+        app.advance(0.1)
+        assert app.pending.is_none()
+        let moved = app.camera.focus
+        assert moved.distance(middle) > 0.5
+        app.input(c,Art {},5,0.0,0.0,key,0,0.0)
+        app.advance(0.1)
+        assert app.camera.focus.distance(moved) < 0.0001
+        app.camera.focus = middle
+        app.input(c,Art {},4,0.0,0.0,back,0,0.0)
+        app.advance(0.1)
+        assert app.camera.focus.minus(middle).plus(moved.minus(middle)).length2() < 0.0001
+        app.input(c,Art {},5,0.0,0.0,back,0,0.0)
+    }
+    assert app.selection == army
+    app.key(c,'E')
+    assert app.pending == .Some(.AttackMove)
+}
+
+test "camera shortcuts keep the selection and attack-move ignores buildings" {
+    let app = battle(.Orcs)
+    let c = Canvas {}
+    app.army()
+    let army = app.selection.clone()
+    app.camera.focus = point(20.0,20.0)
+    app.time = 10.0
+    app.key(c,32)
+    assert app.selection == army
+    assert app.camera.focus.distance(app.session.game.entities[1].pos) < 0.01
+    app.key(c,32)
+    assert app.primary() == 1
+    app.key(c,'E')
+    assert app.pending.is_none()
+    let zoom = app.camera.zoom
+    app.key(c,133)
+    assert app.camera.zoom > zoom
+}
+
+test "a box over workers and soldiers takes the soldiers unless Ctrl is held" {
+    let app = battle(.Orcs)
+    let c = Canvas {}
+    c.resize(1280.0,768.0)
+    app.camera.zoom = 0.44
+    for (mods, mixed) in [(0u64,false),(2u64,true)] {
+        app.input(c,Art {},1,1.0,1.0,1,mods,0.0)
+        app.input(c,Art {},0,1279.0,767.0,0,mods,0.0)
+        app.input(c,Art {},2,1279.0,767.0,1,mods,0.0)
+        let workers = app.selection.find_index({ id => app.session.game.entities[id].role == .Worker }).is_some()
+        assert !app.selection.is_empty() && workers == mixed
+    }
+}
+
+test "every order button has its own shortcut, clear of the camera keys" {
+    let faults = ""
+    for faction in [Faction.Orcs,.Fairies,.Dwarves,.Undead,.Tideborn,.Automata] {
+        for role in [Role.Worker,.Melee,.Ranged,.Special,.Cavalry,.Spear,.Siege,.Commander,.Engineer,.Hq,.Barracks,.Caravan,.Wagon,.Gate,.Extractor] {
+            let app = battle(faction)
+            app.session.game.land.biome = .Forest
+            let id = if role == .Hq { 1u64 } else { app.session.game.spawn(0,role,point(9.5,9.5)) }
+            app.session.game.entities[id].xp = 250.0
+            app.session.game.entities[id].trophies = 3
+            app.select(id,false)
+            for page in 0..3 {
+                app.page = page
+                let c = Canvas {}
+                render(app,Art {},mut c)
+                let seen: Vec<u64> = []
+                for b in c.buttons {
+                    if b.key == 0 { continue }
+                    if seen.contains(b.key) { faults.push("\n$faction $role page $page repeats ${key_name(b.key)}") }
+                    if b.key == 'W' || b.key == 'A' || b.key == 'S' || b.key == 'D' { faults.push("\n$faction $role uses a camera key") }
+                    seen.push(b.key)
+                }
+                if orders_for(app, app.primary()).len() > 10 { faults.push("\n$faction $role page $page hides a button") }
+            }
+        }
+    }
+    assert faults == ""
+}
+
+test "opening Formation keeps hold and halt available" {
+    let app = battle(.Orcs)
+    app.army()
+    let c = Canvas {}
+    app.key(c,'F')
+    render(app,Art {},mut c)
+    app.key(c,'F')
+    app.click(.Page(1))
+    render(app,Art {},mut c)
+    app.key(c,'H')
+    assert app.session.game.entities[app.primary()].order.task == .Hold
+}
+
+test "shortcuts from the first release survive the upgrade" {
+    let old: Vec<u64> = []
+    for i in 0..50 { old.push(BINDINGS[i]) }
+    old[8] = 'F'
+    old[12] = 'A'
+    let p = Preferences { bindings: old.clone() }
+    assert !p.valid()
+    p.upgrade()
+    assert p.valid()
+    assert p.physical('E') == 'F'
+    assert p.physical(133) == 133
+    assert Preferences {}.physical('E') == 'E'
+}
+
+test "soldiers sent to one spot spread out until each can be seen" {
+    let app = battle(.Orcs)
+    let ids: Vec<u64> = []
+    for _ in 0..5 { ids.push(app.session.game.spawn(0,.Melee,point(12.5,12.5))) }
+    for _ in 0..200 { app.session.step() }
+    for a in ids { for b in ids {
+        if a != b { assert app.session.game.entities[a].pos.distance(app.session.game.entities[b].pos) > 0.85 }
+    } }
+    let settled = app.session.game.entities[ids[0]].pos
+    for _ in 0..40 { app.session.step() }
+    assert app.session.game.entities[ids[0]].pos.distance(settled) < 0.12
+}

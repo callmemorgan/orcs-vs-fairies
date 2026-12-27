@@ -44,6 +44,8 @@ test "desktop input plays an opening at a scaled window size" {
         assert app.session.game.first(0, .Barracks) > 0
         assert app.session.game.entities[3].order.task == .Work
         app.key(c, 32)
+        assert app.primary() == 3
+        app.key(c, 32)
         render(app, art, mut c)
         app.key(c, 'Z')
         assert app.session.game.entities[1].train.len() == 1

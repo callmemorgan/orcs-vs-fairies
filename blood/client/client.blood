@@ -76,6 +76,8 @@ pub struct Client {
     groups: Vec<Vec<u64>> = []
     group: u64 = 10
     recalled: f64 = 0.0
+    centered: f64 = -1.0
+    mustered: f64 = -1.0
     pending: Option<Action> = .None
     page: u64 = 0
     selected_node: Option<u64> = .None
@@ -132,6 +134,7 @@ pub fn Client.play(mut app: Client, move session: Session) {
     app.recorded = false
     app.link.recent = false
     app.link.watching = false
+    app.link.tasked.clear()
     app.side = 0
     app.camera = Camera { focus: app.session.game.land.starts[0] }
     app.selection.clear()
@@ -189,7 +192,9 @@ pub fn Client.start(mut app: Client) {
 
 pub fn Client.save(mut app: Client) {
     if app.session.playback || app.link.active { return }
+    app.session.view = .Some(View { groups: app.groups.clone(), focus: app.camera.focus, zoom: app.camera.zoom })
     app.archive = app.session.save()
+    app.session.view = .None
     app.write_save = true
     app.autosaved = app.session.game.tick
 }
@@ -233,7 +238,30 @@ priv fn Client.restore_ticks(mut app: Client) {
         app.autosaved = app.session.game.tick
         app.screen = .Battle
         if app.session.game.encounter() { app.focus_unit(app.session.game.scenario.actor("commander")) }
+        app.restore_view()
     } else { app.screen = .Restoring }
+}
+
+/// Saves can be edited, so accept only living units and a camera on the map.
+priv fn Client.restore_view(mut app: Client) {
+    let saved = std.mem.replace(mut app.session.view, Option<View>.None)
+    let .Some(view) = move saved else { return }
+    let g = app.session.game
+    if view.groups.len() == app.groups.len() {
+        for i in 0..view.groups.len() {
+            let group: Vec<u64> = []
+            for id in view.groups[i] {
+                if id > 0 && id < g.entities.len() && g.entities[id].controls(app.side) && !group.contains(id) { group.push(id) }
+            }
+            app.groups[i] = move group
+        }
+    }
+    let at = view.focus
+    if at.x.is_finite() && at.y.is_finite() && view.zoom.is_finite() && at.level <= 1 && (at.level == 0 || !g.land.passages.is_empty()) {
+        app.camera.focus = at
+        app.camera.zoom = clamp(view.zoom,0.44,2.2)
+        app.camera.bound(g.land.width)
+    }
 }
 
 pub fn Client.command(mut app: Client, move order: Command) -> bool {
@@ -280,6 +308,7 @@ pub fn Client.after_step(mut app: Client) {
     let side = app.side
     let full = app.all_seeing()
     app.selection.retain({ id => if full { g.alive(id) } else { g.observes(side, id) } })
+    if app.pending is .Some(action) && !app.can_aim(action) { app.pending = .None }
     if app.session.done() {
         app.screen = .Report
         if !app.session.playback && !app.recorded {

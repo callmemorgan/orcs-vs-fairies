@@ -238,7 +238,10 @@ priv fn Game.terrain_order(mut g: Game, side: u64, id: u64, c: Command) -> Reply
 pub fn Game.issue(mut g: Game, side: u64, c: Command) -> Reply {
     if g.over() { return .Finished }
     if side >= g.armies.len() || g.armies[side].eliminated || c.ids.len() > 1024 || g.raider(side) { return .Invalid }
-    if !g.mission_allows(side, c.action) { return .Ineligible }
+    if !g.mission_allows(side, c.action) {
+        let spent = c.action is .Train(_) && g.setup.mission is .Some(m) && !m.fixed
+        return if spent { .Reinforcements } else { .Ineligible }
+    }
     match c.action {
         .Surrender => {
             if g.encounter() { g.winner = 1; return .Ok }
@@ -319,7 +322,11 @@ pub fn Game.issue(mut g: Game, side: u64, c: Command) -> Reply {
             }
             .Ability => {
                 let reply = g.cast(id, c.pos, c.target)
-                if reply != .Ok { if result != .Ok { result = reply }; continue }
+                // One soldier without an ability must not hide why the others failed.
+                if reply != .Ok {
+                    if result != .Ok && (reply != .Ineligible || result == .NoTarget) { result = reply }
+                    continue
+                }
             }
             .Formation(kind) => {
                 if !role.fighter() { continue }

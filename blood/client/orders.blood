@@ -1,6 +1,6 @@
 namespace ovf
 
-priv struct Choice {
+pub struct Choice {
     title: str
     hint: str
     image: str = ""
@@ -73,18 +73,27 @@ priv fn quick_orders() -> Vec<Choice> {
         option("Stronghold", 32, .Home, "Center the camera on your headquarters."),
         option("Idle worker", 46, .Worker, "Select the next available worker."),
         option("Army", 202, .Army, "Select all fighting units on this level."),
-        option("Last alert", 'E', .Alert, "Return to the last attack on your settlement."),
+        option("Last alert", 96, .Alert, "Return to the last attack on your settlement."),
         option("Technologies", 'T', .Research, "Review all three ages and research upgrades.")
     ]
 }
 
 priv fn regular_orders(mut options: Vec<Choice>) {
-    options.push(option("Attack-move", 'A', .Order(.AttackMove), "Choose a point. Fight enemies along the way."))
+    options.push(option("Attack-move", 'E', .Order(.AttackMove), "Choose a point. Fight enemies along the way."))
     options.push(Choice { image: "/assets/ui-halt.webp", ..option("Halt", 'X', .Order(.Stop), "Clear orders and stop moving.") })
     options.push(Choice { image: "/assets/ui-hold.webp", ..option("Hold", 'H', .Order(.Hold), "Stay here and attack only enemies in reach.") })
 }
 
-priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
+/// The order for a key, first on the open page and then on the main one.
+pub fn Client.shortcut(app: Client, key: u64) -> Option<Click> {
+    if key == 0 { return .None }
+    for page in [app.page, 0] {
+        for item in orders_on(app, app.primary(), page) { if item.key == key { return .Some(item.click) } }
+    }
+    .None
+}
+pub fn orders_for(app: Client, id: u64) -> Vec<Choice> { orders_on(app, id, app.page) }
+priv fn orders_on(app: Client, id: u64, page: u64) -> Vec<Choice> {
     let g = app.session.game
     let side = app.side
     if id == 0 || !g.entities[id].controls(side) || app.spectator() { return quick_orders() }
@@ -94,7 +103,7 @@ priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
     let options: Vec<Choice> = []
     let keys: [u64; 8] = ['Z','C','B','V','N','M','J','K']
     if role == .Worker {
-        if app.page == 0 {
+        if page == 0 {
             let choices: [Role; 6] = [.Depot, .Barracks, .Tower, .Hq, .Wall, .Gate]
             for i in 0..6 { options.push(recruitment(g, side, id, choices[i], keys[i])) }
             options.push(option("Halt", 'X', .Order(.Stop), "Clear the worker's orders."))
@@ -115,7 +124,7 @@ priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
             } else { regular_orders(mut options) }
             options.push(option("Back", 9, .Page(0), "Basic buildings."))
         }
-    } else if role == .Hq && app.page == 0 {
+    } else if role == .Hq && page == 0 {
         options.push(recruitment(g, side, id, .Worker, 'Z'))
         let age = g.armies[side].age()
         if age < 3 { options.push(technology(g, side, id, if age == 1 { .Town } else { .Citadel }, 'C')) }
@@ -141,9 +150,16 @@ priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
     } else if role == .Barracks {
         let choices: [Role; 8] = [.Melee, .Ranged, .Special, .Cavalry, .Spear, .Siege, .Commander, .Engineer]
         for i in 0..8 { options.push(recruitment(g, side, id, choices[i], keys[i])) }
-        options.push(option("Rally", 'R', .Order(.Rally), "Choose the meeting point for recruits. Right-click also sets it."))
-        if faction == .Undead { options.push(recruitment(g, side, id, .Wagon, 'L')) }
-        else { options.push(option("Tech tree", 'T', .Research, "Research military technology.")) }
+        let clear = option("Clear rally", 'X', .Order(.ClearRally), "Leave new recruits near this building.")
+        let rally = option("Rally", 'R', .Order(.Rally), "Choose the meeting point for recruits. Right-click also sets it.")
+        // Ten buttons fit. With a wagon to train, the two rally orders share one.
+        if faction == .Undead {
+            options.push(if unit.rally.is_some() { move clear } else { move rally })
+            options.push(recruitment(g, side, id, .Wagon, 'L'))
+        } else {
+            options.push(move rally)
+            options.push(move clear)
+        }
     } else if role == .Caravan {
         options.push(option("Markets",'C',.Manage(.Markets),"Review prices and timed deliveries."))
         if unit.storage.total() <= 0.0 {
@@ -161,7 +177,7 @@ priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
     } else if role == .Extractor {
         options.push(option(if unit.power > g.tick { "Cool down" } else { "Overcharge" }, 'Q', .Order(.Overcharge), "Boost crystal extraction for one minute. Risk damage every 12 seconds."))
     } else if role.building() { return quick_orders() }
-    else if app.page == 0 {
+    else if page == 0 {
         regular_orders(mut options)
         let skill = g.skill(id)
         let mixed = false
@@ -172,9 +188,24 @@ priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
         if !skill.is_empty() {
             let cooldown = if !mixed && g.tick < unit.ready { "Ready in ${(unit.ready - g.tick + 19) / HZ} s" } else { "" }
             let hint = if unit.targeted() { "Choose a visible target near this unit." } else { "Use this unit's special ability." }
-            options.push(Choice { unit: .Some(role), image: role.portrait(faction), disabled: cooldown, ..option(skill, 'Q', .Order(.Ability), hint) })
+            let price = Cost {}
+            if role == .Siege && !mixed {
+                if unit.ammo == 0 {
+                    price = faction.shell_price()
+                    hint = if faction == .Undead { "Load a fallen soldier from within eight tiles." } else { "Load special ammunition for the next shot." }
+                } else if faction != .Dwarves { cooldown = Reply.Loaded.reason() }
+            }
+            if mixed { hint = "Every selected unit that is ready uses its own ability." }
+            options.push(Choice { unit: .Some(role), image: role.portrait(faction), disabled: cooldown, price, ..option(skill, 'Q', .Order(.Ability), hint) })
         }
         options.push(option("Formation", 'F', .Page(1), "Choose formation, facing and ambush orders."))
+        // These come before the optional extras so they always get a button.
+        if g.goals.relics.find_index({ r => r.carried == id }).is_some() {
+            options.push(option("Drop relic", 'R', .Order(.DropRelic), "Leave the relic here."))
+        }
+        if unit.rank() > unit.promotions.len() {
+            options.push(option("Promote", 'G', .Page(2), "This unit earned a promotion. Choose its specialty."))
+        }
         if role == .Siege && g.land.biome != .Classic {
             options.push(Choice { price: cost(15.0,5.0,0.0), ..option("Ignite", 'I', .Order(.Ignite), "Ignite timber within range of this engine.") })
         }
@@ -201,14 +232,14 @@ priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
             options.push(Choice { price, ..option("Reinforce",'V',.Order(.Fit(.Reinforced)),"Give selected artillery 3 extra armor at 15% lower movement speed. Price per gun.") })
         }
         if faction == .Orcs && unit.trophies >= 2 { options.push(recruitment(g, side, id, .Standard, 'V')) }
-        if g.goals.relics.find_index({ r => r.carried == id }).is_some() {
-            options.push(option("Drop relic", 'R', .Order(.DropRelic), "Leave the relic here."))
+    } else if page == 2 {
+        let slot: u64 = 0
+        for p in PROMOTIONS {
+            if unit.rank() <= unit.promotions.len() || !p.allowed(role) { continue }
+            options.push(option(p.title(), keys[slot], .Order(.Promote(p)), p.description()))
+            slot += 1
         }
-        if unit.rank() > unit.promotions.len() {
-            for p in PROMOTIONS {
-                if p.allowed(role) { options.push(option(p.title(), 0, .Order(.Promote(p)), p.description())) }
-            }
-        }
+        options.push(option("Back", 'F', .Page(0), "Return to combat orders."))
     } else {
         options.push(option("Line", 'Z', .Order(.Formation(.Line)), "Spread the next move across a line."))
         options.push(option("Wedge", 'C', .Order(.Formation(.Wedge)), "Lead the next advance with a point."))
@@ -248,6 +279,8 @@ pub fn key_name(key: u64) -> str {
     if key == 129 { return "Right" }
     if key == 130 { return "Up" }
     if key == 131 { return "Down" }
+    if key == 133 { return "PgUp" }
+    if key == 134 { return "PgDn" }
     if key > 200 && key <= 212 { return "F${key-200}" }
     let text = ""
     if key < 128 { text.push_byte(key.to_u8()) }

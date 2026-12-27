@@ -20,6 +20,7 @@ priv fn Client.toggle_stand(mut app: Client) {
     app.setup.seats.truncate(2)
     app.setup.seats[0].team = 0
     app.setup.seats[1].team = 1
+    for seat in mut app.setup.seats { seat.starting = 100; seat.income = 100; seat.ceiling = 0 }
     app.setup.mode = .Stand
     app.setup.friendly_fire = false
     app.setup.age = 2
@@ -132,16 +133,25 @@ pub fn Client.click(mut app: Client, click: Click) {
             app.clear_selection()
         }
         .Select(id) => app.select(id, app.pointer.shift)
-        .Army => app.army()
+        .Army => {
+            let again = app.time - app.mustered < 0.42
+            app.mustered = app.time
+            app.army()
+            if again { app.focus_unit(app.primary()) }
+        }
         .Worker => app.idle_worker()
         .Home => {
             let id = if app.session.game.encounter() && app.side == 0 { app.session.game.scenario.actor("commander") }
                      else { app.session.game.first(app.side, .Hq) }
-            if id != 0 { app.select(id, false); app.focus_unit(id) }
+            if id == 0 { return }
+            // The first press only moves the camera. A second one selects.
+            let again = app.time - app.centered < 0.42
+            app.centered = app.time
+            if app.selection.is_empty() || again { app.select(id, false) }
+            app.focus_unit(id)
         }
         .Alert => {
             if app.session.game.recent_alert(app.side) is .Some(alert) {
-                app.clear_selection()
                 app.director = false
                 app.camera.focus = alert.pos
                 return
@@ -152,6 +162,7 @@ pub fn Client.click(mut app: Client, click: Click) {
         .Page(n) => app.page = n
         .Order(action) => {
             app.order(action)
+            if action is .Promote(_) { app.page = 0 }
             if action is .Choose(_) && app.session.game.goals.offer.is_empty() { app.screen = .Battle }
         }
         .Concede => app.order(.Surrender)
@@ -203,7 +214,7 @@ pub fn Client.key(mut app: Client, c: Canvas, physical: u64) {
     if app.screen == .Photo {
         if key == 13 { app.click(.CapturePhoto) }
         else if key == 208 { app.click(.Close) }
-        else if !app.keys.contains(key) { app.keys.push(key) }
+        else { app.hold_key(c, key) }
         return
     }
     if app.screen == .Daily && key == 13 { app.click(.PlayDaily); return }
@@ -245,7 +256,7 @@ pub fn Client.key(mut app: Client, c: Canvas, physical: u64) {
     if key == 32 { app.click(.Home); return }
     if key == '.' { app.click(.Worker); return }
     if key == 202 { app.click(.Army); return }
-    if key == 'E' { app.click(.Alert); return }
+    if key == 96 { app.click(.Alert); return }
     if key == 'P' && app.page == 0 { app.click(.Pause); return }
     if key == 'O' && app.session.game.encounter() { app.click(.Briefing); return }
     if key == 'T' { app.click(.Research); return }
@@ -253,13 +264,28 @@ pub fn Client.key(mut app: Client, c: Canvas, physical: u64) {
     if key == 208 { app.click(.Photo); return }
     if key == 205 { app.click(.Save); return }
     if key == 209 { app.click(.Load); return }
-    if key == 'A' && !app.selection.is_empty() { app.aim(.AttackMove); return }
+    if key == 'E' && app.commands_units() { app.aim(.AttackMove); return }
     if key == 'X' && app.primary() != 0 && !app.session.game.entities[app.primary()].role.building() {
         app.order(.Stop)
         return
     }
-    if c.shortcut(key) is .Some(action) { app.click(action); return }
-    if !app.keys.contains(key) { app.keys.push(key) }
+    // Look orders up from the current selection. The drawn buttons can be a frame old.
+    if app.shortcut(key) is .Some(action) { app.click(action); return }
+    app.hold_key(c, key)
+}
+
+/// Pan at once so a tap that ends before the next frame still registers.
+priv fn Client.hold_key(mut app: Client, c: Canvas, key: u64) {
+    if key == 133 || key == 134 {
+        let mouse = app.pointer.pos
+        app.pointer.pos = point(c.w*0.5, c.h*0.47)
+        app.zoom_at(c, if key == 133 { 0.15 } else { -0.13 })
+        app.pointer.pos = mouse
+        return
+    }
+    if app.keys.contains(key) { return }
+    app.keys.push(key)
+    app.pan(0.05)
 }
 
 /// Input packets use logical button IDs and ASCII for letters on both hosts.
@@ -322,7 +348,10 @@ pub fn Client.input(mut app: Client, c: Canvas, art: Art, kind: u64, x: f64, y: 
             }
         } else if app.screen == .Workshop && (key == 1 || key == 3) { app.brush(c,true) }
         else if app.screen == .Battle && map_rect(c).inset(-7.0).has(pos) {
-            if key == 3 || app.pending.is_some() { app.target(c, art, true); app.pointer.over_ui = true }
+            // Placement needs a visible preview, so the minimap only takes orders with a destination.
+            let sendable = app.pending is .Some(.AttackMove | .Direct | .Rally | .Move)
+            if sendable || (key == 3 && app.pending.is_none()) { app.target(c, art, true); app.pointer.over_ui = true }
+            else if key == 3 { app.pending = .None; app.pointer.over_ui = true }
             else { app.pointer.map_drag = true; app.motion(c) }
         }
         return

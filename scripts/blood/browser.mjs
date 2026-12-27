@@ -132,6 +132,7 @@ try {
   // Period centered the view on the next idle worker at (7.35, 11.5).
   await tap(888, 272);
   await key('Space');
+  await key('Space');
   await key('z');
   await shot('orders');
   const first = await save();
@@ -180,7 +181,6 @@ try {
   await tap(142, 114);
   await shot('campaign');
   await tap(1063, 680);
-  await key('o');
   await shot('briefing');
   await key('Escape');
   await key('F2');

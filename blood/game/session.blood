@@ -4,6 +4,9 @@ namespace ovf
 /// imported data out of the entity store, pathfinder and other derived state.
 @derive(std.Json)
 pub struct Turn { tick: u64, side: u64, order: Command }
+/// How the player had arranged the screen. It never affects the simulation.
+@derive(std.Json)
+pub struct View { groups: Vec<Vec<u64>> = [], focus: Point = Point {}, zoom: f64 = 0.95 }
 @derive(std.Json)
 pub struct Recording {
     version: u64
@@ -11,6 +14,7 @@ pub struct Recording {
     through: u64
     checksum: u32
     turns: Vec<Turn>
+    view: Option<View> = .None
 }
 
 pub const RULES_VERSION: u64 = 1
@@ -25,6 +29,7 @@ pub struct Session {
     end: u64 = 0
     expected: u32 = 0
     invalid: bool = false
+    view: Option<View> = .None
 }
 pub fn Session.start(setup: Setup) -> Session {
     let session = Session { game: new_game(setup) }
@@ -42,7 +47,8 @@ pub fn Session.send(mut s: Session, side: u64, move command: Command) -> Reply {
 pub fn Session.recording(s: Session) -> Recording {
     Recording {
         version: RULES_VERSION, setup: s.game.setup.clone(), through: if s.playback { s.end } else { s.game.tick },
-        checksum: if s.playback { s.expected } else { s.game.checksum() }, turns: s.turns.clone()
+        checksum: if s.playback { s.expected } else { s.game.checksum() }, turns: s.turns.clone(),
+        view: s.view.clone()
     }
 }
 pub fn Session.save(s: Session) -> str { std.json.encode(s.recording()) }
@@ -89,7 +95,7 @@ pub fn Session.open(json: str, replay: bool) -> Option<Session> {
     if !data.valid() { return .None }
     let session = Session {
         game: new_game(data.setup), turns: move data.turns, playback: true,
-        end: data.through, expected: data.checksum
+        end: data.through, expected: data.checksum, view: move data.view
     }
     session.inject()
     session.history.update(session.game,true)

@@ -4,7 +4,8 @@ namespace ovf
 pub enum Reply {
     Ok, Restricted, OutOfDraft, Finished, Invalid, Unavailable, SelectUnit, SelectWorker, SelectBuilding,
     Age, Funds, Supply, Queue, Busy, Range, Fog, Obstructed, NoTarget, Cooldown,
-    Duplicate, Locked, Requires, Hero, Walls, Ground, Trophies, Fury, Ineligible
+    Duplicate, Locked, Requires, Hero, Walls, Ground, Trophies, Fury, Ineligible,
+    Loaded, Reinforcements
 }
 pub fn Reply.reason(status: Reply) -> str {
     match status {
@@ -36,6 +37,8 @@ pub fn Reply.reason(status: Reply) -> str {
         .Fury => "Deal more damage to earn 25 Fury."
         .Trophies => "A champion needs two trophies."
         .Ineligible => "That unit cannot perform this order."
+        .Loaded => "Already loaded. Fire this shot first."
+        .Reinforcements => "No reinforcements left for this mission."
     }
 }
 

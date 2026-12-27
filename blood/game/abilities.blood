@@ -200,6 +200,13 @@ priv fn Game.commander_skill(mut g: Game, id: u64, at: Point, target: u64) -> Re
     .Ok
 }
 
+pub fn Faction.shell_price(faction: Faction) -> Cost {
+    match faction {
+        .Orcs => cost(8.0, 0.0, 0.0), .Dwarves => cost(0.0, 15.0, 0.0),
+        .Tideborn | .Fairies => cost(0.0, 0.0, 6.0), .Automata => cost(0.0, 0.0, 8.0),
+        .Undead => Cost {}
+    }
+}
 priv fn Game.load_siege(mut g: Game, id: u64) -> Reply {
     let side = g.entities[id].side
     let e = g.entities[id]
@@ -208,12 +215,8 @@ priv fn Game.load_siege(mut g: Game, id: u64) -> Reply {
         g.entities[id].emplaced = g.tick + 1
         return .Ok
     }
-    if e.ammo > 0 { return .Busy }
-    let price = match faction {
-        .Orcs => cost(8.0, 0.0, 0.0), .Dwarves => cost(0.0, 15.0, 0.0),
-        .Tideborn | .Fairies => cost(0.0, 0.0, 6.0), .Automata => cost(0.0, 0.0, 8.0),
-        .Undead => Cost {}
-    }
+    if e.ammo > 0 { return .Loaded }
+    let price = faction.shell_price()
     if faction == .Undead {
         let index = g.corpses.find_index({ body => body.expires > g.tick && e.pos.distance2(body.pos) <= 64.0 && g.sees(side, body.pos) })
         let .Some(i) = index else { return .NoTarget }

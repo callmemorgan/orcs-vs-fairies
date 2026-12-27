@@ -56,11 +56,6 @@ pub fn Canvas.hit(c: Canvas, pos: Point) -> Option<Click> {
     }
     .None
 }
-pub fn Canvas.shortcut(c: Canvas, key: u64) -> Option<Click> {
-    if key == 0 { return .None }
-    for b in c.buttons { if b.key == key { return .Some(b.click) } }
-    .None
-}
 pub fn Canvas.register(mut c: Canvas, r: Rect, click: Click, key: u64) -> bool {
     c.buttons.push(Button { area: r, click, key })
     r.has(c.mouse)
