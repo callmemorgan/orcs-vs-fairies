@@ -168,7 +168,7 @@ priv fn draw_objective(app: Client, mut c: Canvas) {
         let hover = c.register(box,.Alert,0)
         c.f.fill(box,if hover { 0x682620 } else { INK },0.96)
         c.f.stroke(box,DANGER,0.9)
-        c.f.centered("${a.kind.message()}  [${key_name(app.profile.options.physical('E'))}]",box,15.0,IVORY,1)
+        c.f.centered("${a.kind.message()}  [${key_name(app.profile.options.physical(96))}]",box,15.0,IVORY,1)
     }
     if app.until <= app.time {
         for i in 0..g.notices.len() {

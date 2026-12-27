@@ -16,7 +16,7 @@ async function data(path) {
 
 function installInput(game) {
   const keys = {
-    Space: 32, Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Period: 46, Minus: 45,
+    Space: 32, Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Period: 46, Minus: 45, Backquote: 96, PageUp: 133, PageDown: 134,
     ArrowLeft: 128, ArrowRight: 129, ArrowUp: 130, ArrowDown: 131,
     F2: 202, F3: 203, F4: 204, F5: 205, F6: 206, F8: 208, F9: 209,
   };
@@ -24,7 +24,9 @@ function installInput(game) {
   for (const kind of ['keydown', 'keyup']) {
     window.addEventListener(kind, e => {
       const key = keys[e.code] ?? (/^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.at(-1).charCodeAt(0) : 0);
-      if (!key || (e.metaKey || e.ctrlKey) && !game.chord(key)) return;
+      if (!key) return;
+      // A release always counts, or a key held into a chord would stick.
+      if (kind === 'keydown' && (e.metaKey || e.ctrlKey) && !game.chord(key)) return;
       e.preventDefault();
       if (!e.repeat) game.input(kind === 'keydown' ? 4 : 5, 0, 0, key, modifiers(e));
     });

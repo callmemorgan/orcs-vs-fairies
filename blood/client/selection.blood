@@ -16,6 +16,10 @@ pub fn Client.select(mut app: Client, id: u64, additive: bool) {
 pub fn Client.focus_unit(mut app: Client, id: u64) {
     if id > 0 && app.session.game.alive(id) { app.director = false; app.camera.focus = app.session.game.entities[id].pos }
 }
+pub fn Client.commands_units(app: Client) -> bool {
+    let g = app.session.game
+    app.selection.find_index({ id => g.entities[id].controls(app.side) && !g.entities[id].role.building() }).is_some()
+}
 pub fn Client.army(mut app: Client) {
     app.clear_selection()
     for id in app.session.game.live {
@@ -66,12 +70,23 @@ pub fn selection_box(pointer: Pointer) -> Rect {
 pub fn Client.select_box(mut app: Client, c: Canvas) {
     let r = selection_box(app.pointer)
     if !app.pointer.shift { app.clear_selection() }
+    let found: Vec<u64> = []
+    let soldiers = false
     for id in app.session.game.live {
         let e = app.session.game.entities[id]
         if !e.controls(app.side) || e.role.building() || e.pos.level != app.camera.focus.level { continue }
         let foot = app.project(e.pos, c)
         let middle = foot.plus(point(0.0, -30.0 * app.camera.zoom))
-        if (r.has(foot) || r.has(middle)) && !app.selection.contains(id) { app.selection.push(id) }
+        if r.has(foot) || r.has(middle) {
+            found.push(id)
+            if e.role != .Worker { soldiers = true }
+        }
+    }
+    // Soldiers win a mixed box, so workers stay on their jobs. Ctrl takes both.
+    let everyone = app.pointer.control && !app.pointer.touch
+    for id in found {
+        if soldiers && !everyone && app.session.game.entities[id].role == .Worker { continue }
+        if !app.selection.contains(id) { app.selection.push(id) }
     }
 }
 

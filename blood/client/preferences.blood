@@ -5,9 +5,11 @@ pub enum Preference { Palette, Health, Motion, Music, Effects, Pan, Zoom, Scheme
 
 /// A profile holds a permutation of physical keys. Swapping the two bindings
 /// on conflict keeps every command reachable, including contextual shortcuts.
-pub const BINDINGS: [u64; 50] = [
+/// New shortcuts go at the end, with a step in Preferences.upgrade.
+pub const BINDINGS: [u64; 53] = [
     128,129,130,131,32,46,202,'E','A','H','X','Q','F','P','T','U','O',9,203,204,205,206,208,209,
-    'Z','C','B','V','N','M','J','K','L','R','G','I','Y','W','S','D','0','1','2','3','4','5','6','7','8','9'
+    'Z','C','B','V','N','M','J','K','L','R','G','I','Y','W','S','D','0','1','2','3','4','5','6','7','8','9',
+    96,133,134
 ]
 
 @derive(std.Json)
@@ -23,6 +25,20 @@ pub struct Preferences {
     scheme: u64 = 0
     bindings: Vec<u64> = []
     alternate: Vec<u64> = []
+}
+
+/// The first release used 50 shortcuts, with attack-move on A and alerts on E.
+priv fn upgraded(old: Vec<u64>) -> Vec<u64> {
+    let keys = old.clone()
+    if keys.len() != 50 { return keys }
+    let attack = keys[8]
+    if attack != 'A' { keys[8] = keys[7]; keys[7] = attack }
+    for i in 50..BINDINGS.len() { keys.push(BINDINGS[i]) }
+    keys
+}
+pub fn Preferences.upgrade(mut p: Preferences) {
+    p.bindings = upgraded(p.bindings)
+    p.alternate = upgraded(p.alternate)
 }
 
 pub fn Preferences.valid(p: Preferences) -> bool {
@@ -107,12 +123,12 @@ pub fn Client.options_click(mut app: Client, click: Click) {
 priv fn action_name(key: u64) -> str {
     match key {
         128 => "Pan left", 129 => "Pan right", 130 => "Pan up", 131 => "Pan down",
-        32 => "Stronghold / hero", 46 => "Idle worker", 202 => "Select army", 'E' => "Last alert",
-        'A' => "Attack-move", 'H' => "Hold ground", 'X' => "Halt / clear rally", 'Q' => "Use ability",
+        32 => "Stronghold / hero", 46 => "Idle worker", 202 => "Select army", 96 => "Last alert",
+        'E' => "Attack-move", 'H' => "Hold ground", 'X' => "Halt / clear rally", 'Q' => "Use ability",
         'F' => "Formation", 'P' => "Pause / plant", 'T' => "Technologies", 'U' => "Change level", 'O' => "Mission goals",
         9 => "More orders", 203 => "Production", 204 => "Workers", 205 => "Save battle", 206 => "Allies", 208 => "Photo mode", 209 => "Load battle",
         'R' => "Rally / turn right", 'L' => "Turn left / wagon", 'G' => "Gather / gate", 'Y' => "Firebreak", 'I' => "Ignite",
-        'W' => "Pan up (second)", 'D' => "Pan right (second)", 'S' => "Pan down (second)",
+        133 => "Zoom in", 134 => "Zoom out", 'A' => "Pan left (second)", 'W' => "Pan up (second)", 'D' => "Pan right (second)", 'S' => "Pan down (second)",
         'Z' => "Build / train 1", 'C' => "Build / train 2", 'B' => "Build / train 3", 'V' => "Build / train 4",
         'N' => "Build / train 5", 'M' => "Build / train 6", 'J' => "Train commander", 'K' => "Train engineer",
         _ => "Control group ${key_name(key)}"
@@ -143,11 +159,11 @@ pub fn draw_controls(app: Client, mut c: Canvas) {
     c.button(rect(x+165.0, r.bottom()-76.0, 148.0, 43.0), "Done", .Close, true)
     let right = x + 357.0
     c.header("BATTLE SHORTCUTS",rect(right,r.y+80.0,717.0,22.0))
-    for i in 0..25 {
-        let index = i + app.option_page*25
+    for i in 0..28 {
+        let index = i + app.option_page*28
         if index >= BINDINGS.len() { break }
         let key = BINDINGS[index]
-        let row = rect(right + (i/13).to_f64()*364.0,y+18.0+(i%13).to_f64()*38.0,350.0,35.0)
+        let row = rect(right + (i/14).to_f64()*364.0,y+18.0+(i%14).to_f64()*35.0,350.0,32.0)
         c.f.label(action_name(key),row.x+6.0,row.center().y,16.0,IVORY,0,219.0)
         let active = app.binding == index + 1
         c.button(rect(row.right()-117.0,row.y,117.0,row.h),if active { "Press a key" } else { key_name(p.physical(key)) }, .Bind(index),active)

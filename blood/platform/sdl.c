@@ -358,6 +358,8 @@ static int key_number(SDL_Keycode key) {
         case SDLK_RIGHT: return 129;
         case SDLK_UP: return 130;
         case SDLK_DOWN: return 131;
+        case SDLK_PAGEUP: return 133;
+        case SDLK_PAGEDOWN: return 134;
         default: return key < 128 ? (int)key : 0;
     }
 }

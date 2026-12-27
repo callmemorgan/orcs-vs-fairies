@@ -153,7 +153,7 @@ pub fn draw_menu(app: Client, art: Art, mut c: Canvas) {
     c.button(rect(center - 156.0, buttons, 312.0, 56.0), launch, .Start, true)
     if stand { c.button(rect(center + 178.0, buttons + 5.0, 193.0, 46.0), "Daily challenge", .Daily, false) }
     else { c.button(rect(center + 178.0, buttons + 5.0, 193.0, 46.0), "Match settings", .Roster, false) }
-    c.f.label("Drag to select     •     Right-click to give orders     •     ${key_name(app.profile.options.physical('A'))} to attack-move     •     Middle-drag to pan",
+    c.f.label("Drag to select     •     Right-click to give orders     •     ${key_name(app.profile.options.physical('E'))} to attack-move     •     Middle-drag to pan",
         center, y + 720.0, 14.0, 0xa3afa3, 4, 1120.0)
 }
 

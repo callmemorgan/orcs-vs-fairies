@@ -35,6 +35,7 @@ pub fn Profile.new() -> Profile {
 pub fn Profile.read(json: str) -> Option<Profile> {
     if json.len() > RECORDING_LIMIT { return .None }
     let profile = std.json.decode<Profile>(json) ?? Profile {}
+    profile.options.upgrade()
     if !profile.options.valid() || profile.version != 1 || profile.stories.len() != 6 || profile.realms.len() > 6 || profile.records.len() > 18 { return .None }
     if profile.honors.is_empty() { profile.honors = Vec.filled(6, Honors {}) }
     if profile.honors.len() != 6 || profile.claims.len() > 512 { return .None }

@@ -251,6 +251,55 @@ pub fn Game.approach(mut g: Game, id: u64, dest: Point, reach: f64) -> Travel {
     if next.distance2(dest) <= sq(reach + 0.001) { .Arrived } else { .Moving }
 }
 
+/// Friends with nothing better to do drift apart so each one can be seen and
+/// clicked. This is slower than walking, and settled groups stand still.
+const SPREAD_STEP: f64 = 0.022
+const SPREAD_SLACK: f64 = 0.06
+
+@derive(Copy, Eq)
+priv enum Spread { Fixed, Standing, Marching, Harvesting }
+
+priv fn Entity.spread(e: Entity, tick: u64) -> Spread {
+    if e.order.task == .Gather { return if e.animation == .Attack { .Harvesting } else { .Fixed } }
+    if !(e.order.task is .Idle | .Move | .AttackMove) || e.cooldown > tick || e.animation == .Attack
+        || e.emplaced > 0 || e.ambush || e.channel > tick || e.formation is .Line | .Wedge { return .Fixed }
+    if e.order.task == .Idle { return if e.animation == .Walk { .Fixed } else { .Standing } }
+    if e.role == .Worker { .Fixed } else { .Marching }
+}
+priv fn Entity.space(e: Entity, mode: Spread) -> f64 {
+    if mode == .Marching { return 0.46 }
+    if mode == .Harvesting { return 0.42 }
+    match e.role { .Siege => 0.9, .Cavalry => 0.72, .Special => 0.62, .Worker => 0.5, _ => 0.55 }
+}
+/// A harvester slides around its deposit and so stays in reach of it.
+priv fn Game.drift(mut g: Game, id: u64, step: Point, mode: Spread) {
+    let e = g.entities[id]
+    let from = e.pos
+    let side = e.side
+    let next = from.plus(step)
+    if mode == .Harvesting {
+        let site = g.land.nodes[e.order.target].pos
+        let arm = next.minus(site)
+        let length = arm.length2().sqrt()
+        if length < 0.001 { return }
+        next = site.plus(arm.scale(from.distance(site) / length)).on(from.level)
+    }
+    if g.open(side, next) && straight(g.nav.allowed, bit(g.team(side)), g.land.width, from, next) { g.entities[id].pos = next }
+}
+priv fn Game.spread_pair(mut g: Game, id: u64, other: u64) {
+    let a = g.entities[id]
+    let b = g.entities[other]
+    let mode = a.spread(g.tick)
+    if mode == .Fixed || a.side != b.side || b.spread(g.tick) != mode { return }
+    if mode == .Harvesting && a.order.target != b.order.target { return }
+    let distance = a.pos.distance(b.pos)
+    let gap = a.space(mode) + b.space(mode) - distance
+    if gap <= SPREAD_SLACK || distance <= 0.4 { return }
+    let shift = a.pos.minus(b.pos).scale(minf(gap * 0.08, SPREAD_STEP) / distance)
+    g.drift(id, shift, mode)
+    g.drift(other, shift.scale(-1.0), mode)
+}
+
 /// Soft collision response after all movement. Resolve each pair once. Skip
 /// blocked tiles so separation never pushes a unit into water or a building.
 pub fn Game.separate(mut g: Game) {
@@ -278,6 +327,7 @@ pub fn Game.separate(mut g: Game) {
                             if g.open(g.entities[id].side, a) && straight(g.nav.allowed, bit(g.team(g.entities[id].side)), width, g.entities[id].pos, a) { g.entities[id].pos = a }
                             if g.open(g.entities[other].side, b) && straight(g.nav.allowed, bit(g.team(g.entities[other].side)), width, q, b) { g.entities[other].pos = b }
                         }
+                        g.spread_pair(id, other)
                     }
                     other = g.nav.next[other]
                 }

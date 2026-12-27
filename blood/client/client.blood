@@ -76,6 +76,8 @@ pub struct Client {
     groups: Vec<Vec<u64>> = []
     group: u64 = 10
     recalled: f64 = 0.0
+    centered: f64 = -1.0
+    mustered: f64 = -1.0
     pending: Option<Action> = .None
     page: u64 = 0
     selected_node: Option<u64> = .None
