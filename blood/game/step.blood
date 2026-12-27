@@ -1,0 +1,181 @@
+namespace ovf
+
+priv fn Game.perform(mut g: Game, id: u64, order: Order) {
+    let side = g.entities[id].side
+    let target = order.target
+    match order.task {
+        .Move | .AttackMove => {
+            let state = g.approach(id, order.pos, 0.28)
+            if state == .Arrived || (state == .Blocked && g.entities[id].route.blocked) { g.entities[id].finish() }
+        }
+        .Attack => {
+            if g.engageable(id, target) { g.fight(id, target) }
+            else { g.entities[id].finish() }
+        }
+        .Gather => g.gather(id, target)
+        .Work => g.work_site(id, target)
+        .Traverse => {
+            let door = g.land.passages[target].on(g.entities[id].pos.level)
+            if g.approach(id, door, 0.9) != .Arrived { return }
+            if g.open_near(side, door.on(1 - door.level), 0) is .Some(at) {
+                g.entities[id].pos = at
+                g.emit(.Magic, id, at)
+            }
+            g.entities[id].finish()
+        }
+        .Relic => {
+            if target >= g.goals.relics.len() || g.goals.relics[target].carried != 0
+                || g.goals.relics.find_index({ r => r.carried == id }).is_some() { g.entities[id].finish(); return }
+            let pos = g.goals.relics[target].pos
+            if g.approach(id, pos, 1.5) != .Arrived { return }
+            g.goals.relics[target].carried = id
+            g.goals.relics[target].team = NO_TEAM
+            g.entities[id].finish()
+            if g.entities[id].order.task == .Idle {
+                g.entities[id].assign(Order { task: .Move, pos: g.land.starts[side] })
+            }
+        }
+        .Recover => {
+            if g.items[target].taken { g.entities[id].finish(); return }
+            let pos = g.items[target].pos
+            if g.approach(id, pos, 1.25) != .Arrived { return }
+            let item = g.items[target].artifact
+            if !g.entities[id].gear.contains(item) {
+                g.entities[id].gear.push(item)
+                g.items[target].taken = true
+                g.emit(.Magic, id, pos)
+            }
+            g.entities[id].finish()
+        }
+        .Capture => {
+            if !g.alive(target) || !g.entities[target].uncrewed() { g.entities[id].finish(); return }
+            let pos = g.entities[target].pos
+            if g.approach(id, pos, 1.4) != .Arrived { g.entities[id].channel = 0; return }
+            g.entities[id].channel += 1
+            if g.entities[id].channel >= 4 * HZ {
+                g.entities[target].side = side
+                g.entities[target].crew = 42.0
+                g.entities[target].wave = 0
+                g.entities[id].finish()
+                g.census()
+            }
+        }
+        .Tunnel => g.tunnel_step(id, target)
+        .LoadBody | .GiveBodies => g.wagon_step(id, order)
+        .BreakSpan | .MendSpan => g.work_bridge(id,order)
+        .Contract => g.contract_step(id,order)
+        .Route | .Deliver => g.haul_step(id, order)
+        .Raid | .Salvage => g.plunder_step(id, order)
+        .Site | .Hunt | .Support | .Enlist | .Ransack => g.site_step(id, order)
+        .Idle | .Hold => ()
+    }
+}
+
+priv fn Game.auto_skill(mut g: Game, id: u64, target: u64) {
+    let e = g.entities[id]
+    if e.illusion || e.ready > g.tick || e.uncrewed() { return }
+    let role = e.role
+    let faction = e.faction
+    let side = e.side
+    let computer = g.armies[side].seat.control == .Computer || g.raider(side)
+    let pos = e.pos
+    if role == .Special {
+        if faction == .Undead && (!g.corpses.is_empty() || !e.bodies.is_empty()) { let _ = g.cast(id, pos, 0); return }
+        if faction is .Automata | .Tideborn {
+            let injured = false
+            for other in g.live {
+                let ally = g.entities[other]
+                if !ally.alive() || !g.allied(side, ally.side) || ally.role.building() || ally.illusion { continue }
+                if faction == .Automata && ally.stats.shield - ally.shield >= 24.0 && pos.distance2(ally.pos) <= 25.0 { injured = true }
+                if faction == .Tideborn && ally.hp < ally.stats.hp - 20.0 && pos.distance2(ally.pos) < 12.25 { injured = true }
+            }
+            if injured { let _ = g.cast(id, pos, 0) }
+            return
+        }
+    }
+    if !computer || target == 0 { return }
+    let to = g.entities[target].pos
+    let distance = g.entities[target].distance(pos)
+    if role == .Siege {
+        if g.entities[id].ammo == 0 || (faction == .Dwarves && g.entities[id].emplaced == 0) {
+            let _ = g.cast(id, to, target)
+        }
+    } else if role == .Commander {
+        if faction is .Dwarves | .Automata { let _ = g.cast(id, pos, id) }
+        else { let _ = g.cast(id, if faction == .Fairies { pos } else { to }, target) }
+    } else if role == .Cavalry && distance < 4.0 {
+        let _ = g.cast(id, to, target)
+    } else if faction == .Dwarves && role is .Ranged | .Special && distance <= g.range(id) && g.entities[id].emplaced == 0 {
+        let _ = g.cast(id, pos, target)
+    } else if (faction == .Orcs && g.entities[id].momentum()) || (faction == .Fairies && role == .Special) {
+        let _ = g.cast(id, pos, target)
+    }
+}
+
+priv fn Game.act(mut g: Game, id: u64) {
+    let role = g.entities[id].role
+    let side = g.entities[id].side
+    if role.building() {
+        if !g.entities[id].finished() { return }
+        g.produce(id)
+        if role != .Tower || g.entities[id].cooldown > g.tick { return }
+    } else if g.entities[id].retreat > g.tick {
+        let home = g.land.starts[side]
+        let _ = g.approach(id, home, 2.6)
+        return
+    }
+    let task = g.entities[id].order.task
+    let mutating = task is .Idle | .AttackMove | .Hold
+    let target = if task == .Attack { g.entities[id].order.target } else { g.entities[id].focus }
+    if target != 0 && !g.engageable(id, target) { target = 0 }
+    if mutating && (role.fighter() || role == .Tower || task == .Hold) {
+        let hold = task == .Hold || role == .Tower
+        let scan = if hold { g.range(id) } else { maxf(6.0, g.range(id)) }
+        if target != 0 && g.entities[target].distance(g.entities[id].pos) > scan + (if hold { 0.0 } else { 2.0 }) { target = 0 }
+        if target == 0 && (g.tick + id) % 4 == 0 {
+            target = g.enemy(id, scan)
+        }
+        g.entities[id].focus = target
+        if g.entities[id].ambush && target != 0 && g.entities[target].distance(g.entities[id].pos) > 2.5 { return }
+    }
+    if (g.tick + id) % 10 == 0 && role.fighter() { g.auto_skill(id, target) }
+    if mutating && target != 0 { g.fight(id, target) }
+    else { g.perform(id, g.entities[id].order) }
+    if g.entities[id].animation == .Attack && g.tick >= g.entities[id].anim_tick + 10
+        && !(task is .Gather | .Work) { g.entities[id].animate(.Idle, g.tick) }
+}
+
+pub fn Game.step(mut g: Game) {
+    if g.over() { return }
+    g.tick += 1
+    let tick = g.tick
+    g.environment()
+    g.events.retain({ event => event.tick + 30 > tick })
+    g.corpses.retain({ body => body.expires > tick })
+    g.salvage.retain({ cargo => cargo.expires > tick && cargo.goods.total() > 0.0 })
+    if tick % 10 == 0 || tick == 1 { g.maintenance() }
+    if tick % 4 == 0 { g.vision() }
+    if tick % HZ == 0 { g.watch_beacons() }
+    g.computers()
+    let end = g.live.len()
+    for i in 0..end {
+        let id = g.live[i]
+        if !g.alive(id) { continue }
+        if !g.entities[id].bodies.is_empty() { g.entities[id].bodies.retain({ body => body.expires > tick }) }
+        g.status_effects(id)
+        if !g.entities[id].alive() || g.armies[g.entities[id].side].eliminated { continue }
+        let before = g.entities[id].pos
+        g.act(id)
+        if g.entities[id].animation == .Walk && g.entities[id].pos == before {
+            g.entities[id].animate(.Idle, tick)
+        }
+    }
+    g.abandoned_crossings()
+    g.neutrals()
+    g.resolve_missiles()
+    g.resolve_hits()
+    g.remove_fallen()
+    g.index_units()
+    g.separate()
+    g.evaluate()
+}

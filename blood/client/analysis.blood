@@ -1,0 +1,112 @@
+namespace ovf
+
+pub fn Metric.title(m: Metric) -> str {
+    match m { .Economy => "Economy", .Forces => "Army strength", .Losses => "Losses", .Technology => "Technology" }
+}
+pub fn Metric.description(m: Metric) -> str {
+    match m {
+        .Economy => "Cumulative wood, ore and crystal gathered"
+        .Forces => "Total remaining health of active fighters"
+        .Losses => "Soldiers and workers lost to enemy attacks"
+        .Technology => "Technologies unlocked, including age advances"
+    }
+}
+pub fn Client.inspect_time(mut app: Client, requested: u64) {
+    if app.screen != .Analysis || app.session.invalid || app.session.game.tick == 0 { return }
+    let tick = std.num.min(requested,app.session.game.tick-1)
+    let closest = app.session.history.nearest(tick)
+    let point = app.session.history.samples[closest].at
+    app.repeat(true)
+    app.camera.focus = point
+    app.camera.zoom = 0.75
+    app.frozen = true
+    app.click(.Seek(tick))
+}
+
+priv fn plot_point(r: Rect, tick: u64, end: u64, value: u64, max: u64) -> Point {
+    point(r.x+r.w*tick.to_f64()/end.to_f64(),r.bottom()-r.h*value.to_f64()/max.to_f64())
+}
+pub fn plot_area(c: Canvas) -> Rect { rect(c.w*0.5-492.0,c.h*0.5-145.0,764.0,277.0) }
+
+pub fn draw_analysis(app: Client, art: Art, mut c: Canvas) {
+    backdrop(app,art,mut c)
+    let frame = rect(c.w*0.5-565.0,c.h*0.5-354.0,1130.0,708.0)
+    let g = app.session.game
+    let h = app.session.history
+    let end = std.num.max(1u64,g.tick)
+    let metric = app.metric
+    c.f.label("Battle analysis",frame.center().x,frame.y+26.0,39.0,IVORY,6,543.0)
+    c.button(rect(frame.x,frame.y+7.0,155.0,40.0),"Battle report",.Close,false)
+    c.button(rect(frame.right()-174.0,frame.y+7.0,174.0,40.0),"Watch replay",.Replay,true)
+    for i in 0..4 {
+        let m = METRICS[i]
+        c.button(rect(frame.x+286.0*i.to_f64(),frame.y+78.0,272.0,44.0),m.title(),.Metric(m),m == metric)
+    }
+    if h.samples.is_empty() { return }
+    let max: u64 = 1
+    for moment in h.samples {
+        for row in moment.sides { max = std.num.max(max,row.metric(metric)) }
+    }
+    let quantum = if max > 4000 { 400u64 } else if max > 400 { 100u64 } else if max > 60 { 20u64 } else { 4u64 }
+    max = ((max+quantum-1)/quantum)*quantum
+    let r = plot_area(c)
+    let target = (clamp((c.mouse.x-r.x)/r.w,0.0,1.0)*end.to_f64()).round().to_u64()
+    let hover = c.register(r,.InspectTime(target),0)
+    let chosen = if hover { h.nearest(target) } else if app.inspection is .Some(tick) { h.nearest(tick) } else { h.samples.len()-1 }
+    let sample = h.samples[chosen]
+    c.f.panel(rect(frame.x,frame.y+147.0,865.0,394.0))
+    c.f.label(metric.description(),r.x,r.y-32.0,17.0,IVORY,1,589.0)
+    c.f.label(clock_text(sample.tick),r.right(),r.y-32.0,19.0,GOLD,9,150.0)
+    c.f.fill(r,INK,1.0)
+    for i in 0..=4 {
+        let y = r.bottom()-r.h*i.to_f64()/4.0
+        c.f.line(point(r.x,y),point(r.right(),y),MUTED,0.24)
+        c.f.label("${max*i/4}",r.x-12.0,y,14.0,MUTED,8,56.0)
+    }
+    for i in 0..=6 {
+        let x = r.x+r.w*i.to_f64()/6.0
+        c.f.line(point(x,r.bottom()),point(x,r.y),MUTED,0.15)
+        c.f.label(clock_text(end*i/6),x,r.bottom()+24.0,14.0,MUTED,4,73.0)
+    }
+    let legend = rect(frame.x+881.0,frame.y+147.0,249.0,394.0)
+    c.f.panel(legend)
+    c.header("ARMIES",rect(legend.x+14.0,legend.y+17.0,legend.w-28.0,26.0))
+    let pointer = plot_point(r,sample.tick,end,0,max)
+    c.f.line(point(pointer.x,r.y),pointer,GOLD,0.69)
+    for side in 0..g.armies.len() {
+        let color = app.color(side)
+        let value = sample.sides[side].metric(metric)
+        let y = legend.y + 72.0 + side.to_f64()*40.0
+        c.f.diamond(point(legend.x+19.0,y),9.0,13.0,color,1.0,false)
+        c.f.label("${side+1}   ${g.army_name(side)}",legend.x+34.0,y,16.0,color,1,137.0)
+        c.f.label("$value",legend.right()-15.0,y,16.0,IVORY,9,61.0)
+        let previous = plot_point(r,0,end,h.samples[0].sides[side].metric(metric),max)
+        for n in 1..h.samples.len() {
+            let t = h.samples[n]
+            let p = plot_point(r,t.tick,end,t.sides[side].metric(metric),max)
+            c.f.line(previous,p,color,1.0)
+            c.f.line(previous.plus(point(0.0,-1.0)),p.plus(point(0.0,-1.0)),color,0.79)
+            previous = p
+        }
+        let p = plot_point(r,sample.tick,end,value,max)
+        c.f.oval(p,10.0,10.0,INK,1.0,false)
+        c.f.oval(p,7.0,7.0,color,1.0,false)
+    }
+    if !h.discoveries.is_empty() {
+        c.header("RESEARCH",rect(frame.x,frame.y+554.0,frame.w,26.0))
+        let index: u64 = 0
+        for n in 0..h.discoveries.len() { if h.discoveries[n].tick <= sample.tick { index = n } }
+        let start = std.num.max(3u64,index+1)-3
+        for i in start..std.num.min(start+3,h.discoveries.len()) {
+            let d = h.discoveries[i]
+            let box = rect(frame.x+381.0*(i-start).to_f64(),frame.y+595.0,368.0,52.0)
+            let over = c.register(box,.InspectTime(d.tick),0)
+            c.f.fill(box,INK,0.92)
+            c.f.stroke(box,if over { IVORY } else { BORDER },1.0)
+            c.f.label(clock_text(d.tick),box.x+13.0,box.center().y,15.0,MUTED,0,68.0)
+            c.f.label("P${d.side+1}    ${g.tech_name(d.side,d.tech)}",box.x+84.0,box.center().y,16.0,app.color(d.side),1,271.0)
+        }
+    }
+    let caption = if g.tick == 0 { "No time elapsed." } else { "Hover for values. Click a point on the graph or a research milestone to inspect the paused replay." }
+    c.f.label(caption,frame.center().x,frame.bottom()-25.0,16.0,IVORY,4,1099.0)
+}

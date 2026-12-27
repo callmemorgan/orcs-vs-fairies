@@ -1,0 +1,106 @@
+namespace ovf
+
+@derive(std.Json)
+pub struct ResultRow {
+    faction: Faction
+    team: u64
+    bank: Cost
+    gathered: Cost
+    population: u64
+    capacity: u64
+    reserved: u64
+    age: u64
+    workers: u64
+    troops: u64
+    buildings: u64
+    kills: u64
+    losses: u64
+    trained: u64
+    damage: f64
+    attacks: u64
+    eliminated: bool
+    hq: f64
+}
+
+@derive(std.Json)
+pub struct Report {
+    seed: u32
+    mode: Mode
+    tick: u64
+    winner: Option<u64>
+    draw: bool
+    wave: u64
+    held: u64
+    sides: Vec<ResultRow>
+    checksum: u32
+}
+
+@overflow(wrap)
+priv fn mix_hash(h: u32, n: u64) -> u32 { ((h ^ n.to_u32()) * 16777619 ^ (n >> 32).to_u32()) * 16777619 }
+@overflow(wrap)
+priv fn fold(h: u32, text: str) -> u32 {
+    let value = mix_hash(h, text.len())
+    for i in 0..text.len() { value = (value ^ text.byte(i).to_u32()) * 16777619 }
+    value
+}
+
+/// Hash simulation data only. Include the order queues and route progress, so
+/// a command at the save tick changes the fingerprint before anyone moves.
+/// Navigation masks and spatial bins are derived from the map and entities.
+pub fn Game.checksum(g: Game) -> u32 {
+    let hash = mix_hash(2166136261, g.tick)
+    hash = fold(hash, std.json.encode(g.setup))
+    hash = fold(hash, std.json.encode(g.land))
+    hash = fold(hash, std.json.encode(g.env))
+    hash = fold(hash, std.json.encode(g.cave))
+    hash = fold(hash, std.json.encode(g.armies))
+    hash = mix_hash(hash, g.entities.len())
+    for id in g.live { hash = fold(hash, std.json.encode(g.entities[id])) }
+    hash = fold(hash, std.json.encode(g.goals))
+    hash = fold(hash, std.json.encode(g.scenario))
+    hash = fold(hash, std.json.encode(g.bridges))
+    hash = fold(hash, std.json.encode(g.crossings))
+    hash = fold(hash, std.json.encode(g.saplings))
+    hash = fold(hash, std.json.encode(g.corpses))
+    hash = fold(hash, std.json.encode(g.salvage))
+    hash = fold(hash, std.json.encode(g.markets))
+    hash = mix_hash(hash, g.crystal_reserve.to_bits())
+    hash = fold(hash, std.json.encode(g.items))
+    hash = fold(hash, std.json.encode(g.missiles))
+    hash = fold(hash, std.json.encode(g.hits))
+    for tile in g.visible { hash = mix_hash(hash, tile.to_u64()) }
+    for tile in g.explored { hash = mix_hash(hash, tile.to_u64()) }
+    hash = mix_hash(hash, if g.draw { 1 } else { 0 })
+    mix_hash(hash, g.winner)
+}
+
+pub fn Game.report(g: Game) -> Report {
+    let rows: Vec<ResultRow> = []
+    for side in 0..g.armies.len() {
+        let army = g.armies[side]
+        let workers: u64 = 0
+        let troops: u64 = 0
+        let buildings: u64 = 0
+        let hq: f64 = 0.0
+        for id in g.live {
+            let e = g.entities[id]
+            if e.side != side || !e.alive() || e.illusion { continue }
+            if e.role == .Hq { hq += e.hp }
+            if e.role.building() { buildings += 1 }
+            else if e.role == .Worker { workers += 1 }
+            else { troops += 1 }
+        }
+        rows.push(ResultRow {
+            faction: army.seat.faction, team: army.seat.team, bank: army.bank, gathered: army.score.gathered,
+            population: army.population, capacity: army.cap, reserved: army.reserved, age: army.age(),
+            workers, troops, buildings, kills: army.score.killed, losses: army.score.lost,
+            trained: army.score.trained, damage: army.score.damage, attacks: army.strategy.attacks,
+            eliminated: army.eliminated, hq
+        })
+    }
+    Report {
+        seed: g.setup.seed, mode: g.setup.mode, tick: g.tick,
+        winner: if g.winner == NO_TEAM { .None } else { .Some(g.winner) },
+        draw: g.draw, wave: g.goals.wave, held: g.goals.beaten, sides: rows, checksum: g.checksum()
+    }
+}

@@ -1,0 +1,54 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Supply { Standard, Lean, Rich }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Restriction { Open, NoCavalry, NoSiege, NoHeroes, Infantry }
+pub fn Restriction.blocks(r: Restriction, role: Role) -> bool {
+    match r {
+        .Open => false, .NoCavalry => role == .Cavalry, .NoSiege => role == .Siege, .NoHeroes => role == .Commander,
+        .Infantry => role is .Siege | .Cavalry | .Commander | .Special
+    }
+}
+pub fn Supply.stock(s: Supply) -> Cost {
+    match s { .Standard => cost(420.0,220.0,0.0), .Lean => cost(170.0,100.0,0.0), .Rich => cost(900.0,600.0,160.0) }
+}
+pub fn Challenge.valid(c: Challenge) -> bool {
+    !(c.mode is .Survival | .Stand) && c.age > 0 && c.age <= 3
+        && (c.width == 36 || c.width == 48 || c.width == 64 || c.width == 88)
+        && (!c.ranked || (c.format == .Duel && c.mode == .Annihilation && c.width == 48 && c.age == 1
+            && c.stock == .Standard && c.ban == .Open && c.friendly && c.biome == .Classic))
+}
+
+@derive(Copy, std.Json)
+pub struct Standing { id: u64, rating: u64, wins: u64, losses: u64, draws: u64 }
+@derive(std.Json)
+pub struct Leaderboard {
+    month: str
+    earlier: str = ""
+    later: str = ""
+    leaders: Vec<Standing> = []
+    player: Standing
+}
+
+pub fn rating_delta(first: u32, second: u32, winner: u32) -> i32 {
+    let expected = 1.0/(1.0+std.f64.pow(10.0,(second.to_f64()-first.to_f64())/400.0))
+    let score = if winner == 0 { 1.0 } else if winner == 1 { 0.0 } else { 0.5 }
+    ((score-expected)*32.0).round().to_i32()
+}
+
+@export("ovf_rating_delta")
+pub fn web_rating_delta(first: u32, second: u32, outcome: u32) -> i32 {
+    rating_delta(first,second,outcome)
+}
+
+@export("ovf_room_result")
+pub fn room_result(handle: u64) -> i32 {
+    let room = std.hot.box_take<Room>(handle)
+    let outcome = -1i32
+    if room.closed && room.challenge.ranked && room.run is .Some(s) && s.game.over() {
+        outcome = if s.game.draw { 2 } else { s.game.winner.to_i32() }
+    }
+    std.hot.box_put(handle,move room)
+    outcome
+}

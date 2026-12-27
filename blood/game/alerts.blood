@@ -1,0 +1,49 @@
+namespace ovf
+
+@derive(Copy, Eq, Show)
+pub enum Danger { Attack, Raid, Invasion }
+@derive(Copy)
+pub struct Alert { side: u64, tick: u64, pos: Point, kind: Danger }
+
+pub fn Danger.message(kind: Danger) -> str {
+    match kind { .Attack => "Settlement under attack", .Raid => "Supplies under attack", .Invasion => "Beacon spotted enemies" }
+}
+
+/// Keep alerts apart from short-lived combat effects so the player can still
+/// jump to an attack after the hit animation has ended.
+pub fn Game.warn(mut g: Game, id: u64, kind: Danger, pos: Point) {
+    let side = g.entities[id].side
+    for alert in g.alerts {
+        if alert.side == side && alert.kind == kind && alert.tick+HZ*8 > g.tick && alert.pos.distance2(pos) <= 64.0 { return }
+    }
+    if g.alerts.len() >= 64 { g.alerts.drop_front(1) }
+    g.alerts.push(Alert { side, tick: g.tick, pos, kind })
+    g.emit(.Warning,id,pos)
+}
+
+pub fn Game.recent_alert(g: Game, side: u64) -> Option<Alert> {
+    for i in 0..g.alerts.len() {
+        let a = g.alerts[g.alerts.len()-1-i]
+        if a.tick + HZ*45 < g.tick { break }
+        if a.side == side { return .Some(a) }
+    }
+    .None
+}
+
+pub fn Game.watch_beacons(mut g: Game) {
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        if g.entities[id].role != .Beacon || !g.entities[id].linked || !g.entities[id].finished() { continue }
+        let pos = g.entities[id].pos
+        let side = g.entities[id].side
+        let radius = g.entities[id].stats.sight
+        for j in 0..g.live.len() {
+            let target = g.live[j]
+            let enemy = g.entities[target]
+            if !enemy.role.fighter() || g.allied(enemy.side,side) || pos.distance2(enemy.pos) > sq(radius) || !g.observes(side,target) { continue }
+            let point = enemy.pos
+            g.warn(id,.Invasion,point)
+            break
+        }
+    }
+}

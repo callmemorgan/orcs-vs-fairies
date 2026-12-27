@@ -1,0 +1,104 @@
+namespace ovf
+
+priv fn deliver_packets(mut room: Room, mut clients: Vec<Client>) -> bool {
+    for envelope in room.output {
+        for i in 0..clients.len() {
+            if envelope.to.is_some() && envelope.to != .Some(i) { continue }
+            if !clients[i].receive(envelope.event.clone()) { return false }
+        }
+    }
+    room.output.clear()
+    true
+}
+
+test "all five multiplayer formats apply only accepted orders and keep every client in sync" {
+    for format in [Format.Duel,.Cooperative,.Pairs,.Free,.Stand] {
+        let server = Room { code: 427901 }
+        let clients: Vec<Client> = []
+        for i in 0..format.players() {
+            let app = Client.new(i.to_u32())
+            app.link.available = true
+            app.click(.Lobby)
+            app.click(.Pick(FACTIONS[i]))
+            if i == 0 { app.link.format = format; app.click(.Host) }
+            else { app.link.digits = "427901"; app.click(.Join) }
+            assert app.link.outbox.len() == 1
+            assert server.message(i, std.json.encode(app.link.outbox[0]))
+            app.link.outbox.clear()
+            clients.push(move app)
+            assert deliver_packets(mut server, mut clients)
+        }
+        assert !server.message(4, "{\"kind\":\"join\",\"code\":427901}")
+        for i in 0..clients.len() {
+            let side = format.seat(i)
+            assert clients[i].side == side && clients[i].link.active
+            assert clients[i].session.game.faction(side) == FACTIONS[i]
+            let home = clients[i].session.game.first(side, .Hq)
+            assert clients[i].command(single(home, .Train(.Worker)))
+            assert clients[i].session.game.entities[home].train.is_empty()
+            assert server.message(i, std.json.encode(clients[i].link.outbox[0]))
+            clients[i].link.outbox.clear()
+            assert deliver_packets(mut server, mut clients)
+            assert clients[i].session.game.entities[home].train == [Role.Worker]
+        }
+        let foreign = Request { kind: "order", order: .Some(single(1, .Train(.Worker))) }
+        assert server.message(1, std.json.encode(foreign))
+        assert server.output.len() == 1 && server.output[0].to == .Some(1) && server.output[0].event.kind == "error"
+        assert deliver_packets(mut server, mut clients)
+        clients[1].click(.Pause)
+        clients[1].click(.Restart)
+        clients[1].advance(0.25)
+        assert clients[1].screen == .Pause && clients[1].session.game.tick == 0
+        for _ in 0..210 {
+            server.advance()
+            assert deliver_packets(mut server, mut clients)
+        }
+        let .Some(authority) = server.run else { assert false; return }
+        for client in clients {
+            assert client.session.game.tick == 210
+            assert client.session.game.checksum() == authority.game.checksum()
+        }
+    }
+}
+
+test "a disconnect surrenders the correct seat and leaves a verifiable replay" {
+    let server = Room { code: 993021 }
+    assert server.message(0, "{\"kind\":\"create\",\"challenge\":{}}")
+    assert !server.message(1, "{\"kind\":\"join\",\"code\":993022}")
+    assert server.message(1, "{\"kind\":\"join\",\"code\":993021}")
+    server.advance()
+    server.depart(0)
+    server.advance()
+    let .Some(authority) = server.run else { assert false; return }
+    assert authority.game.winner == 1 && server.closed
+    let .Some(replay) = Session.open(authority.save(), false) else { assert false; return }
+    assert replay.game.winner == 1
+}
+
+test "a custom room starts with the requested conditions and enforces recruitment limits" {
+    let c = Challenge { age: 3, stock: .Rich, ban: .NoSiege, friendly: false, format: .Pairs }
+    let .Some(setup) = c.setup([Faction.Orcs,.Fairies,.Undead,.Tideborn]) else { assert false; return }
+    assert setup.valid() && !setup.friendly_fire
+    let g = new_game(setup)
+    for i in 0..4 {
+        assert g.armies[i].age() == 3 && g.armies[i].bank == cost(900.0,600.0,160.0)
+        let h = g.spawn(i,.Barracks,g.land.starts[i].plus(point(3.5,0.0)))
+        assert g.can_train(i,h,.Siege) == .Restricted
+        assert g.can_train(i,h,.Melee) == .Ok
+    }
+}
+
+test "ranked duels require both players to opt in and start on equal terms" {
+    let room = Room { code: 238241 }
+    assert !room.message(0,"{\"kind\":\"create\",\"ranked\":true,\"challenge\":{\"ranked\":true,\"age\":2}}")
+    assert !room.message(0,"{\"kind\":\"create\",\"challenge\":{\"ranked\":true}}")
+    assert room.message(0,"{\"kind\":\"create\",\"ranked\":true,\"challenge\":{\"ranked\":true}}")
+    assert !room.message(1,"{\"kind\":\"join\",\"code\":238241}")
+    assert room.run.is_none()
+    assert room.message(1,"{\"kind\":\"join\",\"ranked\":true,\"code\":238241}")
+    let .Some(s) = room.run else { assert false; return }
+    assert s.game.armies[0].bank == s.game.armies[1].bank
+    assert rating_delta(1000,1000,0) == 16 && rating_delta(1000,1000,1) == -16
+    assert rating_delta(1000,1000,2) == 0 && rating_delta(1400,1000,0) == 3
+    assert rating_delta(1400,1000,1) == -29 && rating_delta(1000,1400,0) == 29
+}

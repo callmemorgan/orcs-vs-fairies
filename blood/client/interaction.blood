@@ -1,0 +1,226 @@
+namespace ovf
+
+pub fn Client.aim(mut app: Client, action: Action) {
+    if app.spectator() { app.notice("Spectators cannot give orders."); return }
+    app.pending = .Some(action)
+}
+pub fn Client.order(mut app: Client, action: Action) {
+    if app.spectator() { return }
+    let id = app.primary()
+    let g = app.session.game
+    match action {
+        .Swap | .Ignite | .Firebreak | .Haul | .Deliver | .Raid | .GiveBodies | .LoadBody | .Tunnel | .Move | .AttackMove | .Rally | .Wall | .Bridge | .ShapeWater | .Plant | .Gather => { app.aim(action); return }
+        .Build(role) => {
+            let status = g.can_build(app.side, role)
+            if status == .Ok { app.aim(action) } else { app.notice(status.reason()) }
+            return
+        }
+        .Ability => {
+            for unit in app.selection {
+                if g.entities[unit].targeted() { app.aim(action); return }
+            }
+        }
+        .Research(t) => {
+            let building = t.details().building
+            let hall = if id != 0 && g.entities[id].role == building { id } else { g.first(app.side, building) }
+            for other in g.live {
+                if g.entities[other].side == app.side && g.entities[other].role == building
+                    && g.can_research(app.side, other, t) == .Ok { hall = other; break }
+            }
+            if hall == 0 { app.notice("Build a ${building.title(g.faction(app.side))} first."); return }
+            if app.command(single(hall, action)) {
+                app.notice("${app.session.game.tech_name(app.side,t)} started")
+            }
+            return
+        }
+        .Train(role) => {
+            let best = id
+            let waiting: u64 = 6
+            for other in app.selection {
+                let n = g.entities[other].train.len()
+                if n < waiting && g.can_train(app.side, other, role) == .Ok { best = other; waiting = n }
+            }
+            let _ = app.command(single(best, action))
+            return
+        }
+        .Surrender => { app.screen = .Battle; app.remainder = DT }
+        _ => ()
+    }
+    let _ = app.command(Command { action, ids: app.selection.clone() })
+}
+
+priv fn Client.context(app: Client, at: Point, picked: u64, node: Option<u64>) -> Command {
+    let g = app.session.game
+    let id = app.primary()
+    let actor = g.entities[id]
+    let order = Command { action: .Move, ids: app.selection.clone(), pos: at, queued: app.pointer.shift }
+    if actor.role is .Hq | .Barracks {
+        order.action = .Rally
+        if node is .Some(index) { order.pos = g.land.nodes[index].pos }
+        return move order
+    }
+    if picked > 0 && picked != id {
+        let unit = g.entities[picked]
+        order.target = picked
+        if unit.uncrewed() { order.action = .Capture; return move order }
+        if !g.allied(app.side, unit.side) { order.action = .Attack; return move order }
+        if unit.role == .Tunnel && g.near_tunnel(id, picked) { order.action = .Tunnel; return move order }
+        if actor.role == .Wagon && unit.role == .Special && unit.faction == .Undead {
+            order.action = .GiveBodies
+            return move order
+        }
+        if g.storage_site(id, picked) {
+            if actor.storage.total() > 0.0 { order.action = .Deliver; return move order }
+            if actor.role == .Caravan { order.action = .Haul; return move order }
+            if actor.role == .Worker && unit.hp >= unit.stats.hp && (unit.role == .Warehouse || actor.depot > 0) {
+                order.action = .AssignDepot
+                return move order
+            }
+        }
+        if (unit.role.building() || unit.role == .Siege) && (unit.progress < 1.0 || unit.hp < unit.stats.hp) {
+            order.action = .Repair
+            return move order
+        }
+    }
+    if actor.role == .Wagon {
+        for body in g.corpses {
+            if body.expires > g.tick && body.pos.distance(at) < 1.5 && g.sees(app.side, body.pos) {
+                order.action = .LoadBody
+                order.target = body.id
+                return move order
+            }
+        }
+    }
+    if actor.role == .Worker {
+        for item in g.salvage {
+            if item.pos.distance(at) < 1.5 && g.sees(app.side, item.pos) {
+                order.action = .Salvage
+                order.target = item.id
+                return move order
+            }
+        }
+    }
+    if node is .Some(index) && app.selection.find_index({ selected => g.entities[selected].role == .Worker }).is_some() {
+        order.action = .Gather
+        order.target = index
+        order.pos = g.land.nodes[index].pos
+        return move order
+    }
+    for i in 0..g.land.passages.len() {
+        let door = g.land.passages[i].on(at.level)
+        if g.known(app.side, door) && door.distance(at) <= 1.6 {
+            order.action = .Traverse
+            order.target = i
+            return move order
+        }
+    }
+    for i in 0..g.goals.relics.len() {
+        let r = g.goals.relics[i]
+        if r.carried == 0 && r.pos.distance(at) < 1.5 {
+            order.action = .Collect
+            order.target = i
+            return move order
+        }
+    }
+    for i in 0..g.items.len() {
+        let item = g.items[i]
+        if !item.taken && item.pos.distance(at) < 1.5 {
+            order.action = .Recover
+            order.target = i
+            return move order
+        }
+    }
+    order
+}
+
+pub fn Client.target(mut app: Client, c: Canvas, art: Art, minimap: bool) {
+    if (app.selection.is_empty() && app.pending != .Some(.Direct)) || app.spectator() { return }
+    let mouse = app.pointer.pos
+    let at = if minimap { minimap_world(map_rect(c), mouse, app.session.game.land.width, app.camera.focus.level) }
+             else { app.world(mouse, c) }
+    if app.pending == .Some(.Direct) {
+        if app.command(Command { action: .Direct, pos: at, target: app.ally }) {
+            app.pending = .None
+            app.last_order = at
+            app.ping_until = app.time + 0.64
+        }
+        return
+    }
+    let picked = if minimap { 0 } else { app.pick(art, c, mouse) }
+    let node = if minimap { app.session.game.nearest_deposit(app.side, at, .None, 1.5) } else { app.pick_node(c, mouse) }
+    let cmd = app.context(at, picked, node)
+    let watch_sites = (cmd.action == .Move && app.pending.is_none()) || app.pending == .Some(.AttackMove)
+    let neutral = if watch_sites { app.cave_action(at, app.pending.is_some()) } else { Option<Command>.None }
+    if app.pending is .Some(action) {
+        let body = cmd.target
+        if action == .LoadBody && cmd.action != .LoadBody { app.notice("Choose a fallen soldier."); return }
+        cmd.action = action
+        cmd.pos = at
+        cmd.target = if action == .LoadBody { body } else { picked }
+        if action is .Ignite | .Firebreak && node is .Some(index) { cmd.pos = app.session.game.land.nodes[index].pos }
+        if action == .Wall {
+            cmd.pos = app.world(app.pointer.start, c)
+            cmd.end = at
+        }
+        if action == .Gather {
+            let .Some(index) = node else { app.notice("Choose a wood, ore or crystal deposit."); return }
+            cmd.target = index
+        }
+        if action == .AttackMove && picked != 0 && !app.session.game.allied(app.side, app.session.game.entities[picked].side) {
+            cmd.action = .Attack
+        }
+    }
+    if move neutral is .Some(site) { cmd = move site }
+    if picked == 0 && app.session.game.crossing_at(app.side,at) is .Some(span) {
+        if app.pending == .Some(.AttackMove) { cmd.action = .BreakSpan }
+        if app.pending.is_none() && app.primary() > 0 && app.session.game.entities[app.primary()].role == .Worker
+            && app.session.game.crossings[span].health < app.session.game.crossings[span].maximum {
+            cmd.action = .MendSpan
+        }
+    }
+    if app.command(move cmd) {
+        app.last_order = at
+        app.ping_until = app.time + 0.64
+        if !app.pointer.shift { app.pending = .None }
+    }
+}
+
+pub fn Client.pointer_up(mut app: Client, c: Canvas, art: Art) {
+    if app.screen != .Battle || app.pointer.map_drag || app.pointer.over_ui || app.pointer.button == 0 { return }
+    let mouse = app.pointer.pos
+    let touch = app.pointer.touch
+    if app.pointer.button == 2 { return }
+    if app.pointer.button == 3 {
+        if app.pending.is_some() { app.pending = .None }
+        else { app.target(c, art, false) }
+        return
+    }
+    if app.pending.is_some() { app.target(c, art, false); return }
+    if app.pointer.dragging() {
+        if !touch || app.pointer.control { app.select_box(c) }
+        return
+    }
+    let picked = app.pick(art, c, mouse)
+    if touch && !app.selection.is_empty() && (picked == 0 || app.session.game.entities[picked].side != app.side) {
+        app.target(c, art, false)
+    } else if picked != 0 && app.pointer.double && app.session.game.entities[picked].side == app.side {
+        app.select_type(picked, c)
+    } else {
+        app.select(picked, app.pointer.shift)
+        if picked == 0 { app.selected_node = app.pick_node(c, mouse) }
+    }
+}
+
+pub fn Client.motion(mut app: Client, c: Canvas) {
+    if !(app.screen is .Battle | .Photo) || app.pointer.button == 0 || app.pointer.over_ui { return }
+    if app.pointer.map_drag {
+        app.director = false
+        app.camera.focus = minimap_world(map_rect(c), app.pointer.pos, app.session.game.land.width, app.camera.focus.level)
+    } else if app.screen == .Photo || app.pointer.button == 2 || (app.pointer.touch && !app.pointer.control && app.pending.is_none()) {
+        app.director = false
+        let from = app.world(app.pointer.start, c)
+        let to = app.world(app.pointer.pos, c)
+        app.camera.focus = app.pointer.anchor.plus(from.minus(to))
+        app.camera.bound(app.session.game.land.width)
+    }
+}

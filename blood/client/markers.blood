@@ -1,0 +1,137 @@
+namespace ovf
+
+@derive(Copy)
+priv struct Marker { pos: Point, danger: bool = false, number: u64 = 0, trail: bool = false }
+
+/// A mission may repeat a target in several objectives. Show a single marker
+/// for it, and send the player to the archive before showing the way home.
+priv fn markers(g: Game, m: Mission) -> Vec<Marker> {
+    let points: Vec<Marker> = []
+    if m.escort is .Some(data) {
+        for i in g.scenario.checkpoint..data.route.len() {
+            points.push(Marker { pos: data.route[i], number: i + 1, trail: i > g.scenario.checkpoint })
+        }
+    }
+    if m.stealth.is_some() && g.scenario.get("archive.recovered") == 0 {
+        for event in m.events {
+            for rule in event.when {
+                if rule.op == "at" { points.push(Marker { pos: rule.pos }); return move points }
+            }
+        }
+    }
+    if m.boss is .Some(boss) {
+        let id = g.scenario.actor(boss.actor)
+        if g.alive(id) { points.push(Marker { pos: g.entities[id].pos, danger: true }) }
+    }
+    for i in 0..m.objectives.len() {
+        if g.scenario.completed[i] { continue }
+        for rule in m.objectives[i].success {
+            if rule.op == "at" { points.push(Marker { pos: rule.pos }) }
+            if rule.op == "dead" {
+                let id = g.scenario.actor(rule.name)
+                if !g.alive(id) { continue }
+                let pos = g.entities[id].pos
+                if points.find_index({ p => p.pos == pos }).is_none() {
+                    points.push(Marker { pos, danger: true })
+                }
+            }
+        }
+    }
+    points
+}
+
+pub fn mark_minimap(g: Game, mut c: Canvas, r: Rect) {
+    let .Some(m) = g.setup.mission else { return }
+    for mark in markers(g, m) {
+        let p = minimap_at(r, mark.pos, g.land.width)
+        c.f.diamond(p, 13.0, 15.0, INK, 1.0, false)
+        c.f.diamond(p, 10.0, 12.0, if mark.danger { DANGER } else { GOLD }, 1.0, mark.trail)
+    }
+}
+
+priv fn draw_patrols(app: Client, mut c: Canvas, stealth: Stealth) {
+    let g = app.session.game
+    for i in 0..stealth.guards.len() {
+        let id = g.scenario.actor(stealth.guards[i])
+        if !g.alive(id) || !app.shown(id) { continue }
+        let unit = g.entities[id]
+        let origin = app.project(unit.pos, c)
+        let a = unit.facing.to_f64() * std.f64.PI / 4.0
+        let arc = stealth.degrees * std.f64.PI / 180.0
+        let last = origin
+        let color = if g.scenario.distracted[i] > g.tick { MUTED } else { DANGER }
+        for j in 0..=48 {
+            let angle = a + (j.to_f64()/48.0 - 0.5) * arc
+            let vec = point(angle.cos(), angle.sin())
+            let range = 0.0
+            while range < stealth.radius {
+                let next = minf(range + 0.25, stealth.radius)
+                let p = unit.pos.plus(vec.scale(next))
+                if !p.in_map(g.land.width) || g.land.terrain(p) == .Rock { break }
+                range = next
+            }
+            let end = app.project(unit.pos.plus(vec.scale(range)), c)
+            c.f.line(last, end, color, 0.95)
+            c.f.line(origin, end, color, if j == 48 { 1.0 } else { 0.16 })
+            last = end
+        }
+    }
+    for i in 0..stealth.infiltrators.len() {
+        let id = g.scenario.actor(stealth.infiltrators[i])
+        if !g.alive(id) || g.scenario.exposure[i] <= 0.0 { continue }
+        let p = app.project(g.entities[id].pos, c)
+        let r = rect(p.x - 26.0, p.y + 14.0, 52.0, 5.0)
+        c.f.bar(r, g.scenario.exposure[i] / stealth.seconds, DANGER)
+    }
+}
+
+pub fn draw_mission(app: Client, art: Art, mut c: Canvas) {
+    let g = app.session.game
+    let .Some(m) = g.setup.mission else { return }
+    let z = app.camera.zoom
+    let glow = (app.time * 2.8).sin()
+    if m.escort is .Some(escort) {
+        let convoy = g.scenario.actor(escort.actor)
+        if g.alive(convoy) {
+            let p = app.project(g.entities[convoy].pos, c)
+            c.f.oval(p, z*60.0, z*30.0, GOLD, 1.0, true)
+            let r = rect(p.x - 42.0, p.y - 83.0*z - 19.0, 84.0, 22.0)
+            c.f.fill(r, INK, 0.9)
+            c.f.centered("Escort", r, 13.0, GOLD, 1)
+        }
+    }
+    for mark in markers(g, m) {
+        let p = app.project(mark.pos, c)
+        if mark.danger {
+            let at = p.plus(point(0.0, -92.0*z + glow*3.0))
+            c.f.diamond(at, 21.0, 29.0, INK, 0.96, false)
+            c.f.diamond(at, 17.0, 25.0, DANGER, 1.0, false)
+            c.f.label("!", at.x, at.y, 15.0, INK, 5, 12.0)
+        } else {
+            let size = (90.0 + glow * 9.0) * z
+            let alpha = if mark.trail { 0.58 } else { 1.0 }
+            c.f.oval(p, size, size * 0.5, GOLD, 0.17, false)
+            c.f.oval(p, size, size * 0.5, GOLD, alpha, true)
+            let _ = art.animated(mut c.f, "objective-banner", p, z, alpha, app.time)
+            if mark.number > 0 {
+                let at = p.plus(point(0.0, -95.0*z))
+                c.f.oval(at, 25.0, 25.0, INK, 0.99, false)
+                c.f.oval(at, 25.0, 25.0, GOLD, alpha, true)
+                c.f.label("${mark.number}", at.x, at.y, 14.0, GOLD, 5, 22.0)
+            }
+        }
+    }
+    if m.stealth is .Some(stealth) { draw_patrols(app, mut c, stealth) }
+    if g.scenario.warning is .Some(w) && !w.stopped {
+        let p = app.project(w.pos, c)
+        let size = 90.50966799 * z * w.radius
+        c.f.oval(p, size, size * 0.5, DANGER, 0.22 + glow * 0.08, false)
+        c.f.oval(p, size, size * 0.5, DANGER, 1.0, true)
+        c.f.oval(p, size - 4.0, size * 0.5 - 2.0, GOLD, 0.78, true)
+        let left = (w.resolves - std.num.min(g.tick, w.resolves) + HZ - 1) / HZ
+        let label = rect(p.x - 78.0, p.y - maxf(125.0*z, size*0.25) - 39.0, 156.0, 31.0)
+        c.f.fill(label, INK, 0.96)
+        c.f.stroke(label, DANGER, 1.0)
+        c.f.centered("Impact in ${left}s", label, 15.0, DANGER, 1)
+    }
+}

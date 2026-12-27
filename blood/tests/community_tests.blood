@@ -1,0 +1,97 @@
+namespace ovf
+
+test "community catalog includes playable maps and installable scenarios" {
+    let app = Client.new(3)
+    app.click(.Community)
+    app.browse(.Tab(.Maps))
+    assert app.available().len() == 1
+    app.browse(.Save)
+    assert app.profile.projects.len() == 1
+    app.browse(.Play)
+    if app.screen != .Battle { provide { std.sys.Host } { std.sys.Stdio.eprintln(app.message) } }
+    assert app.screen == .Battle && app.origin == .Community
+    assert app.session.game.setup.custom.is_some() && !app.session.game.encounter()
+    app.click(.Community)
+    app.browse(.Tab(.Missions))
+    app.browse(.Save)
+    assert app.profile.projects.len() == 2
+    app.browse(.Play)
+    if app.screen != .Battle { provide { std.sys.Host } { std.sys.Stdio.eprintln(app.message) } }
+    assert app.screen == .Battle && app.session.game.encounter()
+    let hero = app.session.game.scenario.actor("commander")
+    let target = app.profile.projects[1].destination
+    assert app.command(Command { ids: [hero], action: .Move, pos: target })
+    for _ in 0..360 { app.advance(0.25) }
+    assert app.screen == .Report && app.session.game.winner == 0
+    assert app.profile.honors[faction_index(.Automata)].wins == 0
+    app.click(.Community)
+    app.browse(.Tab(.Installed))
+    app.browse(.Edit)
+    assert app.screen == .Workshop && app.editor.project.title == "Twin Crossings"
+}
+
+test "community custom faction uses its own art, prices, training, ability and research" {
+    provide { std.sys.Host } {
+        let app = Client.new(1)
+        let source = std.sys.Fs.read_text("blood/community/lantern.json")?
+        app.import_file(source)
+        assert app.screen == .Community && app.community.preview.len() == 3
+        app.browse(.Save)
+        assert app.profile_dirty && app.profile.mods.len() == 1
+        let profile = std.json.encode(app.profile)
+        let owner = Client.new(7)
+        assert owner.load_profile(profile)
+        owner.click(.Community)
+        owner.browse(.Tab(.Installed))
+        owner.browse(.Play)
+        assert owner.screen == .Battle && owner.illustrations.len() == 3
+        let setup = owner.session.game.setup.clone()
+        let g = new_game(setup)
+        assert g.army_name(0) == "Lantern Keepers"
+        assert g.faction(0) == g.faction(1) && g.army_name(1) != g.army_name(0)
+        assert g.entities[7].hp == 160.0 && g.unit_name(0,.Melee) == "Lantern Sentinel"
+        g.entities[7].hp -= 55.0
+        assert g.issue(0,single(7,.Ability)) == .Ok
+        assert g.entities[7].hp == 140.0
+        assert g.issue(0,single(7,.Ability)) == .Cooldown
+        let hall = g.spawn(0,.Barracks,point(12.5,7.5))
+        assert g.entities[hall].hp == 900.0
+        let bank = g.armies[0].bank
+        assert g.issue(0,single(hall,.Train(.Spear))) == .Ok
+        assert g.armies[0].bank.wood == bank.wood-55.0
+        assert g.issue(0,single(hall,.Research(.Weapons))) == .Ok
+        assert g.armies[0].bank.wood == bank.wood-135.0
+        for _ in 0..6*HZ { g.step() }
+        let duelist = g.first(0,.Spear)
+        assert duelist != 0 && g.entities[duelist].stats.hp == 110.0 && g.damage(duelist) == 24.0
+        for _ in 0..4*HZ { g.step() }
+        assert g.has(0,.Weapons) && (g.damage(duelist)-33.6).abs() < 0.00001
+        owner.advance(0.25)
+        owner.click(.ExportReplay)
+        owner.click(.Community)
+        owner.browse(.Remove)
+        owner.browse(.Confirm)
+        assert owner.profile.mods.is_empty()
+        let replay = owner.export_file.clone()
+        owner.import_file(replay)
+        assert owner.session.playback && owner.illustrations.len() == 3
+        owner.advance(0.25)
+        assert !owner.session.invalid
+    }
+}
+
+test "community admission rejects malformed sprites and invalid stats and roles" {
+    provide { std.sys.Host } {
+        let data = std.sys.Fs.read_text("blood/community/lantern.json")?
+        let addon = std.json.decode<Expansion>(data)?
+        assert addon.valid()
+        addon.variants[0].stats.speed = -1.0
+        assert !addon.valid()
+        addon.variants[0].stats.speed = 1.0
+        addon.variants[0].role = .Spear
+        assert !addon.valid()
+        addon.variants[0].role = .Melee
+        addon.variants[0].art = "<svg/>"
+        assert !addon.valid()
+    }
+}

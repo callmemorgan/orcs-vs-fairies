@@ -1,0 +1,100 @@
+namespace ovf
+
+pub fn Client.load_book(mut app: Client, json: str) -> bool {
+    let book = Stories.read(json)
+    let .Some(data) = move book else { return false }
+    app.book = move data
+    true
+}
+pub fn Client.load_profile(mut app: Client, json: str) -> bool {
+    let loaded = Profile.read(json)
+    let .Some(profile) = move loaded else { return false }
+    app.profile = move profile
+    true
+}
+pub fn Client.realm_index(app: Client) -> u64 {
+    let faction = app.setup.seats[0].faction
+    app.profile.realms.find_index({ r => r.faction == faction }) ?? app.profile.realms.len()
+}
+pub fn Client.ensure_realm(mut app: Client) {
+    if app.realm_index() == app.profile.realms.len() {
+        app.profile.realms.push(Realm.new(app.book, app.setup.seats[0].faction))
+        app.profile_dirty = true
+    }
+}
+
+pub fn Client.record_result(mut app: Client) {
+    if app.recorded || app.session.playback || !app.session.game.over() { return }
+    app.recorded = true
+    let g = app.session.game
+    if g.setup.mode == .Stand && !app.spectator() {
+        if !g.setup.daily.is_empty() && app.profile.daily_result(g) { app.profile_dirty = true }
+        if app.profile.record_stand(g) { app.profile_dirty = true }
+    }
+    if g.setup.mission is .Some(m) && !app.book.missions.is_empty() {
+        if m.province != 0 {
+            for realm in mut app.profile.realms {
+                if realm.faction == m.faction && realm.finish(app.book, g) { app.profile_dirty = true }
+            }
+        } else if app.profile.advance_story(app.book, g) { app.profile_dirty = true }
+    }
+}
+
+pub fn Client.journey(mut app: Client, click: Click) {
+    if app.book.campaigns.is_empty() { app.notice("Campaign data could not be read."); return }
+    let faction = app.setup.seats[0].faction
+    let i = faction_index(faction)
+    match click {
+        .Campaign => {
+            app.chapter = app.profile.stories[i].current()
+            app.screen = .Campaign
+            app.confirm_reset = false
+        }
+        .Conquest => {
+            app.ensure_realm()
+            app.screen = .Conquest
+            app.confirm_reset = false
+        }
+        .Chapter(n) => if n < 5 { app.chapter = n }
+        .LaunchChapter => {
+            let index = app.book.chapter(faction, app.chapter)
+            let mission = app.book.missions[index].clone()
+            if app.profile.stories[i].can_advance(app.chapter) {
+                mission.reserves = app.profile.stories[i].veterans.clone()
+            } else { mission.practice = true }
+            let session = Session.start(mission_setup(move mission))
+            app.play(move session)
+        }
+        .Province(n) => if n < 7 { app.province = n }
+        .Negotiate(treaty) => {
+            let index = app.realm_index()
+            let status = app.profile.realms[index].negotiate(app.book, app.province, treaty)
+            app.profile_dirty = true
+            app.notice(move status)
+        }
+        .LaunchProvince => {
+            let index = app.realm_index()
+            let planned = app.profile.realms[index].mission(app.book, app.province)
+            let .Some(mission) = move planned else { app.notice("Choose a reachable foreign region."); return }
+            let session = Session.start(mission_setup(move mission))
+            app.play(move session)
+        }
+        .NewJourney => app.confirm_reset = true
+        .CancelReset => app.confirm_reset = false
+        .ConfirmReset => {
+            if !app.confirm_reset { return }
+            if app.screen == .Campaign {
+                app.profile.stories[i] = CampaignProgress {}
+                app.chapter = 0
+            } else if app.screen == .Conquest {
+                let index = app.realm_index()
+                app.profile.realms[index] = Realm.new(app.book, faction)
+                app.province = 1
+            }
+            app.profile_dirty = true
+            app.confirm_reset = false
+        }
+        .Briefing => { app.back = app.screen; app.screen = .Briefing }
+        _ => ()
+    }
+}

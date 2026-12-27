@@ -1,0 +1,140 @@
+namespace ovf
+
+@derive(Copy, Eq, Show)
+pub enum Handicap { Starting, Income, Limit }
+
+pub fn Client.match_click(mut app: Client, click: Click) {
+    match click {
+        .Rules => app.screen = .Rules
+        .ResetRules => {
+            app.drafting = false
+            for s in mut app.setup.seats { s.starting = 100; s.income = 100; s.ceiling = 0 }
+        }
+        .Handicap(n,kind) => {
+            if n >= app.setup.seats.len() { return }
+            let seat = app.setup.seats[n]
+            match kind {
+                .Starting => seat.starting = if seat.starting >= 200 { 50 } else { seat.starting+25 }
+                .Income => seat.income = if seat.income >= 200 { 50 } else { seat.income+25 }
+                .Limit => seat.ceiling = match seat.ceiling { 0 => 150, 150 => 200, 200 => 25, 25 => 50, 50 => 75, _ => 0 }
+            }
+            app.setup.seats[n] = seat
+        }
+        .ToggleDraft => {
+            if app.setup.defense() { app.notice("Draft is available in competitive skirmishes."); return }
+            app.drafting = !app.drafting
+        }
+        .Draft(choice) => {
+            if app.screen != .Draft || !legal_pick(app.picks,app.setup.seats.len(),choice) { return }
+            app.picks.push(choice)
+            app.advance_draft()
+        }
+        _ => ()
+    }
+}
+
+pub fn Client.advance_draft(mut app: Client) {
+    let count = app.setup.seats.len()
+    while app.picks.len() < 4*count {
+        let side = drafting_side(app.picks.len(),count)
+        if app.setup.seats[side].control != .Computer { app.screen = .Draft; return }
+        let choice = next_computer_pick(app.picks,app.setup)
+        app.picks.push(choice)
+    }
+    let setup = app.setup.clone()
+    setup.picks = app.picks.clone()
+    if !setup.valid() { app.screen = .Roster; app.notice("No legal army configuration."); return }
+    app.play(Session.start(setup))
+}
+
+pub fn draw_rules(app: Client, art: Art, mut c: Canvas) {
+    backdrop(app,art,mut c)
+    let r = rect(c.w*0.5-489.0,c.h*0.5-346.0,978.0,692.0)
+    c.f.panel(r)
+    let x = r.x+37.0
+    let y = r.y
+    c.f.label("Handicaps and army draft",x,y+49.0,33.0,IVORY,2,688.0)
+    c.button(rect(r.right()-158.0,y+27.0,121.0,42.0),"Back",.Roster,false)
+    c.f.label("Each multiplier applies to one army. The computer uses the same prices and supply rules as you.",x,y+98.0,16.0,MUTED,0,897.0)
+    c.f.label("ARMY",x,y+148.0,13.0,GOLD,1,204.0)
+    for i in 0..3 {
+        let labels: [str;3] = ["STARTING RESOURCES","GATHERED INCOME","POPULATION LIMIT"]
+        c.f.label(labels[i],x+352.0+221.0*i.to_f64(),y+148.0,13.0,GOLD,5,201.0)
+    }
+    for i in 0..app.setup.seats.len() {
+        let seat = app.setup.seats[i]
+        let at = y+171.0+i.to_f64()*47.0
+        c.f.image(seat.faction.portrait(),rect(x,at-1.0,30.0,39.0),1.0)
+        c.f.label("${i+1}    ${seat.faction.title()}",x+47.0,at+19.0,19.0,app.color(i),1,180.0)
+        c.button(rect(x+251.0,at,202.0,37.0),"${seat.starting}%",.Handicap(i,.Starting),false)
+        c.button(rect(x+472.0,at,202.0,37.0),"${seat.income}%",.Handicap(i,.Income),false)
+        let cap = if seat.ceiling == 0 { app.setup.limit } else { seat.ceiling }
+        c.button(rect(x+693.0,at,202.0,37.0),"$cap",.Handicap(i,.Limit),false)
+    }
+    c.header("PREPARATION",rect(x,y+548.0,899.0,24.0))
+    let on = app.drafting && !app.setup.defense()
+    c.button(rect(x,y+589.0,188.0,45.0),if on { "Draft enabled" } else { "Draft off" },.ToggleDraft,on)
+    let _ = c.f.paragraph("Each army bans one option, then picks three units or technologies before deployment.",x+210.0,y+602.0,480.0,15.0,MUTED)
+    c.button(rect(x+723.0,y+589.0,172.0,45.0),"Reset rules",.ResetRules,false)
+}
+
+pub fn Pick.title(d: Pick, faction: Faction) -> str {
+    match d { .Troop(role) => role.title(faction), .Upgrade(tech) => tech.title(faction) }
+}
+
+pub fn draw_draft(app: Client, art: Art, mut c: Canvas) {
+    backdrop(app,art,mut c)
+    let team = app.setup.seats
+    let n = team.len()
+    let turn = app.picks.len()
+    let side = drafting_side(turn,n)
+    let f = team[side].faction
+    let round = turn/n
+    let r = rect(c.w*0.5-542.0,c.h*0.5-346.0,1084.0,692.0)
+    c.f.panel(r)
+    let x = r.x+34.0
+    let y = r.y
+    let center = r.center().x
+    let title = if round == 0 { "Ban one option" } else { "Pick $round of 3" }
+    c.f.label("${f.title()}    •    $title",center,y+46.0,33.0,IVORY,6,718.0)
+    c.button(rect(x,y+27.0,133.0,38.0),"Cancel",.Roster,false)
+    let hint = if round == 0 { "Bans apply to every army. Each army keeps workers, construction, support units and age advances." }
+        else if round == 1 { "Choose a starting troop. Your next two picks can be troops or upgrades." }
+        else { "Only the units and technologies you select from this pool are available in the match." }
+    c.f.label(hint,center,y+94.0,16.0,MUTED,4,969.0)
+    for i in 0..DRAFT_POOL.len() {
+        let item = DRAFT_POOL[i]
+        let box = rect(x+(i%4).to_f64()*257.0,y+130.0+(i/4).to_f64()*113.0,245.0,102.0)
+        let allowed = legal_pick(app.picks,n,item)
+        let hover = allowed && c.register(box,.Draft(item),0)
+        let chosen = picked(app.picks,n,side,item)
+        let blocked = for j in 0..std.num.min(n,turn) { if app.picks[j] == item { break true } } else { false }
+        let color = if chosen { LIGHT } else if blocked { DANGER } else if allowed { GOLD } else { MUTED }
+        c.f.gradient(box, if hover { 0x495c44 } else if allowed { 0x283b34 } else { 0x17211e },INK,0.98)
+        c.f.stroke(box,if hover { IVORY } else if chosen || blocked { color } else { BORDER },1.0)
+        let detail = match item {
+            .Troop(role) => {
+                c.f.image(role.portrait(f),rect(box.x+12.0,box.y+14.0,60.0,75.0),if allowed { 1.0 } else { 0.58 })
+                let stats = role.stats(f)
+                if hover { c.tip = .Some(Tip { title: role.title(f),body: "Damage ${stats.damage}    Armor ${stats.armor}    HP ${stats.hp}",price: stats.price, seconds: stats.seconds }) }
+                "Age ${stats.age}    •    Unit"
+            }
+            .Upgrade(t) => {
+                let data = t.details()
+                c.f.image(data.building.portrait(f),rect(box.x+12.0,box.y+18.0,60.0,65.0),0.7)
+                if hover { c.tip = .Some(Tip { title: t.title(f),body: t.description(f),price: data.price,seconds: data.seconds }) }
+                "Age ${data.age}    •    Research"
+            }
+        }
+        c.f.label(item.title(f),box.x+83.0,box.y+35.0,17.0,if allowed || chosen { IVORY } else { MUTED },1,150.0)
+        let text = if chosen { "Chosen" } else if blocked { "Banned" } else { detail.clone() }
+        c.f.label(text,box.x+83.0,box.y+66.0,13.0,color,0,148.0)
+    }
+    let last: Vec<str> = []
+    for i in 0..app.picks.len() {
+        if i < n || drafting_side(i,n) != side { continue }
+        last.push(app.picks[i].title(f))
+    }
+    c.header("YOUR DRAFT",rect(x,y+592.0,r.w-68.0,21.0))
+    c.f.label(if last.is_empty() { "No choices yet" } else { std.text.join(last,"    •    ") },center,y+647.0,19.0,GOLD,5,960.0)
+}

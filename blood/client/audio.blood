@@ -1,0 +1,198 @@
+namespace ovf
+
+/// Shared mono mixer. Both hosts request 24 kHz floating point PCM, no timing
+/// or playback state enters the simulation. The note stream is produced by
+/// this project's existing composer in scripts/blood/content.mjs.
+@derive(std.Json)
+pub struct Track {
+    name: str
+    mood: str
+    length: u64
+    // Repeated millisecond start, millisecond duration, pitch, level, voice.
+    notes: Vec<u64>
+}
+
+pub struct Voice {
+    instrument: u64
+    phase: f64 = 0.0
+    delta: f64
+    volume: f64
+    delay: u64
+    elapsed: u64 = 0
+    attack: u64
+    release: u64
+    duration: u64
+    decay: f64 = 1.0
+    noise: f64 = 0.0
+}
+pub struct Mixer {
+    tracks: Vec<Track> = []
+    voices: Vec<Voice> = []
+    rng: Random = Random { seed: 0x427c }
+    track: u64 = 99
+    cursor: u64 = 0
+    sample: u64 = 0
+    heard: u64 = 0
+    combat: u64 = 0
+    echo: Vec<f32> = []
+    head: u64 = 0
+}
+pub fn Mixer.load(mut m: Mixer, data: str) -> bool {
+    let tracks = std.json.decode<Vec<Track>>(data) ?? []
+    if tracks.len() != 31 { return false }
+    for track in tracks {
+        if track.length == 0 || track.length > 600000 || track.notes.len() % 5 != 0 { return false }
+        for i in 0..track.notes.len() / 5 {
+            let k = i * 5
+            if track.notes[k] > track.length + 100 || track.notes[k+1] > 600000 || track.notes[k+2] > 127
+                || track.notes[k+3] > 2000 || track.notes[k+4] > 6 { return false }
+        }
+    }
+    m.tracks = move tracks
+    m.echo = Vec.filled(7351, 0.0f32)
+    true
+}
+
+pub fn Mixer.start(mut m: Mixer, track: u64) {
+    if track == m.track { return }
+    m.cursor = 0
+    m.sample = 0
+    m.track = track
+    // Let sustained parts release into the new cue.
+    for v in mut m.voices {
+        if v.instrument <= 6 {
+            v.duration = std.num.min(v.duration, v.elapsed)
+            v.release = std.num.min(v.release, 4800u64)
+        }
+    }
+}
+
+priv fn Mixer.note(mut m: Mixer, instrument: u64, hz: f64, level: f64, hold: u64, delay: u64) {
+    if m.voices.len() >= 72 || level < 0.0001 { return }
+    let attack: u64 = match instrument { 0 => 3800, 1 => 1400, 2 => 860, 3 => 82, 4 => 56, _ => 18 }
+    let release: u64 = match instrument { 0 | 4 => 9400, 1 | 2 => 5500, 3 => 7400, _ => 800 }
+    let duration = if instrument >= 5 { minf(hold.to_f64(), 11000.0).to_u64() } else { hold }
+    let decay = match instrument {
+        3 => 0.9998, 4 => 0.99989, 5 => 0.99948, 6 => 0.9981, 7 => 0.9978, 8 => 0.9992,
+        9 => 0.99965, 10 => 0.99915, 11 => 0.99976, _ => 1.0
+    }
+    m.voices.push(Voice {
+        instrument, delta: hz * std.f64.TAU / 24000.0, volume: level, delay, duration, release, decay,
+        attack: std.num.min(attack, std.num.max(1u64, duration / 3))
+    })
+}
+
+priv fn Mixer.schedule(mut m: Mixer, count: u64) {
+    if m.track >= m.tracks.len() { return }
+    let n = m.track
+    let length = m.tracks[n].length * 24
+    if m.sample >= length {
+        if n < 30 && n % 5 >= 3 { return }
+        m.sample -= length
+        m.cursor = 0
+    }
+    while m.cursor < m.tracks[n].notes.len() {
+        let k = m.cursor
+        let start = m.tracks[n].notes[k] * 24
+        if start >= m.sample + count { break }
+        let delay = if start > m.sample { start - m.sample } else { 0 }
+        let hold = m.tracks[n].notes[k+1] * 24
+        let pitch = m.tracks[n].notes[k+2].to_f64()
+        let level = m.tracks[n].notes[k+3].to_f64() * 0.000066
+        let instrument = m.tracks[n].notes[k+4]
+        let hz = 440.0 * std.f64.exp2((pitch - 69.0) / 12.0)
+        m.note(instrument, hz, level, hold, delay)
+        m.cursor += 5
+    }
+    m.sample += count
+}
+
+priv fn Voice.render(mut v: Voice, mut output: [f32], mut rng: Random, gain: f64) {
+    let kind = v.instrument
+    let stop = v.duration + v.release
+    for i in 0..output.len() {
+        if v.delay > 0 { v.delay -= 1; continue }
+        if v.elapsed >= stop { break }
+        let t = v.elapsed.to_f64()
+        let env = if v.elapsed < v.attack { t / v.attack.to_f64() }
+                  else if v.elapsed < v.duration { 1.0 } else { (stop - v.elapsed).to_f64() / v.release.to_f64() }
+        let p = v.phase
+        let tone = p.sin()
+        let wave = match kind {
+            0 => 0.7 * tone + 0.28 * (p * 2.003).sin() + 0.2 * (p * 0.998).sin()
+            1 => 0.6 * tone + 0.34 * (p*2.0).sin() + 0.23 * (p*3.0).sin() + 0.1 * (p*4.0).sin()
+            2 => 0.85 * (p + 0.065 * (t * 0.00135).sin()).sin() + 0.11 * (p*2.0).sin()
+            3 => 0.8 * tone + 0.34 * (p*2.0).sin() + 0.16 * (p*3.0).sin()
+            4 => 0.73 * tone + 0.24 * (p*2.01).sin() + 0.14 * (p*3.83).sin()
+            5 => 1.2 * (p * 0.27 + 3.0 * (1.0 - 1.0 / (1.0 + t*0.01))).sin() + 0.12 * (rng.roll() - 0.5)
+            6 => 0.48 * (rng.roll() - 0.5) + 0.12 * (p * 3.7).sin()
+            7 => tone + 0.22 * (p*1.9).sin()
+            8 => 0.54 * tone + 0.31 * (p*2.93).sin() + 0.9 * (rng.roll()-0.5)
+            9 => {
+                v.noise += 0.08 * (rng.roll() * 2.0 - 1.0 - v.noise)
+                1.85 * v.noise + 0.53 * (p + 4.0 * (1.0 - 1.0/(1.0 + t*0.001))).sin()
+            }
+            10 => {
+                v.noise += 0.32 * (rng.roll() * 2.0 - 1.0 - v.noise)
+                v.noise + 0.27 * (p * 1.28).sin()
+            }
+            _ => (p + 2.0 * (p * 0.29).sin()).sin() * 0.55 + 0.18 * (p*1.7).sin()
+        }
+        output[i] += (wave * v.volume * env * gain).to_f32()
+        v.phase += v.delta
+        v.elapsed += 1
+        v.volume *= v.decay
+    }
+}
+
+priv fn Mixer.cues(mut m: Mixer, game: Game, side: u64, spectator: bool) {
+    if game.tick < m.heard { m.heard = 0; m.combat = 0 }
+    let played: u64 = 0
+    for event in game.events {
+        if event.tick < m.heard || (!spectator && !game.sees(side, event.at)) { continue }
+        if event.kind is .Hit | .Bolt | .Blast | .Warning { m.combat = game.tick + 8 * HZ }
+        if played >= 3 { continue }
+        let pitch = 0.85 + 0.3 * m.rng.roll()
+        match event.kind {
+            .Bolt => m.note(10, 520.0 * pitch, 0.064, 3700, 0)
+            .Hit => m.note(8, 193.0 * pitch, 0.085, 4600, 0)
+            .Death => m.note(9, 59.0 * pitch, 0.095, 7000, 0)
+            .Blast => m.note(9, 43.0 * pitch, 0.18, 9200, 0)
+            .Magic | .Heal => m.note(11, 480.0 * pitch, 0.067, 7300, 0)
+            .Build => m.note(8, 125.0, 0.12, 3800, 0)
+            .Gather => m.note(7, 218.0 * pitch, 0.035, 750, 0)
+            .Trained | .Research => m.note(11, 651.0, 0.085, 6500, 0)
+            _ => continue
+        }
+        played += 1
+    }
+    m.heard = game.tick + 1
+}
+
+pub fn Mixer.fill(mut m: Mixer, mut app: Client, mut output: [f32]) {
+    for sample in mut output { sample = 0.0 }
+    if app.profile.options.mute || m.tracks.is_empty() { app.sound = 0; return }
+    let menu = app.screen is .Menu | .Tournament | .Standings | .Community | .Honors | .Workshop | .Daily | .Rules | .Draft | .Lobby | .Roster | .Campaign | .Conquest | .Restoring || (app.screen is .Help | .Controls && app.back == .Menu)
+    let g = app.session.game
+    if !menu { m.cues(g, app.side, app.spectator()) }
+    let faction = g.faction(app.side)
+    let index: u64 = match faction { .Orcs => 0, .Fairies => 1, .Dwarves => 2, .Undead => 3, .Tideborn => 4, .Automata => 5 }
+    let mood: u64 = if g.over() { if g.winner == g.team(app.side) { 3 } else { 4 } }
+        else if g.tick < m.combat { 2 }
+        else if g.tick < m.combat + 12 * HZ && m.combat > 0 { 1 } else { 0 }
+    m.start(if menu { 30 } else { index * 5 + mood })
+    if app.sound != 0 { m.note(7, if app.sound == 1 { 570.0 } else { 138.0 }, 0.08, 1400, 0); app.sound = 0 }
+    m.schedule(output.len())
+    for voice in mut m.voices {
+        let gain = if voice.instrument <= 6 { app.profile.options.music } else { app.profile.options.effects }
+        voice.render(mut output, mut m.rng, gain.to_f64()/100.0)
+    }
+    m.voices.retain({ v => v.elapsed < v.duration + v.release && v.volume > 0.00001 })
+    for sample in mut output {
+        let echo = m.echo[m.head]
+        m.echo[m.head] = sample + echo * 0.29f32
+        let value = sample + echo * 0.15f32
+        sample = value / (1.0f32 + value.abs())
+        m.head = (m.head + 1) % m.echo.len()
+    }
+}

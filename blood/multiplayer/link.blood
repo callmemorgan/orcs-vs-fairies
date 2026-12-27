@@ -1,0 +1,170 @@
+namespace ovf
+
+pub struct Link {
+    available: bool = false
+    active: bool = false
+    watching: bool = false
+    pending: bool = false
+    recent: bool = false
+    format: Format = .Duel
+    ranked: bool = false
+    settings: bool = false
+    stock: Supply = .Standard
+    ban: Restriction = .Open
+    leaderboard: Option<Leaderboard> = .None
+    objective: Mode = .Annihilation
+    digits: str = ""
+    code: u64 = 0
+    players: Vec<Faction> = []
+    outbox: Vec<Request> = []
+}
+
+pub fn Link.leave(mut link: Link) {
+    if link.pending || link.active {
+        link.outbox.clear()
+        link.outbox.push(Request { kind: "leave" })
+    }
+    link.pending = false
+    link.active = false
+    link.watching = false
+    link.code = 0
+    link.players.clear()
+}
+
+pub fn Client.online_order(mut app: Client, move order: Command) -> bool {
+    if app.link.outbox.len() >= 32 { app.notice("Waiting for the other players."); return false }
+    app.link.outbox.push(Request { kind: "order", order: .Some(move order) })
+    true
+}
+
+pub fn Client.lobby_click(mut app: Client, action: Click) {
+    if !app.link.available { app.notice("Run the multiplayer server to play online."); return }
+    if action == .Leave {
+        app.link.leave()
+        app.screen = .Menu
+        return
+    }
+    if app.link.pending || app.link.active { return }
+    if action == .Standings {
+        app.back = app.screen
+        app.screen = .Standings
+        app.link.leaderboard = .None
+        app.link.outbox.push(Request { kind: "ladder" })
+        return
+    }
+    if action is .Season(previous) {
+        if app.link.leaderboard is .Some(board) {
+            let month = if previous { board.earlier.clone() } else { board.later.clone() }
+            if !month.is_empty() { app.link.outbox.push(Request { kind: "ladder",month }) }
+        }
+        return
+    }
+    let f = app.setup.seats[0].faction
+    match action {
+        .Lobby => { app.screen = .Lobby; app.link.digits = ""; app.link.settings = false }
+        .LobbyRules => app.link.settings = !app.link.settings
+        .Stock => app.link.stock = match app.link.stock { .Standard => .Rich, .Rich => .Lean, .Lean => .Standard }
+        .Ban => app.link.ban = match app.link.ban {
+            .Open => .NoCavalry, .NoCavalry => .NoSiege, .NoSiege => .NoHeroes, .NoHeroes => .Infantry, .Infantry => .Open
+        }
+        .Ranked => {
+            app.link.ranked = !app.link.ranked
+            app.link.settings = false
+            if app.link.ranked { app.link.format = .Duel }
+        }
+        .GameType => app.link.format = match app.link.format {
+            .Duel => .Cooperative, .Cooperative => .Pairs, .Pairs => .Free, .Free => .Stand, .Stand => .Duel
+        }
+        .WinRule => app.link.objective = match app.link.objective {
+            .Annihilation => .Hill, .Hill => .Relics, _ => .Annihilation
+        }
+        .Digit(n) => {
+            if n == 10 { app.link.digits = "" }
+            else if n < 10 && app.link.digits.len() < 6 { app.link.digits.push_byte(('0' + n.to_u8()) & 127) }
+        }
+        .Host => {
+            let config = Challenge {
+                seed: app.setup.seed, width: app.setup.width, biome: app.setup.biome, mode: app.link.objective,
+                format: app.link.format, field: app.setup.field, rival: app.setup.seats[1].faction,
+                difficulty: app.setup.seats[1].difficulty, age: app.setup.age, friendly: app.setup.friendly_fire,
+                stock: app.link.stock, ban: app.link.ban
+            }
+            if app.link.ranked { config = Challenge { ranked: true } }
+            app.link.outbox.push(Request { kind: "create", ranked: config.ranked, faction: f, challenge: .Some(config) })
+            app.link.pending = true
+        }
+        .Join | .Watch => {
+            let code = std.num.parse_u64(app.link.digits) ?? 0
+            if code < 100000 || code > 999999 { app.notice("Enter the six-digit room number."); return }
+            app.link.outbox.push(Request { kind: if action == .Join { "join" } else { "watch" }, ranked: action == .Join && app.link.ranked, faction: f, code })
+            app.link.pending = true
+        }
+        _ => ()
+    }
+}
+
+pub fn Client.disconnected(mut app: Client, message: str) {
+    if !app.link.active && !app.link.pending { return }
+    app.link.leave()
+    app.screen = .Lobby
+    app.notice(message.clone())
+}
+
+/// Local input never modifies an online game. Both the sender and the other
+/// players advance from the server's ordered stream, including on hidden tabs.
+pub fn Client.receive(mut app: Client, move event: Broadcast) -> bool {
+    if event.kind == "available" { app.link.available = true; return true }
+    if event.kind == "closed" { app.disconnected(event.text); return true }
+    if event.kind == "error" {
+        if app.link.pending { app.disconnected(event.text) }
+        else if app.link.active { app.notice(move event.text); app.sound = 2 }
+        return true
+    }
+    if event.kind == "notice" { if app.link.active { app.notice(move event.text) }; return true }
+    if event.kind == "waiting" && app.link.pending {
+        app.link.code = event.code
+        app.link.players = move event.players
+        app.link.format = event.format
+        return true
+    }
+    if event.kind == "watch" && app.link.pending {
+        let recording = Session.open(event.text,false)
+        let .Some(session) = move recording else { return false }
+        app.play(move session)
+        app.link.pending = false
+        app.link.active = true
+        app.link.recent = true
+        app.link.watching = true
+        app.link.code = event.code
+        app.notice("Live spectator    •    Select an army banner to change viewpoint")
+        return true
+    }
+    if event.kind == "start" && app.link.pending {
+        let .Some(setup) = move event.setup else { return false }
+        if !setup.valid() || setup.mission.is_some() || event.side >= setup.seats.len() || setup.seats[event.side].control != .External { return false }
+        let session = Session.start(setup)
+        app.play(move session)
+        app.side = event.side
+        app.camera.focus = app.session.game.land.starts[app.side]
+        app.link.pending = false
+        app.link.active = true
+        app.link.recent = true
+        app.link.code = event.code
+        app.notice("You are player ${app.side + 1}    •    Team ${app.session.game.team(app.side) + 1}")
+        return true
+    }
+    if !app.link.active { return true }
+    if event.kind == "order" {
+        let .Some(order) = move event.order else { return false }
+        if event.tick != app.session.game.tick || app.session.send(event.side, move order) != .Ok { return false }
+        if app.screen == .Boons && app.session.game.goals.offer.is_empty() { app.screen = .Battle }
+        if event.side == app.side { app.sound = 1 }
+        return true
+    }
+    if event.kind != "step" || event.tick != app.session.game.tick + 1 { return false }
+    app.session.step()
+    if event.checksum is .Some(hash) && app.session.game.checksum() != hash { return false }
+    app.after_step()
+    if app.session.done() { app.link.active = false; app.link.code = 0; app.link.outbox.clear() }
+    true
+}

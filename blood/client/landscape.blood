@@ -1,0 +1,142 @@
+namespace ovf
+
+/// Terrain is rasterized once per level. Fine details are stamped from the
+/// original terrain sheet at native resolution, independently of the wash.
+@overflow(wrap)
+priv fn hash2(x: u32, y: u32, seed: u32) -> u32 {
+    let v = (x * 374761393) ^ (y * 668265263) ^ (seed * 2147483629)
+    v = (v ^ (v >> 13)) * 1274126177
+    v ^ (v >> 16)
+}
+
+priv fn smooth(x: f64) -> f64 { x * x * (3.0 - 2.0 * x) }
+priv fn noise(x: f64, y: f64, salt: u32) -> f64 {
+    let ix = x.to_u32()
+    let iy = y.to_u32()
+    let tx = smooth(x.fract())
+    let ty = smooth(y.fract())
+    let a = hash2(ix, iy, salt).to_f64() * (1.0 - tx) + hash2(ix+1, iy, salt).to_f64() * tx
+    let b = hash2(ix, iy+1, salt).to_f64() * (1.0 - tx) + hash2(ix+1, iy+1, salt).to_f64() * tx
+    (a * (1.0 - ty) + b * ty) / 4294967295.0
+}
+
+priv fn ground_color(t: Terrain, under: bool) -> u32 {
+    if under { return if t == .Rock { 0x373e42 } else { 0x756451 } }
+    match t {
+        .Grass => 0x838b4f, .Road => 0xbda06b, .Sand => 0xd5a968, .Snow => 0xc0cdcc,
+        .Forest => 0x475e36, .Mud => 0x876740, .Rock => 0x737655,
+        .Shallows => 0x6db5b4, .Water | .Bridge => 0x438496, .Ice => 0x94c6cc
+    }
+}
+
+priv fn Land.sample(map: Land, x: f64, y: f64, level: u64, salt: u32) -> u32 {
+    let w = map.width
+    let upper = (w - 1).to_f64()
+    let nx = noise(x * 2.0, y * 2.0, salt)
+    let ny = noise(x * 1.7 + 12.0, y * 1.7, salt ^ 19)
+    let px = clamp(x - 0.5 + (nx - 0.5) * 0.34, 0.0, upper)
+    let py = clamp(y - 0.5 + (ny - 0.5) * 0.34, 0.0, upper)
+    let ix = px.to_u64()
+    let iy = py.to_u64()
+    let a = (level * w + iy) * w + ix
+    let b = if ix < w - 1 { a+1 } else { a }
+    let c = if iy < w - 1 { a+w } else { a }
+    let d = if iy < w - 1 { b+w } else { b }
+    let tx = smooth(clamp(px.fract() * 1.55 - 0.275, 0.0, 1.0))
+    let ty = smooth(clamp(py.fract() * 1.55 - 0.275, 0.0, 1.0))
+    let ground = map.ground[a]
+    let color = ground_color(ground, level == 1)
+    if ground != map.ground[b] || ground != map.ground[c] || ground != map.ground[d] {
+        let top = tint(color, ground_color(map.ground[b], level == 1), tx)
+        let bottom = tint(ground_color(map.ground[c], level == 1), ground_color(map.ground[d], level == 1), tx)
+        color = tint(top, bottom, ty)
+        let water: f64 = 0.0
+        if map.ground[a] is .Water | .Bridge | .Shallows { water += (1.0-tx)*(1.0-ty) }
+        if map.ground[b] is .Water | .Bridge | .Shallows { water += tx*(1.0-ty) }
+        if map.ground[c] is .Water | .Bridge | .Shallows { water += (1.0-tx)*ty }
+        if map.ground[d] is .Water | .Bridge | .Shallows { water += tx*ty }
+        if water > 0.25 && water < 0.7 { color = tint(color, 0xffebbc, 0.5 * (1.0 - (water - 0.47).abs() * 4.2)) }
+    }
+    let broad = noise(x * 0.32, y * 0.32, salt ^ 0xf8) - 0.5
+    let fine = noise(x * 5.0, y * 5.0, salt ^ 0x444) - 0.5
+    let light = broad * 0.31 + (nx + ny - 1.0) * 0.084 + fine * 0.085 + map.height[a].to_f64() * 0.08
+    if light > 0.0 { tint(color, 0xffe7a1, light) } else { tint(color, 0x1e4330, -light) }
+}
+
+priv fn paint_land(map: Land, level: u64, seed: u32, width: u64, height: u64) -> Vec<u8> {
+    let pixels = Vec.zeroed_u8(width * height * 4)
+    let w = map.width.to_f64()
+    for j in 0..height {
+        let row = (j.to_f64() + 0.5) / height.to_f64() * w
+        let span = minf(row, w - row) * width.to_f64() / w
+        for i in (width.to_f64() * 0.5 - span).ceil().to_u64()..(width.to_f64() * 0.5 + span).to_u64() {
+            let col = ((i.to_f64() + 0.5) / width.to_f64() - 0.5) * w
+            let color = map.sample(row + col, row - col, level, seed)
+            let offset = (j * width + i) * 4
+            pixels[offset] = (color >> 16).to_u8()
+            pixels[offset+1] = (color >> 8).to_u8()
+            pixels[offset+2] = color.to_u8()
+            pixels[offset+3] = 255
+        }
+    }
+    pixels
+}
+
+@overflow(wrap)
+priv fn cache_key(land: Land, level: u64, seed: u32) -> u64 {
+    let h = seed.to_u64() + level + 1
+    let area = land.width * land.width
+    for i in level * area..(level + 1) * area {
+        h = (h ^ (land.ground[i].color().to_u64() + land.height[i].to_u64())) * 1099511628211
+    }
+    h | 1
+}
+pub fn landscape(app: Client, mut c: Canvas) {
+    let map = app.session.game.land
+    let level = app.camera.focus.level
+    let seed = app.session.game.setup.seed
+    let center = app.project(map.center(), c)
+    let z = app.camera.zoom
+    let width = map.width * 24
+    let height = map.width * 12
+    let span = map.width.to_f64() * z
+    let r = rect(center.x - span * 32.0, center.y - span * 16.0, span * 64.0, span * 32.0)
+    let key = cache_key(map, level, seed)
+    if key != c.ground_key {
+        let image = paint_land(map, level, seed, width, height)
+        c.f.landscape(r, width, height, image)
+        c.ground_key = key
+    } else { c.f.landscape(r, width, height, []) }
+}
+
+priv fn decoration(terrain: Terrain, variation: u64, under: bool) -> u64 {
+    if under { return 10 + (variation % 3) }
+    match terrain {
+        .Sand => 18 + variation % 4
+        .Mud => if variation % 2 == 0 { 1 } else { 7 }
+        .Snow => if variation % 3 == 0 { 23 } else { 22 }
+        .Forest => 6 + variation % 3
+        _ => match variation % 19 {
+            0 | 1 | 2 | 3 => 0, 4 | 5 => 1, 6 | 7 | 8 => 2, 9 => 3, 10 => 4,
+            11 => 5, 12 => 6, 13 => 9, 14 => 11, 15 => 12, 16 => 25, 17 => 27, _ => 29
+        }
+    }
+}
+pub fn dressing(mut f: Frame, p: Point, t: Terrain, z: f64, variant: u64, under: bool) {
+    let sheet = "/assets/terrain-sheet.webp"
+    if t == .Rock || t == .Forest {
+        let slot: u64 = if t == .Rock { if variant % 3 == 0 { 15 } else { 20 + variant % 2 } } else { 16 + variant % 4 }
+        let size = z * (0.87 + (variant % 7).to_f64() * 0.055)
+        let src = rect((slot % 8).to_f64() * 144.0, (slot / 8).to_f64() * 144.0, 144.0, 144.0)
+        f.crop(sheet, rect(p.x - 36.0 * size, p.y - 48.0 * size, 72.0 * size, 72.0 * size), src, 1.0)
+    } else if t == .Bridge {
+        f.image("/assets/tile-bridge.webp", rect(p.x - 33.0*z, p.y - 45.0*z, 66.0*z, 66.0*z), 1.0)
+    } else if !(t is .Water | .Shallows | .Ice) && variant % 5 <= 1 && (under || t != .Road) {
+        let slot = decoration(t, variant / 5, under)
+        let size = z * (0.67 + (variant % 11).to_f64() * 0.055)
+        let x = p.x + ((variant % 7).to_f64() - 3.0) * 3.0 * z
+        let y = p.y + ((variant % 13).to_f64() - 6.0) * z
+        let src = rect((slot % 12).to_f64() * 96.0, 460.0 + (slot / 12).to_f64() * 64.0, 96.0, 64.0)
+        f.crop(sheet, rect(x - 24.0 * size, y - 24.0 * size, 48.0 * size, 32.0 * size), src, 0.96)
+    }
+}

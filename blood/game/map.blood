@@ -1,0 +1,353 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Terrain { Grass, Road, Mud, Shallows, Water, Rock, Bridge, Sand, Snow, Forest, Ice }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Biome { Classic, Temperate, Desert, Marsh, Snow, Forest }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Resource { Wood, Ore, Crystal }
+@derive(Copy, Show, std.Json)
+pub struct Deposit {
+    pos: Point
+    kind: Resource
+    amount: f64
+    maximum: f64
+}
+
+@derive(std.Json)
+pub struct Land {
+    width: u64
+    biome: Biome = .Classic
+    ground: Vec<Terrain>
+    height: Vec<u8>
+    starts: Vec<Point> = []
+    nodes: Vec<Deposit> = []
+    passages: Vec<Point> = []
+}
+
+pub fn Terrain.walkable(t: Terrain) -> bool { !(t is .Water | .Rock | .Forest) }
+pub fn Terrain.buildable(t: Terrain) -> bool { t is .Grass | .Road | .Sand | .Snow }
+pub fn Terrain.speed(t: Terrain, tide: bool) -> f64 {
+    match t {
+        .Grass | .Bridge => 1.0
+        .Road => 1.15
+        .Mud => if tide { 1.1 } else { 0.72 }
+        .Shallows => if tide { 1.1 } else { 0.65 }
+        .Sand => 0.84
+        .Snow => 0.8
+        .Ice => 1.05
+        _ => 0.0
+    }
+}
+
+pub fn Land.inside(map: Land, p: Point) -> bool {
+    p.in_map(map.width) && p.level < map.ground.len() / (map.width * map.width)
+}
+pub fn Land.terrain(map: Land, p: Point) -> Terrain {
+    if map.inside(p) { map.ground[p.tile(map.width)] } else { .Rock }
+}
+pub fn Land.elevation(map: Land, p: Point) -> f64 {
+    if map.inside(p) { map.height[p.tile(map.width)].to_f64() } else { 0.0 }
+}
+pub fn Land.center(map: Land) -> Point { point(0.5, 0.5).scale(map.width.to_f64()) }
+pub fn Land.empty(width: u64) -> Land {
+    Land { width, ground: Vec.filled(width * width, Terrain.Grass), height: Vec.filled(width * width, 0u8) }
+}
+pub fn Land.deposit(mut map: Land, p: Point, kind: Resource, amount: f64) {
+    map.nodes.push(Deposit { pos: p, kind, amount, maximum: amount })
+}
+
+priv fn Land.mirror(map: Land, p: Point) -> Point {
+    point(map.width.to_f64() - p.x, map.width.to_f64() - p.y)
+}
+priv fn Land.set(mut map: Land, i: u64, t: Terrain, paired: bool) {
+    map.ground[i] = t
+    if paired { map.ground[map.width * map.width - 1 - i] = t }
+}
+
+/// Paired patches deliberately include the border. Multiplayer and cave carving
+/// leave the one-tile rock rim intact. A road painted on water becomes a bridge.
+pub fn Land.paint(mut map: Land, p: Point, rx: f64, ry: f64, t: Terrain, paired: bool) {
+    let margin: u64 = if paired { 0 } else { 1 }
+    let left = std.num.max(margin, (p.x - rx).floor().to_u64())
+    let top = std.num.max(margin, (p.y - ry).floor().to_u64())
+    let right = std.num.min(map.width - margin, (p.x + rx).ceil().to_u64())
+    let bottom = std.num.min(map.width - margin, (p.y + ry).ceil().to_u64())
+    for y in top..bottom {
+        for x in left..right {
+            let d = point(x.to_f64() + 0.5, y.to_f64() + 0.5).minus(p)
+            let inside = if rx == ry && (!paired || t is .Road) { d.length() <= rx }
+                         else { sq(d.x / rx) + sq(d.y / ry) <= 1.0 }
+            if !inside { continue }
+            let i = (p.level * map.width + y) * map.width + x
+            let crossing = t is .Road && map.ground[i] is .Water | .Shallows | .Bridge
+            map.set(i, if crossing { .Bridge } else { t }, paired)
+        }
+    }
+}
+
+pub fn Land.road(mut map: Land, a: Point, b: Point, r: f64, paired: bool) {
+    let steps = (a.distance(b) * (if a.level == 0 { 3.0 } else { 2.0 })).ceil().to_u64()
+    for i in 0..=steps {
+        let p = a.lerp(b, i.to_f64() / std.num.max(1u64, steps).to_f64())
+        map.paint(p, r, r, .Road, paired)
+    }
+}
+
+priv fn Land.pair(mut map: Land, a: Point, kind: Resource, amount: f64) -> bool {
+    let b = map.mirror(a)
+    if a.distance(b) < 2.2 { return false }
+    for node in map.nodes {
+        if node.pos.distance(a) < 2.05 || node.pos.distance(b) < 2.05 { return false }
+    }
+    map.deposit(a, kind, amount)
+    map.deposit(b, kind, amount)
+    map.paint(a, 1.75, 1.75, .Grass, true)
+    true
+}
+
+pub fn Land.reserves(mut map: Land, start: Point, paired: bool) {
+    let dir = if start.y < map.width.to_f64() / 2.0 { 1.0 } else { -1.0 }
+    let cluster: [(f64, f64, Resource, f64); 6] = [
+        (-4.0, 4.0, .Wood, 2600.0), (-2.0, 6.0, .Wood, 2600.0), (-5.0, 1.0, .Wood, 2600.0),
+        (5.0, -3.0, .Ore, 2800.0), (6.0, 0.0, .Ore, 2800.0), (5.0, 4.0, .Crystal, 180.0)
+    ]
+    for (dx, dy, kind, amount) in cluster {
+        let p = start.plus(point(dx * dir, dy * dir))
+        if paired { let _ = map.pair(p, kind, amount) }
+        else {
+            map.deposit(p, kind, amount)
+            map.paint(p, 1.75, 1.75, .Grass, false)
+        }
+    }
+}
+
+priv fn Land.branch(mut map: Land, p: Point) {
+    let best = 1.0e12
+    let nearest = p
+    for i in 0..map.ground.len() {
+        if !(map.ground[i] is .Road | .Bridge) { continue }
+        let q = tile_center(i, map.width)
+        let d = p.distance(q)
+        if d < best { nearest = q; best = d }
+    }
+    if best < 1.0e12 { map.road(p, nearest, 1.1, true) }
+}
+
+priv fn Land.shore(mut map: Land) {
+    let before = map.ground.clone()
+    let w = map.width
+    for i in 0..before.len() {
+        if before[i] != .Water { continue }
+        if i % w == 0 || i % w == w - 1 || i < w || i >= w * (w - 1)
+            || before[i-1] != .Water || before[i+1] != .Water
+            || before[i-w] != .Water || before[i+w] != .Water {
+            map.set(i, .Shallows, true)
+        }
+    }
+}
+
+/// Map version 2. The order of the random draws and paint operations is part
+/// of the seed contract shared with the browser game.
+priv fn duel(seed: u32, width: u64) -> Land {
+    let rng = Random { seed }
+    let map = Land.empty(width)
+    let w = width.to_f64()
+    let base = if width == 36 { 7.5 } else { 8.5 }
+    let start = point(base, base)
+    let end = map.mirror(start)
+    map.starts = [start, end]
+    for _ in 0..(w * 0.42).round().to_u64() {
+        let x = 3.0 + rng.roll() * (w - 6.0)
+        let y = 3.0 + rng.roll() * (w - 6.0)
+        let roll = rng.roll()
+        let rx = 1.5 + rng.roll() * 3.5
+        let ry = 1.5 + rng.roll() * 3.5
+        let t: Terrain = if roll < 0.42 { .Water } else if roll < 0.7 { .Mud } else { .Rock }
+        map.paint(point(x, y), rx, ry, t, true)
+    }
+    map.shore()
+    let center = map.center()
+    let bend_x = w * (0.32 + rng.roll() * 0.08)
+    let bend = point(bend_x, w * (0.32 + rng.roll() * 0.08))
+    map.road(start, bend, 1.65, true)
+    map.road(bend, center, 1.65, true)
+    let flank_x = w * (0.19 + rng.roll() * 0.08)
+    let flank = point(flank_x, w * (0.58 + rng.roll() * 0.09))
+    let other = map.mirror(flank)
+    map.road(start, flank, 1.2, true)
+    map.road(flank, other, 1.2, true)
+    map.paint(start, 8.1, 8.1, .Grass, true)
+    map.reserves(start, true)
+    let clusters: u64 = match width { 36 => 2, 48 => 3, 64 => 5, _ => 8 }
+    for i in 0..clusters {
+        let t = 0.42 + i.to_f64() / (clusters - 1).to_f64() * 0.45
+        let midpoint = start.lerp(center, t)
+        let x = (midpoint.x + (rng.roll() - 0.5) * 10.0).floor() + 0.5
+        let y = (midpoint.y + (rng.roll() - 0.5) * 10.0).floor() + 0.5
+        let cluster: [(f64, f64, Resource, f64); 3] = [
+            (-2.0, 0.0, .Wood, 3000.0), (0.0, 2.0, .Ore, 2200.0), (2.0, 0.0, .Crystal, 400.0)
+        ]
+        for (dx, dy, kind, amount) in cluster {
+            let q = point(clamp(x + dx, 2.5, w - 2.5), clamp(y + dy, 2.5, w - 2.5))
+            if q.distance(start) >= 7.0 && q.distance(end) >= 7.0 && map.pair(q, kind, amount) { map.branch(q) }
+        }
+    }
+    if width >= 64 {
+        let camps: Vec<Point> = [point(w * 0.23, w * 0.58).center()]
+        if width == 88 { camps.push(point(w * 0.18, w * 0.37).center()) }
+        for camp in camps {
+            map.paint(camp, 6.0, 6.0, .Grass, true)
+            map.road(camp, flank, 1.3, true)
+            let _ = map.pair(camp.plus(point(-4.0, -2.0)), .Wood, 4000.0)
+            let _ = map.pair(camp.plus(point(4.0, -2.0)), .Ore, 3500.0)
+            let _ = map.pair(camp.plus(point(0.0, 4.0)), .Crystal, 750.0)
+        }
+    }
+    for i in 0..width {
+        map.set(i, .Rock, true)
+        map.set(i * width, .Rock, true)
+    }
+    map
+}
+
+/// Fixed directions make the half-tile rounding of the opening slots portable.
+priv fn start_directions(count: u64) -> Vec<Point> {
+    match count {
+        3 => [
+            point(-0.7071067811865476, -0.7071067811865476), point(0.9659258262890683, -0.25881904510252074),
+            point(-0.25881904510252074, 0.9659258262890683),
+        ]
+        4 => [
+            point(-0.7071067811865476, -0.7071067811865476), point(0.7071067811865476, -0.7071067811865476),
+            point(0.7071067811865476, 0.7071067811865476), point(-0.7071067811865476, 0.7071067811865476),
+        ]
+        5 => [
+            point(-0.7071067811865476, -0.7071067811865476), point(0.45399049973954686, -0.8910065241883678),
+            point(0.9876883405951378, 0.15643446504023087), point(0.15643446504023087, 0.9876883405951378),
+            point(-0.8910065241883678, 0.45399049973954686),
+        ]
+        6 => [
+            point(-0.7071067811865476, -0.7071067811865476), point(0.25881904510252074, -0.9659258262890683),
+            point(0.9659258262890683, -0.25881904510252074), point(0.7071067811865476, 0.7071067811865476),
+            point(-0.25881904510252074, 0.9659258262890683), point(-0.9659258262890683, 0.25881904510252074),
+        ]
+        7 => [
+            point(-0.7071067811865476, -0.7071067811865476), point(0.11196447610330791, -0.9937122098932426),
+            point(0.8467241992282842, -0.5320320765153366), point(0.9438833303083676, 0.33027906195516704),
+            point(0.33027906195516704, 0.9438833303083676), point(-0.5320320765153366, 0.8467241992282842),
+            point(-0.9937122098932426, 0.11196447610330791),
+        ]
+        8 => [
+            point(-0.7071067811865476, -0.7071067811865476), point(0.0, -1.0),
+            point(0.7071067811865476, -0.7071067811865476), point(1.0, 0.0),
+            point(0.7071067811865476, 0.7071067811865476), point(0.0, 1.0),
+            point(-0.7071067811865476, 0.7071067811865476), point(-1.0, 0.0),
+        ]
+        _ => []
+    }
+}
+
+priv fn Land.team_layout(mut map: Land, count: u64) {
+    let c = map.center()
+    let radius = c.x - 10.5
+    let starts: Vec<Point> = []
+    for d in start_directions(count) { starts.push(c.plus(d.scale(radius)).center()) }
+    map.nodes.clear()
+    for i in 0..count {
+        map.road(starts[i], c, 1.8, false)
+        map.road(starts[i], starts[(i + 1) % count], 1.8, false)
+    }
+    map.paint(c, 7.0, 7.0, .Grass, false)
+    for start in starts { map.paint(start, 8.1, 8.1, .Grass, false) }
+    for start in starts { map.reserves(start, false) }
+    for start in starts {
+        let v = start.minus(c)
+        let n = v.length()
+        let unit = point(v.x / n, v.y / n)
+        let tangent = point(-unit.y, unit.x)
+        let camp = c.plus(unit.scale(radius).scale(0.42))
+        map.road(camp, c, 1.5, false)
+        map.paint(camp, 4.5, 4.5, .Grass, false)
+        let resources: [(f64, f64, Resource, f64); 3] = [
+            (0.0, -2.5, .Wood, 4000.0), (0.0, 2.5, .Ore, 3500.0), (2.5, 0.0, .Crystal, 750.0)
+        ]
+        for (outward, across, kind, amount) in resources {
+            let p = camp.plus(unit.scale(outward)).plus(tangent.scale(across))
+            map.road(p, camp, 1.3, false)
+            map.deposit(p, kind, amount)
+            map.paint(p, 1.75, 1.75, .Grass, false)
+        }
+    }
+    map.starts = move starts
+}
+
+@overflow(wrap)
+priv fn forest_noise(seed: u32, index: u64) -> u32 {
+    ((seed ^ index.to_u32() ^ 0x913dba12) * 0x85ebca6b) % 100
+}
+
+priv fn Land.grade(mut map: Land, seed: u32, biome: Biome) {
+    map.biome = biome
+    let kind: Terrain = match biome { .Desert => .Sand, .Snow => .Snow, .Marsh => .Mud, _ => .Grass }
+    let width = map.width
+    let n = width * width
+    let ridge = point(0.35, 0.65).scale(width.to_f64())
+    let other = point(ridge.y, ridge.x)
+    for i in 0..n {
+        if map.ground[i] != .Grass { continue }
+        let p = tile_center(i, width)
+        if map.starts.find_index({ q => q.distance(p) < 8.4 }).is_some() { continue }
+        if biome == .Forest && forest_noise(seed, std.num.min(i, n - i - 1)) < 24
+            && map.nodes.find_index({ node => node.pos.distance(p) < 2.0 }).is_none() {
+            map.ground[i] = .Forest
+        } else {
+            map.ground[i] = kind
+            let d = minf(p.distance(ridge), p.distance(other))
+            map.height[i] = clamp((2.3 - d / 5.0).floor(), 0.0, 2.0).to_u8()
+        }
+    }
+    for _ in 0..3 {
+        let old = map.height.clone()
+        for i in width..n - width {
+            if !map.ground[i].walkable() { continue }
+            for j in [i - 1, i + 1, i - width, i + width] {
+                if map.ground[j].walkable() { map.height[i] = std.num.min(map.height[i], old[j] + 1) }
+            }
+        }
+    }
+}
+
+priv fn Land.caverns(mut map: Land) {
+    let width = map.width
+    let c = map.center().center().on(1)
+    for _ in 0..width * width { map.ground.push(.Rock); map.height.push(0) }
+    map.paint(c, 8.0, 8.0, .Road, false)
+    for i in 0..map.starts.len() {
+        let start = map.starts[i]
+        let entry = start.plus(point(0.0, if start.y < c.y { 5.0 } else { -5.0 })).center()
+        map.passages.push(entry)
+        let tile = entry.tile(width)
+        for row in [tile - width, tile, tile + width] {
+            for j in row - 1..=row + 1 { map.ground[j] = .Road }
+        }
+        map.paint(entry.on(1), 3.0, 3.0, .Road, false)
+        map.road(entry.on(1), c, 1.8, false)
+    }
+    map.deposit(c.plus(point(0.0, -5.0)), .Crystal, 1800.0)
+    map.deposit(c.plus(point(-4.0, 4.0)), .Ore, 3600.0)
+    map.deposit(c.plus(point(4.0, 4.0)), .Wood, 3000.0)
+}
+
+pub fn generate_map(seed: u32, size: u64, count: u64, biome: Biome) -> Land
+    requires count >= 1 && count <= 8 && (size == 36 || size == 48 || size == 64 || size == 88) {
+    let width = if count > 4 { 88 } else if count > 2 { std.num.max(64u64, size) } else { size }
+    let map = duel(seed, width)
+    if count == 1 { map.starts.truncate(1) }
+    if count > 2 { map.team_layout(count) }
+    if biome != .Classic {
+        map.grade(seed, biome)
+        map.caverns()
+    }
+    map
+}

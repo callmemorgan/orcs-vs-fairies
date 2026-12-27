@@ -1,0 +1,198 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Victory { Skirmish, Hold, Reach, Defeat, Clear }
+@derive(Copy, std.Json)
+pub struct Placement { pos: Point, role: Role, side: u64 }
+@derive(Copy, std.Json)
+pub struct Incident { pos: Point, side: u64, seconds: u64, role: Role, count: u64 }
+@derive(std.Json)
+pub struct Project {
+    format: str = "ovf-blood-scenario"
+    version: u64 = 1
+    title: str
+    seed: u32
+    land: Land
+    faction: Faction
+    rival: Faction
+    goal: Victory = .Skirmish
+    destination: Point = Point {}
+    duration: u64 = 120
+    troops: Vec<Placement> = []
+    events: Vec<Incident> = []
+}
+
+pub fn Project.new(seed: u32, f: Faction, rival: Faction) -> Project {
+    let map = generate_map(seed,36,2,.Classic)
+    let flag = map.starts[1].plus(point(-3.0,0.0))
+    Project { title: "Elderwood $seed", seed, land: map, faction: f, rival, destination: flag }
+}
+
+pub fn Victory.title(v: Victory) -> str {
+    match v {
+        .Skirmish => "Skirmish against AI", .Hold => "Survive the clock", .Reach => "Reach the flag",
+        .Defeat => "Defeat their commander", .Clear => "Defeat all enemies"
+    }
+}
+pub fn Victory.next(v: Victory) -> Victory {
+    match v { .Skirmish => .Reach, .Reach => .Hold, .Hold => .Defeat, .Defeat => .Clear, .Clear => .Skirmish }
+}
+
+pub fn Land.custom_valid(map: Land, count: u64) -> bool {
+    let w = map.width
+    if !(w == 36 || w == 48 || w == 64 || w == 88) || map.starts.len() != count || map.nodes.len() > 2048
+        || map.passages.len() > 64 || map.height.len() != map.ground.len() { return false }
+    let levels: u64 = if map.passages.is_empty() { 1 } else { 2 }
+    if map.ground.len() != w*w*levels { return false }
+    for h in map.height { if h > 3 { return false } }
+    for p in map.starts {
+        let high = w.to_f64()-4.0
+        if p.level != 0 || !map.inside(p) || p.x < 4.0 || p.y < 4.0 || p.x >= high || p.y >= high { return false }
+    }
+    for p in map.passages {
+        if p.level != 0 || !map.inside(p) || !map.terrain(p).walkable() || !map.terrain(p.on(1)).walkable() { return false }
+    }
+    for node in map.nodes {
+        if !map.inside(node.pos) || node.amount <= 0.0 || node.maximum < node.amount
+            || !node.maximum.is_finite() || node.maximum > 1.0e6 { return false }
+    }
+    true
+}
+
+/// The editor checks the walkable component before launch, including deposits
+/// which block movement. Partial edits may still be saved for later repair.
+pub fn Land.connected(map: Land, from: Point, to: Point) -> bool {
+    let w = map.width
+    if !map.inside(from) || !map.inside(to) { return false }
+    let blocked = Vec.filled(map.ground.len(),false)
+    for node in map.nodes { blocked[node.pos.tile(w)] = true }
+    if blocked[from.tile(w)] || !map.terrain(from).walkable() { return false }
+    let queue: Vec<Point> = [from.center()]
+    let cursor: u64 = 0
+    blocked[from.tile(w)] = true
+    while cursor < queue.len() {
+        let p = queue[cursor]
+        cursor += 1
+        if p.tile(w) == to.tile(w) { return true }
+        for j in 0..4 {
+            let q = p.plus(direction(j*8))
+            if !map.inside(q) || !map.terrain(q).walkable() || blocked[q.tile(w)] { continue }
+            blocked[q.tile(w)] = true
+            queue.push(q)
+        }
+        for door in map.passages {
+            if door.on(p.level).center() != p { continue }
+            let exit = p.on(1-p.level)
+            if !blocked[exit.tile(w)] { blocked[exit.tile(w)] = true; queue.push(exit) }
+        }
+    }
+    false
+}
+
+priv fn inside_editor(p: Point) -> bool {
+    p.level == 0 && p.x >= 1.0 && p.y >= 1.0 && p.x < 35.0 && p.y < 35.0
+}
+pub fn Project.valid(project: Project) -> bool {
+    if project.format != "ovf-blood-scenario" || project.version != 1 || project.title.is_empty() || project.title.len() > 56
+        || project.duration < 15 || project.duration > 1800 || !inside_editor(project.destination)
+        || project.troops.len() > 96 || project.events.len() > 16 { return false }
+    let map = project.land
+    if !map.custom_valid(2) || map.width != 36 || !map.passages.is_empty() { return false }
+    for i in 0..1296 {
+        if (i%36 == 0 || i%36 == 35 || i < 36 || i >= 1260) && map.ground[i] != .Rock { return false }
+    }
+    for troop in project.troops {
+        if !inside_editor(troop.pos) || troop.side > 1 || troop.role.building() || troop.role == .Commander { return false }
+    }
+    for event in project.events {
+        if !inside_editor(event.pos) || event.side > 1 || event.seconds == 0 || event.seconds > 1800
+            || event.count < 1 || event.count > 10 || !event.role.fighter() || event.role == .Commander { return false }
+    }
+    true
+}
+pub fn Project.issue(project: Project) -> str {
+    if !project.valid() { return "This map has invalid sizes or placements." }
+    let map = project.land
+    if map.starts[0].distance(map.starts[1]) < 9.0 { return "Move the two starts at least nine tiles apart." }
+    if !map.connected(map.starts[0],map.starts[1]) { return "Open a route between the two starts." }
+    if project.goal == .Reach && !map.connected(map.starts[0],project.destination) { return "Open a route to the flag." }
+    if project.goal == .Skirmish {
+        for p in map.starts {
+            for x in 0..3 { for y in 0..3 {
+                if !map.terrain(p.plus(point(x.to_f64()-1.0,y.to_f64()-1.0))).buildable() {
+                    return "Clear a three by three building site around each start."
+                }
+            } }
+            for node in map.nodes {
+                let d = node.pos.minus(p)
+                if d.x.abs() < 2.15 && d.y.abs() < 2.15 { return "Move resources away from the starting buildings." }
+            }
+        }
+    } else {
+        for troop in project.troops {
+            if !map.terrain(troop.pos).walkable() { return "Place all units on open ground." }
+        }
+        for event in project.events {
+            if !map.terrain(event.pos).walkable() { return "Place every reinforcement marker on open ground." }
+            if event.seconds >= project.duration { return "Schedule reinforcements before the time limit." }
+        }
+    }
+    ""
+}
+
+pub fn Terrain.symbol(tile: Terrain) -> u8 {
+    match tile {
+        .Rock => '#', .Road => '=', .Mud => '~', .Water => 'w', .Bridge => '+', .Shallows => 's',
+        .Forest => 'f', .Snow => '*', .Sand => '_', .Ice => 'i', .Grass => '.'
+    }
+}
+
+pub fn Project.setup(project: Project) -> Setup {
+    let map = project.land
+    let s = skirmish(project.faction,project.rival)
+    s.seed = project.seed
+    s.width = map.width
+    s.custom = .Some(map.clone())
+    if project.goal == .Skirmish { return move s }
+    let text = ""
+    for tile in map.ground { text.push_byte(tile.symbol() & 127) }
+    let party: Vec<Actor> = [
+        Actor { label: "commander", side: 0, role: .Commander, pos: map.starts[0] },
+        Actor { label: "rival", side: 1, role: .Commander, pos: map.starts[1], order: Order { task: .Hold } }
+    ]
+    for i in 0..project.troops.len() {
+        let t = project.troops[i]
+        let order = if t.side == 1 && project.goal == .Hold { Order { task: .AttackMove, pos: map.starts[0] } } else { Order {} }
+        party.push(Actor { label: "troop-$i", side: t.side, role: t.role, pos: t.pos, order })
+    }
+    let triggers: Vec<Trigger> = []
+    for i in 0..project.events.len() {
+        let wave = project.events[i]
+        let units: Vec<Actor> = []
+        for j in 0..wave.count {
+            let pos = wave.pos.plus(direction(j*5).scale(0.48))
+            let order = Order { task: .AttackMove, pos: map.starts[1-wave.side] }
+            units.push(Actor { label: "wave-$i-$j", side: wave.side, role: wave.role, pos, order })
+        }
+        let note = if wave.side == 0 { "Reinforcements arrived." } else { "An enemy force is approaching." }
+        triggers.push(Trigger { when: [Predicate { op: "time", value: wave.seconds }],
+            actions: [Change { op: "spawn", actors: units }, Change { op: "message", text: note }] })
+    }
+    let test_goal = match project.goal {
+        .Reach => Predicate { op: "at", name: "commander", pos: project.destination, radius: 1.5 }
+        .Hold => Predicate { op: "time", value: project.duration }
+        .Clear => Predicate { op: "cleared", value: 1 }
+        _ => Predicate { op: "dead", name: "rival" }
+    }
+    let goal = "${project.goal.title()}. Keep your commander alive."
+    s.seats[1].control = .External
+    s.age = 3
+    s.resources = Cost {}
+    s.mission = .Some(Mission {
+        practice: true, id: "workshop", title: project.title.clone(), seed: project.seed, terrain: text, limit: project.duration,
+        faction: project.faction, opponent: project.rival, resources: Cost {}, budget: 0, fixed: true,
+        army: party, events: triggers, briefing: goal.clone(), success: "Objective completed.", failure: "The mission failed.",
+        objectives: [Goal { text: goal, success: [test_goal], failure: [Predicate { op: "dead", name: "commander" }] }]
+    })
+    s
+}

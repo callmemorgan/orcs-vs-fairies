@@ -1,0 +1,85 @@
+namespace ovf
+
+pub fn Client.replay_control(mut app: Client, choice: Click) {
+    if !app.session.playback { return }
+    let current = app.session.game.tick
+    let target = current
+    match choice {
+        .PlayPause => { app.frozen = !app.frozen; return }
+        .Seek(tick) => target = std.num.min(tick,app.session.end)
+        .Forward => target = std.num.min(current+15*HZ,app.session.end)
+        .Backward => target = std.num.max(current,15*HZ)-15*HZ
+        _ => return
+    }
+    if target < current {
+        let fresh = app.session.replay()
+        app.session = move fresh
+        app.clear_selection()
+        for group in mut app.groups { group.clear() }
+    }
+    app.cut = 0
+    app.remainder = 0.0
+    app.seek = .Some(target)
+}
+
+/// Seeking reconstructs from the same commands used by the original game.
+/// The batch limit keeps large recordings responsive to further input.
+pub fn Client.seek_frame(mut app: Client) {
+    let .Some(target) = app.seek else { return }
+    for _ in 0..300 {
+        if app.session.done() || app.session.game.tick >= target { break }
+        app.session.step()
+    }
+    if app.session.done() || app.session.game.tick >= target { app.seek = .None }
+    app.after_step()
+}
+
+pub fn Client.all_seeing(app: Client) -> bool { app.spectator() && !app.fog }
+
+pub fn Client.track_action(mut app: Client, seconds: f64) {
+    if !app.spectator() || app.screen != .Battle || app.seek.is_some() || app.frozen { return }
+    let g = app.session.game
+    if g.tick >= app.cut {
+        let p = g.focal_point()
+        if !app.revealed(p) {
+            p = g.land.starts[app.side]
+            for event in g.events { if app.revealed(event.at) { p = event.at } }
+        }
+        if app.shot.level != p.level { app.clear_selection() }
+        app.shot = p
+        app.cut = g.tick + 3*HZ
+    }
+    if app.profile.options.reduced_motion || app.shot.level != app.camera.focus.level
+        || app.shot.distance(app.camera.focus) > 21.0 { app.camera.focus = app.shot }
+    else { app.camera.focus = app.camera.focus.lerp(app.shot,clamp(seconds*4.8,0.0,1.0)) }
+    app.camera.bound(g.land.width)
+}
+
+pub fn draw_timeline(app: Client, mut c: Canvas) {
+    if app.spectator() {
+        let right = c.w-15.0
+        c.button(rect(right-256.0,c.h-266.0,124.0,40.0),"Director",.Director,app.director)
+        c.button(rect(right-124.0,c.h-266.0,124.0,40.0),if app.fog { "Player fog" } else { "Full map" },.Fog,app.fog)
+    }
+    if !app.session.playback { return }
+    let game = app.session.game
+    let end = app.session.end
+    let x = c.w*0.5 - 339.0
+    let y = c.h-270.0
+    let box = rect(x,y,678.0,48.0)
+    let _ = c.register(box,.None,0)
+    c.f.fill(box,INK,0.94)
+    c.f.stroke(box,BORDER,0.9)
+    c.button(rect(x+6.0,y+7.0,65.0,34.0),"-15 s",.Backward,false)
+    c.button(rect(x+78.0,y+7.0,81.0,34.0),if app.frozen { "Play" } else { "Pause" },.PlayPause,false)
+    c.button(rect(x+166.0,y+7.0,65.0,34.0),"+15 s",.Forward,false)
+    let base = rect(x+246.0,y+20.0,280.0,8.0)
+    let progress = game.tick.to_f64()/maxf(1.0,end.to_f64())
+    c.f.bar(base,progress,GOLD)
+    c.f.diamond(point(base.x + progress*base.w,base.center().y),13.0,19.0,IVORY,1.0,false)
+    let seek = (clamp((c.mouse.x-base.x)/base.w,0.0,1.0) * end.to_f64()).round().to_u64()
+    let hover = c.register(base.inset(-9.0),.Seek(seek),0)
+    let label = if hover { "Go to ${clock_text(seek)}" } else if app.seek is .Some(tick) { "Seeking ${clock_text(tick)}" }
+                else { "${clock_text(game.tick)} / ${clock_text(end)}" }
+    c.f.label(label,box.right()-13.0,y+24.0,15.0,IVORY,8,130.0)
+}

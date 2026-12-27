@@ -1,0 +1,244 @@
+namespace ovf
+
+/// A browser owns one opaque Blood state handle. The module imports no host
+/// code. All memory exchanged below belongs to the caller until a call returns.
+priv struct Browser {
+    client: Client
+    mixer: Mixer = Mixer {}
+    art: Art = Art {}
+    canvas: Canvas = Canvas {}
+}
+
+@export("ovf_new")
+pub fn web_new(seed: u32) -> u64 {
+    let client = Client.new(seed)
+    client.browser = true
+    std.hot.box_new(Browser { client })
+}
+
+@export("ovf_free")
+pub fn web_free(handle: u64) { std.hot.box_drop<Browser>(handle) }
+
+priv fn Browser.read(mut web: Browser, index: i32, json: str) -> bool {
+    if index == -11 {
+        let response = try std.json.decode<Leaderboard>(json)
+        let .Ok(board) = move response else { web.client.notice("Standings are unavailable."); return true }
+        if board.leaders.len() > 10 { return false }
+        web.client.link.leaderboard = .Some(move board)
+        return true
+    }
+    if index == -10 { return web.client.community.include(json) }
+    if index == -9 { web.client.import_file(json); return true }
+    if index == -8 && calendar_day(json) { web.client.today = json.clone(); return true }
+    if index == -7 {
+        let message = try std.json.decode<Broadcast>(json)
+        let .Ok(event) = move message else { return false }
+        if !web.client.receive(move event) { web.client.disconnected("The match lost synchronization.") }
+        return true
+    }
+    if index == -6 {
+        if json.len() > RECORDING_LIMIT { return false }
+        web.client.recording = json.clone()
+        return true
+    }
+    if index == -5 { return web.client.load_profile(json) }
+    if index == -4 { return web.client.load_book(json) }
+    if index == -3 { return web.mixer.load(json) }
+    if index == -1 {
+        if json.len() > RECORDING_LIMIT { return false }
+        web.client.archive = json.clone()
+        return true
+    }
+    if index == -2 {
+        let setup = std.json.decode<Setup>(json) ?? Setup {}
+        if !setup.valid() { return false }
+        let session = Session.start(setup)
+        if setup.mission.is_none() { web.client.setup = move setup }
+        web.client.play(move session)
+        return true
+    }
+    if index == 0 { return web.art.manifest(json) }
+    if index < 0 { return false }
+    web.art.atlas(index.to_u64() - 1, json)
+}
+
+@export("ovf_load")
+pub fn web_load(handle: u64, index: i32, bytes: [u8]) -> i32 {
+    let json = std.text.from_utf8_slice(bytes) ?? ""
+    let web = std.hot.box_take<Browser>(handle)
+    let ok = web.read(index, json)
+    std.hot.box_put(handle, move web)
+    if ok { 1 } else { 0 }
+}
+
+@export("ovf_input")
+pub fn web_input(handle: u64, kind: u32, x: f64, y: f64, key: u32, mods: u32, amount: f64) {
+    let web = std.hot.box_take<Browser>(handle)
+    web.client.input(web.canvas, web.art, kind.to_u64(), x, y, key.to_u64(), mods.to_u64(), amount)
+    std.hot.box_put(handle, move web)
+}
+
+/// The high half is the number of f32 words and the low half is the number
+/// of bytes of labels, image names and RGBA buffers. A resize never advances
+/// simulation time a second time to ask for larger output buffers.
+@export("ovf_frame")
+pub fn web_frame(handle: u64, w: u32, h: u32, elapsed: f64) -> u64 {
+    let web = std.hot.box_take<Browser>(handle)
+    web.canvas.resize(w.to_f64(), h.to_f64())
+    web.client.advance(elapsed)
+    render(web.client, web.art, mut web.canvas)
+    let length = (web.canvas.f.words.len() << 32) | web.canvas.f.bytes.len()
+    std.hot.box_put(handle, move web)
+    length
+}
+
+@export("ovf_paint")
+pub fn web_paint(handle: u64, mut words: [f32], mut bytes: [u8]) -> f32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let _ = std.slice.copy_from(mut words, web.canvas.f.words)
+    let _ = std.slice.copy_bytes(mut bytes, web.canvas.f.bytes)
+    let scale = web.canvas.scale.to_f32()
+    std.hot.box_put(handle, move web)
+    scale
+}
+
+@export("ovf_save")
+pub fn web_save(handle: u64, mut bytes: [u8]) -> u32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let n: u64 = 0
+    if web.client.write_save {
+        n = web.client.archive.len()
+        if bytes.len() >= n {
+            let _ = std.slice.copy_bytes(mut bytes, web.client.archive)
+            web.client.write_save = false
+        }
+    }
+    std.hot.box_put(handle, move web)
+    n.to_u32()
+}
+
+/// Advance without drawing, for simulations and cross-target tests.
+@export("ovf_step")
+pub fn web_step(handle: u64, steps: u32) -> u32 {
+    let web = std.hot.box_take<Browser>(handle)
+    for _ in 0..std.num.min(steps.to_u64(), 1000000u64) {
+        if web.client.session.done() { break }
+        web.client.session.step()
+    }
+    let result = web.client.session.game.checksum()
+    std.hot.box_put(handle, move web)
+    result
+}
+
+
+@export("ovf_audio")
+pub fn web_audio(handle: u64, mut samples: [f32]) {
+    let web = std.hot.box_take<Browser>(handle)
+    web.mixer.fill(mut web.client, mut samples)
+    std.hot.box_put(handle, move web)
+}
+
+@export("ovf_profile")
+pub fn web_profile(handle: u64, mut bytes: [u8]) -> u32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let n: u64 = 0
+    if web.client.profile_dirty {
+        let profile = std.json.encode(web.client.profile)
+        n = profile.len()
+        if bytes.len() >= n {
+            let _ = std.slice.copy_bytes(mut bytes, profile)
+            web.client.profile_dirty = false
+        }
+    }
+    std.hot.box_put(handle, move web)
+    n.to_u32()
+}
+
+@export("ovf_suspend")
+pub fn web_suspend(handle: u64) {
+    let web = std.hot.box_take<Browser>(handle)
+    web.client.suspend()
+    std.hot.box_put(handle, move web)
+}
+
+@export("ovf_replay")
+pub fn web_replay(handle: u64, mut bytes: [u8]) -> u32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let n: u64 = 0
+    if web.client.write_replay {
+        n = web.client.recording.len()
+        if bytes.len() >= n {
+            let _ = std.slice.copy_bytes(mut bytes, web.client.recording)
+            web.client.write_replay = false
+        }
+    }
+    std.hot.box_put(handle, move web)
+    n.to_u32()
+}
+
+@export("ovf_outbox")
+pub fn web_outbox(handle: u64, mut bytes: [u8]) -> u32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let n: u64 = 0
+    if !web.client.link.outbox.is_empty() {
+        let data = std.json.encode(web.client.link.outbox)
+        n = data.len()
+        if bytes.len() >= n {
+            let _ = std.slice.copy_bytes(mut bytes, data)
+            web.client.link.outbox.clear()
+        }
+    }
+    std.hot.box_put(handle, move web)
+    n.to_u32()
+}
+
+@export("ovf_pad")
+pub fn web_pad(handle: u64, buttons: i32, x: f64, y: f64, rx: f64, ry: f64, zoom: f64, dt: f64) {
+    let web = std.hot.box_take<Browser>(handle)
+    web.client.controller(web.canvas,web.art,buttons,point(x,y),point(rx,ry),zoom,dt)
+    std.hot.box_put(handle, move web)
+}
+
+@export("ovf_capture")
+pub fn web_capture(handle: u64) -> i32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let wanted = web.client.capture
+    web.client.capture = false
+    std.hot.box_put(handle, move web)
+    if wanted { 1 } else { 0 }
+}
+
+@export("ovf_import_requested")
+pub fn web_import_requested(handle: u64) -> i32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let wanted = web.client.choose_file
+    web.client.choose_file = false
+    std.hot.box_put(handle, move web)
+    if wanted { 1 } else { 0 }
+}
+
+@export("ovf_download")
+pub fn web_download(handle: u64, mut bytes: [u8]) -> u32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let n: u64 = 0
+    if !web.client.export_file.is_empty() {
+        let json = "${web.client.export_name}.json\n${web.client.export_file}"
+        n = json.len()
+        if bytes.len() >= n {
+            let _ = std.slice.copy_bytes(mut bytes,json)
+            web.client.export_file = ""
+        }
+    }
+    std.hot.box_put(handle, move web)
+    n.to_u32()
+}
+
+@export("ovf_chord")
+pub fn web_chord(handle: u64, physical: u32) -> i32 {
+    let web = std.hot.box_take<Browser>(handle)
+    let key = web.client.profile.options.action(physical.to_u64())
+    let editing = (web.client.screen == .Workshop && (physical == 'S' || physical == 'Z' || physical == 'Y'))
+        || (web.client.screen == .Battle && key >= '0' && key <= '9')
+    std.hot.box_put(handle, move web)
+    if editing { 1 } else { 0 }
+}

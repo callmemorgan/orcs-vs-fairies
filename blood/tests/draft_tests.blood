@@ -1,0 +1,57 @@
+namespace ovf
+
+test "a draft enforces bans, reverse turns, basic troops and saved recruitment limits" {
+    let app = Client.new(1)
+    app.click(.ToggleDraft)
+    app.start()
+    assert app.screen == .Draft
+    app.click(.Draft(.Troop(.Cavalry)))
+    let n = app.picks.len()
+    assert n == 2
+    app.click(.Draft(.Troop(.Cavalry)))
+    app.click(.Draft(.Upgrade(.Harvest)))
+    assert app.picks.len() == n
+    for _ in 0..3 {
+        let choice = next_computer_pick(app.picks,app.setup)
+        app.click(.Draft(choice))
+    }
+    assert app.screen == .Battle
+    let setup = app.session.game.setup
+    assert setup.picks.len() == 8 && setup.valid()
+    assert drafting_side(4,2) == 1 && drafting_side(5,2) == 0
+    let .Some(loaded) = Session.open(app.session.save(),false) else { assert false; return }
+    assert loaded.game.setup.picks == setup.picks
+    let hall = loaded.game.spawn(0,.Barracks,point(12.5,13.5))
+    assert loaded.game.can_train(0,hall,.Cavalry) == .OutOfDraft
+    assert loaded.game.can_train(0,1,.Worker) == .Ok
+}
+
+test "all eight computer armies can finish a mirrored draft with legal opening troops" {
+    for seed in 1..20 {
+        let app = Client.new(seed.to_u32())
+        app.setup.seed = seed.to_u32()
+        for _ in 2..8 { app.click(.Add) }
+        for seat in mut app.setup.seats { seat.control = .Computer; seat.faction = .Undead }
+        app.drafting = true
+        app.start()
+        assert app.screen == .Battle
+        let setup = app.session.game.setup
+        assert setup.picks.len() == 32 && setup.valid()
+        for i in 0..8 { assert setup.allows(i,.Troop(.Melee)) || setup.allows(i,.Troop(.Ranged)) }
+    }
+}
+
+test "visible player handicaps scale starting stock, gathered income and population independently" {
+    let setup = skirmish(.Orcs,.Fairies)
+    setup.seats[0].starting = 125
+    setup.seats[0].income = 200
+    setup.seats[0].ceiling = 10
+    let g = new_game(setup)
+    assert g.armies[0].bank.wood == 525.0 && g.armies[0].cap == 10
+    assert g.armies[1].bank.wood == 420.0 && g.armies[1].cap == 12
+    assert g.issue(0,Command { action: .Gather,ids:[2],target:0 }) == .Ok
+    for _ in 0..400 { g.step(); if g.armies[0].score.gathered.wood > 0.0 { break } }
+    assert g.armies[0].score.gathered.wood == 36.0
+    setup.seats[1].income = 999
+    assert !setup.valid()
+}

@@ -1,0 +1,131 @@
+namespace ovf
+
+test "every authored mission loads its starting army on the original map" {
+    provide { std.sys.Host } {
+        let stories = Stories.load()?
+        for mission in stories.missions {
+            let setup = mission_setup(mission.clone())
+            assert setup.valid()
+            let g = new_game(setup)
+            assert g.land.width == 36 && g.live.len() == mission.army.len()
+            assert g.alive(g.scenario.actor("commander"))
+            assert g.armies[0].age() == 3
+            assert g.scenario.budget == mission.budget
+        }
+    }
+}
+
+test "conquest honors supply routes, allies, treasury and persistent armies" {
+    provide { std.sys.Host } {
+        let book = Stories.load()?
+        for faction in FACTIONS {
+            let realm = Realm.new(book, faction)
+            assert realm.valid()
+            assert realm.owners[0] == faction
+            assert realm.supply(book) == cost(120.0, 40.0, 6.0)
+            assert realm.reachable(book)[1] && realm.reachable(book)[2] && !realm.reachable(book)[3]
+            assert realm.mission(book, 6).is_none()
+            let _ = realm.negotiate(book, 1, .Tribute)
+            assert realm.bank.ore == 250.0
+            let _ = realm.negotiate(book, 1, .Truce)
+            assert realm.reachable(book)[3]
+            let .Some(mission) = realm.mission(book, 1) else { assert false; return }
+            assert mission.valid() && mission.passage
+            let game = new_game(mission_setup(move mission))
+            assert game.allied(0, 1)
+            let hero = game.scenario.actor("commander")
+            assert game.issue(0, Command { action: .Move, pos: point(29.0, 16.0), ids: [hero] }) == .Ok
+            for _ in 0..1000 { game.step(); if game.over() { break } }
+            assert game.winner == 0
+            assert realm.finish(book, game)
+            assert !realm.finish(book, game)
+            assert realm.turn == 1 && realm.bank.ore == 290.0 && realm.army.len() == 6
+            for _ in 0..3 { let _ = realm.negotiate(book, 0, .Wait) }
+            assert !realm.reachable(book)[3]
+            let .Some(attack) = realm.mission(book, 2) else { assert false; return }
+            assert attack.valid() && !attack.passage
+            let battle = new_game(mission_setup(move attack))
+            battle.entities[1].xp = 80.0
+            for i in 0..battle.live.len() {
+                let id = battle.live[i]
+                if battle.entities[id].side == 1 || id == 2 { battle.fall(id, 1) }
+            }
+            battle.step()
+            assert battle.winner == 0
+            assert realm.finish(book, battle)
+            assert realm.owners[2] == faction && realm.army.len() == 5
+            assert realm.army[0].xp == 80.0
+        }
+    }
+}
+
+test "all 30 single-player scripts accept orders and can be saved and replayed" {
+    provide { std.sys.Host } {
+        let stories = Stories.load()?
+        for mission in stories.missions {
+            let s = Session.start(mission_setup(mission.clone()))
+            let hero = s.game.scenario.actor("commander")
+            assert !s.game.over()
+            assert s.send(0, single(hero, .Hold)) == .Ok
+            if mission.fixed {
+                assert s.send(0, single(hero, .Train(.Worker))) == .Ineligible
+                assert s.send(0, single(hero, .Build(.Tower))) == .Ineligible
+            }
+            for _ in 0..80 { s.step() }
+            assert s.game.tick == 80
+            let .Some(copy) = Session.open(s.save(), false) else { assert false; return }
+            assert s.game.checksum() == copy.game.checksum()
+            s.game.fall(hero, 0)
+            s.step()
+            assert s.game.winner == 1
+        }
+    }
+}
+
+test "escort checkpoints, ambushes and campaign veterans" {
+    provide { std.sys.Host } {
+        let book = Stories.load()?
+        let profile = Profile.new()
+        let mission = book.missions[book.chapter(.Orcs, 0)].clone()
+        let g = new_game(mission_setup(move mission))
+        let hero = g.scenario.actor("commander")
+        let convoy = g.scenario.actor("convoy")
+        g.entities[hero].xp = 109.0
+        g.entities[hero].gear.push(.Blade)
+        for p in [point(16.0,28.0), point(23.0,18.0), point(29.0,8.0)] {
+            g.entities[convoy].pos = p
+            g.mission_step()
+        }
+        assert g.winner == 0 && g.live.len() > 6
+        assert profile.advance_story(book, g)
+        assert !profile.advance_story(book, g)
+        assert profile.stories[0].completed == 1
+        let next = book.missions[book.chapter(.Orcs, 1)].clone()
+        next.reserves = profile.stories[0].veterans.clone()
+        let second = new_game(mission_setup(move next))
+        let veteran = second.scenario.actor("commander")
+        assert second.entities[veteran].rank() == 2 && second.entities[veteran].gear.contains(.Blade)
+        assert Profile.read(std.json.encode(profile)).is_some()
+    }
+}
+
+test "malformed routes, expressions, boss attacks and region references fail before launch" {
+    provide { std.sys.Host } {
+        let book = Stories.load()?
+        let mission = book.missions[0].clone()
+        mission.objectives[0].success = [Predicate { op: "all", value: 2 }]
+        assert !mission.valid()
+        mission.objectives[0].success = [Predicate { op: "at", name: "commander", pos: point(88.0,9.5), radius: 1.0 }]
+        assert !mission.valid()
+        mission.objectives[0].success = [Predicate { op: "time", value: 4 }]
+        assert mission.valid()
+        mission.escort = .Some(Escort { actor: "commander", route: [point(-1.0,9.5)], radius: 1.5, protection: 5.0 })
+        assert !mission.valid()
+        mission.escort = .None
+        let phase = Phase { below: 1.0, name: "Storm", radius: -1.0, damage: 20.0, warning: 2, cooldown: 8, interrupt: 35.0, adds: [] }
+        mission.boss = .Some(Boss { actor: "rival", name: "Rival", health: 640.0, phases: [phase.clone(),phase.clone(),phase] })
+        assert !mission.valid()
+        book.regions[0].neighbors.push("missing-province")
+        assert Stories.read(std.json.encode(book)).is_none()
+    }
+}

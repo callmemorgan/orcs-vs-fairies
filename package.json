@@ -18,7 +18,16 @@
     "test:server": "vitest run tests/server",
     "verify:browser": "node scripts/verify-browser/run.mjs",
     "lab": "node scripts/dev/run-lab.mjs",
-    "check": "tsc --noEmit && vitest run tests/scenario.test.ts tests/runtime-cleanup.test.ts tests/ui-runtime.test.ts tests/navigation.test.ts tests/terminal.test.ts tests/technology-tree.test.ts tests/render-density.test.ts tests/faction-chrome.test.ts tests/hud-health.test.ts"
+    "check": "tsc --noEmit && vitest run tests/scenario.test.ts tests/runtime-cleanup.test.ts tests/ui-runtime.test.ts tests/navigation.test.ts tests/terminal.test.ts tests/technology-tree.test.ts tests/render-density.test.ts tests/faction-chrome.test.ts tests/hud-health.test.ts",
+    "check:blood": "blood check && blood lint",
+    "test:blood": "blood test --show-output",
+    "verify:blood": "node scripts/blood/verify.mjs",
+    "package:blood": "node -e \"require('node:fs').mkdirSync('work',{recursive:true})\" && blood build --release -o work/ovf && npm run build:blood && python3 scripts/blood/package.py",
+    "tournament:blood": "node scripts/blood/tournament.mjs",
+    "dev:blood": "node scripts/blood/build.mjs --dev && npm run server:blood",
+    "build:blood": "node scripts/blood/build.mjs",
+    "server:blood": "node scripts/blood/server.mjs",
+    "preview:blood": "vite preview --host 127.0.0.1 --port 4180 --outDir dist-blood"
   },
   "dependencies": {
     "phaser": "4.2.1",

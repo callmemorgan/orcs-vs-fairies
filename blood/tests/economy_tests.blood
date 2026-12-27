@@ -1,0 +1,66 @@
+namespace ovf
+
+test "workers fill, carry home and deposit exactly the wood removed" {
+    let g = new_game(skirmish(.Orcs, .Fairies))
+    g.entities[2].assign(Order { task: .Gather, target: 0 })
+    for _ in 0..500 {
+        g.tick += 1
+        g.gather(2, 0)
+        if g.armies[0].bank.wood > 420.0 { break }
+    }
+    assert g.armies[0].bank.wood == 438.0
+    assert (g.land.nodes[0].amount - 2582.0).abs() < 0.00001
+    assert g.entities[2].cargo == 0.0
+    assert g.armies[0].score.gathered.wood == 18.0
+}
+
+test "age, treasury, gates, builders and rally queue" {
+    let g = new_game(skirmish(.Fairies, .Orcs))
+    assert g.train(1, 1, .Worker) == .SelectBuilding
+    assert g.train(0, 1, .Worker) == .Ok
+    assert g.armies[0].reserved == 1
+    assert g.cancel_train(0, 1, 0) == .Ok
+    assert g.armies[0].bank.wood == 420.0
+    assert g.build(0, [2], .Wall, point(12.5, 12.5), false) == .Age
+    let at = point(8.5, 4.5)
+    assert g.build(0, [8], .Barracks, at, false) == .SelectWorker
+    assert g.build(0, [2], .Barracks, at, false) == .Ok
+    let id = g.first(0, .Barracks)
+    assert id > 0
+    for _ in 0..1000 { g.tick += 1; g.work_site(2, id) }
+    assert g.entities[id].progress == 1.0 && (g.entities[id].hp - 800.0).abs() < 0.01
+    assert g.train(0, id, .Special) == .Age
+    assert g.research(0, 1, .Town) == .Funds
+    g.armies[0].bank.ore += 10.0
+    assert g.research(0, 1, .Town) == .Ok
+    for _ in 0..1300 { g.produce(1) }
+    assert g.armies[0].age() == 2
+    g.armies[0].bank = cost(500.0, 500.0, 90.0)
+    assert g.train(0, id, .Special) == .Ok
+    assert g.train(0, id, .Siege) == .Age
+    g.entities[1].rally = .Some(g.land.nodes[0].pos)
+    assert g.train(0, 1, .Worker) == .Ok
+    for _ in 0..240 { g.produce(1) }
+    assert g.entities[g.live[g.live.len() - 1]].order.task == .Gather
+    assert g.armies[0].population == 7 && g.armies[0].reserved == 1
+    assert g.research(0, id, .Braced) == .Ok
+    assert g.research(0, id, .Drill) == .Locked
+}
+
+test "walls are connected and an unaffordable line spends nothing" {
+    let setup = skirmish(.Tideborn, .Dwarves)
+    setup.age = 2
+    let g = new_game(setup)
+    let a = point(6.5, 5.5)
+    let b = point(10.5, 6.5)
+    let cells = wall_cells(a, b)
+    assert cells.len() == 6
+    for i in 1..cells.len() { assert cells[i].distance(cells[i-1]) == 1.0 }
+    g.armies[0].bank.ore = 100.0
+    assert g.wall(0, [2], a, b, false) == .Funds
+    assert g.armies[0].bank.ore == 100.0 && g.live.len() == 14
+    g.armies[0].bank.ore = 180.0
+    assert g.wall(0, [2], a, b, false) == .Ok
+    assert g.armies[0].bank.ore == 30.0 && g.live.len() == 20
+    assert g.entities[2].orders.len() == 5
+}

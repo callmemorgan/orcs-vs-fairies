@@ -1,0 +1,85 @@
+namespace ovf
+
+/// Both hosts translate a standard gamepad to this packet. The left stick is
+/// a virtual pointer and the right stick moves the camera. Button edges go
+/// through the same selection and command paths as ordinary pointer input.
+@derive(Copy)
+pub struct Pad {
+    active: bool = false
+    buttons: u64 = 0
+}
+
+priv fn axis(x: f64) -> f64 {
+    let amount = clamp((x.abs()-0.18)/0.82,0.0,1.0)
+    if x < 0.0 { -amount*amount } else { amount*amount }
+}
+
+pub fn Client.controller(mut app: Client, c: Canvas, art: Art, buttons: i32, pointer: Point, pan: Point, zoom: f64, elapsed: f64) {
+    if buttons < 0 { app.pad = Pad {}; return }
+    let duration = clamp(elapsed,0.0,0.1)
+    let mask = buttons.to_u64()
+    let changed = mask ^ app.pad.buttons
+    let movement = point(axis(pointer.x),axis(pointer.y))
+    let drift = point(axis(pan.x),axis(pan.y))
+    if changed == 0 && movement.length2() == 0.0 && drift.length2() == 0.0 && zoom.abs() < 0.07 { return }
+    let p = if app.pad.active { app.pointer.pos } else { point(c.w*0.5,c.h*0.5) }
+    p.x = clamp(p.x+movement.x*duration*1040.0,0.0,c.w-1.0)
+    p.y = clamp(p.y+movement.y*duration*1040.0,0.0,c.h-1.0)
+    let pos = p.scale(c.scale)
+    app.input(c,art,0,pos.x,pos.y,0,0,0.0)
+    if app.screen is .Battle | .Photo {
+        if drift.length2() > 0.0 { app.director = false }
+        let speed = duration * app.profile.options.pan.to_f64()*0.16 / app.camera.zoom
+        app.camera.focus = app.camera.focus.plus(point(drift.x+drift.y*2.0,drift.y*2.0-drift.x).scale(speed))
+        app.camera.bound(app.session.game.land.width)
+        if zoom.abs() >= 0.07 { app.zoom_at(c, zoom*duration*1.9) }
+    }
+    for i in 0..12 {
+        let flag = 1u64 << i
+        if changed & flag == 0 { continue }
+        let down = mask & flag != 0
+        if i == 0 || i == 2 {
+            app.input(c,art,if down { 1 } else { 2 },pos.x,pos.y,if i == 0 { 1 } else { 3 },0,0.0)
+            continue
+        }
+        if !down { continue }
+        if i == 1 || i == 7 { app.key(c,27); continue }
+        if app.screen == .Menu && (i == 8 || i == 9) { app.key(c,if i == 8 { 128 } else { 129 }); continue }
+        if app.screen != .Battle { continue }
+        match i {
+            3 => app.click(.Order(.Ability))
+            4 => app.click(.Worker)
+            5 => app.click(.Army)
+            6 => app.click(.Home)
+            8 => app.click(.Manage(.Production))
+            9 => app.click(.Manage(.Workers))
+            10 => app.click(.Order(.AttackMove))
+            11 => app.click(.Order(.Stop))
+            _ => ()
+        }
+    }
+    app.pad.active = true
+    app.pad.buttons = mask
+}
+
+pub fn draw_cursor(app: Client, mut c: Canvas) {
+    if !app.pad.active || app.capture { return }
+    let p = app.pointer.pos
+    let color = if app.pending.is_some() { GOLD } else { IVORY }
+    c.f.oval(p, 21.0,21.0, INK, 0.9, true)
+    c.f.oval(p, 18.0,18.0, color, 1.0, true)
+    c.f.diamond(p,5.0,5.0,color,1.0,false)
+    for k in 0..4 {
+        let d = direction(8*k)
+        c.f.line(p.plus(d.scale(9.0)),p.plus(d.scale(16.0)),color,1.0)
+    }
+}
+
+pub fn draw_photo(mut c: Canvas) {
+    let center = c.w*0.5
+    let r = rect(center-354.0,c.h-82.0,708.0,60.0)
+    c.f.panel(r)
+    c.f.label("Pan and zoom to frame the battlefield.",r.x+19.0,r.center().y,16.0,IVORY,0,307.0)
+    c.button(rect(center-15.0,r.y+10.0,185.0,40.0),"Save picture",.CapturePhoto,true)
+    c.button(rect(center+183.0,r.y+10.0,151.0,40.0),"Back    Esc",.Close,false)
+}

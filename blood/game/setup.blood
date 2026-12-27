@@ -1,0 +1,135 @@
+namespace ovf
+
+pub fn Game.spawn(mut g: Game, side: u64, role: Role, pos: Point) -> u64 {
+    let id = g.entities.len()
+    let unit = Entity.new(id, side, g.faction(side), role, pos)
+    if side == 0 && g.setup.addon is .Some(addon) {
+        for v in addon.variants {
+            if v.role != role { continue }
+            unit.stats = v.stats.clone()
+            unit.hp = v.stats.hp
+            unit.shield = v.stats.shield
+            break
+        }
+    }
+    g.entities.push(move unit)
+    g.live.push(id)
+    if role.building() { g.rebuild_paths() }
+    id
+}
+
+pub fn Game.census(mut g: Game) {
+    for army in mut g.armies { army.cap = 0; army.population = 0; army.reserved = 0 }
+    for id in g.live {
+        let e = g.entities[id]
+        if !e.alive() || e.illusion { continue }
+        if !e.role.building() { g.armies[e.side].population += 1 }
+        else if e.progress >= 1.0 {
+            g.armies[e.side].cap += e.role.capacity()
+            g.armies[e.side].reserved += e.train.len()
+        }
+    }
+    for army in mut g.armies { army.cap = std.num.min(army.cap, if army.seat.ceiling == 0 { g.setup.limit } else { army.seat.ceiling }) }
+}
+
+priv fn Game.deployment(mut g: Game, side: u64) {
+    let start = g.land.starts[side]
+    let dir = if start.y < g.land.center().y { 1.0 } else { -1.0 }
+    let _ = g.spawn(side, .Hq, start)
+    for i in 0..5 {
+        let p = start.plus(point(-2.0 + i.to_f64() * 0.85, 3.0).scale(dir))
+        if g.setup.custom.is_some() { p = g.open_near(side,p,0) ?? p }
+        let _ = g.spawn(side, .Worker, p)
+    }
+    let guard = start.plus(point(3.0, 1.0).scale(dir))
+    if g.setup.custom.is_some() { guard = g.open_near(side,guard,0) ?? guard }
+    let _ = g.spawn(side, .Melee, guard)
+}
+
+pub fn Game.muster(mut g: Game, side: u64, roles: [Role]) {
+    let home = g.first(side, .Hq)
+    if home == 0 { return }
+    let origin = g.entities[home].pos.plus(point(0.0, -2.5))
+    for i in 0..roles.len() {
+        if g.open_near(side, origin, i) is .Some(at) { let _ = g.spawn(side, roles[i], at) }
+    }
+}
+
+priv fn Game.stand_start(mut g: Game, side: u64) {
+    let start = g.land.starts[side]
+    let _ = g.spawn(side, .Barracks, start.plus(point(0.0, -5.0)))
+    let _ = g.spawn(side, .Depot, snap(start.plus(point(-5.0, -2.0)), 2))
+    g.muster(side, [Role.Melee, .Melee, .Ranged])
+    for tile in mut g.explored { tile = tile | bit(side) }
+    let workers: Vec<u64> = []
+    for id in g.live {
+        if g.entities[id].side == side && g.entities[id].role == .Worker { workers.push(id) }
+    }
+    for i in 0..workers.len() {
+        let kind: Resource = if i < 3 { .Wood } else { .Ore }
+        if g.nearest_deposit(side, start, .Some(kind), 15.0) is .Some(index) {
+            g.entities[workers[i]].assign(Order { task: .Gather, target: index })
+        }
+    }
+}
+
+/// Setup.valid is also the admission check for command logs and the CLI.
+pub fn new_game(setup: Setup) -> Game requires setup.seats.len() >= 2 && setup.seats.len() <= 8 {
+    let count = setup.seats.len()
+    let map = if setup.custom is .Some(edited) { edited.clone() }
+              else if setup.mission is .Some(m) { m.land() }
+              else if setup.mode == .Stand { stand_map(setup.seed, setup.field, count > 2) }
+              else { generate_map(setup.seed, setup.width, count, setup.biome) }
+    let area = map.ground.len()
+    let g = Game {
+        setup: setup.clone(), land: map, visible: Vec.filled(area, 0u8),
+        explored: Vec.filled(area, 0u8), nav: Navigation.new(area)
+    }
+    // Zero is a sentinel, so a missing focus or a dropped relic never aliases a unit.
+    let dummy = Entity.new(0, 0, .Orcs, .Worker, Point {})
+    dummy.hp = 0.0
+    g.entities.push(move dummy)
+    for seat in setup.seats {
+        let standing = setup.mode == .Stand
+        let bank = if standing { cost(450.0, 280.0, 40.0) } else { setup.resources }
+        let army = Army { seat, bank: bank.scale(seat.starting.to_f64()/100.0) }
+        if standing || setup.age >= 2 { army.tech.push(.Town) }
+        if setup.age == 3 { army.tech.push(.Citadel) }
+        g.armies.push(move army)
+    }
+    if setup.mission is .Some(mission) { g.begin_mission(mission); g.mission_step(); return move g }
+    for side in 0..count {
+        if !g.raider(side) { g.deployment(side) }
+    }
+    g.vision()
+    if setup.mode == .Stand {
+        for side in 0..count { if !g.raider(side) { g.stand_start(side) } }
+        g.goals.next_wave = 80 * HZ
+    } else if setup.mode == .Survival { g.goals.next_wave = 60 * HZ }
+    let center = g.land.center()
+    g.goals.hill = g.open_near(0, center, 0) ?? center
+    g.goals.timers = Vec.filled(8, 0u64)
+    if setup.mode == .Relics {
+        for angle in [0u64, 11, 21] {
+            let desired = center.plus(direction(angle).scale(6.0))
+            let p = g.open_near(0, desired, 0) ?? center
+            g.goals.relics.push(Relic { pos: p })
+        }
+    }
+    if !g.land.passages.is_empty() {
+        let c = center.center().on(1)
+        g.cave = Caverns.new(c, count)
+        g.items.push(Item { pos: c.plus(point(-3.0, -3.0)), artifact: .Blade })
+        g.items.push(Item { pos: c.plus(point(3.0, -3.0)), artifact: .Charm })
+    }
+    for shift in [-6.0f64,6.0] {
+        let p = center.plus(point(shift,0.0))
+        if g.open_near(0,p,0) is .Some(pos) { g.markets.push(Market { pos }) }
+    }
+    g.crossings = g.land.crossings()
+    g.environment()
+    g.index_units()
+    g.census()
+    g.vision()
+    g
+}

@@ -1,0 +1,40 @@
+# The Blood edition's web client and match server. Dockerfile.server builds the
+# TypeScript edition. The browser build needs no SDL libraries.
+FROM node:24-bookworm-slim AS build
+RUN apt-get update -qq \
+  && apt-get install -y -qq --no-install-recommends ca-certificates curl clang-16 lld-16 >/dev/null \
+  && ln -s /usr/bin/clang-16 /usr/local/bin/clang \
+  && ln -s /usr/bin/wasm-ld-16 /usr/local/bin/wasm-ld
+RUN curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz -o /tmp/blood.tar.gz \
+  && echo 'e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  /tmp/blood.tar.gz' | sha256sum -c - \
+  && mkdir /opt/blood && tar -xzf /tmp/blood.tar.gz -C /opt/blood
+ENV PATH=/opt/blood:$PATH
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY package.blood ./
+COPY blood ./blood
+COPY public ./public
+COPY scripts/blood ./scripts/blood
+RUN blood check && node scripts/blood/build.mjs
+# Real sockets and WebAssembly clients against the server that ships.
+RUN node scripts/blood/network.mjs && node scripts/blood/seasons.mjs && node scripts/blood/hosting.mjs
+RUN npm prune --omit=dev
+
+FROM node:24-bookworm-slim AS runtime
+ARG REVISION=local
+WORKDIR /app
+ENV NODE_ENV=production \
+    REVISION=$REVISION \
+    HOST=0.0.0.0 \
+    PORT=8787 \
+    DATA_DIR=/data
+RUN mkdir -p /data && chown node:node /data
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules/ws ./node_modules/ws
+COPY --from=build /app/dist-blood ./dist-blood
+COPY --from=build /app/blood/web/runtime.mjs ./blood/web/runtime.mjs
+COPY --from=build /app/scripts/blood/server.mjs /app/scripts/blood/standings.mjs ./scripts/blood/
+USER node
+EXPOSE 8787
+CMD ["node", "scripts/blood/server.mjs"]

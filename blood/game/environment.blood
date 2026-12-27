@@ -1,0 +1,244 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Light { Day, Dusk, Night, Dawn }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Season { Spring, Summer, Autumn, Winter }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Weather { Clear, Rain, Fog, Wind }
+@derive(Copy, Eq, std.Json)
+pub struct Climate {
+    light: Light = .Day
+    season: Season = .Spring
+    weather: Weather = .Clear
+    wind: Point = Point {}
+}
+@derive(Copy, std.Json)
+pub struct Wildfire { pos: Point, expires: u64, spread: u64, heat: f64 = 1.0 }
+@derive(std.Json)
+pub struct Environment {
+    sky: Climate = Climate {}
+    ice: Vec<u64> = []
+    fires: Vec<Wildfire> = []
+}
+
+/// Independent of movement, combat and how often either renderer is called.
+@overflow(wrap)
+priv fn sample_weather(seed: u32, a: u64, b: u64, c: u64) -> f64 {
+    let n = seed ^ ((a.to_u32()+1)*0x9e3779b1) ^ ((b.to_u32()+1)*0x85ebca6b) ^ ((c.to_u32()+1)*0xc2b2ae35)
+    n = (n ^ (n >> 16)) * 0x7feb352d
+    n = (n ^ (n >> 15)) * 0x846ca68b
+    (n ^ (n >> 16)).to_f64() / 4294967296.0
+}
+
+pub fn climate(biome: Biome, seed: u32, tick: u64) -> Climate {
+    if biome == .Classic { return Climate {} }
+    let t = tick % (180 * HZ)
+    let light: Light = if t < 99 * HZ { .Day } else if t < 117 * HZ { .Dusk } else if t < 162 * HZ { .Night } else { .Dawn }
+    let seasons: [Season; 4] = [.Spring,.Summer,.Autumn,.Winter]
+    let season = seasons[(tick / (240*HZ) + (if biome == .Snow { 3 } else { 0 })) % 4]
+    let interval = tick / (45 * HZ)
+    let value = sample_weather(seed, interval, 21, 0)
+    let weather: Weather = if value < 0.4 { .Clear } else if value < 0.62 { .Rain } else if value < 0.8 { .Fog } else { .Wind }
+    let wind = if weather == .Wind { direction((sample_weather(seed, interval, 22, 0)*32.0).to_u64()) } else { Point {} }
+    Climate { light, season, weather, wind }
+}
+
+pub fn Climate.description(sky: Climate) -> str {
+    let day = match sky.light { .Day => "Day", .Dusk => "Dusk", .Night => "Night", .Dawn => "Dawn" }
+    let season = match sky.season { .Spring => "Spring", .Summer => "Summer", .Autumn => "Autumn", .Winter => "Winter" }
+    let weather = match sky.weather { .Clear => "Clear", .Rain => "Rain", .Fog => "Fog", .Wind => "Wind" }
+    "$season    •    $day    •    $weather"
+}
+
+pub fn Climate.sight(sky: Climate, unit: Entity) -> f64 {
+    if unit.pos.level != 0 { return 1.0 }
+    let light = match sky.light {
+        .Day => 1.0, .Dusk | .Dawn => 0.8
+        .Night => if unit.faction == .Undead && !unit.role.building() { 1.0 }
+                  else if unit.faction == .Tideborn && unit.role == .Special { 0.9 } else { 0.6 }
+    }
+    light * (if sky.weather == .Fog { 0.65 } else if sky.weather == .Rain { 0.9 } else { 1.0 })
+}
+
+/// Effective ranged reach and damage are directional only in wind.
+pub fn Climate.ballistics(sky: Climate, from: Point, to: Point) -> (f64, f64, Point) {
+    if from.level == 0 && to.level == 0 {
+        if sky.weather == .Rain { return (0.9, 0.9, Point {}) }
+        if sky.weather == .Wind {
+            let dir = to.minus(from).normal()
+            let along = sky.wind.x * dir.x + sky.wind.y * dir.y
+            let cross = (sky.wind.x * dir.y - sky.wind.y * dir.x).abs()
+            return (1.0+0.12*along, 1.0-0.12*cross, sky.wind.scale(minf(12.0, to.distance(from))*0.045))
+        }
+    }
+    (1.0, 1.0, Point {})
+}
+
+priv fn Game.bank_near(g: Game, side: u64, pos: Point) -> Option<Point> {
+    let distance: f64 = 36.0001
+    let best: Option<Point> = .None
+    for i in 0..13 {
+        for j in 0..13 {
+            let point = pos.center().plus(point(i.to_f64()-6.0, j.to_f64()-6.0))
+            let d = point.distance2(pos)
+            if d < distance && g.open(side, point) && g.land.terrain(point) != .Ice {
+                distance = d
+                best = .Some(point)
+            }
+        }
+    }
+    best
+}
+
+priv fn Game.freeze_lakes(mut g: Game) {
+    if g.land.biome == .Desert { return }
+    let area = g.land.width * g.land.width
+    if g.env.sky.season == .Winter {
+        let changed = false
+        for i in 0..area {
+            if g.land.ground[i] == .Water {
+                g.env.ice.push(i)
+                g.land.ground[i] = .Ice
+                changed = true
+            }
+        }
+        if changed { g.rebuild_paths() }
+        if g.tick % (240*HZ) == 220*HZ && !g.env.ice.is_empty() {
+            for side in 0..g.armies.len() { g.say(side, g.land.starts[side], "Leave the ice. Thaw in 20 seconds.") }
+        }
+        return
+    }
+    if g.env.ice.is_empty() { return }
+    let thawed = Vec.filled(area, false)
+    for index in g.env.ice {
+        if g.land.ground[index] == .Ice { g.land.ground[index] = .Water; thawed[index] = true }
+    }
+    g.env.ice.clear()
+    g.rebuild_paths()
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        let unit = g.entities[id]
+        if unit.role.building() || unit.pos.level != 0 || !unit.alive() { continue }
+        let exposed = false
+        for x in [-0.27f64,0.27] {
+            for y in [-0.27f64,0.27] {
+                let at = unit.pos.plus(point(x,y))
+                if at.in_map(g.land.width) && thawed[at.tile(g.land.width)] { exposed = true }
+            }
+        }
+        if !exposed { continue }
+        let safe = g.bank_near(unit.side, unit.pos)
+        if safe is .Some(bank) {
+            let injury = maxf(0.0, minf(unit.hp-1.0, unit.stats.hp*0.25))
+            g.entities[id].pos = bank
+            g.entities[id].hp -= injury
+            let _ = g.entities[id].command(Order {}, false)
+        } else { g.fall(id, 0) }
+    }
+}
+
+priv fn Game.timber(g: Game, p: Point) -> bool {
+    if !g.land.inside(p) { return false }
+    if g.land.terrain(p) == .Forest { return true }
+    for node in g.land.nodes {
+        if node.kind == .Wood && node.amount > 0.0 && node.pos.center() == p.center() { return true }
+    }
+    false
+}
+pub fn Game.ignite(mut g: Game, at: Point) -> bool {
+    if g.land.biome == .Classic || !g.timber(at) { return false }
+    let pos = at.center()
+    if g.env.fires.find_index({ fire => fire.pos == pos }).is_some() { return false }
+    g.env.fires.push(Wildfire { pos, expires: g.tick + 45 * HZ, spread: g.tick + 50 })
+    true
+}
+
+pub fn Game.fire_order(mut g: Game, side: u64, ids: [u64], at: Point, ignite: bool) -> Reply {
+    let p = at.center()
+    if g.land.biome == .Classic { return .Unavailable }
+    if !g.sees(side, p) { return .Fog }
+    let burning = g.env.fires.find_index({ fire => fire.pos == p }).is_some()
+    if (ignite && burning) || (!g.timber(p) && !burning) { return .Ground }
+    let selected = for id in ids {
+        let e = g.entities[id]
+        if e.cooldown > g.tick { continue }
+        if e.role == .Worker && e.pos.distance(p) <= 1.8 { break id }
+        if ignite && e.role == .Siege && e.pos.distance(p) <= g.range(id) { break id }
+    } else { 0u64 }
+    if selected == 0 { return .Range }
+    let price = if ignite { cost(15.0,5.0,0.0) } else { cost(5.0,0.0,0.0) }
+    if !g.armies[side].bank.pay(price) { return .Funds }
+    g.entities[selected].cooldown = g.tick + (if g.entities[selected].role == .Worker { 16 } else { 30 })
+    g.entities[selected].animate(.Attack, g.tick)
+    if ignite { let _ = g.ignite(p) }
+    else {
+        g.env.fires.retain({ fire => fire.pos != p })
+        for node in mut g.land.nodes {
+            if node.kind == .Wood && node.pos.center() == p { node.amount = 0.0 }
+        }
+        if g.land.terrain(p) == .Forest { g.land.ground[p.tile(g.land.width)] = .Grass }
+        g.rebuild_paths()
+    }
+    .Ok
+}
+
+priv fn Game.burn(mut g: Game) {
+    let tick = g.tick
+    let w = g.land.width
+    let changed = false
+    let end = g.env.fires.len()
+    for i in 0..end {
+        let current = g.env.fires[i]
+        if current.expires <= tick { continue }
+        let p = current.pos
+        let wet = p.level == 0 && g.env.sky.weather == .Rain
+        let windy = p.level == 0 && g.env.sky.weather == .Wind
+        let heat = maxf(0.0, current.heat - DT * (if wet { 0.22 } else { 0.004 }))
+        g.env.fires[i].heat = heat
+        let burn = 18.0 * DT * heat * (if wet { 0.35 } else { 1.0 })
+        for node in mut g.land.nodes {
+            if node.kind == .Wood && node.pos.center() == p && node.amount > 0.0 {
+                node.amount = maxf(0.0, node.amount-burn)
+                if node.amount == 0.0 { changed = true }
+            }
+        }
+        if g.land.terrain(p) == .Forest && current.expires < tick + 40 * HZ {
+            g.land.ground[p.tile(w)] = .Grass
+            changed = true
+        }
+        for id in g.live {
+            let unit = g.entities[id]
+            if unit.alive() && unit.distance(p) < 0.9 {
+                let amount = DT * heat * (if unit.role.building() { 8.0 } else { 12.0 })
+                g.hits.push(Hit { source: id, target: id, amount, piercing: true })
+            }
+        }
+        if wet || heat < 0.35 || tick < current.spread { continue }
+        g.env.fires[i].spread += if windy { 30 } else { 50 }
+        for offset in [point(1.0,0.0),point(-1.0,0.0),point(0.0,1.0),point(0.0,-1.0)] {
+            let q = p.plus(offset)
+            if !g.land.inside(q) { continue }
+            let wind = g.env.sky.wind
+            let chance = 0.45 + (if windy { 0.35*(wind.x*offset.x + wind.y*offset.y) } else { 0.0 })
+            if sample_weather(g.setup.seed, q.tile(w)%(w*w), current.spread, q.level) < chance { let _ = g.ignite(q) }
+        }
+    }
+    g.env.fires.retain({ fire => fire.expires > tick && fire.heat > 0.0 })
+    if changed { g.rebuild_paths() }
+}
+
+pub fn Game.environment(mut g: Game) {
+    if g.land.biome == .Classic { return }
+    if g.tick % HZ == 0 {
+        let sky = climate(g.land.biome, g.setup.seed, g.tick)
+        if sky != g.env.sky {
+            g.env.sky = sky
+            if g.tick != 0 {
+                for side in 0..g.armies.len() { g.say(side, g.land.starts[side], sky.description()) }
+            }
+        }
+        if g.tick % (240 * HZ) == 0 || g.env.sky.season == .Winter { g.freeze_lakes() }
+    }
+    if !g.env.fires.is_empty() { g.burn() }
+}

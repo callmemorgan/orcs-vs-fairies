@@ -1,0 +1,379 @@
+namespace ovf
+
+@derive(std.Json)
+pub struct Branch { text: str, consequence: str, chapter3: str }
+@derive(std.Json)
+pub struct Decision { prompt: str, options: Vec<Branch> }
+@derive(std.Json)
+pub struct Campaign {
+    faction: Faction
+    title: str
+    commander: str
+    introduction: str
+    chapters: Vec<str>
+    choice: Decision
+}
+@derive(std.Json)
+pub struct Province {
+    id: str
+    name: str
+    owner: Faction
+    neighbors: Vec<str>
+    terrain: str
+    garrison: u64
+    supply: Cost
+    objective: str
+    briefing: str
+}
+@derive(std.Json)
+pub struct Stories {
+    campaigns: Vec<Campaign> = []
+    missions: Vec<Mission> = []
+    regions: Vec<Province> = []
+}
+@derive(std.Json)
+pub struct Actor {
+    label: str
+    side: u64
+    role: Role
+    pos: Point
+    hp: Option<f64> = .None
+    order: Order = Order {}
+}
+
+/// Conditions are in postfix order. "all" and "any" reduce the preceding
+/// value operands. A malformed predicate is never treated as a success.
+@derive(std.Json)
+pub struct Predicate {
+    op: str
+    name: str = ""
+    pos: Point = Point {}
+    radius: f64 = 0.0
+    value: u64 = 0
+}
+@derive(std.Json)
+pub struct Goal { text: str, success: Vec<Predicate>, failure: Vec<Predicate> = [] }
+@derive(std.Json)
+pub struct Change {
+    op: str
+    actors: Vec<Actor> = []
+    name: str = ""
+    text: str = ""
+    speaker: str = ""
+    value: u64 = 0
+}
+@derive(std.Json)
+pub struct Trigger { when: Vec<Predicate>, actions: Vec<Change> }
+@derive(std.Json)
+pub struct Escort {
+    actor: str
+    route: Vec<Point>
+    radius: f64
+    @std.Json(rename: "escortRadius") protection: f64
+}
+@derive(std.Json)
+pub struct Patrol { actor: str, route: Vec<Point> }
+@derive(std.Json)
+pub struct Stealth {
+    infiltrators: Vec<str>
+    guards: Vec<str>
+    @std.Json(rename: "alarmLimit") alarms: u64
+    @std.Json(rename: "detectionSeconds") seconds: f64
+    radius: f64
+    @std.Json(rename: "coneDegrees") degrees: f64
+    patrols: Vec<Patrol>
+}
+@derive(std.Json)
+pub struct Phase {
+    below: f64
+    name: str
+    radius: f64
+    damage: f64
+    @std.Json(rename: "warningSeconds") warning: u64
+    cooldown: u64
+    @std.Json(rename: "interruptDamage") interrupt: f64
+    adds: Vec<Actor>
+}
+@derive(std.Json)
+pub struct Boss { actor: str, name: str, health: f64, phases: Vec<Phase> }
+@derive(std.Json)
+pub struct Soldier {
+    role: Role
+    xp: f64 = 0.0
+    promotions: Vec<Promotion> = []
+    gear: Vec<Artifact> = []
+}
+@derive(std.Json)
+pub struct Mission {
+    practice: bool = false
+    province: u64 = 0
+    turn: u64 = 0
+    passage: bool = false
+    id: str
+    title: str
+    briefing: str
+    success: str
+    failure: str
+    faction: Faction
+    opponent: Faction
+    seed: u32
+    terrain: str
+    fixed: bool
+    budget: u64
+    resources: Cost
+    limit: u64
+    army: Vec<Actor>
+    objectives: Vec<Goal>
+    events: Vec<Trigger>
+    escort: Option<Escort> = .None
+    stealth: Option<Stealth> = .None
+    boss: Option<Boss> = .None
+    required: str = ""
+    mechanic: str = ""
+    reserves: Vec<Soldier> = []
+    deposits: Vec<Deposit> = []
+}
+
+pub fn faction_index(f: Faction) -> u64 {
+    for i in 0..6 { if FACTIONS[i] == f { return i } }
+    0
+}
+pub fn Stories.read(json: str) -> Option<Stories> {
+    let book = std.json.decode<Stories>(json) ?? Stories {}
+    if book.campaigns.len() != 6 || book.missions.len() != 30 || book.regions.len() != 7 { return .None }
+    for i in 0..6 {
+        let c = book.campaigns[i]
+        if c.faction != FACTIONS[i] || c.chapters.len() != 4 || c.choice.options.len() != 2 { return .None }
+    }
+    for i in 0..book.missions.len() {
+        let m = book.missions[i]
+        if !m.valid() || book.missions.find_index({ alt => alt.id == m.id }) != .Some(i) { return .None }
+    }
+    for c in book.campaigns {
+        for id in c.chapters {
+            if book.missions.find_index({ m => m.id == id && m.faction == c.faction }).is_none() { return .None }
+        }
+        for branch in c.choice.options {
+            if book.missions.find_index({ m => m.id == branch.chapter3 && m.faction == c.faction }).is_none() { return .None }
+        }
+    }
+    for i in 0..book.regions.len() {
+        let province = book.regions[i]
+        if province.id.is_empty() || province.garrison > 50 || book.regions.find_index({ r => r.id == province.id }) != .Some(i) { return .None }
+        for adjacent in province.neighbors {
+            if book.regions.find_index({ r => r.id == adjacent }).is_none() { return .None }
+        }
+    }
+    .Some(book)
+}
+pub fn Stories.load() -> Stories needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let json = std.sys.Fs.read_text("blood/data/campaigns.json")?
+    let book = Stories.read(json)
+    let .Some(stories) = move book else { fail std.Malformed { at: 0 } }
+    stories
+}
+
+priv fn valid_actor(a: Actor) -> bool {
+    if a.side > 1 || a.pos.level != 0 || !a.pos.in_map(36) || a.pos.x < 1.0 || a.pos.y < 1.0
+        || a.pos.x >= 35.0 || a.pos.y >= 35.0 { return false }
+    if a.role.building() && (a.pos.x < 2.5 || a.pos.y < 2.5 || a.pos.x > 33.5 || a.pos.y > 33.5) { return false }
+    if a.hp is .Some(hp) && (!hp.is_finite() || hp <= 0.0 || hp > 1.0e6) { return false }
+    !a.label.is_empty() && (a.order.task is .Idle | .Hold | .Move | .AttackMove) && a.order.pos.in_map(36) && a.order.pos.level == 0
+}
+pub fn Soldier.valid(s: Soldier) -> bool {
+    !s.role.building() && s.promotions.len() <= 3 && s.gear.len() <= 3 && s.xp >= 0.0 && s.xp <= 300.0
+}
+
+priv fn valid_route(route: [Point]) -> bool {
+    if route.is_empty() || route.len() > 256 { return false }
+    for p in route { if p.level != 0 || !p.in_map(36) { return false } }
+    true
+}
+
+priv fn valid_expression(terms: [Predicate]) -> bool {
+    if terms.is_empty() || terms.len() > 128 { return false }
+    let depth: u64 = 0
+    for term in terms {
+        match term.op {
+            "all" | "any" => {
+                if term.value == 0 || term.value > depth { return false }
+                depth -= term.value
+            }
+            "time" | "value" | "alive" | "dead" => ()
+            "cleared" => if term.value > 1 { return false }
+            "at" => if term.pos.level != 0 || !term.pos.in_map(36) || !(term.radius >= 0.0 && term.radius <= 56.0) { return false }
+            _ => return false
+        }
+        depth += 1
+    }
+    depth == 1
+}
+
+pub fn Mission.valid(m: Mission) -> bool {
+    if m.terrain.len() != 1296 || m.army.is_empty() || m.army.len() > 256 || m.budget > 500
+        || m.limit == 0 || m.limit > 3600 || m.objectives.is_empty() || m.objectives.len() > 64
+        || m.events.len() > 128 || m.reserves.len() > 500 || m.deposits.len() > 2048 || m.province > 6
+        || m.turn > 1000 || m.id.is_empty() || m.title.is_empty() { return false }
+    for i in 0..1296 {
+        if (i < 36 || i >= 1260 || i % 36 == 0 || i % 36 == 35) && m.terrain.byte(i) != '#' { return false }
+    }
+    for actor in m.army { if !valid_actor(actor) { return false } }
+    for soldier in m.reserves { if !soldier.valid() { return false } }
+    for goal in m.objectives {
+        if !valid_expression(goal.success) || (!goal.failure.is_empty() && !valid_expression(goal.failure)) { return false }
+    }
+    let spawned: u64 = 0
+    for change in m.events {
+        if !valid_expression(change.when) || change.actions.len() > 64 { return false }
+        for action in change.actions {
+            spawned += action.actors.len()
+            if spawned > 2048 { return false }
+            match action.op {
+                "spawn" | "attack" | "message" | "set" => ()
+                "alliance" => if action.value > 1 { return false }
+                _ => return false
+            }
+            for actor in action.actors { if !valid_actor(actor) { return false } }
+        }
+    }
+    if m.boss is .Some(boss) {
+        if boss.phases.len() != 3 || !(boss.health > 0.0 && boss.health < 1.0e7) { return false }
+        for phase in boss.phases {
+            if phase.warning == 0 || phase.warning > 3600 || phase.cooldown > 3600 || phase.adds.len() > 256
+                || !(phase.damage >= 0.0 && phase.damage <= 1000000.0 && phase.radius >= 0.0 && phase.radius <= 56.0)
+                || !(phase.interrupt >= 0.0 && phase.interrupt <= 10000000.0 && phase.below >= 0.0 && phase.below <= 1.0) { return false }
+            for a in phase.adds { if !valid_actor(a) { return false } }
+        }
+    }
+    if m.escort is .Some(escort) {
+        if !valid_route(escort.route) || !(escort.protection > 0.0 && escort.protection <= 56.0
+            && escort.radius > 0.0 && escort.radius <= 56.0) { return false }
+    }
+    if m.stealth is .Some(stealth) {
+        if stealth.guards.len() > 128 || stealth.patrols.len() > 128 || stealth.infiltrators.len() > 128
+            || !(stealth.radius > 0.0 && stealth.radius <= 56.0 && stealth.seconds > 0.0 && stealth.seconds <= 3600.0
+                && stealth.degrees > 0.0 && stealth.degrees <= 360.0) { return false }
+        for guard in stealth.patrols { if !valid_route(guard.route) { return false } }
+    }
+    for node in m.deposits {
+        if node.pos.level != 0 || !node.pos.in_map(36) || !(node.maximum > 0.0 && node.maximum <= 1000000.0 && node.amount >= 0.0 && node.amount <= node.maximum) { return false }
+    }
+    true
+}
+
+pub fn mission_setup(move m: Mission) -> Setup {
+    let slots: Vec<Seat> = [
+        Seat { faction: m.faction, team: 0, control: .Player },
+        Seat { faction: m.opponent, team: 1, control: .External }
+    ]
+    Setup { width: 36, seed: m.seed, seats: slots, age: 3, resources: m.resources, mission: .Some(move m) }
+}
+
+pub fn mission_tile(code: u8) -> Terrain {
+    match code {
+        '#' => .Rock, '=' => .Road, '~' => .Mud, 'w' => .Water, '+' => .Bridge,
+        's' => .Shallows, 'f' => .Forest, '*' => .Snow, '_' => .Sand, 'i' => .Ice, _ => .Grass
+    }
+}
+
+pub fn Mission.land(m: Mission) -> Land {
+    let map = Land.empty(36)
+    map.starts = [point(6.0, 28.0), point(29.0, 7.0)]
+    for i in 0..1296 { map.ground[i] = mission_tile(m.terrain.byte(i)) }
+    map.nodes = m.deposits.clone()
+    map
+}
+
+@derive(Copy, std.Json)
+pub struct Telegraph { pos: Point, phase: u64, hp: f64, resolves: u64, radius: f64, stopped: bool = false }
+@derive(std.Json)
+pub struct MissionState {
+    labels: Map<str, u64> = Map.new()
+    variables: Map<str, u64> = Map.new()
+    completed: Vec<bool> = []
+    fired: Vec<bool> = []
+    budget: u64 = 0
+    checkpoint: u64 = 0
+    moving: bool = false
+    patrol: Vec<u64> = []
+    exposure: Vec<f64> = []
+    spotted: Vec<bool> = []
+    distracted: Vec<u64> = []
+    phase: u64 = 0
+    next_attack: u64 = 80
+    warning: Option<Telegraph> = .None
+    deployed: Vec<u64> = []
+    reason: str = ""
+}
+
+pub fn MissionState.get(s: MissionState, variable: str) -> u64 { s.variables.lookup_str(variable) ?? 0 }
+pub fn MissionState.set(mut s: MissionState, name: str, value: u64) { s.variables.insert(name.clone(), value) }
+pub fn MissionState.actor(s: MissionState, label: str) -> u64 { s.labels.lookup_str(label) ?? 0 }
+pub fn Game.encounter(g: Game) -> bool { g.setup.mission.is_some() }
+
+pub fn Game.spawn_actors(mut g: Game, actors: [Actor]) {
+    for a in actors {
+        if g.scenario.labels.contains(a.label) { continue }
+        let pos = if a.role.building() { snap(a.pos, a.role.stats(g.faction(a.side)).size) }
+                  else { g.open_near(a.side, a.pos, 0) ?? a.pos }
+        let id = g.spawn(a.side, a.role, pos)
+        g.scenario.labels.insert(a.label.clone(), id)
+        if a.hp is .Some(hp) { g.entities[id].hp = hp }
+        g.entities[id].assign(a.order)
+    }
+    g.census()
+    g.vision()
+}
+
+pub fn Game.begin_mission(mut g: Game, m: Mission) {
+    g.rebuild_paths()
+    g.scenario.budget = m.budget
+    g.scenario.completed = Vec.filled(m.objectives.len(), false)
+    g.scenario.fired = Vec.filled(m.events.len(), false)
+    g.spawn_actors(m.army)
+    if m.boss is .Some(boss) {
+        let id = g.scenario.actor(boss.actor)
+        if id > 0 {
+            g.entities[id].stats.hp = boss.health
+            g.entities[id].hp = boss.health
+        }
+    }
+    if m.stealth is .Some(s) {
+        g.scenario.patrol = Vec.filled(s.patrols.len(), 0u64)
+        g.scenario.spotted = Vec.filled(s.infiltrators.len(), false)
+        g.scenario.exposure = Vec.filled(s.infiltrators.len(), 0.0f64)
+        g.scenario.distracted = Vec.filled(s.guards.len(), 0u64)
+    }
+    // Match rested survivors to slots of their original role. Unused troops
+    // remain available, without changing a chapter's prescribed army size.
+    for soldier in m.reserves {
+        let chosen: u64 = 0
+        for id in g.live {
+            let e = g.entities[id]
+            if e.side == 0 && e.role == soldier.role && !g.scenario.deployed.contains(id) { chosen = id; break }
+        }
+        if chosen > 0 {
+            g.entities[chosen].xp = soldier.xp
+            g.entities[chosen].promotions = soldier.promotions.clone()
+            g.entities[chosen].gear = soldier.gear.clone()
+        }
+        g.scenario.deployed.push(chosen)
+    }
+    g.index_units()
+}
+
+pub fn Game.survivors(g: Game) -> Vec<Soldier> {
+    let army: Vec<Soldier> = []
+    if g.setup.mission is .Some(m) {
+        for i in 0..g.scenario.deployed.len() {
+            if g.scenario.deployed[i] == 0 { army.push(m.reserves[i].clone()) }
+        }
+    }
+    for id in g.live {
+        let e = g.entities[id]
+        if e.side == 0 && !e.role.building() && !e.illusion && !e.raised && e.alive() {
+            army.push(Soldier { role: e.role, xp: e.xp, promotions: e.promotions.clone(), gear: e.gear.clone() })
+        }
+    }
+    army
+}

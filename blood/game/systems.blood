@@ -1,0 +1,157 @@
+namespace ovf
+
+/// Connected relays extend power eight tiles, beacons extend vision twelve.
+/// Iterate to a fixed point, so order of construction does not matter.
+pub fn Game.network(mut g: Game) {
+    let buildings: Vec<u64> = []
+    let hubs: Vec<u64> = []
+    for id in g.live {
+        let e = g.entities[id]
+        if !e.role.building() || !e.finished() { continue }
+        let role = e.role
+        buildings.push(id)
+        g.entities[id].linked = role == .Hq
+        if role == .Hq { hubs.push(id) }
+    }
+    let n: u64 = 0
+    while n < hubs.len() {
+        let hub = hubs[n]
+        n += 1
+        let role = g.entities[hub].role
+        let home = g.entities[hub].pos
+        let side = g.entities[hub].side
+        for id in buildings {
+            let e = g.entities[id]
+            if e.linked || e.side != side { continue }
+            let beacon = e.role == .Beacon
+            if beacon && role == .Relay { continue }
+            if !beacon && (role == .Beacon || e.faction != .Automata) { continue }
+            if e.pos.distance2(home) > (if beacon { 144.0 } else { 64.0 }) { continue }
+            let extend = beacon || e.role == .Relay
+            g.entities[id].linked = true
+            if extend { hubs.push(id) }
+        }
+    }
+}
+
+priv fn Game.aura(mut g: Game, source: u64) {
+    let role = g.entities[source].role
+    let side = g.entities[source].side
+    let pos = g.entities[source].pos
+    if !g.entities[source].finished() { return }
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        let unit = g.entities[id]
+        if unit.role.building() || !unit.alive() || unit.illusion || !g.allied(side, unit.side) { continue }
+        let d = unit.pos.distance2(pos)
+        if role == .Depot && d < 36.0 && g.entities[id].hp < g.entities[id].stats.hp { g.entities[id].heal(1.25) }
+        if role == .Grove && d < 16.0 && g.entities[id].animation != .Attack { g.entities[id].hidden = true }
+        if role == .Outpost && d < 36.0 && g.entities[id].raised {
+            g.entities[id].heal(2.5)
+            g.entities[id].expires += 10
+        }
+        if role == .Standard && d < 36.0 { g.entities[id].morale = minf(100.0, g.entities[id].morale + 2.5) }
+    }
+}
+
+pub fn Game.maintenance(mut g: Game) {
+    g.network()
+    if g.tick % HZ == 0 {
+        for market in mut g.markets {
+            for k in [Resource.Wood,.Ore,.Crystal] {
+                let decay = minf(market.demand.amount(k),30.0)
+                market.demand.credit(k,-decay)
+            }
+        }
+    }
+    for id in g.live { g.entities[id].hidden = false }
+    let medics = g.goals.boons.contains(.Medics)
+    let masons = g.goals.boons.contains(.Masons) && !g.goals.fighting
+    let oil = g.goals.boons.contains(.Oil)
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        let role = g.entities[id].role
+        let faction = g.entities[id].faction
+        let side = g.entities[id].side
+        if role is .Grove | .Outpost | .Standard || (role == .Depot && faction == .Fairies) { g.aura(id) }
+        if role == .Extractor && g.entities[id].power > g.tick && g.tick % 240 == 0 {
+            let rng = stream(g.setup.seed, g.tick + id, 0x85ebca6b)
+            if rng.roll() < 0.5 { g.hits.push(Hit { source: id, target: id, amount: 75.0 }) }
+        }
+        if g.raider(side) || !g.entities[id].finished() { continue }
+        if medics && !role.building() && g.entities[id].pos.distance2(g.land.starts[0]) < 144.0 {
+            g.entities[id].heal(1.2)
+        }
+        if masons && role.building() && g.tick % HZ == 0 {
+            let repair = g.entities[id].stats.hp * 0.04
+            g.entities[id].heal(repair)
+        }
+        if oil && role is .Wall | .Gate && g.tick % HZ == 0 {
+            for other in g.live {
+                if g.raider(g.entities[other].side) && g.entities[id].distance(g.entities[other].pos) < 1.7 {
+                    g.hits.push(Hit { source: id, target: other, amount: 9.0 })
+                }
+            }
+        }
+    }
+    g.terrain_changes()
+}
+
+priv fn Game.terrain_changes(mut g: Game) {
+    let changed = false
+    let tick = g.tick
+    for sapling in g.saplings {
+        if sapling.mature <= tick && g.open(0, sapling.pos) {
+            g.land.deposit(sapling.pos, .Wood, 100.0)
+            changed = true
+        }
+    }
+    g.saplings.retain({ s => s.mature > tick })
+    for bridge in g.bridges {
+        if bridge.expires <= tick {
+            g.land.ground[bridge.tile] = bridge.old
+            changed = true
+        }
+    }
+    g.bridges.retain({ b => b.expires > tick })
+    if !changed { return }
+    g.rebuild_paths()
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        let p = g.entities[id].pos
+        let side = g.entities[id].side
+        if !g.entities[id].role.building() && !g.open(side, p) {
+            if g.open_near(side, p, 0) is .Some(q) { g.entities[id].pos = q }
+        }
+    }
+}
+
+pub fn Game.status_effects(mut g: Game, id: u64) {
+    if g.entities[id].expires > 0 && g.entities[id].expires <= g.tick {
+        g.fall(id, 0)
+        return
+    }
+    if g.entities[id].burning >= g.tick && g.tick % HZ == 0 {
+        g.hits.push(Hit { source: g.entities[id].burner, target: id, amount: 7.0 })
+    }
+    let e = g.entities[id]
+    if e.stats.shield > e.shield && g.tick >= e.damaged + 6 * HZ && (!e.role.building() || e.linked) {
+        g.entities[id].shield = minf(e.stats.shield, e.shield + DT * 4.0)
+    }
+    if g.entities[id].guard < 40.0 && g.tick >= g.entities[id].damaged + 8 * HZ
+        && g.entities[id].role == .Melee && g.entities[id].faction is .Automata | .Dwarves | .Tideborn {
+        g.entities[id].guard = minf(40.0, g.entities[id].guard + DT * 2.0)
+    }
+    if g.entities[id].fury > 0.0 { g.entities[id].fury = maxf(0.0, g.entities[id].fury - 0.035 * DT) }
+    if g.entities[id].charge > 0.0 && g.entities[id].animation != .Walk {
+        g.entities[id].charge = maxf(0.0, g.entities[id].charge - 5.0 * DT)
+    }
+    if g.entities[id].role.fighter() && g.entities[id].morale < 100.0 {
+        if g.entities[id].morale < 22.0 && g.entities[id].retreat <= g.tick && !g.entities[id].illusion
+            && g.entities[id].role != .Siege && g.entities[id].wave == 0 {
+            g.entities[id].retreat = g.tick + 5 * HZ
+            g.entities[id].morale = 45.0
+        }
+        g.entities[id].morale = minf(100.0, g.entities[id].morale + 2.5 * DT)
+    }
+}

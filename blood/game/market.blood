@@ -1,0 +1,130 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Specialization { Mining, Military, Research }
+
+@derive(std.Json)
+pub struct Market {
+    pos: Point
+    stock: Cost = Cost { wood: 1500.0, ore: 1500.0, crystal: 1500.0 }
+    demand: Cost = Cost {}
+    filled: Vec<Resource> = []
+}
+
+pub fn Resource.currency(kind: Resource) -> Resource {
+    if kind == .Wood { .Ore } else { .Wood }
+}
+
+priv fn integrate_price(start: f64, slope: f64, amount: f64) -> f64 {
+    // Integrate in ascending order, including either flat end of the curve.
+    let low = minf(start, start+slope*amount)
+    let step = slope.abs()
+    let first = clamp((0.5-low)/step,0.0,amount)
+    let last = clamp((3.0-low)/step,first,amount)
+    let middle = low + step*(first+last)*0.5
+    first*0.5 + (last-first)*middle + (amount-last)*3.0
+}
+
+pub fn Market.quote(m: Market, kind: Resource, amount: f64, buying: bool) -> f64 {
+    let values = cost(1.0,1.5,3.0)
+    let base = values.amount(kind)/values.amount(kind.currency())
+    let demand = m.demand.amount(kind)
+    let start = 1.0 + (1500.0-m.stock.amount(kind)+demand)/1500.0
+    if buying { return base*integrate_price(start,2.0/1500.0,amount) }
+    let pressured = minf(amount,demand)
+    let paid = integrate_price(start,-2.0/1500.0,pressured)
+             + integrate_price(start-2.0*pressured/1500.0,-1.0/1500.0,amount-pressured)
+    base*0.65*paid
+}
+
+pub fn Game.exchange(mut g: Game, side: u64, index: u64, kind: Resource, buying: bool) -> Reply {
+    if index >= g.markets.len() { return .NoTarget }
+    let m = g.markets[index]
+    if !g.sees(side,m.pos) { return .Fog }
+    let currency = kind.currency()
+    let quote = m.quote(kind,50.0,buying)
+    let buy = Cost {}
+    let sell = Cost {}
+    buy.credit(if buying { kind } else { currency },if buying { 50.0 } else { quote })
+    sell.credit(if buying { currency } else { kind },if buying { quote } else { 50.0 })
+    if !m.stock.affords(buy) || !g.armies[side].bank.pay(sell) { return .Funds }
+    let _ = g.markets[index].stock.pay(buy)
+    g.markets[index].stock.add(sell)
+    g.armies[side].bank.add(buy)
+    let delta = if buying { 50.0 } else { -minf(50.0,g.markets[index].demand.amount(kind)) }
+    g.markets[index].demand.credit(kind,delta)
+    .Ok
+}
+
+pub fn Game.specialize(mut g: Game, side: u64, id: u64, kind: Specialization) -> Reply {
+    let e = g.entities[id]
+    if e.role != .Hq || !e.finished() || e.pos.distance(g.land.starts[side]) < 8.0 { return .SelectBuilding }
+    if e.district.is_some() { return .Duplicate }
+    if !g.armies[side].bank.pay(cost(120.0,80.0,30.0)) { return .Funds }
+    g.entities[id].district = .Some(kind)
+    g.armies[side].specialized = true
+    g.emit(.Research,id,g.entities[id].pos)
+    .Ok
+}
+
+pub fn Game.district(g: Game, side: u64, p: Point) -> Option<Specialization> {
+    if !g.armies[side].specialized { return .None }
+    let distance: f64 = 144.0001
+    let bonus: Option<Specialization> = .None
+    for id in g.live {
+        let e = g.entities[id]
+        if e.side != side || e.role != .Hq || !e.finished() { continue }
+        let d = e.pos.distance2(p)
+        if d < distance { distance = d; bonus = e.district }
+    }
+    bonus
+}
+
+pub fn Game.contract(mut g: Game, side: u64, ids: [u64], target: u64, kind: Resource) -> Reply {
+    if target >= g.markets.len() || g.tick >= 180*HZ || g.markets[target].filled.contains(kind) { return .Unavailable }
+    let pos = g.markets[target].pos
+    if !g.known(side,pos) { return .Fog }
+    if g.armies[side].bank.amount(kind) < 60.0 { return .Funds }
+    for id in ids {
+        let unit = g.entities[id]
+        if unit.role != .Caravan || unit.storage.total() > 0.0 || unit.pos.level != pos.level { continue }
+        if g.drop_off(side,unit.pos) == 0 { continue }
+        let _ = g.entities[id].command(Order { task: .Contract, target, goods: kind }, false)
+        return .Ok
+    }
+    .SelectUnit
+}
+
+pub fn Game.contract_step(mut g: Game, id: u64, order: Order) {
+    let index = order.target
+    let side = g.entities[id].side
+    let kind = order.goods
+    let pos = g.entities[id].pos
+    let source = g.drop_off(side,pos)
+    if index >= g.markets.len() || g.tick >= 180*HZ || g.markets[index].filled.contains(kind) {
+        if source > 0 && g.entities[id].storage.total() > 0.0 { g.entities[id].assign(Order { task: .Deliver, target: source }) }
+        else { g.entities[id].finish() }
+        return
+    }
+    if g.entities[id].storage.total() == 0.0 {
+        if source == 0 { g.entities[id].finish(); return }
+        if !g.beside_store(id, source) { return }
+        let cargo = Cost {}
+        cargo.credit(kind,60.0)
+        if !g.armies[side].bank.pay(cargo) { g.entities[id].finish(); return }
+        g.entities[id].storage = cargo
+        g.entities[id].profit = 0.0
+        return
+    }
+    let destination = g.markets[index].pos
+    if g.approach(id,destination,1.8) != .Arrived { return }
+    if g.entities[id].storage.amount(kind) >= 60.0 {
+        g.markets[index].stock.add(g.entities[id].storage)
+        g.markets[index].filled.push(kind)
+        g.entities[id].storage = Cost {}
+        g.armies[side].bank.add(cost(35.0,25.0,10.0))
+        g.emit(.Gather,id,destination)
+        g.say(side,destination,"Delivery complete    +35 wood    +25 ore    +10 crystal")
+    }
+    g.entities[id].finish()
+}

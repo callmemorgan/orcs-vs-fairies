@@ -1,0 +1,82 @@
+namespace ovf
+
+/// Classic maps have no heights. A cliff or a higher ridge hides tiles beyond
+/// it in a world match. The endpoints themselves remain visible.
+pub fn Land.line_of_sight(map: Land, a: Point, b: Point) -> bool {
+    if a.level != b.level { return false }
+    if map.biome == .Classic { return true }
+    let limit = maxf(map.elevation(a), map.elevation(b))
+    let steps = (a.distance(b) * 3.0).ceil().to_u64()
+    for i in 1..steps {
+        let tile = a.lerp(b, i.to_f64() / steps.to_f64()).tile(map.width)
+        if map.ground[tile] == .Rock || map.height[tile].to_f64() > limit { return false }
+    }
+    true
+}
+
+pub fn Game.sees(g: Game, side: u64, p: Point) -> bool {
+    g.land.inside(p) && (g.visible[p.tile(g.land.width)] & bit(side)) != 0
+}
+pub fn Game.known(g: Game, side: u64, p: Point) -> bool {
+    g.land.inside(p) && (g.explored[p.tile(g.land.width)] & bit(side)) != 0
+}
+pub fn Game.observes(g: Game, side: u64, id: u64) -> bool {
+    if !g.alive(id) { return false }
+    let e = g.entities[id]
+    if e.side == side && !e.uncrewed() { return true }
+    if !g.sees(side, e.pos) { return false }
+    if (!e.hidden && !e.ambush) || g.allied(side, e.side) { return true }
+    for other in g.live {
+        let scout = g.entities[other]
+        if scout.side != side && (!g.setup.shared_vision || !g.allied(side, scout.side)) { continue }
+        if !scout.alive() || scout.illusion { continue }
+        let radius = if scout.role == .Cavalry { 2.5 } else { 0.8 }
+        if scout.pos.distance2(e.pos) <= sq(radius) { return true }
+    }
+    false
+}
+
+pub fn Game.vision(mut g: Game) {
+    for tile in mut g.visible { tile = 0 }
+    let w = g.land.width
+    let masks: Vec<u8> = []
+    for side in 0..g.armies.len() {
+        let mask = bit(side)
+        if g.setup.shared_vision {
+            for other in 0..g.armies.len() { if g.allied(other, side) { mask = mask | bit(other) } }
+        }
+        masks.push(mask)
+    }
+    for id in g.live {
+        let unit = g.entities[id]
+        if !unit.alive() || (unit.role == .Beacon && !unit.linked) { continue }
+        let mask = masks[unit.side]
+        let p = unit.pos
+        let r = (unit.stats.sight + 0.75 * g.land.elevation(p)) * g.env.sky.sight(unit)
+        let end_y = std.num.min(w, (p.y + r).ceil().to_u64())
+        let end_x = std.num.min(w, (p.x + r).ceil().to_u64())
+        for y in (p.y - r).to_u64()..end_y {
+            let dy2 = sq(y.to_f64() + 0.5 - p.y)
+            let row = (p.level * w + y) * w
+            for x in (p.x - r).to_u64()..end_x {
+                let i = row + x
+                if (g.visible[i] & mask) != 0 || sq(x.to_f64() + 0.5 - p.x) + dy2 > r * r { continue }
+                if g.land.biome != .Classic && !g.land.line_of_sight(p, tile_center(i, w)) { continue }
+                g.visible[i] = g.visible[i] | mask
+                g.explored[i] = g.explored[i] | mask
+            }
+        }
+    }
+}
+
+pub fn Game.nearest_deposit(g: Game, side: u64, pos: Point, kind: Option<Resource>, reach: f64) -> Option<u64> {
+    let best = reach * reach
+    let choice: Option<u64> = .None
+    for i in 0..g.land.nodes.len() {
+        let node = g.land.nodes[i]
+        if node.amount <= 0.0 || (kind.is_some() && kind != .Some(node.kind)) { continue }
+        let d = pos.distance2(node.pos)
+        if d <= best && g.sees(side, node.pos) { choice = .Some(i); best = d }
+    }
+    choice
+}

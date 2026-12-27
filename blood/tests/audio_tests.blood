@@ -1,0 +1,17 @@
+namespace ovf
+
+test "the supplied score produces bounded audio and mute produces silence" {
+    provide { std.sys.Host } {
+        let mixer = Mixer {}
+        assert mixer.load(std.sys.Fs.read_text("blood/data/score.json")?)
+        let app = Client.new(4127)
+        let buf = Vec.filled(4096, 0.0f32)
+        mixer.fill(mut app, mut buf)
+        let signal: f32 = 0.0
+        for value in buf { assert value.abs() <= 1.0; signal += value.abs() }
+        assert signal > 1.0
+        app.profile.options.mute = true
+        mixer.fill(mut app, mut buf)
+        for value in buf { assert value == 0.0 }
+    }
+}

@@ -1,0 +1,127 @@
+namespace ovf
+
+/// Decode the project's packed atlases directly. No second set of sprite
+/// sheets or build-time picture conversion is needed by the native game.
+@derive(std.Json)
+pub struct Page { image: str, data: str }
+@derive(std.Json)
+pub struct Asset {
+    width: u64
+    height: u64
+    anchor: Vec<i64>
+    @std.Json(rename: "visualTop") top: i64 = 0
+    image: str = ""
+    crop: Vec<i64> = []
+    frames: u64 = 1
+    fps: u64 = 0
+}
+@derive(std.Json)
+pub struct Manifest { atlases: Vec<Page>, assets: Map<str, Asset> }
+@derive(Copy, std.Json)
+pub struct Region { x: i64, y: i64, w: i64, h: i64 }
+@derive(Copy, std.Json)
+pub struct SpriteRegion {
+    frame: Region
+    @std.Json(rename: "spriteSourceSize") source: Region
+}
+@derive(std.Json)
+pub struct Atlas { frames: Map<str, SpriteRegion> }
+@derive(Copy)
+pub struct Cell { src: Rect, dx: f64, dy: f64, page: u64 }
+
+pub struct Art {
+    pages: Vec<Page> = []
+    assets: Map<str, Asset> = Map.new()
+    cells: Map<str, Cell> = Map.new()
+}
+
+pub fn Art.manifest(mut art: Art, json: str) -> bool {
+    let loaded = try std.json.decode<Manifest>(json)
+    let .Ok(data) = move loaded else { return false }
+    art.assets = move data.assets
+    art.pages = move data.atlases
+    art.cells.clear()
+    true
+}
+
+pub fn Art.atlas(mut art: Art, page: u64, json: str) -> bool {
+    if page >= art.pages.len() { return false }
+    let loaded = try std.json.decode<Atlas>(json)
+    let .Ok(data) = move loaded else { return false }
+    for (key, entry) in move data.frames.into_entries() {
+        let r = entry.frame
+        let src = rect(r.x.to_f64(), r.y.to_f64(), r.w.to_f64(), r.h.to_f64())
+        art.cells.insert(move key, Cell { src, dx: entry.source.x.to_f64(), dy: entry.source.y.to_f64(), page })
+    }
+    true
+}
+
+pub fn Art.load() -> Art needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let art = Art {}
+    if !art.manifest(std.sys.Fs.read_text("public/assets/manifest.json")?) { fail std.Malformed { at: 0 } }
+    for index in 0..art.pages.len() {
+        let path = "public${art.pages[index].data}"
+        if !art.atlas(index, std.sys.Fs.read_text(path)?) { fail std.Malformed { at: index } }
+    }
+    art
+}
+
+pub fn Role.art_id(role: Role, faction: Faction) -> str {
+    let prefix = faction.prefix()
+    let name = faction.id()
+    match role {
+        .Hq => "$prefix-hq", .Depot => "$prefix-depot", .Barracks => "$prefix-barracks",
+        .Tower => "$prefix-tower", .Wall => "$prefix-wall", .Gate => "$prefix-gate",
+        .Melee => "$prefix-melee", .Ranged => "$prefix-ranged", .Worker => "$prefix-worker",
+        .Cavalry => "$prefix-cavalry", .Spear => "$prefix-spear", .Siege => "$prefix-siege",
+        .Special => "$prefix-special", .Commander => "core:$name-commander",
+        .Engineer => "core:$name-engineer", .Beacon => "core:$name-beacon",
+        .Barricade => "core:field-barricade", .Wagon => "core:undead-corpse-wagon",
+        .Caravan => "economy:caravan", .Warehouse => "economy:warehouse",
+        .Mine => "economy:deep-mine", .Extractor => "economy:extractor",
+        .Grove => "core:fairies-enchanted-grove", .Tunnel => "core:dwarves-tunnel",
+        .Relay => "core:automata-power-relay", .Outpost => "core:undead-necropolis-outpost",
+        .Standard => "core:orcs-trophy-standard"
+    }
+}
+
+pub fn Role.portrait(role: Role, faction: Faction) -> str {
+    "/assets/selection-${role.art_id(faction).replace(":", "-")}.webp"
+}
+pub fn Faction.portrait(faction: Faction) -> str { "/assets/portrait-${faction.id()}.webp" }
+
+pub fn Art.sprite(art: Art, mut f: Frame, key: str, p: Point, scale: f64, alpha: f64) -> bool {
+    art.animated(mut f, key, p, scale, alpha, 0.0)
+}
+
+pub fn Art.animated(art: Art, mut f: Frame, key: str, p: Point, scale: f64, alpha: f64, time: f64) -> bool {
+    let .Some(asset) = art.assets.get_view_str(key) else { return false }
+    if asset.anchor.len() < 2 || asset.image.is_empty() { return false }
+    let x = p.x - asset.anchor[0].to_f64() * scale
+    let y = p.y - asset.anchor[1].to_f64() * scale
+    if asset.frames > 1 {
+        let n = (time * asset.fps.to_f64()).to_u64() % asset.frames
+        let w = asset.width.to_f64()
+        let h = asset.height.to_f64()
+        f.crop(asset.image, rect(x, y, w * scale, h * scale), rect(w * n.to_f64(), 0.0, w, h), alpha)
+    } else if asset.crop.len() == 6 {
+        let crop = asset.crop
+        let src = rect(crop[0].to_f64(), crop[1].to_f64(), crop[2].to_f64(), crop[3].to_f64())
+        let dest = rect(x + crop[4].to_f64() * scale, y + crop[5].to_f64() * scale, src.w * scale, src.h * scale)
+        f.crop(asset.image, dest, src, alpha)
+    } else {
+        f.image(asset.image, rect(x, y, asset.width.to_f64() * scale, asset.height.to_f64() * scale), alpha)
+    }
+    true
+}
+
+pub fn Art.actor(art: Art, mut f: Frame, key: str, frame: str, p: Point, scale: f64, alpha: f64) -> bool {
+    let .Some(asset) = art.assets.get_view_str(key) else { return false }
+    if asset.anchor.len() < 2 { return false }
+    let .Some(cell) = art.cells.get_view_str(frame) else { return false }
+    let x = p.x + (cell.dx - asset.anchor[0].to_f64()) * scale
+    let y = p.y + (cell.dy - asset.anchor[1].to_f64()) * scale
+    let dst = rect(x, y, cell.src.w * scale, cell.src.h * scale)
+    f.crop(art.pages[cell.page].image, dst, cell.src, alpha)
+    true
+}

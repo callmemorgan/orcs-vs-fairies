@@ -1,0 +1,171 @@
+namespace ovf
+
+/// The transport assigns consecutive connection slots. Only this module maps
+/// them to armies, takes commands and decides how far a match may advance.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Format { Duel, Cooperative, Pairs, Free, Stand }
+@derive(Copy, std.Json)
+pub struct Challenge {
+    ranked: bool = false
+    friendly: bool = true
+    age: u64 = 1
+    stock: Supply = .Standard
+    ban: Restriction = .Open
+    format: Format = .Duel
+    seed: u32 = 4127
+    width: u64 = 48
+    biome: Biome = .Classic
+    mode: Mode = .Annihilation
+    field: Battlefield = .Crossroads
+    rival: Faction = .Fairies
+    difficulty: Difficulty = .Normal
+}
+pub fn Format.players(format: Format) -> u64 { if format is .Free | .Pairs { 4 } else { 2 } }
+pub fn Format.seat(format: Format, connection: u64) -> u64 {
+    if format == .Stand && connection == 1 { 2 } else { connection }
+}
+pub fn Challenge.setup(challenge: Challenge, factions: [Faction]) -> Option<Setup> {
+    let format = challenge.format
+    if factions.len() != format.players() || !challenge.valid() { return .None }
+    let setup = Setup {
+        width: challenge.width, mode: challenge.mode, seed: challenge.seed,
+        biome: challenge.biome, field: challenge.field, friendly_fire: challenge.friendly,
+        age: challenge.age, ban: if format == .Stand { .Open } else { challenge.ban }, resources: challenge.stock.stock()
+    }
+    for i in 0..factions.len() {
+        let team = match format { .Cooperative | .Stand => 0, .Pairs => i % 2, _ => i }
+        setup.seats.push(Seat { faction: factions[i], team, control: .External })
+        if format == .Stand && i == 0 {
+            setup.seats.push(Seat { faction: challenge.rival, team: 1 })
+            setup.mode = .Stand
+            setup.friendly_fire = false
+            setup.age = 2
+        }
+    }
+    if format == .Cooperative {
+        let enemy = Seat { faction: challenge.rival, team: 1, difficulty: challenge.difficulty }
+        setup.seats.push(enemy)
+        setup.seats.push(Seat { faction: next_faction(challenge.rival, 1), ..enemy })
+    }
+    if !setup.valid() { return .None }
+    .Some(setup)
+}
+
+@derive(std.Json)
+pub struct Request {
+    kind: str
+    ranked: bool = false
+    month: str = ""
+    code: u64 = 0
+    faction: Faction = .Orcs
+    challenge: Option<Challenge> = .None
+    order: Option<Command> = .None
+}
+@derive(std.Json)
+pub struct Broadcast {
+    kind: str
+    side: u64 = 0
+    code: u64 = 0
+    tick: u64 = 0
+    checksum: Option<u32> = .None
+    text: str = ""
+    setup: Option<Setup> = .None
+    order: Option<Command> = .None
+    format: Format = .Duel
+    players: Vec<Faction> = []
+}
+@derive(std.Json)
+pub struct Envelope { to: Option<u64> = .None, event: Broadcast }
+
+pub struct Room {
+    code: u64
+    challenge: Challenge = Challenge {}
+    players: Vec<Faction> = []
+    run: Option<Session> = .None
+    closed: bool = false
+    output: Vec<Envelope> = []
+}
+
+priv fn Room.reject(mut room: Room, connection: u64, reason: str) {
+    let rejection = Broadcast { kind: "error", text: reason.clone() }
+    room.output.push(Envelope { to: .Some(connection), event: rejection })
+}
+
+priv fn Room.add(mut room: Room, connection: u64, move request: Request) -> bool {
+    if room.closed || room.run.is_some() || connection != room.players.len() { return false }
+    if connection == 0 {
+        if request.kind != "create" { return false }
+        let .Some(c) = move request.challenge else { return false }
+        if !c.valid() || request.ranked != c.ranked { return false }
+        room.challenge = move c
+    } else if request.kind != "join" || request.code != room.code || request.ranked != room.challenge.ranked { return false }
+    let format = room.challenge.format
+    room.players.push(request.faction)
+    if room.players.len() < format.players() {
+        let waiting = Broadcast { kind: "waiting", format, code: room.code, players: room.players.clone() }
+        room.output.push(Envelope { event: waiting })
+        return true
+    }
+    let match_setup = room.challenge.setup(room.players)
+    let .Some(setup) = move match_setup else { room.closed = true; return false }
+    room.run = .Some(Session.start(setup))
+    for i in 0..room.players.len() {
+        let ready = Broadcast { kind: "start", side: format.seat(i), format, code: room.code, setup: .Some(setup.clone()) }
+        room.output.push(Envelope { to: .Some(i), event: ready })
+    }
+    true
+}
+
+pub fn Room.message(mut room: Room, connection: u64, json: str) -> bool {
+    if room.closed || json.len() > 16384 { return false }
+    let parsed = try std.json.decode<Request>(json)
+    let .Ok(request) = move parsed else { return false }
+    if request.kind == "create" || request.kind == "join" { return room.add(connection, move request) }
+    if request.kind != "order" { return false }
+    let .Some(command) = move request.order else { return false }
+    room.submit(connection, move command)
+}
+
+priv fn Room.submit(mut room: Room, connection: u64, move command: Command) -> bool {
+    if connection >= room.players.len() || room.closed || room.run.is_none() { return false }
+    let side = room.challenge.format.seat(connection)
+    let current = std.mem.replace(mut room.run, Option<Session>.None)
+    let .Some(session) = move current else { return false }
+    if session.turns.len() >= 32000 {
+        room.reject(connection, "This match has reached its command limit.")
+    } else {
+        let result = session.send(side, command.clone())
+        if result == .Ok {
+            let event = Broadcast { kind: "order", side, tick: session.game.tick, order: .Some(move command) }
+            room.output.push(Envelope { event })
+        } else { room.reject(connection, result.reason()) }
+    }
+    room.run = .Some(move session)
+    true
+}
+
+pub fn Room.advance(mut room: Room) {
+    if room.closed { return }
+    let current = std.mem.replace(mut room.run, Option<Session>.None)
+    let .Some(session) = move current else { return }
+    session.step()
+    let g = session.game
+    let digest: Option<u32> = if session.done() || g.tick % 100 == 0 { .Some(g.checksum()) } else { Option<u32>.None }
+    let event = Broadcast { kind: "step", tick: g.tick, checksum: digest }
+    room.output.push(Envelope { event })
+    if session.done() { room.closed = true }
+    room.run = .Some(move session)
+}
+
+pub fn Room.depart(mut room: Room, connection: u64) {
+    if room.closed || connection >= room.players.len() { return }
+    if room.run.is_none() {
+        room.output.push(Envelope { event: Broadcast { kind: "closed", text: "A player left the lobby." } })
+        room.closed = true
+    } else {
+        let _ = room.submit(connection, Command { action: .Surrender })
+        let side = room.challenge.format.seat(connection)
+        let event = Broadcast { kind: "notice", text: "Player ${side + 1} disconnected." }
+        room.output.push(Envelope { event })
+    }
+}

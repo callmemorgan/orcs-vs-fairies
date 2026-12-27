@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101c1b">
+  <title>Orcs vs Fairies · Blood</title>
+  <style>
+    :root { background: #101c1b; color: #ede2c5; font: 16px/1.5 system-ui, sans-serif; }
+    body { margin: 0; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100dvh; outline: none; touch-action: none; user-select: none; }
+    #notice { position: fixed; top: 42%; text-align: center; width: 100%; pointer-events: none; }
+    #notice strong { display: block; margin-bottom: 8px; font: 42px Georgia, serif; }
+    #rotate { display: none; }
+    @media (orientation:portrait) and (pointer:coarse) {
+      #rotate { display: grid; place-items: center; position: fixed; inset: 0; background: #101c1b; }
+    }
+  </style>
+</head>
+<body>
+  <canvas tabindex="0" aria-label="Orcs vs Fairies. Use the left and right arrows to choose an army and Enter to play."></canvas>
+  <div id="notice" role="status"><strong>Orcs vs Fairies</strong>Loading the Elderwood…</div>
+  <div id="rotate">Turn your device sideways to play.</div>
+  <noscript>This edition needs JavaScript and WebAssembly.</noscript>
+  <script type="module" src="./main.mjs"></script>
+</body>
+</html>

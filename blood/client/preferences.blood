@@ -1,0 +1,159 @@
+namespace ovf
+
+@derive(Copy, Eq, Show)
+pub enum Preference { Palette, Health, Motion, Music, Effects, Pan, Zoom, Scheme }
+
+/// A profile holds a permutation of physical keys. Swapping the two bindings
+/// on conflict keeps every command reachable, including contextual shortcuts.
+pub const BINDINGS: [u64; 50] = [
+    128,129,130,131,32,46,202,'E','A','H','X','Q','F','P','T','U','O',9,203,204,205,206,208,209,
+    'Z','C','B','V','N','M','J','K','L','R','G','I','Y','W','S','D','0','1','2','3','4','5','6','7','8','9'
+]
+
+@derive(std.Json)
+pub struct Preferences {
+    palette: u64 = 0
+    always_health: bool = false
+    reduced_motion: bool = false
+    mute: bool = false
+    music: u64 = 100
+    effects: u64 = 100
+    pan: u64 = 100
+    zoom: u64 = 100
+    scheme: u64 = 0
+    bindings: Vec<u64> = []
+    alternate: Vec<u64> = []
+}
+
+pub fn Preferences.valid(p: Preferences) -> bool {
+    if p.palette > 2 || p.scheme > 1 || p.music > 100 || p.effects > 100 || p.pan < 50 || p.pan > 200 || p.zoom < 50 || p.zoom > 200 { return false }
+    for bindings in [p.bindings.clone(),p.alternate.clone()] {
+        if bindings.is_empty() { continue }
+        if bindings.len() != BINDINGS.len() { return false }
+        for code in BINDINGS { if !bindings.contains(code) { return false } }
+    }
+    true
+}
+
+pub fn Preferences.physical(p: Preferences, key: u64) -> u64 {
+    let keys = if p.scheme == 0 { p.bindings } else { p.alternate }
+    if !keys.is_empty() {
+        for i in 0..BINDINGS.len() { if BINDINGS[i] == key { return keys[i] } }
+    }
+    key
+}
+pub fn Preferences.action(p: Preferences, key: u64) -> u64 {
+    let keys = if p.scheme == 0 { p.bindings } else { p.alternate }
+    for i in 0..keys.len() { if keys[i] == key { return BINDINGS[i] } }
+    key
+}
+
+pub fn Preferences.bind(mut p: Preferences, index: u64, code: u64) -> bool {
+    if index >= BINDINGS.len() { return false }
+    let keys = if p.scheme == 0 { p.bindings.clone() } else { p.alternate.clone() }
+    if keys.is_empty() { for key in BINDINGS { keys.push(key) } }
+    let .Some(before) = keys.find_index({ key => key == code }) else { return false }
+    keys[before] = keys[index]
+    keys[index] = code
+    if p.scheme == 0 { p.bindings = move keys } else { p.alternate = move keys }
+    true
+}
+
+pub fn Client.color(app: Client, side: u64) -> u32 {
+    let p = app.profile.options.palette
+    if p == 0 { return side_color(side) }
+    let colors: [u32; 8] = [0x65bdf4,0xf49f22,0x33cf9d,0xffe66c,0xf398ca,0xf66a37,0xc2b0ff,0xf0eee4]
+    if p == 1 { return colors[side%8] }
+    if side == app.side { return 0xb2fcff }
+    if side < app.session.game.armies.len() && app.session.game.allied(side,app.side) { return 0x9ee98b }
+    0xffb139
+}
+
+pub fn Client.options_click(mut app: Client, click: Click) {
+    app.binding = 0
+    match click {
+        .Controls => {
+            app.back = app.screen
+            app.screen = .Controls
+            app.option_page = 0
+            app.keys.clear()
+        }
+        .Bind(index) => if index < BINDINGS.len() { app.binding = 1 + index }
+        .KeyPage(page) => app.option_page = page % 2
+        .Defaults => {
+            if app.profile.options.scheme == 0 { app.profile.options.bindings.clear() }
+            else { app.profile.options.alternate.clear() }
+            app.profile_dirty = true
+        }
+        .Adjust(preference) => {
+            let p = app.profile.options.clone()
+            match preference {
+                .Palette => p.palette = (p.palette+1) % 3
+                .Health => p.always_health = !p.always_health
+                .Motion => p.reduced_motion = !p.reduced_motion
+                .Scheme => p.scheme = 1-p.scheme
+                .Music => p.music = (p.music+25) % 125
+                .Effects => p.effects = (p.effects+25) % 125
+                .Pan => p.pan = if p.pan >= 200 { 50 } else { p.pan+25 }
+                .Zoom => p.zoom = if p.zoom >= 200 { 50 } else { p.zoom+25 }
+            }
+            app.profile.options = move p
+            app.profile_dirty = true
+        }
+        _ => ()
+    }
+}
+
+priv fn action_name(key: u64) -> str {
+    match key {
+        128 => "Pan left", 129 => "Pan right", 130 => "Pan up", 131 => "Pan down",
+        32 => "Stronghold / hero", 46 => "Idle worker", 202 => "Select army", 'E' => "Last alert",
+        'A' => "Attack-move", 'H' => "Hold ground", 'X' => "Halt / clear rally", 'Q' => "Use ability",
+        'F' => "Formation", 'P' => "Pause / plant", 'T' => "Technologies", 'U' => "Change level", 'O' => "Mission goals",
+        9 => "More orders", 203 => "Production", 204 => "Workers", 205 => "Save battle", 206 => "Allies", 208 => "Photo mode", 209 => "Load battle",
+        'R' => "Rally / turn right", 'L' => "Turn left / wagon", 'G' => "Gather / gate", 'Y' => "Firebreak", 'I' => "Ignite",
+        'W' => "Pan up (second)", 'D' => "Pan right (second)", 'S' => "Pan down (second)",
+        'Z' => "Build / train 1", 'C' => "Build / train 2", 'B' => "Build / train 3", 'V' => "Build / train 4",
+        'N' => "Build / train 5", 'M' => "Build / train 6", 'J' => "Train commander", 'K' => "Train engineer",
+        _ => "Control group ${key_name(key)}"
+    }
+}
+
+pub fn draw_controls(app: Client, mut c: Canvas) {
+    let p = app.profile.options
+    let r = dialog(mut c, "Controls and settings", 1144.0, 702.0)
+    let x = r.x + 33.0
+    let y = r.y + 98.0
+    let palette = if p.palette == 0 { "Classic" } else if p.palette == 1 { "Colorblind" } else { "High contrast" }
+    c.header("PREFERENCES", rect(x, r.y+80.0, 313.0, 22.0))
+    let rows: [(str,str,Preference);8] = [
+        ("Player colors", palette, .Palette), ("Health bars", if p.always_health { "Always" } else { "Contextual" }, .Health),
+        ("Motion", if p.reduced_motion { "Reduced" } else { "Full" }, .Motion),
+        ("Music", "${p.music}%", .Music), ("Sound effects", "${p.effects}%", .Effects),
+        ("Camera speed", "${p.pan}%", .Pan), ("Zoom speed", "${p.zoom}%", .Zoom),
+        ("Key profile", if p.scheme == 0 { "Primary" } else { "Alternate" }, .Scheme)
+    ]
+    for i in 0..8 {
+        let line = y + 23.0 + i.to_f64()*55.0
+        c.f.label(rows[i].0, x, line+19.0, 16.0, MUTED, 0, 155.0)
+        c.button(rect(x+165.0, line,148.0,38.0),rows[i].1,.Adjust(rows[i].2),false)
+    }
+    for i in 0..8 { c.f.diamond(point(x+14.0+40.0*i.to_f64(), y+482.0),15.0,18.0,app.color(i),1.0,false) }
+    c.button(rect(x, r.bottom()-76.0, 148.0, 43.0), "Reset keys", .Defaults, false)
+    c.button(rect(x+165.0, r.bottom()-76.0, 148.0, 43.0), "Done", .Close, true)
+    let right = x + 357.0
+    c.header("BATTLE SHORTCUTS",rect(right,r.y+80.0,717.0,22.0))
+    for i in 0..25 {
+        let index = i + app.option_page*25
+        if index >= BINDINGS.len() { break }
+        let key = BINDINGS[index]
+        let row = rect(right + (i/13).to_f64()*364.0,y+18.0+(i%13).to_f64()*38.0,350.0,35.0)
+        c.f.label(action_name(key),row.x+6.0,row.center().y,16.0,IVORY,0,219.0)
+        let active = app.binding == index + 1
+        c.button(rect(row.right()-117.0,row.y,117.0,row.h),if active { "Press a key" } else { key_name(p.physical(key)) }, .Bind(index),active)
+    }
+    let hint = if app.binding == 0 { "Choose a shortcut and press a key to swap bindings." } else { "Press a new key or Esc to cancel." }
+    c.f.label(hint,right+6.0,r.bottom()-54.0,15.0,GOLD,0,471.0)
+    c.button(rect(right+490.0,r.bottom()-74.0,106.0,39.0),"Page 1",.KeyPage(0),app.option_page == 0)
+    c.button(rect(right+608.0,r.bottom()-74.0,106.0,39.0),"Page 2",.KeyPage(1),app.option_page == 1)
+}

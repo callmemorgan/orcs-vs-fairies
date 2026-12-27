@@ -1,0 +1,188 @@
+namespace ovf
+
+test "weather is seeded and its effects stay above ground" {
+    let g = new_game(skirmish(.Orcs, .Undead))
+    let sky = climate(.Temperate,4127,0)
+    assert sky.light == .Day && sky.season == .Spring
+    assert climate(.Forest,4127,99*HZ).light == .Dusk
+    assert climate(.Forest,4127,117*HZ).light == .Night
+    assert climate(.Forest,4127,162*HZ).light == .Dawn
+    assert climate(.Snow,4127,240*HZ).season == .Spring
+    let night = Climate { light: .Night, weather: .Fog }
+    assert night.sight(g.entities[7]) == 0.6*0.65
+    assert night.sight(g.entities[14]) == 0.65
+    g.entities[7].pos.level = 1
+    assert night.sight(g.entities[7]) == 1.0
+    let wind = Climate { weather: .Wind, wind: point(1.0,0.0) }
+    let a = point(0.0,0.0)
+    let b = point(7.0,0.0)
+    assert wind.ballistics(a,b).0 > 1.0 && wind.ballistics(b,a).0 < 1.0
+    assert wind.ballistics(a.on(1),b.on(1)).0 == 1.0
+    let rain = Climate { weather: .Rain }
+    assert rain.ballistics(a,b).1 == 0.9
+}
+
+test "only surface lakes freeze, thawing rescues troops near a bank and strands distant troops" {
+    let setup = skirmish(.Orcs, .Undead)
+    setup.biome = .Snow
+    let g = new_game(setup)
+    let p = point(22.5,24.5)
+    let w = g.land.width
+    for x in 14..33 { for y in 15..35 { g.land.ground[y*w+x] = .Water } }
+    let bank = point(13.5,24.5)
+    g.land.ground[bank.tile(w)] = .Grass
+    g.land.ground[p.on(1).tile(w)] = .Water
+    g.environment()
+    assert g.land.terrain(p) == .Ice && g.land.terrain(p.on(1)) == .Water
+    g.entities[7].pos = p
+    g.entities[2].pos = point(14.5,24.5)
+    g.tick = 240*HZ
+    g.environment()
+    assert !g.alive(7) && g.alive(2)
+    assert g.entities[2].hp == g.entities[2].stats.hp * 0.75
+    assert g.land.terrain(g.entities[2].pos).walkable()
+    assert g.land.terrain(p) == .Water && g.env.ice.is_empty()
+}
+
+test "fire orders, firebreaks, rain and wood depletion update navigation" {
+    let setup = skirmish(.Tideborn, .Fairies)
+    setup.biome = .Temperate
+    let g = new_game(setup)
+    let p = g.entities[2].pos.center().plus(point(-1.0,0.0))
+    g.land.ground[p.tile(g.land.width)] = .Forest
+    g.rebuild_paths()
+    assert !g.open(0,p)
+    let before = g.armies[0].bank
+    let light = Command { action: .Ignite, pos: p, ids: [2] }
+    assert g.issue(0, light) == .Ok
+    assert g.issue(0, light) != .Ok
+    assert g.env.fires.len() == 1
+    assert g.armies[0].bank.wood == before.wood-15.0 && g.armies[0].bank.ore == before.ore-5.0
+    g.tick += 16
+    assert g.issue(0, Command { action: .Firebreak, pos: p, ids: [2] }) == .Ok
+    assert g.env.fires.is_empty() && g.land.terrain(p) == .Grass
+    g.land.deposit(p, .Wood, 1.0)
+    assert g.ignite(p)
+    g.env.sky.weather = .Rain
+    for _ in 0..120 { g.environment() }
+    assert g.env.fires.is_empty() && g.land.nodes[g.land.nodes.len()-1].amount == 0.0
+    assert g.open(0,p)
+}
+
+priv fn caves() -> Game {
+    let setup = skirmish(.Orcs, .Fairies)
+    setup.seats[1].control = .External
+    setup.biome = .Forest
+    setup.width = 36
+    new_game(setup)
+}
+test "armies traverse both directions and competing teams reset relic capture" {
+    let g = caves()
+    let entrance = g.land.passages[0]
+    assert g.issue(0, Command { action: .Traverse, ids: [7], target: 0 }) == .Ok
+    for _ in 0..120 { g.step() }
+    assert g.entities[7].pos.level == 1
+    assert g.issue(0, Command { action: .Traverse, ids: [7], target: 0 }) == .Ok
+    for _ in 0..20 { g.step() }
+    assert g.entities[7].pos.level == 0 && g.entities[7].pos.distance(entrance) <= 1.0
+    let relic = g.cave.shrine
+    g.entities[7].pos = relic.plus(point(2.0,0.0))
+    g.vision()
+    let original = g.damage(7)
+    assert g.issue(0, single(7, .Secure)) == .Ok
+    for _ in 0..100 { g.step() }
+    assert g.cave.progress == 100
+    g.entities[14].pos = relic
+    g.entities[14].assign(Order { task: .Hold })
+    g.step()
+    assert g.cave.progress == 0 && g.cave.owner == NO_TEAM
+    g.entities[14].pos = g.land.starts[1]
+    for _ in 0..200 { g.step() }
+    assert g.cave.owner == 0 && g.damage(7) > original
+    g.entities[7].pos = g.land.starts[0]
+    assert g.damage(7) == original
+}
+
+test "a village accepts one payment from a group, offers supplies once and funds a defender" {
+    let g = caves()
+    let at = g.cave.village
+    let before = g.armies[0].bank
+    assert g.issue(0,single(7,.Support)) == .Fog
+    g.entities[7].pos = at
+    g.entities[6].pos = at.plus(point(0.0, 1.0))
+    g.vision()
+    assert g.issue(0, Command { action: .Support, ids: [6,7] }) == .Ok
+    g.step()
+    assert g.cave.patron == 0 && g.cave.loyalty[0] == 60
+    assert g.armies[0].bank.wood == before.wood - 80.0
+    assert g.issue(0,single(7,.Support)) == .Ok
+    g.step()
+    assert g.cave.rewarded[0] && g.armies[0].bank.wood == before.wood - 40.0
+    assert g.issue(0,single(7,.Support)) == .Duplicate
+    let inventory = g.cave.stock
+    let people = g.armies[0].population
+    assert g.issue(0,single(7,.Enlist)) == .Ok
+    g.step()
+    assert g.armies[0].population == people + 1
+    assert g.cave.stock.total() == inventory.total() - Role.Melee.stats(.Orcs).price.total()
+    assert g.issue(0,single(7,.Ransack)) != .Ok
+}
+
+test "the monster den pays once when both creatures fall, even after respawn" {
+    let g = caves()
+    let before = g.armies[0].bank
+    let ids: Vec<u64> = []
+    for i in 0..5 {
+        let id = g.spawn(0,.Ranged,g.cave.den.plus(point(1.5,i.to_f64()-2.0)))
+        ids.push(id)
+    }
+    g.vision()
+    for n in 0..2 {
+        for index in 0..2 {
+            assert g.issue(0, Command { action: .Hunt, target: index, ids: ids.clone() }) == .Ok
+            for _ in 0..300 {
+                g.step()
+                if g.cave.guardians[index].hp <= 0.0 { break }
+            }
+            assert g.cave.guardians[index].hp == 0.0
+        }
+        assert g.cave.cleared && g.armies[0].bank.wood == before.wood+180.0 && g.armies[0].bank.crystal == before.crystal+40.0
+        if n == 0 {
+            g.tick = g.cave.guardians[1].respawn
+            g.step()
+            assert g.cave.guardians[0].hp > 0.0 && g.cave.guardians[1].hp > 0.0
+        }
+    }
+}
+
+test "bridge collapse evacuates troops, closes the span and charges a single rebuild fee" {
+    let g = caves()
+    let start = point(17.5,18.5)
+    let w = g.land.width
+    for x in 14..23 {
+        for y in 15..22 { g.land.ground[y*w+x] = .Grass }
+    }
+    g.land.nodes.clear()
+    for x in 17..20 { g.land.ground[18*w+x] = .Bridge }
+    g.crossings = g.land.crossings()
+    g.entities[7].pos = start
+    g.entities[2].pos = start.plus(point(0.0,1.0))
+    g.entities[3].pos = start.plus(point(1.0,1.0))
+    g.rebuild_paths()
+    g.vision()
+    let .Some(i) = g.crossing_at(0,start) else { assert false; return }
+    assert g.crossings[i].tiles.len() == 3
+    assert g.issue(0,Command { action: .BreakSpan,ids:[7],pos:start }) == .Ok
+    for _ in 0..500 {
+        g.step()
+        if g.crossings[i].health == 0.0 { break }
+    }
+    assert !g.open(0,start) && g.land.terrain(start) == .Water
+    assert g.alive(7) && g.open(0,g.entities[7].pos)
+    let before = g.armies[0].bank
+    assert g.issue(0,Command { action: .MendSpan,ids:[2,3],pos:start }) == .Ok
+    assert g.armies[0].bank.wood == before.wood-66.0
+    for _ in 0..165 { g.step() }
+    assert g.crossings[i].health == 160.0 && g.land.terrain(start) == .Bridge
+    assert g.open(0,start) && g.armies[0].bank.ore == before.ore - 20.0
+}

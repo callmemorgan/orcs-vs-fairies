@@ -1,0 +1,265 @@
+namespace ovf
+
+/// Names and targeting rules are shared by the action buttons and the command gate.
+pub fn Entity.ability(e: Entity) -> str {
+    match e.role {
+        .Commander => match e.faction {
+            .Orcs => "Iron Command", .Fairies => "Queen's Step", .Dwarves => "Thane's Ward",
+            .Undead => "Soul Drain", .Tideborn => "Admiral's Wave", .Automata => "Prime Shield"
+        }
+        .Cavalry => match e.faction {
+            .Orcs => "Impact Fury", .Fairies => "Forest Leap", .Dwarves => "Armored Brace",
+            .Undead => "Dread Charge", .Tideborn => "Wet-ground Surge", .Automata => "Shield Dash"
+        }
+        .Siege => match e.faction {
+            .Orcs => "Incendiary Shell", .Fairies => "Rooting Shell", .Dwarves => "Deploy Ammunition",
+            .Undead => "Corpse Bombardment", .Tideborn => "Flood Shell", .Automata => "Power Beam"
+        }
+        .Special => match e.faction {
+            .Orcs => "War Cry", .Fairies => "Veil Doubles", .Dwarves => "Emplace",
+            .Undead => "Raise Fallen", .Tideborn => "Returning Tide", .Automata => "Restore Wards"
+        }
+        .Melee | .Ranged => match e.faction { .Orcs => "War Cry", .Dwarves => "Emplace", _ => "" }
+        _ => ""
+    }
+}
+pub fn Entity.targeted(e: Entity) -> bool {
+    e.role == .Commander || (e.role == .Cavalry && e.faction is .Fairies | .Automata)
+}
+pub fn Entity.heal(mut e: Entity, amount: f64) { e.hp = minf(e.stats.hp, e.hp + amount) }
+
+priv fn Game.raise_fallen(mut g: Game, id: u64) -> Reply {
+    let pos = g.entities[id].pos
+    let side = g.entities[id].side
+    let oath = g.has(side, .Mastery)
+    let raised: u64 = 0
+    for _ in 0..3 {
+        if g.armies[side].population + g.armies[side].reserved >= g.armies[side].cap {
+            if raised == 0 { return .Supply }
+            break
+        }
+        let nearest = g.corpses.len()
+        let best: f64 = 64.0
+        for i in 0..g.corpses.len() {
+            let body = g.corpses[i]
+            let d = body.pos.distance2(pos)
+            if d <= best && body.expires > g.tick && g.sees(side, body.pos) && g.open(side, body.pos) {
+                nearest = i
+                best = d
+            }
+        }
+        let at = pos
+        if !g.entities[id].bodies.is_empty() {
+            let .Some(location) = g.open_near(side, pos, raised) else { break }
+            at = location
+            g.entities[id].bodies.drop_front(1)
+        } else {
+            if nearest == g.corpses.len() { break }
+            at = g.corpses[nearest].pos
+            g.corpses[nearest].expires = 0
+        }
+        let new_id = g.spawn(side, .Melee, at)
+        if !oath { g.entities[new_id].hp *= 0.5 }
+        g.entities[new_id].raised = true
+        g.entities[new_id].expires = g.tick + (if oath { 60 } else { 35 }) * HZ
+        g.armies[side].population += 1
+        raised += 1
+        g.emit(.Magic, new_id, at)
+    }
+    if raised == 0 { .NoTarget } else { .Ok }
+}
+
+priv fn Game.doubles(mut g: Game, id: u64) -> Reply {
+    let side = g.entities[id].side
+    let pos = g.entities[id].pos
+    let veil = g.has(side, .Mastery)
+    let count: u64 = 0
+    for dx in [-0.6f64, 0.6] {
+        let .Some(at) = g.open_near(side, pos.plus(point(dx, -dx)), 0) else { continue }
+        let clone_id = g.spawn(side, .Special, at)
+        let hp = (g.entities[clone_id].stats.hp * (if veil { 0.6 } else { 0.3 })).round()
+        g.entities[clone_id].hp = hp
+        g.entities[clone_id].stats.hp = hp
+        g.entities[clone_id].illusion = true
+        g.entities[clone_id].expires = g.tick + (if veil { 28 } else { 18 }) * HZ
+        g.entities[clone_id].order = g.entities[id].order
+        count += 1
+    }
+    if count > 0 { .Ok } else { .Obstructed }
+}
+
+priv fn Game.restore_group(mut g: Game, id: u64, shield: bool) -> Reply {
+    let side = g.entities[id].side
+    let pos = g.entities[id].pos
+    let mastery = g.has(side, .Mastery)
+    let radius = if shield || mastery { 5.0 } else { 3.5 }
+    let affected = false
+    for i in 0..g.live.len() {
+        let other = g.live[i]
+        let ally = g.entities[other]
+        if !ally.alive() || ally.role.building() || ally.illusion || !g.allied(side, ally.side)
+            || pos.distance2(ally.pos) > sq(radius) { continue }
+        if shield {
+            if ally.shield >= ally.stats.shield { continue }
+            let amount = if mastery { 40.0 } else { 24.0 }
+            g.entities[other].shield = minf(ally.stats.shield, ally.shield + amount)
+        } else {
+            g.entities[other].heal(if mastery { 50.0 } else { 35.0 })
+            g.entities[other].surge = g.tick + 6 * HZ
+        }
+        affected = true
+        g.emit(.Heal, id, g.entities[other].pos)
+    }
+    if affected { .Ok } else { .NoTarget }
+}
+
+priv fn Game.jump(mut g: Game, id: u64, pos: Point, reach: f64) -> Reply {
+    let side = g.entities[id].side
+    if g.entities[id].pos.distance2(pos) > sq(reach) { return .Range }
+    if !g.sees(side, pos) { return .Fog }
+    if !g.open(side, pos) { return .Obstructed }
+    g.emit(.Magic, id, pos)
+    g.entities[id].pos = pos
+    let _ = g.entities[id].command(Order {}, false)
+    .Ok
+}
+
+priv fn Game.cavalry_skill(mut g: Game, id: u64, at: Point) -> Reply {
+    let side = g.entities[id].side
+    let origin = g.entities[id].pos
+    match g.entities[id].faction {
+        .Orcs => g.entities[id].power = g.tick + 6 * HZ
+        .Fairies => return g.jump(id, at, 5.0)
+        .Dwarves => g.entities[id].brace = g.tick + 8 * HZ
+        .Undead => {
+            let count: u64 = 0
+            for i in 0..g.live.len() {
+                let other = g.live[i]
+                let e = g.entities[other]
+                if !e.alive() || e.illusion || e.raised || g.allied(side, e.side) || e.pos.distance2(origin) > 16.0
+                    || !(e.role is .Melee | .Ranged | .Spear | .Worker) { continue }
+                g.entities[other].retreat = g.tick + 3 * HZ
+                count += 1
+            }
+            if count == 0 { return .NoTarget }
+        }
+        .Tideborn => {
+            if !(g.land.terrain(origin) is .Mud | .Shallows) { return .Ground }
+            g.entities[id].surge = g.tick + 8 * HZ
+            g.entities[id].power = g.tick + 8 * HZ
+        }
+        .Automata => {
+            if g.entities[id].shield < 15.0 { return .Ineligible }
+            let reply = g.jump(id, at, 4.0)
+            if reply != .Ok { return reply }
+            g.entities[id].shield -= 15.0
+        }
+    }
+    .Ok
+}
+
+priv fn Game.commander_skill(mut g: Game, id: u64, at: Point, target: u64) -> Reply {
+    let side = g.entities[id].side
+    let origin = g.entities[id].pos
+    let faction = g.entities[id].faction
+    if faction is .Dwarves | .Automata | .Undead {
+        if !g.observes(side, target) || g.entities[target].role.building() { return .NoTarget }
+        let friendly = g.allied(side, g.entities[target].side)
+        if friendly == (faction == .Undead) { return .NoTarget }
+        let reach = if friendly { 8.0 } else { 7.0 }
+        if origin.distance2(g.entities[target].pos) > sq(reach) { return .Range }
+        if !friendly {
+            g.hits.push(Hit { source: id, target, amount: 60.0 })
+            g.entities[id].heal(45.0)
+        } else {
+            if faction == .Automata {
+                if g.entities[target].stats.shield == 0.0 { return .NoTarget }
+                g.entities[target].shield = g.entities[target].stats.shield
+            } else { g.entities[target].heal(80.0) }
+            g.entities[target].ward = g.tick + 10 * HZ
+        }
+        g.emit(.Magic, id, g.entities[target].pos)
+        return .Ok
+    }
+    if !g.sees(side, at) { return .Fog }
+    if origin.distance(at) > (if faction == .Orcs { 8.0 } else { 7.0 }) { return .Range }
+    if faction == .Fairies {
+        let status = g.jump(id, at, 7.0)
+        if status != .Ok { return status }
+    }
+    for i in 0..g.live.len() {
+        let other = g.live[i]
+        let e = g.entities[other]
+        if e.role.building() || !e.alive() || e.pos.distance2(at) > 16.0 { continue }
+        if g.allied(side, e.side) {
+            if faction == .Orcs { g.entities[other].power = g.tick + 8 * HZ }
+            else { g.entities[other].heal(if faction == .Tideborn { 50.0 } else { 35.0 }) }
+        } else if faction == .Tideborn { g.hits.push(Hit { source: id, target: other, amount: 35.0 }) }
+    }
+    g.emit(.Magic, id, at)
+    .Ok
+}
+
+priv fn Game.load_siege(mut g: Game, id: u64) -> Reply {
+    let side = g.entities[id].side
+    let e = g.entities[id]
+    let faction = e.faction
+    if faction == .Dwarves && e.ammo > 0 {
+        g.entities[id].emplaced = g.tick + 1
+        return .Ok
+    }
+    if e.ammo > 0 { return .Busy }
+    let price = match faction {
+        .Orcs => cost(8.0, 0.0, 0.0), .Dwarves => cost(0.0, 15.0, 0.0),
+        .Tideborn | .Fairies => cost(0.0, 0.0, 6.0), .Automata => cost(0.0, 0.0, 8.0),
+        .Undead => Cost {}
+    }
+    if faction == .Undead {
+        let index = g.corpses.find_index({ body => body.expires > g.tick && e.pos.distance2(body.pos) <= 64.0 && g.sees(side, body.pos) })
+        let .Some(i) = index else { return .NoTarget }
+        g.corpses[i].expires = 0
+    }
+    if !g.armies[side].bank.pay(price) { return .Funds }
+    g.entities[id].ammo = match faction { .Dwarves => 5, .Automata => 4, _ => 1 }
+    g.entities[id].shell = match faction {
+        .Orcs => .Fire, .Fairies => .Root, .Dwarves => .Stone,
+        .Undead => .Corpse, .Tideborn => .Flood, .Automata => .Beam
+    }
+    if faction == .Dwarves { g.entities[id].emplaced = g.tick + 1 }
+    .Ok
+}
+
+pub fn Game.cast(mut g: Game, id: u64, at: Point, target: u64) -> Reply {
+    if !g.alive(id) || g.entities[id].illusion || g.entities[id].uncrewed() { return .Ineligible }
+    if g.tick < g.entities[id].ready { return .Cooldown }
+    let faction = g.entities[id].faction
+    let side = g.entities[id].side
+    let role = g.entities[id].role
+    let cooldown: u64 = 0
+    let reply: Reply = .Ok
+    let healing = g.healing(side,role)
+    if healing > 0.0 { reply = g.healing_light(id,healing); cooldown = 20 }
+    else if role == .Commander { reply = g.commander_skill(id, at, target); cooldown = 30 }
+    else if role == .Cavalry { reply = g.cavalry_skill(id, at); cooldown = 25 }
+    else if role == .Siege { reply = g.load_siege(id) }
+    else if !(role is .Melee | .Ranged | .Special) { return .Ineligible }
+    else if faction == .Orcs {
+        g.entities[id].fury = minf(1.0, g.entities[id].fury + 0.5)
+        cooldown = 25
+    } else if faction == .Dwarves {
+        if g.entities[id].emplaced != 0 { let _ = g.entities[id].command(Order {}, false) }
+        else {
+            let _ = g.entities[id].command(Order { task: .Hold }, false)
+            g.entities[id].emplaced = g.tick + (if role == .Special && g.has(side, .Mastery) { 1 } else { 3 }) * HZ
+        }
+    } else if role != .Special { return .Ineligible }
+    else if faction == .Fairies { reply = g.doubles(id); cooldown = 35 }
+    else if faction == .Undead { reply = g.raise_fallen(id); cooldown = 14 }
+    else { reply = g.restore_group(id, faction == .Automata); cooldown = 20 }
+    if reply == .Ok {
+        g.record_ability(id)
+        g.entities[id].ready = g.tick + cooldown * HZ
+        g.emit(.Magic, id, g.entities[id].pos)
+    }
+    reply
+}

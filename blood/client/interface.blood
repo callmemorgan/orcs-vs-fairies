@@ -1,0 +1,195 @@
+namespace ovf
+
+@derive(Copy, Eq, Show)
+pub enum Screen { Tournament, Standings, Community, Analysis, Honors, Workshop, Daily, Draft, Rules, Photo, Management, Controls, Lobby, Restoring, Menu, Roster, Battle, Pause, Research, Help, Report, Boons, Campaign, Conquest, Briefing }
+@derive(Copy, Eq, Show)
+pub enum Setting { Rival, Difficulty, Personality, Size, Land, Objective, Field, Age, Fire, Shared, Teams, Ally, Watch }
+@derive(Copy, Eq, Show)
+pub enum Click {
+    Tournament, Fixture(u64), CupPage(u64), Community, Browse(Browse), Diagnostics, Analysis, Metric(Metric), InspectTime(u64), Director, Fog,
+    Honors, Equip(Insignia), Workshop, Edit(EditorAction), ExportReplay,
+    Seek(u64), Backward, Forward, PlayPause,
+    Daily, PlayDaily, Rules, Handicap(u64,Handicap), ResetRules, ToggleDraft, Draft(Pick),
+    Exchange(Resource,bool), Contract(Resource), ShowMarket(u64), FindMarket,
+    Photo, CapturePhoto, Manage(Panel), Inspect(u64), BuildingPage(u64), Prioritize(u64,u64), Cancel(u64,u64),
+    Allocate(Resource,bool), Workers(Resource), Give(u64,Resource), Guide(u64), Recall(u64), GoWorker,
+    Controls, Adjust(Preference), KeyPage(u64), Bind(u64), Defaults,
+    Lobby, Standings, Season(bool), Ranked, Stock, Ban, LobbyRules, GameType, WinRule, Join, Watch, Host, Digit(u64), Leave,
+    Campaign, Conquest, Chapter(u64), LaunchChapter, Province(u64), Negotiate(Treaty),
+    LaunchProvince, Briefing, NewJourney, ConfirmReset, CancelReset,
+    None, Start, Stand, Menu, Resume, Pause, Restart, Help, Close, Roster, Research,
+    Seed, Shuffle, Save, Load, Replay, WatchSave, Speed, Sound, Quit, View, Level,
+    Pick(Faction), Cycle(Setting), SeatFaction(u64), SeatTeam(u64), SeatDifficulty(u64), Add, Remove,
+    Select(u64), Army, Worker, Home, Alert, Focus, Page(u64), Order(Action), Boons, Concede
+}
+
+pub struct Button { area: Rect, click: Click, key: u64 = 0 }
+pub struct Tip { title: str, body: str, price: Cost = Cost {}, seconds: f64 = 0.0, warning: str = "" }
+
+pub struct Canvas {
+    surface: Option<Screen> = .None
+    ground_key: u64 = 0
+    f: Frame = Frame {}
+    buttons: Vec<Button> = []
+    mouse: Point = Point {}
+    tip: Option<Tip> = .None
+    w: f64 = 1280.0
+    h: f64 = 768.0
+    scale: f64 = 1.0
+}
+pub fn Canvas.resize(mut canvas: Canvas, width: f64, height: f64) {
+    let scale = minf(width / 1280.0, height / 768.0)
+    canvas.scale = maxf(0.01, scale)
+    canvas.w = width / canvas.scale
+    canvas.h = height / canvas.scale
+}
+pub fn Canvas.reset(mut c: Canvas, mouse: Point) {
+    c.f.clear()
+    c.buttons.clear()
+    c.mouse = mouse
+    c.tip = .None
+}
+pub fn Canvas.hit(c: Canvas, pos: Point) -> Option<Click> {
+    for j in 0..c.buttons.len() {
+        let b = c.buttons[c.buttons.len() - 1 - j]
+        if b.area.has(pos) { return .Some(b.click) }
+    }
+    .None
+}
+pub fn Canvas.shortcut(c: Canvas, key: u64) -> Option<Click> {
+    if key == 0 { return .None }
+    for b in c.buttons { if b.key == key { return .Some(b.click) } }
+    .None
+}
+pub fn Canvas.register(mut c: Canvas, r: Rect, click: Click, key: u64) -> bool {
+    c.buttons.push(Button { area: r, click, key })
+    r.has(c.mouse)
+}
+pub fn Canvas.button(mut c: Canvas, r: Rect, title: str, click: Click, highlighted: bool) {
+    let hover = c.register(r, click, 0)
+    let edge = if hover { IVORY } else if highlighted { GOLD } else { BORDER }
+    if highlighted {
+        c.f.gradient(r, if hover { 0xffe3a3 } else { 0xeac886 }, 0xb4874b, 1.0)
+        c.f.stroke(r.inset(3.0), 0x906b38, 0.7)
+    } else {
+        c.f.gradient(r, if hover { 0x475040 } else { 0x28382f }, 0x182322, 1.0)
+        c.f.line(point(r.x + 1.0, r.y + 1.0), point(r.right() - 1.0, r.y + 1.0), 0x746d4c, 0.55)
+    }
+    c.f.stroke(r, edge, 1.0)
+    let size = if r.h >= 43.0 { 17.0 } else if r.h >= 34.0 { 15.0 } else { 13.0 }
+    c.f.centered(title, r, size, if highlighted { 0x25231a } else if hover { IVORY } else { 0xe4dac0 }, 1)
+}
+
+pub fn Canvas.header(mut c: Canvas, title: str, r: Rect) {
+    let p = r.center()
+    let gap = minf(r.w * 0.43, title.len().to_f64() * 4.4 + 24.0)
+    c.f.line(point(r.x, p.y), point(p.x - gap, p.y), BORDER, 0.65)
+    c.f.line(point(p.x + gap, p.y), point(r.right(), p.y), BORDER, 0.65)
+    for dir in [-1.0f64, 1.0] { c.f.diamond(point(p.x + gap * dir, p.y), 7.0, 7.0, GOLD, 0.9, false) }
+    c.f.centered(title, r, 13.0, GOLD, 1)
+}
+
+pub fn Canvas.readout(mut c: Canvas, r: Rect, name: str, value: str, click: Click) {
+    c.f.label(name, r.x + 1.0, r.y - 14.0, 13.0, MUTED, 1, r.w)
+    let hover = c.register(r, click, 0)
+    c.f.fill(r, if hover { 0x314338 } else { 0x0b1516 }, 0.95)
+    c.f.stroke(r, if hover { GOLD } else { 0x596052 }, 1.0)
+    c.f.label(value, r.x + 13.0, r.center().y, 16.0, IVORY, 0, r.w - 42.0)
+    let arrow = point(r.right() - 17.0, r.center().y)
+    c.f.line(arrow.plus(point(-3.0, -4.0)), arrow.plus(point(1.0, 0.0)), GOLD, 1.0)
+    c.f.line(arrow.plus(point(-3.0, 4.0)), arrow.plus(point(1.0, 0.0)), GOLD, 1.0)
+}
+
+pub fn clock_text(tick: u64) -> str {
+    let minutes = tick / (60 * HZ)
+    let seconds = tick / HZ % 60
+    let m = if minutes < 10 { "0$minutes" } else { "$minutes" }
+    let s = if seconds < 10 { "0$seconds" } else { "$seconds" }
+    "$m:$s"
+}
+
+pub fn Mode.title(m: Mode) -> str {
+    match m {
+        .Annihilation => "Strongholds", .Hill => "King of the Hill", .Relics => "Relic hunt",
+        .Survival => "Survival", .Stand => "Last Stand"
+    }
+}
+pub fn Mode.goal(m: Mode) -> str {
+    match m {
+        .Annihilation => "Destroy every enemy stronghold."
+        .Hill => "Capture the central hill and defend it for two minutes."
+        .Relics => "Bring two relics to your stronghold and keep them for two minutes."
+        .Survival => "Hold your settlement against five waves of attackers."
+        .Stand => "Defend your first stronghold for as many waves as you can."
+    }
+}
+pub fn Biome.title(b: Biome) -> str {
+    match b {
+        .Classic => "Classic", .Temperate => "Temperate", .Forest => "Forest",
+        .Desert => "Desert", .Marsh => "Marsh", .Snow => "Snow"
+    }
+}
+pub fn Battlefield.title(b: Battlefield) -> str {
+    match b { .Crossroads => "The Crossroads", .Pass => "Highpass", .Ford => "Broken Ford" }
+}
+pub fn Difficulty.title(d: Difficulty) -> str {
+    match d { .Easy => "Easy", .Normal => "Normal", .Hard => "Hard", .Brutal => "Brutal" }
+}
+pub fn Personality.title(p: Personality) -> str {
+    match p { .Balanced => "Balanced", .Rush => "Rush", .Fortify => "Fortify", .Expand => "Expand", .Raid => "Raid" }
+}
+pub fn size_title(width: u64) -> str {
+    let name = match width { 36 => "Small", 48 => "Medium", 64 => "Large", _ => "Huge" }
+    "$name  $width × $width"
+}
+
+pub fn side_color(side: u64) -> u32 {
+    let colors: [u32; 8] = [0x98d491, 0xf58260, 0x8cc1ef, 0xe8b74c, 0xd28ad9, 0x44d7ba, 0xff9bad, 0xa9a5f3]
+    colors[side % 8]
+}
+
+pub fn next_faction(faction: Faction, step: u64) -> Faction {
+    for i in 0..6 { if FACTIONS[i] == faction { return FACTIONS[(i + step) % 6] } }
+    .Orcs
+}
+pub fn Difficulty.next(d: Difficulty) -> Difficulty {
+    match d { .Easy => .Normal, .Normal => .Hard, .Hard => .Brutal, .Brutal => .Easy }
+}
+pub fn Setting.change(s: Setting, mut setup: Setup) {
+    match s {
+        .Rival => setup.seats[1].faction = next_faction(setup.seats[1].faction, 1)
+        .Difficulty => {
+            let next = setup.seats[1].difficulty.next()
+            for i in 1..setup.seats.len() { setup.seats[i].difficulty = next }
+        }
+        .Personality => {
+            let next: Personality = match setup.seats[1].personality {
+                .Balanced => .Rush, .Rush => .Fortify, .Fortify => .Expand, .Expand => .Raid, .Raid => .Balanced
+            }
+            for i in 1..setup.seats.len() { setup.seats[i].personality = next }
+        }
+        .Land => setup.biome = match setup.biome {
+            .Classic => .Temperate, .Temperate => .Forest, .Forest => .Marsh,
+            .Marsh => .Desert, .Desert => .Snow, .Snow => .Classic
+        }
+        .Size => setup.width = match setup.width { 36 => 48, 48 => 64, 64 => 88, _ => 36 }
+        .Objective => setup.mode = match setup.mode {
+            .Annihilation => .Hill, .Hill => .Relics, .Relics => .Survival, .Survival | .Stand => .Annihilation
+        }
+        .Field => setup.field = match setup.field { .Crossroads => .Ford, .Ford => .Pass, .Pass => .Crossroads }
+        .Age => setup.age = setup.age % 3 + 1
+        .Fire => setup.friendly_fire = !setup.friendly_fire
+        .Shared => setup.shared_vision = !setup.shared_vision
+        .Watch => setup.seats[0].control = if setup.seats[0].control == .Player { .Computer } else { .Player }
+        .Ally => {
+            if setup.seats.len() < 3 {
+                setup.seats.push(Seat { faction: .Orcs, team: 0, personality: .Fortify })
+            } else if setup.seats[2].faction == .Automata { setup.seats.truncate(2) }
+            else { setup.seats[2].faction = next_faction(setup.seats[2].faction, 1) }
+        }
+        .Teams => {
+            let n = setup.seats.len()
+            for i in 0..n { setup.seats[i].team = i % 2 }
+        }
+    }
+}

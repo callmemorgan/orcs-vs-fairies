@@ -1,0 +1,78 @@
+namespace ovf
+
+test "orders are checked before dispatch and scouts lift fog" {
+    let setup = skirmish(.Orcs, .Fairies)
+    setup.seats[1].control = .Player
+    let g = new_game(setup)
+    assert g.issue(0, single(8, .Train(.Worker))) == .SelectUnit
+    assert g.issue(0, Command { action: .Attack, target: 8, ids: [7] }) == .NoTarget
+    assert g.issue(0, Command { action: .Gather, target: 1, ids: [2] }) == .NoTarget
+    assert g.issue(0, Command { action: .Move, pos: g.land.starts[1], ids: [7] }) == .Ok
+    assert g.issue(0, Command { action: .Gather, target: 0, ids: [2] }) == .Ok
+    for _ in 0..1000 {
+        g.step()
+        if g.observes(0, 8) { break }
+    }
+    assert g.armies[0].score.gathered.wood > 0.0
+    assert g.observes(0, 8)
+    assert g.issue(0, Command { action: .Attack, target: 8, ids: [7] }) == .Ok
+    assert g.issue(1, Command { action: .Surrender }) == .Ok
+    g.step()
+    assert g.over() && g.winner == 0
+    let end = g.tick
+    g.step()
+    assert g.tick == end && g.issue(0, single(1, .Train(.Worker))) == .Finished
+}
+
+test "last stand call, arrival, rewards, boon and original stronghold" {
+    let setup = skirmish(.Tideborn, .Dwarves)
+    setup.mode = .Stand
+    let g = new_game(setup)
+    assert g.goals.next_wave == 1600 && g.armies[0].cap == 22
+    assert g.first(1, .Hq) == 0 && g.first(0, .Barracks) != 0
+    for wave in 1..=2 {
+        assert g.issue(0, Command { action: .CallWave }) == .Ok
+        assert g.issue(0, Command { action: .CallWave }) == .Invalid
+        for _ in 0..60 { g.step() }
+        assert g.goals.wave == wave && g.goals.fighting
+        let plan = stand_wave(setup.seed, setup.field, wave, false)
+        let count: u64 = 0
+        for i in 0..g.live.len() {
+            let id = g.live[i]
+            if g.entities[id].side == 1 { g.fall(id, 7); count += 1 }
+        }
+        assert count == plan.units.len()
+        g.step()
+        assert !g.goals.fighting && g.goals.beaten == wave
+    }
+    assert g.goals.offer.len() == 3
+    let boon = g.goals.offer[0]
+    assert g.issue(0, Command { action: .Choose(boon) }) == .Ok
+    assert g.issue(0, Command { action: .Choose(boon) }) == .Invalid
+    let _ = g.spawn(0, .Hq, point(8.5, 8.5))
+    g.fall(1, 0)
+    g.step()
+    assert g.over() && g.winner == 1
+}
+
+test "hill and relic victories count consecutive uncontested ticks" {
+    let setup = skirmish(.Dwarves, .Undead)
+    setup.mode = .Hill
+    setup.hold_ticks = 3
+    let g = new_game(setup)
+    g.entities[7].pos = g.goals.hill
+    for _ in 0..102 { g.evaluate() }
+    assert g.goals.held == 2 && !g.over()
+    g.entities[14].pos = g.goals.hill
+    g.evaluate()
+    assert g.goals.contested && g.goals.held == 0
+    g.entities[14].pos = g.land.starts[1]
+    for _ in 0..3 { g.evaluate() }
+    assert g.winner == 0
+    setup.mode = .Relics
+    let relics = new_game(setup)
+    relics.goals.relics[0].carried = 2
+    relics.goals.relics[1].carried = 3
+    for _ in 0..3 { relics.evaluate() }
+    assert relics.winner == 0
+}

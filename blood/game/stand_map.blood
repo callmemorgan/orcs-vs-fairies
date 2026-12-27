@@ -1,0 +1,163 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Battlefield { Crossroads, Ford, Pass }
+
+pub fn Battlefield.approaches(field: Battlefield, seed: u32) -> Vec<u64> {
+    let angles: Vec<u64> = match field { .Crossroads => [0, 2, 4, 6], .Ford => [0, 3, 5], .Pass => [1, 4, 6] }
+    if field != .Crossroads {
+        for angle in mut angles { angle = (angle + seed.to_u64()) % 8 }
+        angles.sort()
+    }
+    angles
+}
+
+pub fn front(angle: u64) -> Point {
+    let d = direction(angle * 4)
+    let reach = minf(30.0, 29.0 / maxf(d.x.abs(), d.y.abs()))
+    point(32.5, 32.5).plus(d.scale(reach)).center()
+}
+
+@derive(Copy)
+priv enum Stroke { Road, Shoulder, Camp }
+
+priv fn Land.carve(mut map: Land, a: Point, b: Point, r: f64, stroke: Stroke, base: Terrain) {
+    let steps = (a.distance(b) * 2.0).ceil().to_u64()
+    for i in 0..=steps {
+        let p = a.plus(b.minus(a).scale(i.to_f64()).scale(1.0 / steps.to_f64()))
+        for y in std.num.max(1u64, (p.y - r).to_u64())..std.num.min(63u64, (p.y + r).ceil().to_u64()) {
+            for x in std.num.max(1u64, (p.x - r).to_u64())..std.num.min(63u64, (p.x + r).ceil().to_u64()) {
+                let j = y * 64 + x
+                if tile_center(j, 64).distance(p) > r { continue }
+                let old = map.ground[j]
+                map.ground[j] = match stroke {
+                    .Road => if old is .Water | .Shallows { .Shallows } else { .Road }
+                    .Shoulder => if old is .Road { old } else { base }
+                    .Camp => if old is .Road | .Shallows { old } else { base }
+                }
+            }
+        }
+    }
+}
+
+priv fn Land.stand_node(mut map: Land, p: Point, kind: Resource, amount: f64, base: Terrain) {
+    for other in map.nodes { if other.pos.distance(p) < 2.05 { return } }
+    map.deposit(p, kind, amount)
+    map.paint(p, 1.6, 1.6, base, false)
+}
+
+pub fn stand_map(seed: u32, field: Battlefield, ally: bool) -> Land {
+    let map = Land.empty(64)
+    map.biome = match field { .Crossroads => .Temperate, .Ford => .Marsh, .Pass => .Snow }
+    let center = point(32.5, 32.5)
+    let base: Terrain = if field is .Pass { .Snow } else { .Grass }
+    let ring = if ally { 17.0 } else { 14.0 }
+    let barrier: Terrain = match field { .Crossroads => .Forest, .Ford => .Water, .Pass => .Rock }
+    let thickness = match field { .Crossroads => 2.4, .Ford => 4.0, .Pass => 3.0 }
+    let opening = match field { .Crossroads => 3.6, .Ford => 3.0, .Pass => 2.5 }
+    let cover: [Terrain; 4] = match field {
+        .Crossroads => [.Forest, .Rock, .Forest, .Mud]
+        .Ford => [.Mud, .Water, .Forest, .Mud]
+        .Pass => [.Rock, .Forest, .Rock, .Snow]
+    }
+    let rng = Random { seed: seed ^ 0x5ca1ab1e }
+    for tile in mut map.ground { tile = base }
+    for _ in 0..74 {
+        let x = 2.0 + rng.roll() * 60.0
+        let p = point(x, 2.0 + rng.roll() * 60.0)
+        let r = 1.2 + rng.roll() * 2.2
+        let kind = cover[(rng.roll() * 4.0).to_u64()]
+        if p.distance(center) > ring + thickness + 3.5 { map.paint(p, r, r, kind, false) }
+    }
+    let wander: Vec<f64> = []
+    for _ in 0..32 { wander.push(rng.roll() * 1.6 - 0.8) }
+    let angles = field.approaches(seed)
+    for y in 1..63 {
+        for x in 1..63 {
+            let tile = y * 64 + x
+            let v = tile_center(tile, 64).minus(center)
+            let distance = v.length()
+            let best = -1.0e12
+            let sector: u64 = 0
+            for i in 0..32 {
+                let d = direction(i)
+                let along = v.x * d.x + v.y * d.y
+                if along > best { sector = i; best = along }
+            }
+            let inner = ring + wander[sector]
+            let outer = inner + thickness
+            if distance < inner { map.ground[tile] = base }
+            else if distance <= outer { map.ground[tile] = barrier }
+            if field is .Ford && ((distance - inner).abs() < 0.7 || (distance - outer).abs() < 0.7) {
+                map.ground[tile] = .Shallows
+            }
+            if field is .Pass {
+                map.height[tile] = if distance < ring - 6.0 { 2 } else if distance < ring - 1.5 { 1 } else { 0 }
+            }
+        }
+    }
+    for angle in angles {
+        let d = direction(angle * 4)
+        let end = front(angle)
+        for i in 64..4032 {
+            let v = tile_center(i, 64).minus(center)
+            let along = v.x * d.x + v.y * d.y
+            if along < ring - 3.0 || along > ring + thickness + 3.0 || (v.x * d.y - v.y * d.x).abs() > opening { continue }
+            map.ground[i] = if field is .Ford && map.ground[i] is .Water | .Shallows { .Shallows } else { base }
+        }
+        map.carve(center.plus(d.scale(5.0)), end, 1.25, .Road, base)
+        map.carve(center.plus(d.scale(ring + thickness + 2.0)), end, 2.4, .Shoulder, base)
+        map.paint(end, 3.2, 3.2, base, false)
+    }
+    let axis = direction(2)
+    for candidate in [1u64, 3, 5, 7, 0, 2] {
+        let v = direction(candidate * 4)
+        let clear = true
+        for angle in angles {
+            let d = direction(angle * 4)
+            if (v.x * d.x + v.y * d.y).abs() >= 0.95 { clear = false }
+        }
+        if clear { axis = v; break }
+    }
+    let homes: Vec<Point> = if ally {
+        [center.plus(axis.scale(-6.6)).center(), center.plus(axis.scale(6.6)).center()]
+    } else { [center] }
+    for home in homes {
+        map.paint(home, 5.2, 5.2, base, false)
+        for delta in [point(-4.0, 4.0), point(-2.0, 6.0), point(-5.0, 1.0)] {
+            map.stand_node(home.plus(delta), .Wood, 3200.0, base)
+        }
+        map.stand_node(home.plus(point(5.0, -3.0)), .Ore, 3400.0, base)
+        map.stand_node(home.plus(point(6.0, 0.0)), .Ore, 3400.0, base)
+        map.stand_node(home.plus(point(5.0, 4.0)), .Crystal, 900.0, base)
+    }
+    map.starts.push(homes[0])
+    for i in 0..angles.len() {
+        let a = angles[i] * 4
+        let b = angles[(i + 1) % angles.len()] * 4
+        let middle = (a + (b + 32 - a) % 32 / 2) % 32
+        let camp = center.plus(direction(middle).scale(24.5)).center()
+        map.carve(camp, center.plus(direction(a).scale(26.0)), 1.4, .Camp, base)
+        map.paint(camp, 4.6, 4.6, base, false)
+        map.stand_node(camp.plus(point(-3.5, -1.0)), .Wood, 3600.0, base)
+        map.stand_node(camp.plus(point(3.5, -1.0)), .Ore, 3000.0, base)
+        map.stand_node(camp.plus(point(0.0, 3.8)), .Crystal, 600.0, base)
+        if i == seed.to_u64() % angles.len() { map.starts.push(camp) }
+    }
+    if ally { map.starts.push(homes[1]) }
+    for i in 0..64 {
+        map.ground[i] = .Rock
+        map.ground[i + 4032] = .Rock
+        map.ground[i * 64] = .Rock
+        map.ground[i * 64 + 63] = .Rock
+    }
+    for _ in 0..2 {
+        let old = map.height.clone()
+        for i in 64..4032 {
+            for j in [i - 1, i + 1, i - 64, i + 64] {
+                map.height[i] = std.num.min(map.height[i], old[j] + 1)
+            }
+        }
+    }
+    map
+}

@@ -1,0 +1,268 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Reply {
+    Ok, Restricted, OutOfDraft, Finished, Invalid, Unavailable, SelectUnit, SelectWorker, SelectBuilding,
+    Age, Funds, Supply, Queue, Busy, Range, Fog, Obstructed, NoTarget, Cooldown,
+    Duplicate, Locked, Requires, Hero, Walls, Ground, Trophies, Fury, Ineligible
+}
+pub fn Reply.reason(status: Reply) -> str {
+    match status {
+        .Ok => ""
+        .Restricted => "This unit is restricted by the lobby settings."
+        .OutOfDraft => "This choice was left out of your draft."
+        .Finished => "This battle is over."
+        .Invalid => "Invalid order."
+        .Unavailable => "Unavailable to this faction."
+        .SelectUnit => "Choose a unit you control."
+        .SelectWorker => "Choose a builder on this level."
+        .SelectBuilding => "Choose a completed building."
+        .Age => "Advance to the next age first."
+        .Funds => "Gather more resources first."
+        .Supply => "Population full. Build another depot."
+        .Queue => "Queue is full."
+        .Busy => "Already researching."
+        .Range => "Move closer to the target."
+        .Fog => "Send a scout to reveal this ground."
+        .Obstructed => "The space is occupied."
+        .NoTarget => "Choose a valid target."
+        .Cooldown => "Ability is recharging."
+        .Duplicate => "Already researched or in progress."
+        .Locked => "A different doctrine has been chosen."
+        .Requires => "Complete the previous technology first."
+        .Hero => "Your commander is alive, queued or recovering."
+        .Walls => "A wall can be up to 24 tiles long."
+        .Ground => "Choose open, buildable ground."
+        .Fury => "Deal more damage to earn 25 Fury."
+        .Trophies => "A champion needs two trophies."
+        .Ineligible => "That unit cannot perform this order."
+    }
+}
+
+pub fn Game.can_train(g: Game, side: u64, id: u64, role: Role) -> Reply {
+    if !g.alive(id) || !g.entities[id].controls(side) || !g.entities[id].finished() { return .SelectBuilding }
+    let e = g.entities[id]
+    let army = g.armies[side]
+    if role.building() || !role.available(army.seat.faction) { return .Unavailable }
+    if g.setup.ban.blocks(role) { return .Restricted }
+    if !g.setup.allows(side,.Troop(role)) { return .OutOfDraft }
+    let hall: Role = if role is .Worker | .Caravan { .Hq } else { .Barracks }
+    if e.role != hall { return .SelectBuilding }
+    let stats = g.unit_stats(side,role)
+    if army.age() < stats.age { return .Age }
+    if role == .Commander {
+        if army.commander_ready > g.tick || g.first(side, .Commander) != 0 { return .Hero }
+        for i in g.live { if g.entities[i].side == side && g.entities[i].train.contains(.Commander) { return .Hero } }
+    }
+    if e.train.len() >= 5 { return .Queue }
+    if army.population + army.reserved >= army.cap { return .Supply }
+    if !army.bank.affords(stats.price) { return .Funds }
+    .Ok
+}
+
+pub fn Game.train(mut g: Game, side: u64, id: u64, role: Role) -> Reply {
+    let reply = g.can_train(side, id, role)
+    if reply != .Ok { return reply }
+    let price = g.unit_stats(side,role).price
+    let _ = g.armies[side].bank.pay(price)
+    g.armies[side].reserved += 1
+    g.entities[id].train.push(role)
+    .Ok
+}
+
+pub fn Game.cancel_train(mut g: Game, side: u64, id: u64, slot: u64) -> Reply {
+    if !g.alive(id) || !g.entities[id].controls(side) || slot >= g.entities[id].train.len() { return .Invalid }
+    let role = g.entities[id].train[slot]
+    let refund = g.unit_stats(side,role).price
+    g.armies[side].bank.add(refund)
+    g.armies[side].reserved -= 1
+    if slot == 0 { g.entities[id].train_time = 0.0 }
+    for i in slot + 1..g.entities[id].train.len() { g.entities[id].train[i - 1] = g.entities[id].train[i] }
+    g.entities[id].train.truncate(g.entities[id].train.len() - 1)
+    .Ok
+}
+
+pub fn Game.can_research(g: Game, side: u64, id: u64, tech: Tech) -> Reply {
+    let details = g.study(side,tech)
+    if !g.setup.allows(side,.Upgrade(tech)) { return .OutOfDraft }
+    if !g.alive(id) || !g.entities[id].controls(side) || !g.entities[id].finished()
+        || g.entities[id].role != details.building { return .SelectBuilding }
+    let army = g.armies[side]
+    if army.knows(tech) { return .Duplicate }
+    if details.exclusive is .Some(other) && army.knows(other) { return .Locked }
+    for other in g.live {
+        let building = g.entities[other]
+        if building.side != side || building.study.is_none() || !building.alive() { continue }
+        if building.study == .Some(tech) { return .Duplicate }
+        if building.study == details.exclusive { return .Locked }
+    }
+    if g.entities[id].study.is_some() { return .Busy }
+    if army.age() < details.age { return .Age }
+    if details.previous is .Some(t) && !army.knows(t) { return .Requires }
+    if !army.bank.affords(details.price) { return .Funds }
+    .Ok
+}
+
+pub fn Game.research(mut g: Game, side: u64, id: u64, tech: Tech) -> Reply {
+    let reply = g.can_research(side, id, tech)
+    if reply != .Ok { return reply }
+    let _ = g.armies[side].bank.pay(g.study(side,tech).price)
+    g.entities[id].study = .Some(tech)
+    g.entities[id].study_time = 0.0
+    .Ok
+}
+
+pub fn Game.placement(g: Game, side: u64, role: Role, at: Point) -> Reply {
+    if !role.building() || !role.available(g.faction(side)) { return .Unavailable }
+    let size = g.unit_stats(side,role).size
+    let p = snap(at, size)
+    let radius = size.to_f64() * 0.5
+    let w = g.land.width
+    if !g.land.inside(p) || p.x < radius + 1.0 || p.y < radius + 1.0
+        || p.x + radius > w.to_f64() - 1.0 || p.y + radius > w.to_f64() - 1.0 { return .Ground }
+    let origin = p.plus(point(-radius, -radius)).tile(w)
+    for y in 0..size {
+        for x in 0..size {
+            let i = origin + y * w + x
+            if g.visible[i] & bit(side) == 0 { return .Fog }
+            if !g.land.ground[i].buildable() { return .Ground }
+            let id = g.nav.footprints[i]
+            if id == 0 && g.nav.allowed[i] == 0 { return .Obstructed }
+            if id != 0 && !(role == .Gate && g.entities[id].side == side && g.entities[id].role == .Wall
+                            && g.entities[id].finished()) { return .Obstructed }
+        }
+    }
+    for node in g.land.nodes {
+        if node.pos.level != p.level || node.amount <= 0.0 { continue }
+        let d = node.pos.minus(p)
+        if d.x.abs() < radius + 0.65 && d.y.abs() < radius + 0.65 { return .Obstructed }
+    }
+    for door in g.land.passages {
+        let d = door.minus(p)
+        if d.x.abs() < radius + 0.4 && d.y.abs() < radius + 0.4 { return .Obstructed }
+    }
+    for id in g.live {
+        let unit = g.entities[id]
+        if unit.pos.level != p.level || unit.role.building() || g.allied(side, unit.side) { continue }
+        let d = unit.pos.minus(p)
+        if d.x.abs() < radius + 0.25 && d.y.abs() < radius + 0.25 { return .Obstructed }
+    }
+    .Ok
+}
+
+pub fn Game.can_build(g: Game, side: u64, role: Role) -> Reply {
+    let faction = g.faction(side)
+    if !role.building() || !role.available(faction) { return .Unavailable }
+    let stats = g.unit_stats(side,role)
+    if g.armies[side].age() < stats.age { return .Age }
+    if !g.armies[side].bank.affords(stats.price) { return .Funds }
+    .Ok
+}
+
+priv fn Game.foundation(mut g: Game, side: u64, role: Role, pos: Point) -> u64 {
+    let stats = g.unit_stats(side,role)
+    let p = snap(pos, stats.size)
+    let _ = g.armies[side].bank.pay(stats.price)
+    if role == .Gate {
+        for i in 0..g.live.len() {
+            let id = g.live[i]
+            if g.entities[id].role == .Wall && g.entities[id].pos.distance2(p) < 1.0 { g.entities[id].hp = 0.0 }
+        }
+    }
+    let site = g.spawn(side, role, p)
+    if role is .Barricade | .Standard {
+        g.entities[site].expires = g.tick + (if role == .Barricade { 60 } else { 180 }) * HZ
+    } else {
+        g.entities[site].progress = 0.0
+        g.entities[site].hp = stats.hp * 0.1
+        if role == .Gate { g.rebuild_paths() }
+    }
+    // A foundation may cover a builder. Put each affected ally on an open
+    // approach immediately so their next step can never start inside a wall.
+    let ordinal: u64 = 0
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        if g.entities[id].role.building() || !g.allied(side, g.entities[id].side) { continue }
+        let q = g.entities[id].pos
+        if g.entities[site].distance(q) >= 0.24 { continue }
+        if g.open_near(side, q, ordinal) is .Some(at) {
+            g.entities[id].pos = at
+            g.entities[id].route.clear()
+            ordinal += 1
+        }
+    }
+    g.emit(.Build, site, p)
+    site
+}
+
+pub fn Game.build(mut g: Game, side: u64, ids: [u64], role: Role, at: Point, queued: bool) -> Reply {
+    let available = g.can_build(side, role)
+    if available != .Ok { return available }
+    let builders: Vec<u64> = []
+    for id in ids {
+        if !g.alive(id) || !g.entities[id].controls(side) || g.entities[id].pos.level != at.level { continue }
+        let unit = g.entities[id]
+        if queued && unit.orders.len() >= MAX_ORDERS { continue }
+        if role == .Standard {
+            if unit.trophies >= 2 && unit.pos.distance(at) <= 3.5 { builders.push(id); break }
+        } else if (role == .Barricade && unit.role == .Engineer && unit.pos.distance(at) <= 5.0)
+                  || (role != .Barricade && unit.role == .Worker) {
+            builders.push(id)
+        }
+    }
+    if builders.is_empty() { return if role == .Standard { .Trophies } else { .SelectWorker } }
+    let reply = g.placement(side, role, at)
+    if reply != .Ok { return reply }
+    let site = g.foundation(side, role, at)
+    if role == .Standard { g.entities[builders[0]].trophies -= 2 }
+    else if role != .Barricade {
+        for id in builders { let _ = g.entities[id].command(Order { task: .Work, target: site }, queued) }
+    }
+    .Ok
+}
+
+pub fn wall_cells(a: Point, b: Point) -> Vec<Point> {
+    let from = a.center()
+    let delta = b.center().minus(from)
+    let nx = delta.x.abs().to_u64()
+    let ny = delta.y.abs().to_u64()
+    let sx = if delta.x < 0.0 { -1.0 } else { 1.0 }
+    let sy = if delta.y < 0.0 { -1.0 } else { 1.0 }
+    let cells: Vec<Point> = []
+    let x: u64 = 0
+    let y: u64 = 0
+    while cells.len() < 25 {
+        cells.push(from.plus(point(x.to_f64() * sx, y.to_f64() * sy)))
+        if x == nx && y == ny { break }
+        if (1 + 2 * x) * ny < (1 + 2 * y) * nx || y == ny { x += 1 } else { y += 1 }
+    }
+    cells
+}
+
+pub fn Game.wall(mut g: Game, side: u64, ids: [u64], from: Point, to: Point, queued: bool) -> Reply {
+    if !g.land.inside(from) || !g.land.inside(to) || from.level != to.level { return .Ground }
+    let status = g.can_build(side, .Wall)
+    if status != .Ok { return status }
+    let cells = wall_cells(from, to)
+    if cells.len() > 24 { return .Walls }
+    let free: Vec<Point> = []
+    for p in cells { if g.placement(side, .Wall, p) == .Ok { free.push(p) } }
+    if free.is_empty() { return .Obstructed }
+    let builders: Vec<u64> = []
+    for id in ids {
+        if !g.alive(id) || !g.entities[id].controls(side) || g.entities[id].role != .Worker
+            || g.entities[id].pos.level != from.level { continue }
+        if queued && g.entities[id].orders.len() + free.len() > MAX_ORDERS { return .Queue }
+        builders.push(id)
+    }
+    if builders.is_empty() { return .SelectWorker }
+    let price = Role.Wall.stats(g.faction(side)).price.scale(free.len().to_f64())
+    if !g.armies[side].bank.affords(price) { return .Funds }
+    let origin = g.entities[builders[0]].pos
+    if origin.distance2(to) < origin.distance2(from) { free.reverse() }
+    for i in 0..free.len() {
+        let site = g.foundation(side, .Wall, free[i])
+        for id in builders { let _ = g.entities[id].command(Order { task: .Work, target: site }, queued || i > 0) }
+    }
+    .Ok
+}

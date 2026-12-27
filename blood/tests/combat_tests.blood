@@ -1,0 +1,124 @@
+namespace ovf
+
+test "simultaneous attacks, veteran credit and perishable bodies" {
+    let g = new_game(skirmish(.Orcs, .Fairies))
+    g.entities[7].hp = 2.0
+    g.entities[14].hp = 2.0
+    g.entities[14].pos = g.entities[7].pos.plus(point(1.0, 0.0))
+    g.fire(7, 14)
+    g.fire(14, 7)
+    assert g.entities[7].fury == 0.14
+    g.resolve_hits()
+    g.remove_fallen()
+    assert !g.alive(7) && !g.alive(14)
+    assert g.armies[0].score.killed == 1 && g.armies[1].score.killed == 1
+    assert g.armies[0].population == 5 && g.armies[1].population == 5
+    assert g.corpses.len() == 2
+}
+
+test "siege shells land later and friendly fire obeys the match rule" {
+    let setup = skirmish(.Orcs, .Fairies)
+    setup.friendly_fire = false
+    let g = new_game(setup)
+    let siege = g.spawn(0, .Siege, g.entities[7].pos)
+    g.entities[7].pos = g.entities[8].pos
+    assert g.cast(siege, Point {}, 0) == .Ok
+    g.fire(siege, 8)
+    assert g.missiles.len() == 1
+    g.resolve_missiles()
+    assert g.hits.is_empty()
+    g.tick = g.missiles[0].impact
+    g.resolve_missiles()
+    g.resolve_hits()
+    assert g.entities[7].hp == g.entities[7].stats.hp
+    assert g.entities[8].hp < 1600.0 && g.entities[8].burning > g.tick
+}
+
+test "illusions cannot recursively cast and raised troops respect reserved supply" {
+    let g = new_game(skirmish(.Fairies, .Undead))
+    let mage = g.spawn(0, .Special, point(6.5, 7.5))
+    assert g.cast(mage, Point {}, 0) == .Ok
+    assert g.cast(mage, Point {}, 0) == .Cooldown
+    assert g.entities[mage + 1].illusion && g.entities[mage + 2].illusion
+    assert g.cast(mage + 1, Point {}, 0) == .Ineligible
+    let grave = g.spawn(1, .Special, g.entities[14].pos)
+    g.census()
+    assert g.armies[0].population == 7
+    g.corpses.push(Corpse { pos: g.entities[14].pos, expires: 400 })
+    g.armies[1].reserved = 5
+    assert g.cast(grave, Point {}, 0) == .Supply
+    g.armies[1].reserved = 4
+    assert g.cast(grave, Point {}, 0) == .Ok
+    assert g.entities[grave + 1].raised && g.armies[1].population == 8
+    assert g.entities[grave + 1].hp == 57.5
+}
+
+test "surge, wards, fury and emplacement" {
+    let g = new_game(skirmish(.Tideborn, .Automata))
+    let caller = g.spawn(0, .Special, g.entities[7].pos)
+    let ward = g.spawn(1, .Special, g.entities[14].pos)
+    g.entities[7].hp = 40.0
+    g.entities[14].shield = 5.0
+    assert g.cast(caller, Point {}, 0) == .Ok
+    assert g.entities[7].hp == 75.0 && g.entities[7].surge == 120
+    assert g.cast(ward, Point {}, 0) == .Ok
+    assert g.entities[14].shield == 29.0
+    let battle = new_game(skirmish(.Orcs, .Dwarves))
+    let cannon = battle.spawn(1, .Special, battle.entities[14].pos)
+    assert battle.cast(7, Point {}, 0) == .Ok
+    assert battle.entities[7].fury == 0.5
+    assert battle.cast(cannon, Point {}, 0) == .Ok
+    assert battle.range(cannon) == 6.0
+    battle.tick = 60
+    assert battle.range(cannon) == 9.0
+    assert battle.cast(cannon, Point {}, 0) == .Ok
+    assert battle.range(cannon) == 6.0
+}
+
+test "Fury pays once per chant, caps at a hundred and expires on schedule" {
+    let g = new_game(skirmish(.Orcs, .Undead))
+    let second = g.spawn(0,.Ranged,g.entities[7].pos)
+    let chant = Command { action: .Chant(.Assault), ids: [7,second] }
+    assert g.issue(0,chant) == .Fury
+    g.hits.push(Hit { source: 7, target: 8, amount: 1000.0 })
+    g.resolve_hits()
+    assert g.armies[0].fury == 35.0
+    let before = g.damage(7)
+    assert g.issue(0,chant) == .Ok
+    assert g.armies[0].fury == 10.0 && g.damage(7) == before*1.25
+    assert g.entities[second].chant == .Some(.Assault)
+    g.tick += 12*HZ
+    assert g.damage(7) == before
+    g.armies[0].fury = 99.0
+    g.hits.push(Hit { source: 7, target: 8, amount: 50.0 })
+    g.resolve_hits()
+    assert g.armies[0].fury == 100.0
+    let armor = g.armor(7)
+    assert g.issue(0,single(7,.Chant(.Bulwark))) == .Ok
+    assert g.armor(7) == armor + 3.0
+}
+
+test "a paid illusion swap and artillery refit obey costs and cooldowns" {
+    let g = new_game(skirmish(.Fairies,.Dwarves))
+    let mage = g.spawn(0,.Special,g.entities[7].pos)
+    assert g.cast(mage,Point {},0) == .Ok
+    let copy = mage+1
+    let a = g.entities[mage].pos
+    let b = g.entities[copy].pos
+    let swap = Command { action: .Swap, ids: [mage], target: copy }
+    assert g.issue(0,swap) == .Funds
+    g.armies[0].bank.crystal = 100.0
+    assert g.issue(0,swap) == .Ok
+    assert g.entities[mage].pos == b && g.entities[copy].pos == a
+    assert g.issue(0,swap) != .Ok && g.armies[0].bank.crystal == 85.0
+    let siege = g.spawn(1,.Siege,g.entities[14].pos)
+    let before = g.armies[1].bank.ore
+    let armor = g.armor(siege)
+    let speed = g.movement_speed(siege)
+    assert g.issue(1,single(siege,.Fit(.Reinforced))) == .Ok
+    assert g.armies[1].bank.ore == before - 20.0 && g.armor(siege) == armor+3.0
+    assert g.movement_speed(siege) == speed * 0.85
+    assert g.issue(1,single(siege,.Fit(.Reinforced))) != .Ok
+    assert g.issue(1,single(siege,.Fit(.Grapeshot))) == .Ok
+    assert g.armor(siege) == armor
+}

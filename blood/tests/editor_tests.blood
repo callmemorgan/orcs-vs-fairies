@@ -1,0 +1,123 @@
+namespace ovf
+
+test "editor paints mirrored strokes with a single undo and saves or discards changes" {
+    let app = Client.new(1)
+    let c = Canvas {}
+    let art = Art {}
+    let area = editor_area(c)
+    let x = area.x+72.0
+    let y = area.y+88.0
+    app.click(.Workshop)
+    app.edit(.Brush(.Ground(.Water)))
+    app.edit(.Symmetry)
+    let before = std.json.encode(app.editor.project)
+    app.input(c,art,1,x,y,1,0,0.0)
+    app.input(c,art,0,x+48.0,y,0,0,0.0)
+    app.input(c,art,2,x+48.0,y,1,0,0.0)
+    for i in 4..=7 {
+        assert app.editor.project.land.ground[5*36+i] == .Water
+        assert app.editor.project.land.ground[30*36+35-i] == .Water
+    }
+    assert app.editor.undo.len() == 1
+    app.edit(.Undo)
+    assert std.json.encode(app.editor.project) == before
+    app.edit(.Redo)
+    assert app.editor.project.land.ground[5*36+5] == .Water
+    app.edit(.Rename)
+    for k in [84u64,69,83,84,32,50,13] { app.key(c,k) }
+    assert app.editor.project.title == "Test 2"
+    app.edit(.Save)
+    assert app.profile_dirty && !app.editor.dirty && app.editor.shelf == 0
+    let profile = std.json.encode(app.profile)
+    let loaded = Client.new(4)
+    assert loaded.load_profile(profile)
+    loaded.click(.Workshop)
+    loaded.edit(.Load(0))
+    assert loaded.editor.project.title == "Test 2"
+    loaded.edit(.Goal)
+    loaded.edit(.New)
+    assert loaded.editor.confirm.is_some()
+    loaded.edit(.Cancel)
+    assert loaded.editor.project.goal == .Reach
+    loaded.edit(.Delete(0))
+    loaded.edit(.Confirm)
+    assert loaded.profile.projects.is_empty() && loaded.editor.dirty
+}
+
+test "editor validates routes and deployment then playtests an ordinary skirmish" {
+    let app = Client.new(4127)
+    app.click(.Workshop)
+    assert app.editor.project.valid()
+    assert app.editor.project.issue().is_empty()
+    app.editor.project.land.ground[10*36+5] = .Rock
+    app.edit(.Play)
+    assert app.screen == .Battle
+    for id in app.session.game.live {
+        let e = app.session.game.entities[id]
+        if !e.role.building() { assert app.session.game.open(e.side,e.pos) }
+    }
+    app.advance(0.25)
+    app.save()
+    app.restore(false)
+    assert app.session.game.setup.custom.is_some() && app.setup.custom.is_none()
+    app.click(.Workshop)
+    for y in 0..36 { app.editor.project.land.ground[y*36+17] = .Water }
+    assert !app.editor.project.valid()
+    app.editor.project.land.ground[17] = .Rock
+    app.editor.project.land.ground[1277] = .Rock
+    assert app.editor.project.valid()
+    assert app.editor.project.issue() == "Open a route between the two starts."
+    app.edit(.Play)
+    assert app.screen == .Workshop
+}
+
+test "editor mission fires waves and survives a file and replay round trip without awarding progress" {
+    let app = Client.new(1)
+    app.click(.Workshop)
+    app.editor.project.goal = .Hold
+    app.editor.project.duration = 15
+    app.editor.project.events.push(Incident { pos: point(6.5,8.5), role: .Ranged, count: 3, seconds: 4, side: 0 })
+    app.editor.project.troops.push(Placement { pos: point(6.5,7.5), role: .Melee, side: 0 })
+    app.edit(.Export)
+    assert !app.export_file.is_empty()
+    let player = Client.new(2)
+    player.import_file(app.export_file)
+    assert player.screen == .Workshop
+    player.edit(.Play)
+    assert player.screen == .Battle
+    assert player.session.game.live.len() == 3
+    for _ in 0..60 { player.advance(0.25) }
+    assert player.session.game.scenario.fired[0] && player.session.game.live.len() == 6
+    assert player.screen == .Report && player.session.game.winner == 0
+    assert !player.profile_dirty
+    player.click(.ExportReplay)
+    let viewer = Client.new(3)
+    viewer.import_file(player.export_file)
+    assert viewer.session.playback
+    viewer.advance(0.25)
+    viewer.click(.ExportReplay)
+    assert viewer.export_file == player.export_file
+    while !viewer.session.done() { viewer.advance(0.25) }
+    assert !viewer.session.invalid && viewer.session.game.checksum() == player.session.game.checksum()
+    assert !viewer.profile_dirty && !viewer.write_save && !viewer.write_replay
+}
+
+test "editor refuses invalid data and protects uncommitted work during import" {
+    let app = Client.new(1)
+    app.import_file("{}")
+    assert app.screen == .Menu
+    let design = Project.new(131,.Automata,.Tideborn)
+    app.click(.Workshop)
+    app.edit(.Goal)
+    app.import_file(std.json.encode(design))
+    assert app.editor.confirm == .Some(.ApplyFile)
+    app.edit(.Cancel)
+    assert app.editor.project.seed == 4127
+    app.import_file(std.json.encode(design))
+    app.edit(.Confirm)
+    assert app.editor.project.seed == 131
+    design.land.nodes[0].pos.level = 7
+    assert !design.valid()
+    app.import_file(std.json.encode(design))
+    assert app.editor.project.valid()
+}

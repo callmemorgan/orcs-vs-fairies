@@ -7,9 +7,11 @@ p=argparse.ArgumentParser()
 p.add_argument('--faction',default='automata');p.add_argument('--opponent',default='tideborn')
 p.add_argument('--map-size',default='small',choices=['small','medium','large','huge']);p.add_argument('--seed',type=int,default=4127)
 p.add_argument('--side',type=int,default=1,choices=[0,1]);p.add_argument('--seconds',type=int,default=2700)
+p.add_argument('--blood', type=Path, help='Use this Blood executable and save a Blood recording')
 p.add_argument('--log',type=Path,required=True);a=p.parse_args()
 a.log.parent.mkdir(parents=True,exist_ok=True)
-proc=subprocess.Popen(['node',str(ROOT/'dist-cli/rts.js'),'--log',str(a.log.resolve())],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
+engine = [str(a.blood.resolve())] if a.blood else ['node',str(ROOT/'dist-cli/rts.js')]
+proc=subprocess.Popen([*engine,'--log',str(a.log.resolve())],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
 requests=0;accepted=0;rejected=0
 
 def ask(message):

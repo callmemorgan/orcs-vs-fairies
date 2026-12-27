@@ -1,0 +1,352 @@
+namespace ovf
+
+/// A typed action is the only input to a running battle. All hosts and the
+/// computer players submit the same commands, with the same fog and economy.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Action {
+    Move, AttackMove, Attack, Gather, Repair, Hold, Stop, Build(Role), Wall, Train(Role),
+    CancelTrain(u64), Prioritize(u64), Research(Tech), Rally, ClearRally, ToggleGate, Ability,
+    Formation(Formation), Face(u64), Ambush, Capture, Traverse, Collect, DropRelic,
+    BreakSpan, MendSpan, Recover, Secure, Hunt, Support, Enlist, Ransack, Ignite, Firebreak, Tunnel, LoadBody, GiveBodies, Haul, Deliver, Raid, Salvage, AssignDepot, Promote(Promotion), Bridge, ShapeWater, Overcharge, Plant,
+    Exchange { kind: Resource, buy: bool }, Contract(Resource), Specialize(Specialization),
+    Trade { sell: Resource, buy: Resource }, Transfer(Cost), Direct, CancelDirective,
+    Chant(Chant), Swap, Fit(Fitting), CallWave, Choose(Boon), Surrender
+}
+
+@derive(Show, std.Json)
+pub struct Command {
+    action: Action
+    ids: Vec<u64> = []
+    pos: Point = Point {}
+    end: Point = Point {}
+    target: u64 = 0
+    queued: bool = false
+}
+
+pub fn single(id: u64, action: Action) -> Command { Command { action, ids: [id] } }
+
+pub fn formation_offset(kind: Formation, slot: u64, total: u64, heading: u64) -> Point {
+    let x = slot.to_f64()
+    let count = total.to_f64()
+    let offset = Point {}
+    match kind {
+        .Line => offset = point(x - (count - 1.0) * 0.5, 0.0)
+        .Wedge => {
+            let row = (x * 0.5).ceil()
+            offset = point((if slot % 2 == 0 { 0.75 } else { -0.75 }) * row, -row)
+        }
+        .Square | .Loose => {
+            let columns = count.sqrt().ceil().to_u64()
+            let row = slot / columns
+            let line = std.num.min(columns, total - row * columns)
+            let rows = (total + columns - 1) / columns
+            offset = point((slot % columns).to_f64() - (line - 1).to_f64() * 0.5,
+                           row.to_f64() - (rows - 1).to_f64() * 0.5)
+        }
+    }
+    let d = direction(heading * 4)
+    let rotated = point(d.x * offset.y - d.y * offset.x, d.y * offset.y + d.x * offset.x)
+    rotated.scale(if kind == .Loose { 1.6 } else { 0.86 })
+}
+
+priv fn Game.owned_ids(g: Game, side: u64, ids: [u64]) -> Vec<u64> {
+    let selected: Vec<u64> = []
+    for id in ids {
+        if g.alive(id) && g.entities[id].controls(side) && !selected.contains(id) { selected.push(id) }
+    }
+    selected.sort()
+    selected
+}
+priv fn Game.march(mut g: Game, side: u64, ids: [u64], at: Point, attack: bool, queued: bool) -> Reply {
+    if !g.land.inside(at) { return .Ground }
+    let units: Vec<u64> = []
+    let center = Point {}
+    for id in ids {
+        let e = g.entities[id]
+        if !e.role.building() && e.pos.level == at.level {
+            center = center.plus(e.pos)
+            units.push(id)
+        }
+    }
+    if units.is_empty() { return .SelectUnit }
+    center = center.scale(1.0 / units.len().to_f64())
+    let heading = facing(at.minus(center))
+    let limit = g.land.width.to_f64() - 1.5
+    let done = false
+    for i in 0..units.len() {
+        let id = units[i]
+        let offset = formation_offset(g.entities[id].formation, i, units.len(), heading)
+        let q = at.plus(offset)
+        let desired = point(clamp(q.x, 1.5, limit), clamp(q.y, 1.5, limit)).on(at.level)
+        let dest = if g.sees(side, desired) { g.open_near(side, desired, 0) ?? at } else { desired }
+        let order = Order { task: if attack { .AttackMove } else { .Move }, pos: dest }
+        if g.entities[id].command(order, queued) { done = true }
+    }
+    if done { .Ok } else { .Queue }
+}
+
+priv fn Game.target_order(g: Game, side: u64, id: u64, c: Command) -> Option<Order> {
+    let e = g.entities[id]
+    let target = c.target
+    if e.role.building() { return .None }
+    let task: Task = match c.action {
+        .Gather => {
+            if e.role != .Worker || target >= g.land.nodes.len() { return .None }
+            let node = g.land.nodes[target]
+            if node.amount <= 0.0 || node.pos.level != e.pos.level || !g.sees(side, node.pos) { return .None }
+            .Gather
+        }
+        .Attack | .Repair | .Capture => {
+            if !g.observes(side, target) || g.entities[target].pos.level != e.pos.level { return .None }
+            let other = g.entities[target]
+            if c.action == .Attack {
+                if g.allied(side, other.side) || e.stats.damage <= 0.0 { return .None }
+                .Attack
+            } else if c.action == .Capture {
+                if !other.uncrewed() || e.raised || !(e.role is .Melee | .Worker | .Spear | .Special | .Engineer) { return .None }
+                .Capture
+            } else {
+                if !g.allied(side, other.side) || !(e.role is .Worker | .Engineer) { return .None }
+                if !other.role.building() && !(other.role == .Siege && e.role == .Engineer) { return .None }
+                if other.progress >= 1.0 && other.hp >= other.stats.hp { return .None }
+                .Work
+            }
+        }
+        .Traverse => {
+            if target >= g.land.passages.len() { return .None }
+            let p = g.land.passages[target].on(e.pos.level)
+            if !g.known(side, p) { return .None }
+            .Traverse
+        }
+        .Collect => {
+            if target >= g.goals.relics.len() || g.goals.relics[target].carried != 0 || e.raised
+                || g.goals.relics[target].pos.level != e.pos.level { return .None }
+            .Relic
+        }
+        .Recover => {
+            if target >= g.items.len() || g.items[target].taken || !g.sees(side, g.items[target].pos)
+                || e.pos.level != g.items[target].pos.level || !(e.role is .Commander | .Engineer | .Special) { return .None }
+            .Recover
+        }
+        .Tunnel => {
+            if !g.near_tunnel(id, target) { return .None }
+            .Tunnel
+        }
+        .LoadBody => {
+            let index = g.corpses.find_index({ item => item.id == target && item.expires > g.tick })
+            let .Some(i) = index else { return .None }
+            if e.role != .Wagon || e.bodies.len() >= 6 || e.pos.level != g.corpses[i].pos.level
+                || !g.sees(side, g.corpses[i].pos) { return .None }
+            .LoadBody
+        }
+        .GiveBodies => {
+            if e.role != .Wagon || e.bodies.is_empty() || !g.alive(target) { return .None }
+            let caster = g.entities[target]
+            if !caster.controls(side) || caster.role != .Special || caster.faction != .Undead
+                || caster.bodies.len() >= 12 || e.pos.level != caster.pos.level { return .None }
+            .GiveBodies
+        }
+        .Haul => {
+            if e.role != .Caravan || !g.storage_site(id, target) || !g.route_partner(id, target).is_some()
+                || e.storage.total() > 0.0 { return .None }
+            .Route
+        }
+        .Deliver => {
+            if !g.storage_site(id, target) || e.storage.total() <= 0.0 { return .None }
+            .Deliver
+        }
+        .Raid => {
+            if !e.role.fighter() || e.raised || e.storage.total() > 0.0 || !g.observes(side, target)
+                || g.allied(side, g.entities[target].side) || e.pos.level != g.entities[target].pos.level
+                || !(g.entities[target].role is .Caravan | .Warehouse) { return .None }
+            .Raid
+        }
+        .Salvage => {
+            let index = g.salvage.find_index({ item => item.id == target && item.expires > g.tick })
+            let .Some(i) = index else { return .None }
+            let item = g.salvage[i]
+            if e.role != .Worker || e.cargo > 0.0 || e.storage.total() > 0.0
+                || e.pos.level != item.pos.level || !g.sees(side, item.pos) { return .None }
+            .Salvage
+        }
+        .Stop => .Idle
+        .Hold => .Hold
+        _ => return .None
+    }
+    .Some(Order { task, target })
+}
+
+priv fn Game.direct(mut g: Game, side: u64, c: Command) -> Reply {
+    let ally = c.target
+    if ally >= g.armies.len() || side == ally || !g.allied(side, ally) || g.armies[ally].eliminated { return .NoTarget }
+    if c.action is .Transfer(resources) {
+        for x in [resources.wood, resources.ore, resources.crystal] {
+            if !x.is_finite() || x < 0.0 || x > 1.0e9 { return .Invalid }
+        }
+        if !g.armies[side].bank.pay(resources) { return .Funds }
+        g.armies[ally].bank.add(resources)
+    } else {
+        if g.armies[ally].seat.control != .Computer { return .NoTarget }
+        if c.action == .CancelDirective { g.armies[ally].strategy.directive = .None }
+        else {
+            if !g.land.inside(c.pos) { return .Ground }
+            g.armies[ally].strategy.directive = .Some(Order { task: .AttackMove, pos: c.pos })
+            g.armies[ally].strategy.until = g.tick + 90 * HZ
+        }
+    }
+    .Ok
+}
+
+priv fn Game.trade(mut g: Game, side: u64, sell: Resource, buy: Resource) -> Reply {
+    if sell == buy { return .Invalid }
+    let value = cost(1.0, 1.5, 3.0)
+    if g.armies[side].bank.amount(sell) < 50.0 { return .Funds }
+    let quantity = (50.0 * value.amount(sell) * 0.65 / value.amount(buy)).floor()
+    g.armies[side].bank.credit(sell, -50.0)
+    g.armies[side].bank.credit(buy, quantity)
+    .Ok
+}
+
+priv fn Game.terrain_order(mut g: Game, side: u64, id: u64, c: Command) -> Reply {
+    if !g.sees(side, c.pos) { return .Fog }
+    let e = g.entities[id]
+    if e.pos.distance(c.pos) > 5.0 { return .Range }
+    let old = g.land.terrain(c.pos)
+    let tile = c.pos.tile(g.land.width)
+    if g.nav.footprints[tile] != 0 { return .Obstructed }
+    if c.action == .Plant {
+        if e.role != .Worker || !old.buildable() || !g.open(side, c.pos) { return .Ground }
+        for node in g.land.nodes { if node.pos.distance2(c.pos.center()) < 2.25 && node.amount > 0.0 { return .Obstructed } }
+        if !g.armies[side].bank.pay(cost(8.0, 0.0, 0.0)) { return .Funds }
+        g.saplings.push(Sapling { pos: c.pos.center(), mature: g.tick + 64 * HZ })
+    } else if c.action == .Bridge {
+        if e.role != .Engineer || !(old is .Water | .Shallows) { return .Ground }
+        if !g.armies[side].bank.pay(cost(35.0, 15.0, 0.0)) { return .Funds }
+        g.bridges.push(Bridge { tile, old, expires: g.tick + 60 * HZ })
+        g.land.ground[tile] = .Bridge
+    } else {
+        if e.faction != .Tideborn || e.role != .Special || e.ready > g.tick { return .Ineligible }
+        if !(old is .Mud | .Water | .Shallows) { return .Ground }
+        if !g.armies[side].bank.pay(cost(0.0, 0.0, 25.0)) { return .Funds }
+        g.land.ground[tile] = if old == .Shallows { .Mud } else { .Shallows }
+        g.entities[id].ready = g.tick + 20 * HZ
+    }
+    g.rebuild_paths()
+    .Ok
+}
+
+pub fn Game.issue(mut g: Game, side: u64, c: Command) -> Reply {
+    if g.over() { return .Finished }
+    if side >= g.armies.len() || g.armies[side].eliminated || c.ids.len() > 1024 || g.raider(side) { return .Invalid }
+    if !g.mission_allows(side, c.action) { return .Ineligible }
+    match c.action {
+        .Surrender => {
+            if g.encounter() { g.winner = 1; return .Ok }
+            for i in 0..g.live.len() {
+                let id = g.live[i]
+                if g.entities[id].side == side && g.entities[id].role == .Hq { g.fall(id, 0) }
+            }
+            return .Ok
+        }
+        .Direct | .Transfer(_) | .CancelDirective => return g.direct(side, c)
+        .CallWave | .Choose(_) => return g.stand_command(side, c.action)
+        .Exchange { kind, buy } => return g.exchange(side,c.target,kind,buy)
+        .Trade { sell, buy } => return g.trade(side, sell, buy)
+        _ => ()
+    }
+    let ids = g.owned_ids(side, c.ids)
+    if ids.is_empty() { return .SelectUnit }
+    let first = ids[0]
+    match c.action {
+        .BreakSpan | .MendSpan => return g.bridge_command(side,ids,c)
+        .Contract(kind) => return g.contract(side,ids,c.target,kind)
+        .Specialize(kind) => return g.specialize(side,first,kind)
+        .Chant(kind) => return g.chant(side,ids,kind)
+        .Swap => return g.swap_illusion(side,ids,c.target)
+        .Fit(kind) => return g.fit(side,ids,kind)
+        .Secure | .Hunt | .Support | .Enlist | .Ransack => return g.site_command(side,ids,c)
+        .Ignite | .Firebreak => return g.fire_order(side, ids, c.pos, c.action == .Ignite)
+        .Train(role) => {
+            let status = g.train(side, first, role)
+            if status == .Ok && g.encounter() { g.scenario.budget -= 1 }
+            return status
+        }
+        .CancelTrain(index) => return g.cancel_train(side, first, index)
+        .Prioritize(index) => {
+            if index < 2 || index >= g.entities[first].train.len() { return .Invalid }
+            let role = g.entities[first].train[index]
+            for i in 1..index { g.entities[first].train[index - i + 1] = g.entities[first].train[index - i] }
+            g.entities[first].train[1] = role
+            return .Ok
+        }
+        .Research(t) => return g.research(side, first, t)
+        .Build(role) => return g.build(side, ids, role, c.pos, c.queued)
+        .Wall => return g.wall(side, ids, c.pos, c.end, c.queued)
+        .Move | .AttackMove => return g.march(side, ids, c.pos, c.action == .AttackMove, c.queued)
+        .Bridge | .ShapeWater | .Plant => return g.terrain_order(side, first, c)
+        .Promote(p) => {
+            let e = g.entities[first]
+            if e.promotions.len() >= e.rank() || !p.allowed(e.role) { return .Ineligible }
+            g.entities[first].promotions.push(p)
+            return .Ok
+        }
+        _ => ()
+    }
+    let result: Reply = .NoTarget
+    for id in ids {
+        let role = g.entities[id].role
+        match c.action {
+            .AssignDepot => {
+                if role != .Worker || !g.storage_site(id, c.target) { continue }
+                g.entities[id].depot = if g.entities[c.target].role == .Warehouse { c.target } else { 0 }
+                if g.entities[id].cargo > 0.0 { g.entities[id].gather_return = true }
+            }
+            .ToggleGate => {
+                if role != .Gate || !g.entities[id].finished() { continue }
+                g.entities[id].barred = !g.entities[id].barred
+                g.rebuild_paths()
+            }
+            .Overcharge => {
+                if role != .Extractor || !g.entities[id].finished() { continue }
+                g.entities[id].power = if g.entities[id].power > g.tick { 0 } else { g.tick + 60 * HZ }
+            }
+            .Rally | .ClearRally => {
+                if !(role is .Hq | .Barracks) { continue }
+                if c.action == .Rally {
+                    if !g.land.inside(c.pos) || g.entities[id].pos.level != c.pos.level { continue }
+                    g.entities[id].rally = .Some(c.pos)
+                } else { g.entities[id].rally = .None }
+            }
+            .Ability => {
+                let reply = g.cast(id, c.pos, c.target)
+                if reply != .Ok { if result != .Ok { result = reply }; continue }
+            }
+            .Formation(kind) => {
+                if !role.fighter() { continue }
+                g.entities[id].formation = kind
+            }
+            .Face(heading) => {
+                if heading >= 8 || role.building() { continue }
+                g.entities[id].facing = heading
+            }
+            .Ambush => {
+                if !role.fighter() || role == .Siege { continue }
+                if !g.entities[id].ambush && g.nearest_deposit(side, g.entities[id].pos, .Some(.Wood), 1.5).is_none() { continue }
+                let value = !g.entities[id].ambush
+                let _ = g.entities[id].command(Order { task: .Hold }, false)
+                g.entities[id].ambush = value
+            }
+            .DropRelic => {
+                let .Some(i) = g.goals.relics.find_index({ r => r.carried == id }) else { continue }
+                g.goals.relics[i].carried = 0
+            }
+            _ => {
+                let .Some(order) = g.target_order(side, id, c) else { continue }
+                let queue = c.queued && !(c.action is .Stop | .Hold)
+                if !g.entities[id].command(order, queue) { if result != .Ok { result = .Queue }; continue }
+            }
+        }
+        result = .Ok
+    }
+    result
+}

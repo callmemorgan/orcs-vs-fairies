@@ -1,0 +1,26 @@
+namespace ovf
+
+test "read the existing artwork and address every faction's animation frames" {
+    provide { std.sys.Host } {
+        let art = Art.load()?
+        assert art.cells.len() >= 11786
+        let frame = Frame {}
+        let at = point(200.0, 170.0)
+        for faction in FACTIONS {
+            for role in [Role.Worker, .Melee, .Ranged, .Special, .Cavalry, .Spear, .Siege, .Commander, .Engineer,
+                         .Hq, .Tower, .Depot, .Barracks, .Gate, .Wall, .Beacon] {
+                let key = role.art_id(faction)
+                assert std.sys.Fs.exists("public${role.portrait(faction)}")?
+                assert art.actor(mut frame, key, "$key/idle/0/0", at, 1.0, 1.0)
+                if role.building() { continue }
+                for facing in 0..8 {
+                    assert art.actor(mut frame, key, "$key/walk/$facing/1", at, 1.0, 1.0)
+                    assert art.actor(mut frame, key, "$key/attack/$facing/1", at, 1.0, 1.0)
+                    assert art.actor(mut frame, key, "$key/death/$facing/1", at, 1.0, 1.0)
+                }
+            }
+        }
+        assert art.sprite(mut frame, "temperate-oak", at, 1.0, 1.0)
+        assert frame.words.len() % 12 == 0
+    }
+}

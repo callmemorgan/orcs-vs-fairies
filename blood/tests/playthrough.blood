@@ -1,0 +1,264 @@
+namespace ovf
+
+/// Exercise the actual command gate from the original deployment to victory.
+/// These routines use authored waypoints and observed enemies. They have no
+/// access to mutable game state outside Session.send and Session.step.
+priv fn troops(g: Game) -> Vec<u64> {
+    let result: Vec<u64> = []
+    for id in g.live {
+        let e = g.entities[id]
+        if e.controls(0) && e.role.fighter() && !e.raised { result.push(id) }
+    }
+    result
+}
+
+priv fn advance_troop(mut s: Session, id: u64, to: Point, fight: bool) {
+    let unit = s.game.entities[id]
+    if unit.pos.distance(to) < 0.42 && unit.order.task == .Idle { return }
+    if unit.order.task == (if fight { Task.AttackMove } else { Task.Move }) && unit.order.pos.distance(to) <= 0.32 { return }
+    let _ = s.send(0, Command { action: if fight { .AttackMove } else { .Move }, ids: [id], pos: to })
+}
+
+priv fn use_skill(mut s: Session, id: u64, target: u64) {
+    let unit = s.game.entities[id]
+    if unit.ready > s.game.tick || unit.ability().is_empty() || unit.emplaced != 0 { return }
+    let at = unit.pos
+    if unit.role == .Commander && unit.faction == .Undead && target != 0 { at = s.game.entities[target].pos }
+    if unit.role != .Commander && unit.faction == .Dwarves && (target == 0 || unit.pos.distance(s.game.entities[target].pos) > s.game.range(id)) { return }
+    let aim = if unit.faction == .Undead { target } else { id }
+    let _ = s.send(0, Command { action: .Ability, ids: [id], target: aim, pos: at })
+}
+
+priv fn direct_attack(mut s: Session, id: u64, target: u64) {
+    let unit = s.game.entities[id]
+    if unit.emplaced == 0 && (unit.order.task != .Attack || unit.order.target != target) {
+        let _ = s.send(0, Command { action: .Attack, ids: [id], target })
+    }
+    use_skill(mut s, id, target)
+}
+
+priv fn nearest_visible(g: Game, p: Point) -> u64 {
+    let distance: f64 = 1.0e10
+    let enemy: u64 = 0
+    for id in g.live {
+        let e = g.entities[id]
+        if e.side != 1 || !g.observes(0, id) { continue }
+        let d = p.distance2(e.pos)
+        if d < distance { distance = d; enemy = id }
+    }
+    enemy
+}
+
+priv fn cover_convoy(mut s: Session, data: Escort) {
+    let convoy = s.game.scenario.actor(data.actor)
+    let p = s.game.entities[convoy].pos
+    let goal = data.route[s.game.scenario.checkpoint]
+    let enemy = nearest_visible(s.game, p)
+    let dir = goal.minus(p).scale(1.0 / maxf(0.01, p.distance(goal)))
+    let group = troops(s.game)
+    if enemy > 0 {
+        if p.distance(s.game.entities[enemy].pos) <= 5.0 {
+            advance_troop(mut s, convoy, p.minus(dir.scale(1.6)), false)
+        }
+        for id in group { direct_attack(mut s, id, enemy) }
+        return
+    }
+    advance_troop(mut s, convoy, goal, false)
+    for i in 0..group.len() {
+        let id = group[i]
+        let step = if s.game.range(id) < 3.0 { 2.7 } else { 0.8 }
+        let flank = if i % 2 == 0 { 0.85 } else { -0.85 }
+        let dest = p.plus(dir.scale(step)).plus(point(-dir.y, dir.x).scale(flank))
+        advance_troop(mut s, id, dest, false)
+    }
+}
+
+priv fn defend_fort(mut s: Session) {
+    let hall = s.game.first(0, .Barracks)
+    if hall != 0 && s.game.scenario.budget > 0 { let _ = s.send(0, single(hall, .Train(.Ranged))) }
+    let fort = s.game.first(0, .Hq)
+    let at = s.game.entities[fort].pos
+    let enemy = nearest_visible(s.game, at)
+    if enemy == 0 { return }
+    for id in troops(s.game) {
+        let e = s.game.entities[id]
+        if e.role == .Commander && e.hp < e.stats.hp * 0.5 { advance_troop(mut s, id, at.plus(point(3.0,2.0)), false) }
+        else { direct_attack(mut s, id, enemy) }
+    }
+}
+
+priv fn corner_archive(m: Mission) -> Point {
+    for event in m.events { for rule in event.when { if rule.op == "at" { return rule.pos } } }
+    Point {}
+}
+
+priv fn sneak(mut s: Session, m: Mission) {
+    let id = s.game.scenario.actor("commander")
+    let origin = s.game.entities[id].pos
+    let archive = corner_archive(m)
+    let corner = point(6.0, 6.0)
+    if s.game.tick == 0 {
+        for destination in [corner, archive, corner, origin] {
+            let _ = s.send(0, Command { action: .Move, ids: [id], pos: destination, queued: true })
+        }
+    }
+}
+
+priv fn breach(mut s: Session, m: Mission) {
+    let g = s.game
+    let hero = g.scenario.actor("commander")
+    let group = troops(g)
+    let target = nearest_visible(g, g.entities[hero].pos)
+    if m.id == "dwarves-1" {
+        let raider = g.scenario.actor("raider")
+        let cannon = g.scenario.actor("cannon")
+        if g.alive(raider) {
+            let visible = g.observes(0, raider)
+            for id in group {
+                if id == cannon { continue }
+                if visible { direct_attack(mut s, id, raider) }
+                else { advance_troop(mut s, id, point(22.0, 24.0), true) }
+            }
+        } else if g.entities[hero].gear.is_empty() {
+            if !g.items.is_empty() && g.sees(0, g.items[0].pos) {
+                let _ = s.send(0, Command { action: .Recover, ids: [hero], target: 0 })
+            } else { advance_troop(mut s, hero, point(24.0, 24.0), false) }
+        } else {
+            let tower = g.scenario.actor("target-tower")
+            let close = g.entities[cannon].pos.distance(point(19.0, 18.0)) < 0.65
+            if close && g.entities[cannon].emplaced == 0 { let _ = s.send(0, single(cannon, .Ability)) }
+            if !close { advance_troop(mut s, cannon, point(19.0, 18.0), false) }
+            use_skill(mut s, hero, tower)
+        }
+        return
+    }
+    if m.id == "orcs-3" && g.tick == 0 {
+        for id in group {
+            if s.game.entities[id].role == .Cavalry {
+                for p in [point(13.0,28.0),point(25.0,28.0),point(29.0,21.0)] {
+                    let _ = s.send(0, Command { action: .Move, ids: [id], pos: p, queued: true })
+                }
+            } else { advance_troop(mut s, id, point(24.0, 18.0), true) }
+        }
+    }
+    for id in group {
+        if m.id == "orcs-3" && s.game.entities[id].role == .Cavalry {
+            for label in ["archer-b","archer-a"] {
+                let archer = s.game.scenario.actor(label)
+                if s.game.observes(0, archer) { direct_attack(mut s, id, archer); break }
+            }
+            continue
+        }
+        if target != 0 { direct_attack(mut s, id, target) }
+        else {
+            advance_troop(mut s, id, point(29.0,18.0), true)
+            if m.faction == .Fairies && s.game.entities[id].role == .Special { use_skill(mut s, id, 0) }
+        }
+    }
+}
+
+priv fn face_boss(mut s: Session, m: Mission, data: Boss) {
+    let boss = s.game.scenario.actor(data.actor)
+    let at = for a in m.army { if a.label == data.actor { break a.pos } } else { Point {} }
+    let visible = s.game.observes(0, boss)
+    for id in troops(s.game) {
+        let e = s.game.entities[id]
+        let pos = e.pos
+        let d = pos.distance(at)
+        if e.role == .Commander && e.hp < e.stats.hp * 0.33 && visible {
+            advance_troop(mut s, id, at.plus(point(-7.0,6.0)), false)
+            continue
+        }
+        if e.faction == .Dwarves && e.role == .Special {
+            let shelf = at.plus(point(-6.0, 5.5))
+            if pos.distance(shelf) > 0.85 { advance_troop(mut s, id, shelf, false) }
+            else if e.emplaced == 0 { let _ = s.send(0, single(id, .Ability)) }
+            continue
+        }
+        let target = nearest_visible(s.game, pos)
+        if target != 0 {
+            direct_attack(mut s, id, target)
+        } else if d > 0.4 { advance_troop(mut s, id, at, true) }
+    }
+}
+
+priv fn direct_mission(mut s: Session, m: Mission) {
+    if m.escort is .Some(escort) { cover_convoy(mut s, escort) }
+    else if m.boss is .Some(boss) { face_boss(mut s, m, boss) }
+    else if m.stealth.is_some() { sneak(mut s, m) }
+    else if m.fixed { breach(mut s, m) }
+    else { defend_fort(mut s) }
+}
+
+priv fn play_mission(mut session: Session, m: Mission) {
+    while !session.done() && session.game.tick <= m.limit * HZ {
+        if session.game.tick % 10 == 0 { direct_mission(mut session, m) }
+        session.step()
+    }
+}
+
+test "all missions can be won and replayed with ordinary orders" {
+    provide { std.sys.Host } {
+        let book = Stories.load()?
+        for m in book.missions {
+            let s = Session.start(mission_setup(m.clone()))
+            play_mission(mut s, m)
+            if s.game.winner != 0 {
+                std.sys.Stdio.eprintln("${m.id} at ${s.game.tick}  ${s.game.scenario.reason}")
+            }
+            assert s.game.winner == 0 && !s.turns.is_empty()
+            assert !s.game.scenario.completed.contains(false)
+            let .Some(resumed) = Session.open(s.save(), false) else { assert false; return }
+            assert resumed.game.winner == 0 && resumed.game.tick == s.game.tick
+            if m.boss.is_some() {
+                assert s.game.scenario.phase == 2
+                assert s.game.scenario.get("boss.interrupts") + s.game.scenario.get("boss.dodged") > 0
+            }
+        }
+    }
+}
+
+test "both paths through all six campaigns keep progress across restarts and ignore replays" {
+    provide { std.sys.Host } {
+        let app = Client.new(17)
+        app.book = Stories.load()?
+        for i in 0..6 {
+            app.click(.Pick(FACTIONS[i]))
+            for third in [2u64, 4] {
+                app.click(.Campaign)
+                app.click(.NewJourney)
+                app.click(.ConfirmReset)
+                assert app.profile.stories[i].completed == 0
+                for chapter in [0u64, 1, third, 3] {
+                    app.click(.Campaign)
+                    app.click(.Chapter(chapter))
+                    app.click(.LaunchChapter)
+                    assert app.screen == .Battle
+                    let index = app.book.chapter(FACTIONS[i], chapter)
+                    play_mission(mut app.session, app.book.missions[index])
+                    app.advance(DT)
+                    if app.session.game.winner != 0 {
+                        std.sys.Stdio.eprintln("Failed ${app.book.missions[index].id}  ${app.session.game.scenario.reason}")
+                    }
+                    assert app.screen == .Report && app.session.game.winner == 0
+                    assert app.profile_dirty
+                    assert !app.profile.stories[i].veterans.is_empty()
+                    let progress = std.json.encode(app.profile)
+                    assert app.load_profile(progress)
+                    app.profile_dirty = false
+                    app.click(.Replay)
+                    while !app.session.done() { app.session.step() }
+                    app.advance(DT)
+                    assert !app.session.invalid && !app.profile_dirty && progress == std.json.encode(app.profile)
+                    app.archive = app.recording.clone()
+                    app.click(.Load)
+                    while app.screen == .Restoring { app.advance(DT) }
+                    app.advance(DT)
+                    assert app.screen == .Report && !app.profile_dirty && progress == std.json.encode(app.profile)
+                }
+                assert app.profile.stories[i].completed == 4
+                assert app.profile.stories[i].branch == (if third == 2 { 1 } else { 2 })
+            }
+        }
+    }
+}

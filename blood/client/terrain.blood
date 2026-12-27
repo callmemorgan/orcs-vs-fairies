@@ -1,0 +1,291 @@
+namespace ovf
+
+pub fn Terrain.color(t: Terrain) -> u32 {
+    match t {
+        .Grass => 0x727f46, .Road => 0xb79763, .Mud => 0x715337,
+        .Shallows => 0x58a6a0, .Water => 0x396e87, .Rock => 0x555c5b,
+        .Bridge => 0x986e47, .Sand => 0xcbab72, .Snow => 0xc4d8d7,
+        .Forest => 0x244936, .Ice => 0x8cbfc9
+    }
+}
+pub fn Resource.color(kind: Resource) -> u32 {
+    match kind { .Wood => 0xb6cf77, .Ore => 0xefba61, .Crystal => 0xc39af5 }
+}
+pub fn Resource.name(kind: Resource) -> str {
+    match kind { .Wood => "Wood", .Ore => "Ore", .Crystal => "Crystal" }
+}
+
+priv fn scenery(map: Land, level: u64) -> str {
+    if level == 1 { return "cavern" }
+    match map.biome {
+        .Forest => "forest", .Desert => "desert", .Snow => "snow",
+        .Marsh => "marsh", _ => "temperate"
+    }
+}
+
+pub fn tree_art(map: Land, level: u64, index: u64, stump: bool) -> str {
+    if level == 1 {
+        return if stump { "cavern-stump" } else if index % 2 == 0 { "cavern-gloomwood" } else { "cavern-sporewood" }
+    }
+    match map.biome {
+        .Forest => if stump { "forest-stump-pine" } else { match index % 4 {
+            0 => "forest-elder-oak", 1 => "forest-cedar", 2 => "forest-maple", _ => "forest-spruce"
+        } }
+        .Desert => if stump { "desert-stump-dry" } else { match index % 3 {
+            0 => "desert-acacia", 1 => "desert-palm", _ => "desert-baobab"
+        } }
+        .Snow => if stump { "snow-stump-pine" } else { match index % 3 {
+            0 => "snow-spruce", 1 => "snow-birch", _ => "snow-pine"
+        } }
+        .Marsh => if stump { "marsh-stump-wet" } else { match index % 3 {
+            0 => "marsh-alder", 1 => "marsh-cypress", _ => "marsh-willow"
+        } }
+        _ => if stump { "temperate-stump-oak" } else { match index % 4 {
+            0 => "temperate-pine", 1 => "temperate-birch", 2 => "temperate-oak", _ => "temperate-beech"
+        } }
+    }
+}
+
+pub fn deposit_image(map: Land, index: u64) -> str {
+    let node = map.nodes[index]
+    let level = node.pos.level
+    let biome = scenery(map, level)
+    let share = node.amount / node.maximum
+    match node.kind {
+        .Wood => tree_art(map, level, index / 2, node.amount <= 0.0)
+        .Ore => {
+            let phase = if share <= 0.0 { "spent" } else if share < 0.35 { "0" }
+                        else if share < 0.7 || level == 1 { "1" } else { "2" }
+            "$biome-ore-$phase"
+        }
+        .Crystal => if share > 0.5 { "$biome-crystal-2" } else { "$biome-crystal-1" }
+    }
+}
+
+pub fn Client.revealed(app: Client, p: Point) -> bool {
+    app.all_seeing() || app.session.game.sees(app.side, p)
+}
+pub fn Client.explored(app: Client, p: Point) -> bool {
+    app.all_seeing() || app.session.game.known(app.side, p)
+}
+pub fn Client.shown(app: Client, id: u64) -> bool {
+    let g = app.session.game
+    g.alive(id) && g.entities[id].pos.level == app.camera.focus.level && (app.all_seeing() || g.observes(app.side, id))
+}
+
+pub fn on_screen(p: Point, w: f64, h: f64, pad: f64) -> bool {
+    p.x >= -pad && p.x <= w + pad && p.y >= -pad && p.y <= h + pad
+}
+
+pub fn draw_land(app: Client, art: Art, mut c: Canvas) {
+    let g = app.session.game
+    let w = g.land.width
+    let level = app.camera.focus.level
+    let z = app.camera.zoom
+    c.f.fill(rect(0.0, 0.0, c.w, c.h), FOG, 1.0)
+    landscape(app, mut c)
+    let camera = app.camera
+    let radius = ((c.w / 64.0 + c.h / 32.0 + 6.0) / z).ceil()
+    let min_x = (camera.focus.x - radius).to_u64()
+    let min_y = (camera.focus.y - radius).to_u64()
+    let max_x = std.num.min(w, (camera.focus.x + radius + 1.0).to_u64())
+    let max_y = std.num.min(w, (camera.focus.y + radius + 1.0).to_u64())
+    for y in min_y..max_y {
+        for x in min_x..max_x {
+            let tile = (level * w + y) * w + x
+            let p = tile_center(tile, w)
+            let at = app.project(p, c)
+            if !on_screen(at, c.w, c.h, 46.0 * z) { continue }
+            let terrain = g.land.ground[tile]
+            let variant = ((x * 311 + y * 257 + x * y * 11 + g.setup.seed.to_u64()) * 7907) % 991
+            dressing(mut c.f, at, terrain, z, variant, level == 1)
+            if terrain == .Shallows && variant % 4 == 0 {
+                let _ = art.sprite(mut c.f, "reeds", at, z * 0.67, 0.9)
+            }
+            if terrain is .Water | .Shallows && variant % 3 == 0 {
+                let wave = (app.time * 1.7 + variant.to_f64()).sin()
+                c.f.line(at.plus(point(-7.0, 2.0 * wave)), at.plus(point(6.0 + 4.0 * wave, -1.0 + 2.0 * wave)), 0xcaeaea, 0.3 + 0.18 * wave)
+            }
+        }
+    }
+    if level == 1 { c.f.fill(rect(0.0, 0.0, c.w, c.h), 0x191725, 0.42) }
+    for node in g.land.passages {
+        let p = node.on(level)
+        if app.explored(p) {
+            let at = app.project(p, c)
+            let _ = art.sprite(mut c.f, "passage", at, z * 0.75, 1.0)
+        }
+    }
+    if !app.all_seeing() { draw_fog(app, mut c) }
+    if g.setup.mode == .Hill && level == 0 {
+        let p = app.project(g.goals.hill, c)
+        c.f.oval(p, z * 452.0, z * 226.0, GOLD, 0.12, false)
+        c.f.oval(p, z * 452.0, z * 226.0, GOLD, 0.88, true)
+        let _ = art.animated(mut c.f, "objective-banner", p, z, 1.0, app.time)
+    }
+    for relic in g.goals.relics {
+        if relic.pos.level == level {
+            let p = app.project(relic.pos, c)
+            c.f.oval(p, 44.0 * z, 22.0 * z, GOLD, 0.85, true)
+            let _ = art.animated(mut c.f, "objective-relic", p, z, 1.0, app.time)
+        }
+    }
+    for span in g.crossings {
+        if span.pos.level != level || !app.explored(span.pos) || app.screen == .Photo { continue }
+        let at = app.project(span.pos,c)
+        if span.health == 0.0 {
+            for tile in span.tiles {
+                let p = app.project(tile_center(tile,g.land.width),c)
+                c.f.diamond(p,62.0*z,31.0*z,DANGER,0.8,true)
+            }
+        }
+        if span.health < span.maximum {
+            let fraction = if span.health == 0.0 { span.work.to_f64()/(12.0*HZ.to_f64()) } else { span.health/span.maximum }
+            c.f.bar(rect(at.x-37.0,at.y-33.0,74.0,4.0),fraction,GOLD)
+        }
+        let p = app.world(c.mouse,c)
+        if g.land.inside(p) && span.tiles.contains(p.tile(w)) && app.revealed(p) {
+            let price = if span.health == 0.0 && span.team == NO_TEAM { span.price() } else { Cost {} }
+            c.tip = .Some(Tip { title: "Bridge    ${span.health.to_u64()} / ${span.maximum.to_u64()}", price,
+                body: "Use attack-move on the bridge to destroy it. Right-click with workers to repair or rebuild." })
+        }
+    }
+    for item in g.items {
+        if !item.taken && item.pos.level == level && app.revealed(item.pos) {
+            let key = match item.artifact { .Blade => "artifact-ember-blade", .Aegis => "artifact-iron-aegis", .Charm => "artifact-wind-charm" }
+            let _ = art.animated(mut c.f, key, app.project(item.pos, c), z, 1.0, app.time)
+        }
+    }
+    for tree in g.saplings {
+        if tree.pos.level == level && app.revealed(tree.pos) {
+            let _ = art.sprite(mut c.f, "sapling", app.project(tree.pos, c), z, 1.0)
+        }
+    }
+}
+
+/// A projected low-resolution visibility texture. Sample between the centers
+/// of adjacent diamonds, then let the host interpolate it at camera scale.
+priv fn draw_fog(app: Client, mut c: Canvas) {
+    let g = app.session.game
+    let w = g.land.width
+    let side = bit(app.side)
+    let level = app.camera.focus.level
+    let size = w * 2 + 2
+    let data = Vec.with_capacity<u8>(size * size * 4)
+    for j in 0..size {
+        for i in 0..size {
+            let u = i.to_i64() - w.to_i64()
+            let v = j.to_i64() - 1
+            let x = (u + v) >> 1
+            let y = (v - u) >> 1
+            let alpha: u8 = 255
+            if x >= 0 && x < w.to_i64() && y >= 0 && y < w.to_i64() {
+                let index = (level * w + y.to_u64()) * w + x.to_u64()
+                alpha = if g.visible[index] & side != 0 { 0 } else if g.explored[index] & side != 0 { 144 } else { 248 }
+            }
+            data.push(17)
+            data.push(36)
+            data.push(41)
+            data.push(alpha)
+        }
+    }
+    for _ in 0..2 {
+        let previous = data.clone()
+        for i in size..size * (size - 1) {
+            let offset = i * 4 + 3
+            let sum = previous[offset].to_u32() * 4 + previous[offset-4].to_u32() + previous[offset+4].to_u32()
+                      + previous[offset-size*4].to_u32() + previous[offset+size*4].to_u32()
+            data[offset] = (sum / 8).to_u8()
+        }
+    }
+    let center = app.project(g.land.center(), c)
+    let z = app.camera.zoom
+    let dst = rect(center.x - (w.to_f64() + 0.5) * 32.0 * z, center.y - (w.to_f64() + 0.5) * 16.0 * z,
+                   size.to_f64() * 32.0 * z, size.to_f64() * 16.0 * z)
+    c.f.bitmap(dst, size, size, data, true)
+}
+
+pub fn map_rect(c: Canvas) -> Rect { rect(19.0, c.h - 188.0, 169.0, 169.0) }
+pub fn minimap_at(r: Rect, p: Point, w: u64) -> Point {
+    point(r.x + r.w * (p.x / w.to_f64()), r.y + r.h * (p.y / w.to_f64()))
+}
+pub fn minimap_world(r: Rect, mouse: Point, w: u64, level: u64) -> Point {
+    let end = w.to_f64()
+    point(clamp((mouse.x - r.x) / r.w * end, 0.5, end - 0.5),
+          clamp((mouse.y - r.y) / r.h * end, 0.5, end - 0.5)).on(level)
+}
+pub fn draw_minimap(app: Client, mut c: Canvas) {
+    let g = app.session.game
+    let w = g.land.width
+    let level = app.camera.focus.level
+    let r = map_rect(c)
+    c.f.panel(r.inset(-8.0))
+    let data = Vec.with_capacity<u8>(w * w * 4)
+    let mask = bit(app.side)
+    let all = app.all_seeing()
+    for i in level * w * w..(level + 1) * w * w {
+        let t = g.land.ground[i]
+        let color = if all || g.visible[i] & mask != 0 { t.color() }
+                    else if g.explored[i] & mask != 0 { tint(t.color(), INK, 0.51) }
+                    else { 0x0a1518 }
+        data.push((color >> 16).to_u8())
+        data.push((color >> 8).to_u8())
+        data.push(color.to_u8())
+        data.push(255)
+    }
+    c.f.bitmap(r, w, w, data, false)
+    c.f.clip(r)
+    for node in g.land.nodes {
+        if node.pos.level != level || !app.explored(node.pos) || node.amount <= 0.0 { continue }
+        c.f.diamond(minimap_at(r, node.pos, w), 4.5, 4.5, node.kind.color(), 1.0, false)
+    }
+    for id in g.live {
+        if !app.shown(id) { continue }
+        let unit = g.entities[id]
+        let p = minimap_at(r, unit.pos, w)
+        let width = if unit.role == .Hq { 8.0 } else if unit.role.building() { 5.5 } else { 3.2 }
+        let box = rect(p.x - width * 0.5, p.y - width * 0.5, width, width)
+        c.f.fill(box.inset(-0.8), INK, 0.9)
+        c.f.fill(box, if app.selection.contains(id) { IVORY } else { app.color(unit.side) }, 1.0)
+        if unit.side == app.side && unit.role is .Hq | .Barracks && unit.finished() && g.tick > 15*HZ
+            && unit.train.is_empty() && unit.study.is_none() && !g.encounter() {
+            c.f.diamond(p.plus(point(0.0,-7.0)),7.0,8.0,INK,1.0,false)
+            c.f.diamond(p.plus(point(0.0,-7.0)),5.0,6.0,GOLD,1.0,false)
+        }
+    }
+    if g.setup.mode == .Hill && level == 0 { c.f.diamond(minimap_at(r, g.goals.hill, w), 10.0, 12.0, GOLD, 1.0, false) }
+    for market in g.markets { if market.pos.level == level { c.f.diamond(minimap_at(r,market.pos,w),6.5,6.5,GOLD,1.0,true) } }
+    for relic in g.goals.relics { c.f.diamond(minimap_at(r, relic.pos, w), 6.0, 9.0, GOLD, 1.0, false) }
+    for door in g.land.passages {
+        if app.explored(door.on(level)) { c.f.oval(minimap_at(r, door, w), 7.0, 7.0, 0x94eaff, 1.0, true) }
+    }
+    if g.setup.mode == .Stand && !g.goals.fighting {
+        let next = stand_wave(g.setup.seed, g.setup.field, g.goals.wave + 1, g.armies.len() == 3)
+        for angle in next.angles {
+            c.f.diamond(minimap_at(r, front(angle), w), 9.0, 10.0, DANGER, 1.0, false)
+        }
+    }
+    if level == 1 && !g.cave.guardians.is_empty() {
+        for p in [g.cave.shrine,g.cave.den,g.cave.village] {
+            if app.explored(p) { c.f.diamond(minimap_at(r,p,w),8.0,10.0,if p == g.cave.den { DANGER } else { GOLD },1.0,false) }
+        }
+    }
+    mark_minimap(g, mut c, r)
+    for a in g.alerts {
+        if a.side != app.side || a.pos.level != level || a.tick + 8*HZ <= g.tick { continue }
+        let p = minimap_at(r,a.pos,w)
+        let t = if app.profile.options.reduced_motion { 0.46 } else { ((g.tick-a.tick)%HZ).to_f64()/HZ.to_f64() }
+        let size = 12.0 + t*27.0
+        c.f.oval(p,size,size,DANGER,1.0-t*0.7,true)
+        c.f.diamond(p,9.0,11.0,INK,1.0,false)
+        c.f.diamond(p,6.0,8.0,DANGER,1.0,false)
+    }
+    let corners = [point(0.0, 54.0), point(c.w, 54.0), point(c.w, c.h), point(0.0, c.h)]
+    for i in 0..4 {
+        let a = minimap_at(r, app.world(corners[i], c), w)
+        let b = minimap_at(r, app.world(corners[(i + 1) % 4], c), w)
+        c.f.line(a, b, IVORY, 1.0)
+    }
+    c.f.clip(zero_rect())
+    c.f.stroke(r.inset(-1.0), BORDER, 1.0)
+}

@@ -1,0 +1,112 @@
+namespace ovf
+
+/// Saves are deterministic input logs. Replaying through Game.issue keeps
+/// imported data out of the entity store, pathfinder and other derived state.
+@derive(std.Json)
+pub struct Turn { tick: u64, side: u64, order: Command }
+@derive(std.Json)
+pub struct Recording {
+    version: u64
+    setup: Setup
+    through: u64
+    checksum: u32
+    turns: Vec<Turn>
+}
+
+pub const RULES_VERSION: u64 = 1
+pub const RECORDING_LIMIT: u64 = 8388608
+
+pub struct Session {
+    game: Game
+    history: History = History {}
+    turns: Vec<Turn> = []
+    playback: bool = false
+    cursor: u64 = 0
+    end: u64 = 0
+    expected: u32 = 0
+    invalid: bool = false
+}
+pub fn Session.start(setup: Setup) -> Session {
+    let session = Session { game: new_game(setup) }
+    session.history.update(session.game,true)
+    session
+}
+
+pub fn Session.send(mut s: Session, side: u64, move command: Command) -> Reply {
+    if s.playback || s.invalid { return .Finished }
+    let status = s.game.issue(side, command)
+    if status == .Ok { s.turns.push(Turn { tick: s.game.tick, side, order: command }) }
+    status
+}
+
+pub fn Session.recording(s: Session) -> Recording {
+    Recording {
+        version: RULES_VERSION, setup: s.game.setup.clone(), through: if s.playback { s.end } else { s.game.tick },
+        checksum: if s.playback { s.expected } else { s.game.checksum() }, turns: s.turns.clone()
+    }
+}
+pub fn Session.save(s: Session) -> str { std.json.encode(s.recording()) }
+
+pub fn Session.done(s: Session) -> bool { s.invalid || s.game.over() || (s.playback && s.game.tick >= s.end) }
+
+priv fn Session.inject(mut s: Session) {
+    while s.cursor < s.turns.len() && s.turns[s.cursor].tick == s.game.tick {
+        let turn = s.turns[s.cursor]
+        if s.game.issue(turn.side, turn.order) != .Ok { s.invalid = true; return }
+        s.cursor += 1
+    }
+    if s.game.tick == s.end && (s.game.checksum() != s.expected || s.cursor < s.turns.len()) { s.invalid = true }
+    if s.game.tick < s.end && s.game.over() { s.invalid = true }
+}
+
+pub fn Session.step(mut s: Session) {
+    if s.done() { return }
+    s.game.step()
+    if s.playback { s.inject() }
+    s.history.update(s.game,s.done())
+}
+
+pub fn Session.replay(s: Session) -> Session {
+    let replay = Session {
+        game: new_game(s.game.setup), turns: s.turns.clone(), playback: true,
+        end: if s.playback { s.end } else { s.game.tick },
+        expected: if s.playback { s.expected } else { s.game.checksum() }
+    }
+    replay.inject()
+    replay.history.update(replay.game,true)
+    replay
+}
+
+pub fn Session.open(json: str, replay: bool) -> Option<Session> {
+    if json.len() > RECORDING_LIMIT { return .None }
+    let decoded = try std.json.decode<Recording>(json)
+    let data = if move decoded is .Ok(tape) { move tape } else {
+        let parsed = try std.json.decode<IncidentReport>(json)
+        let .Ok(file) = move parsed else { return .None }
+        if file.format != "ovf-blood-diagnostics" || file.rules != RULES_VERSION { return .None }
+        move file.recording
+    }
+    if !data.valid() { return .None }
+    let session = Session {
+        game: new_game(data.setup), turns: move data.turns, playback: true,
+        end: data.through, expected: data.checksum
+    }
+    session.inject()
+    session.history.update(session.game,true)
+    if !replay {
+        while !session.done() { session.step() }
+        session.playback = false
+    }
+    if session.invalid { return .None }
+    .Some(session)
+}
+
+pub fn Recording.valid(data: Recording) -> bool {
+    if data.version != RULES_VERSION || !data.setup.valid() || data.through > 1000000 || data.turns.len() > 65536 { return false }
+    let tick: u64 = 0
+    for turn in data.turns {
+        if turn.tick < tick || turn.tick > data.through || turn.side >= data.setup.seats.len() { return false }
+        tick = turn.tick
+    }
+    true
+}
