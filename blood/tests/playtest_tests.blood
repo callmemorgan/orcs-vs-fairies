@@ -1,0 +1,174 @@
+namespace ovf
+
+/// Regressions found by playing whole matches with a mouse and keyboard.
+priv fn opening() -> (Client, Canvas) {
+    let app = Client.new(5)
+    app.start()
+    let c = Canvas {}
+    c.resize(1280.0,768.0)
+    render(app,Art {},mut c)
+    (app,c)
+}
+priv fn mouse(mut app: Client, c: Canvas, from: Point, to: Point, button: u64) {
+    app.input(c,Art {},1,from.x,from.y,button,0,0.0)
+    app.input(c,Art {},0,to.x,to.y,0,0,0.0)
+    app.input(c,Art {},2,to.x,to.y,button,0,0.0)
+}
+
+test "a queued building interrupts gathering and gets built" {
+    let (app,_) = opening()
+    let node = app.session.game.nearest_deposit(0,app.session.game.entities[2].pos,.Some(.Wood),30.0) ?? 999
+    assert app.command(Command { action: .Gather, ids: [2], target: node })
+    for _ in 0..20 { app.session.step() }
+    assert app.command(Command { action: .Build(.Barracks), ids: [2], pos: point(8.5,4.5), queued: true })
+    let site = app.session.game.first(0,.Barracks)
+    for _ in 0..400 { app.session.step() }
+    assert app.session.game.entities[site].progress > 0.1
+}
+
+test "aiming ends when the last unit that could obey is gone" {
+    let (app,c) = opening()
+    app.army()
+    app.key(c,'E')
+    assert app.pending == .Some(.AttackMove)
+    app.session.game.fall(app.primary(),0)
+    app.after_step()
+    assert app.pending.is_none()
+}
+
+test "a hotkey follows the new selection before the screen is redrawn" {
+    let (app,c) = opening()
+    app.select(2,false)
+    render(app,Art {},mut c)
+    app.select(1,false)
+    app.key(c,'Z')
+    assert app.pending.is_none() && app.session.game.entities[1].train == [Role.Worker]
+}
+
+test "halt and hold cancel a placement or attack-move" {
+    let (app,c) = opening()
+    app.select(2,false)
+    app.key(c,'C')
+    assert app.pending == .Some(.Build(.Barracks))
+    app.key(c,'X')
+    assert app.pending.is_none()
+    app.key(c,'E')
+    app.key(c,'H')
+    assert app.pending.is_none()
+}
+
+test "orders cannot end underneath the interface but selection boxes can" {
+    let (app,c) = opening()
+    app.select(2,false)
+    app.key(c,'Z')
+    render(app,Art {},mut c)
+    let wood = app.session.game.armies[0].bank.wood
+    mouse(mut app,c,point(700.0,440.0),commands_rect(c).center(),1)
+    assert app.session.game.armies[0].bank.wood == wood
+    assert app.pending.is_some()
+    app.key(c,27)
+    app.camera.zoom = 0.44
+    mouse(mut app,c,point(300.0,90.0),commands_rect(c).center(),1)
+    assert !app.selection.is_empty()
+}
+
+test "the minimap never places a building" {
+    let (app,c) = opening()
+    let spot = map_rect(c).center()
+    for button in [1u64,3] {
+        app.select(2,false)
+        app.key(c,'Z')
+        render(app,Art {},mut c)
+        mouse(mut app,c,spot,spot,button)
+        assert app.session.game.first(0,.Depot) == 0
+    }
+    assert app.pending.is_none()
+    app.army()
+    app.key(c,'E')
+    mouse(mut app,c,spot,spot,1)
+    assert app.session.game.entities[app.primary()].order.task == .AttackMove
+}
+
+test "the Rally button snaps to a deposit like a right-click" {
+    let (app,c) = opening()
+    let node = app.session.game.nearest_deposit(0,app.session.game.entities[1].pos,.Some(.Wood),30.0) ?? 999
+    let place = app.session.game.land.nodes[node].pos
+    let crown = app.project(place,c).plus(point(0.0,-50.0))
+    app.select(1,false)
+    app.key(c,'R')
+    mouse(mut app,c,crown,crown,1)
+    assert app.session.game.entities[1].rally is .Some(at) && at.distance(place) < 0.01
+}
+
+test "quick online worker assignments each use a different worker" {
+    let (app,_) = opening()
+    app.link.active = true
+    for _ in 0..4 { app.click(.Allocate(.Wood,true)) }
+    let used: Vec<u64> = []
+    for request in app.link.outbox {
+        let .Some(order) = request.order else { continue }
+        assert !used.contains(order.ids[0])
+        used.push(order.ids[0])
+    }
+    assert used.len() == 4
+}
+
+test "a drafted army starts with its first troop, and Last Stand drops handicaps" {
+    let setup = skirmish(.Orcs,.Fairies)
+    while setup.picks.len() < 8 {
+        let n = setup.picks.len()
+        let choice = if n == 0 { Pick.Troop(.Melee) } else if n == 2 { Pick.Troop(.Ranged) } else { next_computer_pick(setup.picks,setup) }
+        assert legal_pick(setup.picks,2,choice)
+        setup.picks.push(choice)
+    }
+    let g = new_game(setup)
+    assert g.first(0,.Melee) == 0 && g.first(0,.Ranged) > 0
+    let app = Client.new(2)
+    app.setup.seats[0].starting = 200
+    app.setup.seats[0].income = 200
+    app.click(.Stand)
+    assert app.setup.mode == .Stand && app.setup.seats[0].starting == 100 && app.setup.seats[0].income == 100
+    app.click(.Stand)
+    assert app.setup.seats[0].starting == 200
+}
+
+test "a barracks rally clears, empty groups keep the selection and locked walls stay locked" {
+    let (app,c) = opening()
+    let hall = app.session.game.spawn(0,.Barracks,point(9.5,12.5))
+    app.session.game.entities[hall].rally = .Some(point(12.0,12.0))
+    app.select(hall,false)
+    app.key(c,'X')
+    assert app.session.game.entities[hall].rally.is_none()
+    app.select(2,false)
+    app.key(c,'9')
+    assert app.primary() == 2
+    app.key(c,'N')
+    assert app.pending.is_none()
+}
+
+test "a loaded siege engine says so" {
+    let (app,_) = opening()
+    let engine = app.session.game.spawn(0,.Siege,point(9.5,9.5))
+    assert app.session.game.cast(engine,Point {},0) == .Ok
+    assert app.session.game.cast(engine,Point {},0) == .Loaded
+}
+
+test "saving keeps control groups and the camera, and rejects damaged ones" {
+    let (app,c) = opening()
+    app.select(3,false)
+    app.input(c,Art {},4,0.0,0.0,'2',2,0.0)
+    app.camera.focus = point(15.0,17.0)
+    app.camera.zoom = 1.3
+    app.save()
+    let archive = app.archive.clone()
+    assert archive.contains("[3]")
+    let next = Client.new(9)
+    next.archive = archive.clone()
+    next.restore(false)
+    assert next.groups[2] == [3u64]
+    assert next.camera.zoom == 1.3 && next.camera.focus.distance(point(15.0,17.0)) < 0.001
+    let broken = Client.new(9)
+    broken.archive = archive.replace("[3]","[3000000]")
+    broken.restore(false)
+    assert broken.screen == .Battle && broken.groups[2].is_empty()
+}

@@ -43,7 +43,8 @@ priv fn Game.deployment(mut g: Game, side: u64) {
     }
     let guard = start.plus(point(3.0, 1.0).scale(dir))
     if g.setup.custom.is_some() { guard = g.open_near(side,guard,0) ?? guard }
-    let _ = g.spawn(side, .Melee, guard)
+    let starter = g.setup.starter(side)
+    let _ = g.spawn(side, starter, guard)
 }
 
 pub fn Game.muster(mut g: Game, side: u64, roles: [Role]) {

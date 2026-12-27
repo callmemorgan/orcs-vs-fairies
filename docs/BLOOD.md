@@ -79,7 +79,7 @@ Select one of the six faction cards, then **Begin skirmish**. For a first openin
 | --- | --- |
 | Click, box-select, double-click | Select one, a group or the same type on screen |
 | Right-click | Give a contextual order or set a rally point |
-| Shift | Add units to selection or queue orders |
+| Shift | Add units to selection or queue orders. A queued order interrupts gathering. |
 | E, H, X, Q, F | Attack-move, hold, stop, use ability, choose formation |
 | Z, C, B, V, N, M | Use the pictured build or recruitment choices |
 | Ctrl + digit, digit twice | Assign a group, then recall and center it |
@@ -96,7 +96,7 @@ Use **Controls** for two shortcut profiles, faction colors, health bars, motion,
 
 ## Saves, replays and diagnostics
 
-A save contains the match setup, accepted orders with their tick and side, the ending tick and a simulation checksum. Loading reconstructs the match in batches. A completed replay is stored separately from the resumable save. Local battles autosave every minute of simulation time and when leaving through the pause menu or closing the game. Use **Save** before replacing a battle.
+A save contains the match setup, accepted orders with their tick and side, the ending tick, a simulation checksum, your control groups and the camera position. Loading reconstructs the match in batches. A completed replay is stored separately from the resumable save. Local battles autosave every minute of simulation time and when leaving through the pause menu or closing the game. Use **Save** before replacing a battle.
 
 | Host | Storage |
 | --- | --- |

@@ -64,6 +64,9 @@ pub fn Client.journey(mut app: Client, click: Click) {
             } else { mission.practice = true }
             let session = Session.start(mission_setup(move mission))
             app.play(move session)
+            // The clock waits while the player reads the objective.
+            app.back = .Battle
+            app.screen = .Briefing
         }
         .Province(n) => if n < 7 { app.province = n }
         .Negotiate(treaty) => {

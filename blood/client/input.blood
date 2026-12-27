@@ -20,6 +20,7 @@ priv fn Client.toggle_stand(mut app: Client) {
     app.setup.seats.truncate(2)
     app.setup.seats[0].team = 0
     app.setup.seats[1].team = 1
+    for seat in mut app.setup.seats { seat.starting = 100; seat.income = 100; seat.ceiling = 0 }
     app.setup.mode = .Stand
     app.setup.friendly_fire = false
     app.setup.age = 2
@@ -268,8 +269,8 @@ pub fn Client.key(mut app: Client, c: Canvas, physical: u64) {
         app.order(.Stop)
         return
     }
-    if c.shortcut(key) is .Some(action) { app.click(action); return }
-    if app.hidden_order(key) is .Some(action) { app.click(action); return }
+    // Look orders up from the current selection. The drawn buttons can be a frame old.
+    if app.shortcut(key) is .Some(action) { app.click(action); return }
     app.hold_key(c, key)
 }
 
@@ -347,7 +348,10 @@ pub fn Client.input(mut app: Client, c: Canvas, art: Art, kind: u64, x: f64, y: 
             }
         } else if app.screen == .Workshop && (key == 1 || key == 3) { app.brush(c,true) }
         else if app.screen == .Battle && map_rect(c).inset(-7.0).has(pos) {
-            if key == 3 || app.pending.is_some() { app.target(c, art, true); app.pointer.over_ui = true }
+            // Placement needs a visible preview, so the minimap only takes orders with a destination.
+            let sendable = app.pending is .Some(.AttackMove | .Direct | .Rally | .Move)
+            if sendable || (key == 3 && app.pending.is_none()) { app.target(c, art, true); app.pointer.over_ui = true }
+            else if key == 3 { app.pending = .None; app.pointer.over_ui = true }
             else { app.pointer.map_drag = true; app.motion(c) }
         }
         return

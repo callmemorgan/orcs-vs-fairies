@@ -24,7 +24,7 @@ priv fn Client.reallocate(mut app: Client, kind: Resource, add: bool) {
     let deposit: u64 = 0
     for id in g.live {
         let e = g.entities[id]
-        if e.role != .Worker || !e.controls(app.side) || !(e.order.task is .Gather | .Idle) { continue }
+        if e.role != .Worker || !e.controls(app.side) || !(e.order.task is .Gather | .Idle) || app.link.tasked.contains(id) { continue }
         let job = g.worker_task(id)
         if !add {
             if job == .Some(kind) && e.cargo < best { best = e.cargo; worker = id }
@@ -41,7 +41,8 @@ priv fn Client.reallocate(mut app: Client, kind: Resource, add: bool) {
         app.notice(if add { "Find another worker and scout a deposit." } else { "No workers assigned here." })
         return
     }
-    let _ = app.command(Command { action: if add { .Gather } else { .Stop }, ids: [worker], target: deposit })
+    let sent = app.command(Command { action: if add { .Gather } else { .Stop }, ids: [worker], target: deposit })
+    if sent && app.link.active { app.link.tasked.push(worker) }
 }
 
 pub fn Client.manage(mut app: Client, click: Click) {
@@ -119,6 +120,7 @@ priv fn draw_lines(app: Client, mut c: Canvas, area: Rect) {
     let y = area.y
     let right = area.right()
     let help = if list.is_empty() { "Your army has no production buildings." }
+               else if g.encounter() { "Click a waiting unit to move it up. Canceling refunds resources but uses up the reinforcement." }
                else { "Choose a building to center it. Click a waiting unit to move it up, or × to cancel and refund." }
     c.f.label(help,x,y+18.0,16.0,MUTED,0,area.w-171.0)
     if page > 0 { c.button(rect(right-152.0,y,70.0,32.0),"Prev",.BuildingPage(page-1),false) }

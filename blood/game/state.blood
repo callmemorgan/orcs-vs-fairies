@@ -231,7 +231,9 @@ pub fn Entity.assign(mut e: Entity, order: Order) {
     if order.task != .Hold { e.emplaced = 0 }
 }
 pub fn Entity.command(mut e: Entity, order: Order, queued: bool) -> bool {
-    if queued && !(e.order.task is .Idle | .Hold) {
+    // Harvesting never ends by itself, so a queued order interrupts it.
+    let endless = e.order.task == .Gather && e.orders.is_empty()
+    if queued && !endless && !(e.order.task is .Idle | .Hold) {
         if e.orders.len() >= MAX_ORDERS { return false }
         e.orders.push(order)
     } else {

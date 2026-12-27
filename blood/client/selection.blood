@@ -51,12 +51,15 @@ pub fn Client.group_key(mut app: Client, number: u64) {
         app.notice("Group $number saved")
         return
     }
+    let members: Vec<u64> = []
+    for id in app.groups[number] { if app.session.game.entities[id].controls(app.side) { members.push(id) } }
+    if members.is_empty() { app.notice("Group $number is empty."); return }
     let center = app.group == number && app.time - app.recalled < 0.42
     app.group = number
     app.recalled = app.time
     if !app.pointer.shift { app.clear_selection() }
-    for id in app.groups[number] {
-        if app.session.game.entities[id].controls(app.side) && !app.selection.contains(id) { app.selection.push(id) }
+    for id in members {
+        if !app.selection.contains(id) { app.selection.push(id) }
     }
     if center { app.focus_unit(app.primary()) }
 }

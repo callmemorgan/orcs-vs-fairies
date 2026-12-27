@@ -17,6 +17,8 @@ pub struct Link {
     code: u64 = 0
     players: Vec<Faction> = []
     outbox: Vec<Request> = []
+    /// Workers with an assignment that the server has not confirmed yet.
+    tasked: Vec<u64> = []
 }
 
 pub fn Link.leave(mut link: Link) {
@@ -116,6 +118,7 @@ pub fn Client.receive(mut app: Client, move event: Broadcast) -> bool {
     if event.kind == "available" { app.link.available = true; return true }
     if event.kind == "closed" { app.disconnected(event.text); return true }
     if event.kind == "error" {
+        app.link.tasked.clear()
         if app.link.pending { app.disconnected(event.text) }
         else if app.link.active { app.notice(move event.text); app.sound = 2 }
         return true
@@ -156,6 +159,7 @@ pub fn Client.receive(mut app: Client, move event: Broadcast) -> bool {
     if !app.link.active { return true }
     if event.kind == "order" {
         let .Some(order) = move event.order else { return false }
+        if event.side == app.side { for id in order.ids { app.link.tasked.retain({ other => other != id }) } }
         if event.tick != app.session.game.tick || app.session.send(event.side, move order) != .Ok { return false }
         if app.screen == .Boons && app.session.game.goals.offer.is_empty() { app.screen = .Battle }
         if event.side == app.side { app.sound = 1 }

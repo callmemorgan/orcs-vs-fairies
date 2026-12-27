@@ -84,9 +84,9 @@ priv fn regular_orders(mut options: Vec<Choice>) {
     options.push(Choice { image: "/assets/ui-hold.webp", ..option("Hold", 'H', .Order(.Hold), "Stay here and attack only enemies in reach.") })
 }
 
-/// Finds an order whose button is on another page or did not fit the panel.
-pub fn Client.hidden_order(app: Client, key: u64) -> Option<Click> {
-    if key == 0 || app.primary() == 0 { return .None }
+/// The order for a key, first on the open page and then on the main one.
+pub fn Client.shortcut(app: Client, key: u64) -> Option<Click> {
+    if key == 0 { return .None }
     for page in [app.page, 0] {
         for item in orders_on(app, app.primary(), page) { if item.key == key { return .Some(item.click) } }
     }
@@ -150,9 +150,16 @@ priv fn orders_on(app: Client, id: u64, page: u64) -> Vec<Choice> {
     } else if role == .Barracks {
         let choices: [Role; 8] = [.Melee, .Ranged, .Special, .Cavalry, .Spear, .Siege, .Commander, .Engineer]
         for i in 0..8 { options.push(recruitment(g, side, id, choices[i], keys[i])) }
-        options.push(option("Rally", 'R', .Order(.Rally), "Choose the meeting point for recruits. Right-click also sets it."))
-        if faction == .Undead { options.push(recruitment(g, side, id, .Wagon, 'L')) }
-        else { options.push(option("Tech tree", 'T', .Research, "Research military technology.")) }
+        let clear = option("Clear rally", 'X', .Order(.ClearRally), "Leave new recruits near this building.")
+        let rally = option("Rally", 'R', .Order(.Rally), "Choose the meeting point for recruits. Right-click also sets it.")
+        // Ten buttons fit. With a wagon to train, the two rally orders share one.
+        if faction == .Undead {
+            options.push(if unit.rally.is_some() { move clear } else { move rally })
+            options.push(recruitment(g, side, id, .Wagon, 'L'))
+        } else {
+            options.push(move rally)
+            options.push(move clear)
+        }
     } else if role == .Caravan {
         options.push(option("Markets",'C',.Manage(.Markets),"Review prices and timed deliveries."))
         if unit.storage.total() <= 0.0 {
@@ -181,7 +188,15 @@ priv fn orders_on(app: Client, id: u64, page: u64) -> Vec<Choice> {
         if !skill.is_empty() {
             let cooldown = if !mixed && g.tick < unit.ready { "Ready in ${(unit.ready - g.tick + 19) / HZ} s" } else { "" }
             let hint = if unit.targeted() { "Choose a visible target near this unit." } else { "Use this unit's special ability." }
-            options.push(Choice { unit: .Some(role), image: role.portrait(faction), disabled: cooldown, ..option(skill, 'Q', .Order(.Ability), hint) })
+            let price = Cost {}
+            if role == .Siege && !mixed {
+                if unit.ammo == 0 {
+                    price = faction.shell_price()
+                    hint = if faction == .Undead { "Load a fallen soldier from within eight tiles." } else { "Load special ammunition for the next shot." }
+                } else if faction != .Dwarves { cooldown = Reply.Loaded.reason() }
+            }
+            if mixed { hint = "Every selected unit that is ready uses its own ability." }
+            options.push(Choice { unit: .Some(role), image: role.portrait(faction), disabled: cooldown, price, ..option(skill, 'Q', .Order(.Ability), hint) })
         }
         options.push(option("Formation", 'F', .Page(1), "Choose formation, facing and ambush orders."))
         // These come before the optional extras so they always get a button.

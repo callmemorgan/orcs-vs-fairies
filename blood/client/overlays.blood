@@ -205,7 +205,7 @@ priv fn draw_briefing(g: Game, mut c: Canvas) {
     c.f.label("${clock_text(remaining)} remaining    •    $budget", b.center().x, b.y + 48.0, 17.0, GOLD, 5, b.w)
     let y = c.f.paragraph(m.briefing, b.x, b.y + 94.0, b.w, 18.0, MUTED)
     draw_goals(mut c, rect(b.x, y + 15.0, b.w, 240.0), m, g.scenario)
-    c.button(rect(b.center().x - 111.0, b.bottom() - 42.0, 222.0, 50.0), "Resume battle", .Close, true)
+    c.button(rect(b.center().x - 111.0, b.bottom() - 42.0, 222.0, 50.0), if g.tick == 0 { "Begin battle" } else { "Resume battle" }, .Close, true)
 }
 
 priv fn draw_reset(app: Client, mut c: Canvas) {
