@@ -1,0 +1,204 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum WaveKind { Scouts, Assault, Riders, Volley, Siege, Horde, Pincer, Warlord }
+@derive(Show, std.Json)
+pub struct Wave {
+    number: u64
+    kind: WaveKind
+    angles: Vec<u64>
+    units: Vec<Role>
+    vigor: f64
+}
+pub fn WaveKind.title(kind: WaveKind) -> str {
+    match kind {
+        .Scouts => "Scouts", .Assault => "Assault", .Riders => "Riders", .Volley => "Archers",
+        .Siege => "Siege train", .Horde => "Horde", .Pincer => "Pincer", .Warlord => "Warlord"
+    }
+}
+@overflow(wrap)
+pub fn stream(seed: u32, index: u64, salt: u32) -> Random { Random { seed: seed ^ (index.to_u32() * salt) } }
+
+pub fn Random.index(mut rng: Random, length: u64) -> u64 {
+    (rng.roll() * length.to_f64()).floor().to_u64()
+}
+priv fn wave_kind(seed: u32, n: u64) -> WaveKind {
+    let opening: [WaveKind; 4] = [.Scouts, .Assault, .Riders, .Volley]
+    if n <= 4 { return opening[n - 1] }
+    if n % 5 == 0 { return .Warlord }
+    let pool: [WaveKind; 7] = [.Assault, .Riders, .Volley, .Horde, .Pincer, .Siege, .Siege]
+    let rng = stream(seed, n / 5 + 1, 0x9e3779b1)
+    let order: Vec<WaveKind> = []
+    while order.len() < 4 {
+        let kind = pool[rng.index(7)]
+        if !order.contains(kind) { order.push(kind) }
+    }
+    order[n % 5 - 1]
+}
+
+priv fn WaveKind.mix(kind: WaveKind) -> Vec<(Role, u64)> {
+    match kind {
+        .Scouts => [(.Melee, 2), (.Ranged, 1)]
+        .Assault => [(.Melee, 4), (.Ranged, 3), (.Spear, 2), (.Special, 1)]
+        .Riders => [(.Cavalry, 4), (.Spear, 1)]
+        .Volley => [(.Ranged, 5), (.Melee, 2), (.Special, 1)]
+        .Siege => [(.Siege, 2), (.Melee, 3), (.Spear, 2)]
+        .Horde => [(.Melee, 4), (.Spear, 5)]
+        .Pincer => [(.Melee, 3), (.Ranged, 2), (.Cavalry, 2), (.Spear, 1)]
+        .Warlord => [(.Melee, 4), (.Ranged, 3), (.Special, 1), (.Cavalry, 1)]
+    }
+}
+priv fn weight(role: Role) -> f64 {
+    match role { .Spear => 0.9, .Melee => 1.0, .Ranged => 1.1, .Cavalry => 1.5, .Special => 1.8, _ => 2.4 }
+}
+
+/// Pick the same forces for the advance notice, the replay and the arrival.
+/// Once a wave reaches 46 troops the extra budget goes into health.
+pub fn stand_wave(seed: u32, field: Battlefield, number: u64, ally: bool) -> Wave requires number > 0 {
+    let kind = wave_kind(seed, number)
+    let rng = stream(seed, number, 0x85ebca6b)
+    let angles = field.approaches(seed)
+    for step in 1..angles.len() {
+        let i = angles.len() - step
+        let j = rng.index(i + 1)
+        let old = angles[i]
+        angles[i] = angles[j]
+        angles[j] = old
+    }
+    let fronts: u64 = if kind == .Pincer { if number >= 11 { 3 } else { 2 } }
+        else if (number >= 12 && kind != .Riders) || (number >= 8 && kind == .Horde) { 2 }
+        else { 1 }
+    angles.truncate(fronts)
+    angles.sort()
+    let mix = kind.mix()
+    let n = (number - 1).to_f64()
+    let budget = (3.0 + 2.0 * n + 0.2 * sq(n)) * (if ally { 1.7 } else { 1.0 }) * (if kind == .Riders { 0.9 } else { 1.0 })
+    let shares: u64 = 0
+    let value: f64 = 0.0
+    for (role, count) in mix {
+        if role == .Special && number < 5 { continue }
+        shares += count
+        value += weight(role) * count.to_f64()
+    }
+    let wanted = maxf(3.0, budget / (value / shares.to_f64()))
+    let total = std.num.min(46u64, wanted.round().to_u64())
+    let spare = total
+    for (role, count) in mix {
+        if role != .Special || number >= 5 { spare -= total * count / shares }
+    }
+    let units: Vec<Role> = []
+    for (role, count) in mix {
+        if role == .Special && number < 5 { continue }
+        let quantity = total * count / shares + (if spare > 0 { 1 } else { 0 })
+        if spare > 0 { spare -= 1 }
+        for _ in 0..quantity { units.push(role) }
+    }
+    let vigor = (1.0 + 0.025 * n) * maxf(1.0, wanted / total.to_f64())
+    Wave { number, kind, angles, units, vigor }
+}
+
+pub const BOONS: [Boon; 13] = [
+    .Supplies, .Guard, .Masons, .Crews, .Medics, .Bulwark, .Tithe, .Levy, .Smiths, .Armorers, .Harvest, .LongNight, .Oil
+]
+pub fn Boon.title(b: Boon) -> str {
+    match b {
+        .Supplies => "Supply wagons", .Guard => "Sworn guard", .Masons => "Night masons",
+        .Crews => "Second watch", .Medics => "Field hospital", .Bulwark => "Deep foundations",
+        .Tithe => "War tithe", .Levy => "Evening levy", .Smiths => "Master smiths",
+        .Armorers => "Master armorers", .Harvest => "Good harvest", .LongNight => "Long night", .Oil => "Burning oil"
+    }
+}
+pub fn Boon.description(b: Boon) -> str {
+    match b {
+        .Supplies => "Receive 500 wood, 350 ore and 60 crystal."
+        .Guard => "Six soldiers join your army now."
+        .Masons => "Repair buildings now and between waves."
+        .Crews => "Towers shoot 50% faster."
+        .Medics => "Troops near the stronghold recover health."
+        .Bulwark => "Give the stronghold 50% more health."
+        .Tithe => "Double the reward for each wave."
+        .Levy => "Gain two soldiers after every wave."
+        .Smiths => "Unlock Forged Weapons and Ranged Arms."
+        .Armorers => "Unlock Tempered Armor and Cavalry Barding."
+        .Harvest => "Unlock both worker technologies."
+        .LongNight => "Extend each breather by 18 seconds."
+        .Oil => "Burn raiders beside walls and gates."
+    }
+}
+priv fn Boon.research(b: Boon) -> Vec<Tech> {
+    match b {
+        .Smiths => [.Weapons, .Bows], .Armorers => [.Armor, .Barding],
+        .Harvest => [.Harvest, .Courier], _ => []
+    }
+}
+
+priv fn Game.grant(mut g: Game, boon: Boon) {
+    g.goals.offer.clear()
+    g.goals.boons.push(boon)
+    for side in 0..g.armies.len() {
+        if g.raider(side) { continue }
+        if boon == .Supplies { g.armies[side].bank.add(cost(500.0, 350.0, 60.0)) }
+        if boon == .Guard { g.muster(side, [Role.Melee, .Melee, .Melee, .Ranged, .Ranged, .Cavalry]) }
+        for tech in boon.research() {
+            for id in g.live {
+                if g.entities[id].side == side && g.entities[id].study == .Some(tech) {
+                    g.entities[id].study = .None
+                    g.entities[id].study_time = 0.0
+                    g.armies[side].bank.add(tech.details().price)
+                }
+            }
+            g.learn(side, tech)
+        }
+        if boon == .Masons {
+            for id in g.live {
+                let e = g.entities[id]
+                if e.side == side && e.role.building() && e.finished() { g.entities[id].hp = e.stats.hp }
+            }
+        }
+    }
+    if boon == .Bulwark {
+        g.entities[1].stats.hp = (g.entities[1].stats.hp * 1.5).round()
+        g.entities[1].hp = g.entities[1].stats.hp
+    }
+    g.census()
+}
+
+pub fn Game.offer_boons(mut g: Game) {
+    if !g.goals.offer.is_empty() { g.grant(g.goals.offer[0]) }
+    let rng = stream(g.setup.seed, g.goals.beaten, 0xc2b2ae35)
+    let pool: Vec<Boon> = []
+    for b in BOONS {
+        if !(b is .Supplies | .Guard) && g.goals.boons.contains(b) { continue }
+        let techs = b.research()
+        let useful = techs.is_empty()
+        for side in 0..g.armies.len() {
+            if !g.raider(side) {
+                for t in techs { if !g.has(side, t) { useful = true } }
+            }
+        }
+        if useful { pool.push(b) }
+    }
+    while !pool.is_empty() && g.goals.offer.len() < 3 {
+        let i = rng.index(pool.len())
+        g.goals.offer.push(pool[i])
+        for j in i + 1..pool.len() { pool[j-1] = pool[j] }
+        pool.truncate(pool.len() - 1)
+    }
+    if g.armies[0].seat.control == .Computer && !g.goals.offer.is_empty() { g.grant(g.goals.offer[0]) }
+}
+
+pub fn Game.stand_command(mut g: Game, side: u64, action: Action) -> Reply {
+    if g.setup.mode != .Stand || side != 0 { return .Ineligible }
+    if action is .Choose(boon) {
+        if !g.goals.offer.contains(boon) { return .Invalid }
+        g.grant(boon)
+        return .Ok
+    }
+    if action != .CallWave || g.goals.fighting || g.goals.next_wave <= g.tick + 3 * HZ { return .Invalid }
+    let seconds = ((g.goals.next_wave - g.tick - 3 * HZ) / HZ).to_f64()
+    for defender in 0..g.armies.len() {
+        if !g.raider(defender) { g.armies[defender].bank.add(cost(seconds * 3.0, seconds * 2.0, 0.0)) }
+    }
+    g.goals.next_wave = g.tick + 3 * HZ
+    .Ok
+}

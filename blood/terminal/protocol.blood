@@ -1,0 +1,260 @@
+namespace ovf
+
+@derive(std.Json)
+priv struct AgentRequest {
+    op: str, faction: str = "orcs", opponent: str = "fairies",
+    side: u64 = 1, mapSize: str = "medium", seed: u32 = 4127, ticks: u64 = 0
+}
+@derive(std.Json)
+priv struct AgentOrder {
+    @std.Json(rename: "type") verb: str
+    ids: Vec<u64> = []
+    id: u64 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    toX: f64 = 0.0
+    toY: f64 = 0.0
+    level: u64 = 0
+    role: str = ""
+    upgrade: str = ""
+    index: u64 = 0
+    target: u64 = 0
+    queued: bool = false
+}
+@derive(std.Json)
+priv struct AgentEvent {
+    @std.Json(rename: "type") kind: str
+    tick: u64, time: f64, side: u64, x: f64, y: f64, level: u64, source: Option<u64>
+}
+@derive(std.Json)
+priv struct StepView { advanced: u64, observation: Observation, events: Vec<AgentEvent> }
+
+pub struct Terminal {
+    session: Session
+    active: bool = false
+    viewer: u64 = 1
+    referee: bool = false
+    sides: Vec<ObservationMemory> = []
+    memory: ObservationMemory = ObservationMemory {}
+}
+
+pub fn Terminal.new() -> Terminal { Terminal { session: Session.start(skirmish(.Orcs, .Fairies)) } }
+
+priv fn failure(message: str) -> str { "{\"ok\":false,\"error\":${std.json.encode(message)}}" }
+priv fn success(data: str) -> str { "{\"ok\":true,\"result\":$data}" }
+
+priv fn accepts(input: std.json.Value, fields: [str]) -> bool {
+    if !input.is_object() { return false }
+    let count: u64 = 0
+    for field in fields { if input.get_view(field).is_some() { count += 1 } }
+    input.len() == count
+}
+
+pub fn faction_by_id(id: str) -> Option<Faction> {
+    for f in FACTIONS { if f.id() == id { return .Some(f) } }
+    .None
+}
+
+priv fn order_action(c: AgentOrder) -> Option<Action> {
+    match c.verb {
+        "train" | "build" => {
+            for r in ALL_ROLES {
+                if r.id() != c.role { continue }
+                if c.verb == "train" && !r.building() { return .Some(.Train(r)) }
+                if c.verb == "build" && r.building() { return .Some(.Build(r)) }
+            }
+            .None
+        }
+        "research" => {
+            for t in TECHNOLOGIES { if t.id() == c.upgrade { return .Some(.Research(t)) } }
+            .None
+        }
+        "gather" => .Some(.Gather), "move" => .Some(.Move), "attack" => .Some(.Attack),
+        "attackMove" => .Some(.AttackMove), "hold" => .Some(.Hold), "stop" => .Some(.Stop),
+        "repair" => .Some(.Repair), "cancelTrain" => .Some(.CancelTrain(c.index)),
+        "prioritize" => .Some(.Prioritize(c.index)), "buildWall" => .Some(.Wall),
+        "setRally" => .Some(.Rally), "clearRally" => .Some(.ClearRally),
+        "toggleGate" => .Some(.ToggleGate), "ability" => .Some(.Ability),
+        "capture" => .Some(.Capture), "traverse" => .Some(.Traverse), "collect" => .Some(.Collect),
+        "recover" => .Some(.Recover), "surrender" => .Some(.Surrender),
+        _ => .None
+    }
+}
+
+pub fn agent_command(input: std.json.Value) -> Option<Command> {
+    let decoded = try std.json.decode<AgentOrder>(input.encode())
+    let .Ok(c) = move decoded else { return .None }
+    let .Some(action) = order_action(c) else { return .None }
+    let fields: Vec<str> = ["type"]
+    if action == .Surrender {
+        if accepts(input, fields) { return .Some(Command { action }) }
+        return .None
+    }
+    if action is .Train(_) | .CancelTrain(_) | .Prioritize(_) | .Research(_) {
+        if c.id == 0 { return .None }
+        fields.push("id")
+        c.ids.push(c.id)
+        if action is .Train(_) { fields.push("role") }
+        else if action is .Research(_) { fields.push("upgrade") }
+        else { fields.push("index"); if input.get_view("index").is_none() { return .None } }
+    } else {
+        if c.ids.is_empty() || c.ids.len() > 100 || c.ids.contains(0) { return .None }
+        fields.push("ids")
+        fields.push("queued")
+        if action is .Move | .AttackMove | .Rally | .Wall | .Build(_) | .Ability {
+            if action != .Ability && (input.get_view("x").is_none() || input.get_view("y").is_none()) { return .None }
+            fields.push("x")
+            fields.push("y")
+            fields.push("level")
+            if action is .Build(_) { fields.push("role") }
+            if action == .Wall {
+                fields.push("toX")
+                fields.push("toY")
+                if input.get_view("toX").is_none() || input.get_view("toY").is_none() { return .None }
+            }
+        }
+        if action is .Attack | .Repair | .Gather | .Ability | .Capture | .Traverse | .Collect | .Recover {
+            if action != .Ability && input.get_view("target").is_none() { return .None }
+            fields.push("target")
+        }
+    }
+    if !accepts(input, fields) || c.level > 1 { return .None }
+    .Some(Command { action, ids: move c.ids, pos: point(c.x,c.y).on(c.level), end: point(c.toX,c.toY).on(c.level),
+                    target: c.target, queued: c.queued })
+}
+
+priv fn Terminal.observation(mut terminal: Terminal) -> str {
+    terminal.memory.update(terminal.session.game, terminal.viewer)
+    success(std.json.encode(terminal.session.game.observe(terminal.viewer, terminal.memory)))
+}
+priv fn Terminal.begin(mut terminal: Terminal, move session: Session, side: u64) -> str {
+    if side >= session.game.armies.len() || session.game.raider(side) { return failure("Invalid player side.") }
+    if session.game.armies[side].seat.control == .Computer { return failure("Choose a human or external seat.") }
+    terminal.session = move session
+    terminal.active = true
+    terminal.viewer = side
+    terminal.memory = ObservationMemory {}
+    terminal.observation()
+}
+
+priv fn Terminal.advance(mut terminal: Terminal, ticks: u64) -> str {
+    if ticks < 1 || ticks > 1200 { return failure("Advance by 1 to 1200 ticks.") }
+    let start = terminal.session.game.tick
+    let side = terminal.viewer
+    let events: Vec<AgentEvent> = []
+    for _ in 0..ticks {
+        if terminal.session.done() { break }
+        terminal.session.step()
+        let g = terminal.session.game
+        terminal.memory.update(g, side)
+        for event in g.events {
+            if event.tick != g.tick || (event.side != side && !g.sees(side, event.at)) { continue }
+            if event.side != side && event.kind is .Gather | .Research | .Trained | .Order { continue }
+            let known = event.side == side || g.observes(side, event.id)
+            events.push(AgentEvent {
+                kind: std.text.ascii_lower_str("${event.kind}".replace("Effect.", "")), tick: g.tick, time: g.tick.to_f64()*DT,
+                side: event.side, x: event.at.x, y: event.at.y, level: event.at.level,
+                source: if known { .Some(event.id) } else { .None }
+            })
+        }
+    }
+    let game = terminal.session.game
+    let view = StepView { observation: game.observe(side,terminal.memory), events, advanced: game.tick - start }
+    success(std.json.encode(view))
+}
+
+/// Handles one line independently. Malformed requests do not mutate a match.
+pub fn Terminal.handle(mut terminal: Terminal, line: str) -> str {
+    let .Ok(input) = try std.json.Value.parse(line) else { return failure("Invalid JSON.") }
+    let .Ok(r) = try std.json.decode<AgentRequest>(line) else { return failure("Invalid request.") }
+    if terminal.referee { return terminal.adjudicate(r,input) }
+    if r.op == "start" || r.op == "startMatch" {
+        if terminal.active { return failure("A match is already active.") }
+        if r.op == "startMatch" {
+            if !accepts(input, ["op","config","side"]) { return failure("Invalid startMatch request.") }
+            let .Some(config) = input.get_view("config") else { return failure("Missing match configuration.") }
+            let setup = std.json.decode<Setup>(config.encode()) ?? Setup {}
+            if !setup.valid() { return failure("Invalid match configuration.") }
+            return terminal.begin(Session.start(setup), r.side)
+        }
+        if !accepts(input, ["op","faction","opponent","side","seed","mapSize"]) || r.side > 1 { return failure("Invalid match settings.") }
+        let .Some(own) = faction_by_id(r.faction) else { return failure("Unknown faction.") }
+        let .Some(rival) = faction_by_id(r.opponent) else { return failure("Unknown opponent.") }
+        let setup = if r.side == 0 { skirmish(own, rival) } else { skirmish(rival, own) }
+        setup.seed = r.seed
+        setup.width = match r.mapSize {
+            "small" => 36, "medium" => 48, "large" => 64, "huge" => 88,
+            _ => return failure("Unknown map size.")
+        }
+        setup.seats[r.side].control = .External
+        setup.seats[1-r.side].control = .Computer
+        return terminal.begin(Session.start(setup), r.side)
+    }
+    if r.op == "load" {
+        if !accepts(input, ["op","side","save"]) { return failure("Invalid load request.") }
+        let .Some(data) = input.get_view("save") else { return failure("Missing save.") }
+        let opened = Session.open(data.encode(), false)
+        let .Some(session) = move opened else { return failure("Invalid game recording.") }
+        return terminal.begin(move session, r.side)
+    }
+    if !terminal.active { return failure("Start a match first.") }
+    if r.op == "advance" && accepts(input, ["op","ticks"]) { return terminal.advance(r.ticks) }
+    if r.op == "command" && accepts(input, ["op","command"]) {
+        let .Some(raw) = input.get_view("command") else { return failure("Missing command.") }
+        let parsed = agent_command(raw)
+        let .Some(cmd) = move parsed else { return failure("Malformed command.") }
+        let status = terminal.session.send(terminal.viewer, move cmd)
+        let accepted = status == .Ok
+        return success("{\"accepted\":$accepted,\"tick\":${terminal.session.game.tick},\"reason\":${std.json.encode(status.reason())}}")
+    }
+    if !accepts(input, ["op"]) { return failure("Unexpected field.") }
+    match r.op {
+        "observe" => terminal.observation()
+        "result" => success(std.json.encode(terminal.session.game.agent_result(terminal.viewer)))
+        "save" => success(terminal.session.save())
+        _ => failure("Unknown operation.")
+    }
+}
+
+/// Dedicated referee process. The runner asks for both fog-limited views at
+/// the same tick before forwarding either player's commands. A normal terminal
+/// session never accepts side selection after the match has started.
+priv fn Terminal.adjudicate(mut t: Terminal, r: AgentRequest, input: std.json.Value) -> str {
+    if r.op == "begin" && !t.active {
+        let .Some(config) = input.get_view("config") else { return failure("A match setup is required.") }
+        let setup = std.json.decode<Setup>(config.encode()) ?? Setup {}
+        if !setup.valid() || setup.seats.len() != 2 || setup.mission.is_some() || setup.defense()
+            || setup.seats[0].control != .External || setup.seats[1].control != .External
+            || setup.seats[0].team != 0 || setup.seats[1].team != 1 { return failure("Expected two external opponents.") }
+        t.session = Session.start(setup)
+        t.active = true
+        t.sides = [ObservationMemory {},ObservationMemory {}]
+        return success(std.json.encode(t.session.game.agent_result(0)))
+    }
+    if !t.active { return failure("Start the competition first.") }
+    if r.op == "view" && r.side < 2 {
+        let g = t.session.game
+        t.sides[r.side].update(g,r.side)
+        return success(std.json.encode(g.observe(r.side,t.sides[r.side])))
+    }
+    if r.op == "order" && r.side < 2 {
+        let .Some(value) = input.get_view("command") else { return failure("Missing order.") }
+        let parsed = agent_command(value)
+        if move parsed is .Some(command) {
+            let accepted = t.session.send(r.side,move command) == .Ok
+            return success("$accepted")
+        }
+        return success("false")
+    }
+    if r.op == "step" && r.ticks > 0 && r.ticks <= 1200 {
+        for _ in 0..r.ticks {
+            if t.session.done() { break }
+            t.session.step()
+            for side in 0..2 { t.sides[side].update(t.session.game,side) }
+        }
+        return success(std.json.encode(t.session.game.agent_result(0)))
+    }
+    if r.op == "save" { return success(t.session.save()) }
+    if r.op == "report" { return success(std.json.encode(t.session.game.report())) }
+    failure("Invalid competition request.")
+}

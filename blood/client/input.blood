@@ -1,0 +1,337 @@
+namespace ovf
+
+priv fn Client.commit_seed(mut app: Client) -> bool {
+    if !app.editing { return true }
+    let n = std.num.parse_u64(app.seed_text) ?? std.u64.MAX
+    if n > 4294967295 { app.notice("Choose a seed between 0 and 4294967295."); return false }
+    app.setup.seed = n.to_u32()
+    app.editing = false
+    true
+}
+
+priv fn Client.toggle_stand(mut app: Client) {
+    if app.setup.mode == .Stand {
+        let saved = std.mem.replace(mut app.previous, Option<Setup>.None)
+        if move saved is .Some(old) { app.setup = move old }
+        else { app.setup.mode = .Annihilation; app.setup.friendly_fire = true; app.setup.age = 1 }
+        return
+    }
+    app.previous = .Some(app.setup.clone())
+    app.setup.seats.truncate(2)
+    app.setup.seats[0].team = 0
+    app.setup.seats[1].team = 1
+    app.setup.mode = .Stand
+    app.setup.friendly_fire = false
+    app.setup.age = 2
+}
+
+pub fn Client.click(mut app: Client, click: Click) {
+    if app.link.active && click == .View && !app.link.watching { return }
+    if app.link.active && click is .Menu | .Restart | .Load | .Save | .Speed | .Start | .WatchSave { return }
+    if app.editing && !(click is .Seed | .Shuffle) && !app.commit_seed() { return }
+    if click != .None { app.sound = 1 }
+    match click {
+        .None => ()
+        .Tournament => if app.cup.is_some() { app.screen = .Tournament }
+        .CupPage(n) => if app.cup is .Some(cup) && n <= (cup.games.len()-1)/5 { app.cup_page = n }
+        .Fixture(n) => app.watch_fixture(n)
+        .Community => { app.screen = .Community; app.browse(.Select(app.community.selected)) }
+        .Browse(action) => app.browse(action)
+        .Diagnostics => app.export_diagnostics()
+        .Analysis => if app.screen == .Report {
+            app.screen = .Analysis
+            app.back = .Report
+            app.metric = .Economy
+            app.inspection = .None
+        }
+        .Metric(metric) => app.metric = metric
+        .InspectTime(tick) => app.inspect_time(tick)
+        .Director => if app.spectator() { app.director = !app.director; app.cut = 0 }
+        .Fog => if app.spectator() { app.fog = !app.fog; app.cut = 0; app.clear_selection() }
+        .Honors => app.screen = .Honors
+        .Equip(slot) => app.equip(slot)
+        .Workshop => { app.screen = .Workshop; app.keys.clear() }
+        .Edit(task) => app.edit(task)
+        .ExportReplay => app.export_replay()
+        .Seek(_) | .Backward | .Forward | .PlayPause => app.replay_control(click)
+        .Daily => {
+            if !calendar_day(app.today) { app.notice("Today's date is unavailable."); return }
+            app.back = .Menu
+            app.screen = .Daily
+        }
+        .PlayDaily => if calendar_day(app.today) { app.play(Session.start(daily_stand(app.today))) }
+        .Rules | .Handicap(_,_) | .ResetRules | .ToggleDraft | .Draft(_) => app.match_click(click)
+        .Exchange(_,_) | .Contract(_) | .ShowMarket(_) | .FindMarket => app.trade_click(click)
+        .Photo => {
+            app.back = app.screen
+            app.screen = .Photo
+            app.keys.clear()
+            app.pending = .None
+            app.until = 0.0
+        }
+        .CapturePhoto => if app.screen == .Photo { app.capture = true }
+        .Manage(_) | .BuildingPage(_) | .Prioritize(_,_) | .Cancel(_,_) | .Inspect(_) | .Allocate(_,_)
+        | .Workers(_) | .Give(_,_) | .Guide(_) | .Recall(_) | .GoWorker => app.manage(click)
+        .Controls | .Adjust(_) | .KeyPage(_) | .Bind(_) | .Defaults => app.options_click(click)
+        .Standings | .Season(_) | .Ranked | .Stock | .Ban | .LobbyRules | .Lobby | .GameType | .WinRule | .Host | .Join | .Watch | .Digit(_) | .Leave => app.lobby_click(click)
+        .Campaign | .Conquest | .Chapter(_) | .LaunchChapter | .Province(_) | .Negotiate(_) |
+        .LaunchProvince | .Briefing | .NewJourney | .ConfirmReset | .CancelReset => app.journey(click)
+        .Pick(faction) => {
+            app.setup.seats[0].faction = faction
+            if app.screen == .Campaign { app.chapter = app.profile.stories[faction_index(faction)].current() }
+            if app.screen == .Conquest { app.ensure_realm() }
+        }
+        .Cycle(setting) => setting.change(mut app.setup)
+        .Seed => { app.editing = true; app.seed_text = "" }
+        .Shuffle => app.next_seed()
+        .Stand => app.toggle_stand()
+        .Roster => app.screen = .Roster
+        .SeatFaction(i) => if i < app.setup.seats.len() { app.setup.seats[i].faction = next_faction(app.setup.seats[i].faction, 1) }
+        .SeatDifficulty(i) => if i < app.setup.seats.len() { app.setup.seats[i].difficulty = app.setup.seats[i].difficulty.next() }
+        .SeatTeam(i) => if i < app.setup.seats.len() { app.setup.seats[i].team = (app.setup.seats[i].team + 1) % app.setup.seats.len() }
+        .Add => if app.setup.seats.len() < 8 {
+            let n = app.setup.seats.len()
+            let faction = next_faction(app.setup.seats[0].faction, n)
+            let difficulty = app.setup.seats[1].difficulty
+            app.setup.seats.push(Seat { faction, team: n, difficulty })
+        }
+        .Remove => if app.setup.seats.len() > 2 { app.setup.seats.truncate(app.setup.seats.len() - 1) }
+        .Start => app.start()
+        .Menu => {
+            if app.screen == .Pause && !app.spectator() { app.save() }
+            app.screen = .Menu
+            app.keys.clear()
+        }
+        .Resume => { app.screen = .Battle; app.keys.clear() }
+        .Pause => { app.screen = .Pause; app.pending = .None; app.keys.clear() }
+        .Restart => app.repeat(app.session.playback)
+        .Help => { app.back = app.screen; app.screen = .Help }
+        .Close => {
+            app.screen = app.back
+            if app.screen == .Management { app.back = .Battle }
+            app.keys.clear()
+        }
+        .Boons => app.screen = .Boons
+        .Research => { app.back = app.screen; app.screen = .Research; app.pending = .None }
+        .Save => { app.save(); app.notice("Battle saved on this device.") }
+        .Load => app.restore(false)
+        .WatchSave => app.restore(true)
+        .Replay => app.repeat(true)
+        .Speed => app.speed = if app.speed < 1.0 { 1.0 } else if app.speed < 2.0 { 2.0 }
+                              else if app.speed < 4.0 { 4.0 } else { 0.5 }
+        .Sound => { app.profile.options.mute = !app.profile.options.mute; app.profile_dirty = true }
+        .Quit => app.quit = true
+        .View => {
+            app.cut = 0
+            app.side = (app.side + 1) % app.session.game.armies.len()
+            app.clear_selection()
+            app.camera.focus = app.session.game.land.starts[app.side]
+        }
+        .Level => if !app.session.game.land.passages.is_empty() {
+            app.camera.focus.level = 1 - app.camera.focus.level
+            app.clear_selection()
+        }
+        .Select(id) => app.select(id, app.pointer.shift)
+        .Army => app.army()
+        .Worker => app.idle_worker()
+        .Home => {
+            let id = if app.session.game.encounter() && app.side == 0 { app.session.game.scenario.actor("commander") }
+                     else { app.session.game.first(app.side, .Hq) }
+            if id != 0 { app.select(id, false); app.focus_unit(id) }
+        }
+        .Alert => {
+            if app.session.game.recent_alert(app.side) is .Some(alert) {
+                app.clear_selection()
+                app.director = false
+                app.camera.focus = alert.pos
+                return
+            }
+            app.notice("No recent attacks.")
+        }
+        .Focus => app.focus_unit(app.primary())
+        .Page(n) => app.page = n
+        .Order(action) => {
+            app.order(action)
+            if action is .Choose(_) && app.session.game.goals.offer.is_empty() { app.screen = .Battle }
+        }
+        .Concede => app.order(.Surrender)
+    }
+}
+
+pub fn Client.key(mut app: Client, c: Canvas, physical: u64) {
+    if app.screen == .Workshop {
+        if app.editor.naming { app.editor.key(physical,app.pointer.shift); return }
+        if physical == 27 {
+            if app.editor.confirm.is_some() { app.edit(.Cancel) } else { app.click(.Menu) }
+        }
+        if app.pointer.control && physical == 'Z' { app.edit(.Undo) }
+        if app.pointer.control && physical == 'Y' { app.edit(.Redo) }
+        if app.pointer.control && physical == 'S' { app.edit(.Save) }
+        return
+    }
+    if app.screen == .Controls && app.binding > 0 {
+        if physical == 27 { app.binding = 0; return }
+        if app.profile.options.bind(app.binding - 1, physical) {
+            app.profile_dirty = true
+            app.binding = 0
+        } else { app.notice("Choose a letter, arrow, number or listed shortcut.") }
+        return
+    }
+    let key = if app.screen is .Battle | .Pause | .Briefing | .Management | .Photo { app.profile.options.action(physical) } else { physical }
+    if app.editing {
+        if key >= '0' && key <= '9' && app.seed_text.len() < 10 { app.seed_text.push_byte(key.to_u8()) }
+        if key == 8 && !app.seed_text.is_empty() { app.seed_text = app.seed_text[0..app.seed_text.len() - 1].clone() }
+        if key == 13 { let _ = app.commit_seed() }
+        if key == 27 { app.editing = false }
+        return
+    }
+    if key == 27 {
+        if app.confirm_reset { app.confirm_reset = false; return }
+        match app.screen {
+            .Menu => ()
+            .Lobby => if app.link.settings { app.link.settings = false } else { app.click(.Leave) }
+            .Rules | .Draft => app.click(.Roster)
+            .Community => if app.community.removing { app.browse(.Cancel) } else { app.click(.Menu) }
+            .Tournament | .Honors | .Restoring | .Roster | .Report | .Campaign | .Conquest => app.click(.Menu)
+            .Pause => app.click(.Resume)
+            .Battle => if app.pending.is_some() { app.pending = .None } else { app.click(.Pause) }
+            .Boons => ()
+            _ => app.click(.Close)
+        }
+        return
+    }
+    if app.screen == .Photo {
+        if key == 13 { app.click(.CapturePhoto) }
+        else if key == 208 { app.click(.Close) }
+        else if !app.keys.contains(key) { app.keys.push(key) }
+        return
+    }
+    if app.screen == .Daily && key == 13 { app.click(.PlayDaily); return }
+    if app.screen == .Lobby {
+        if key >= '0' && key <= '9' { app.click(.Digit(key - '0')) }
+        if key == 8 && !app.link.digits.is_empty() { app.link.digits = app.link.digits[0..app.link.digits.len()-1].clone() }
+        if key == 13 { app.click(.Join) }
+        return
+    }
+    if app.screen == .Menu {
+        if key == 13 { app.click(.Start) }
+        if key == 128 || key == 129 {
+            let faction = next_faction(app.setup.seats[0].faction, if key == 128 { 5 } else { 1 })
+            app.click(.Pick(faction))
+        }
+        return
+    }
+    if app.screen == .Campaign || app.screen == .Conquest {
+        if key == 13 && !app.confirm_reset { app.click(if app.screen == .Campaign { .LaunchChapter } else { .LaunchProvince }) }
+        if (key == 128 || key == 129) && !app.confirm_reset {
+            app.click(.Pick(next_faction(app.setup.seats[0].faction, if key == 128 { 5 } else { 1 })))
+        }
+        return
+    }
+    if app.screen == .Briefing && (key == 'O' || key == 13) { app.click(.Close); return }
+    if app.screen == .Pause && (key == 'P' || key == 13) { app.click(.Resume); return }
+    if app.screen is .Battle | .Management && key > 0 {
+        for tab in PANELS {
+            if key == tab.hotkey() {
+                if app.screen == .Management && app.panel == tab { app.click(.Close) }
+                else { app.click(.Manage(tab)) }
+                return
+            }
+        }
+    }
+    if app.screen != .Battle { return }
+    if key >= '0' && key <= '9' { app.group_key(key - '0'); return }
+    if key == 13 && app.session.playback { app.click(.PlayPause); return }
+    if key == 32 { app.click(.Home); return }
+    if key == '.' { app.click(.Worker); return }
+    if key == 202 { app.click(.Army); return }
+    if key == 'E' { app.click(.Alert); return }
+    if key == 'P' && app.page == 0 { app.click(.Pause); return }
+    if key == 'O' && app.session.game.encounter() { app.click(.Briefing); return }
+    if key == 'T' { app.click(.Research); return }
+    if key == 'U' { app.click(.Level); return }
+    if key == 208 { app.click(.Photo); return }
+    if key == 205 { app.click(.Save); return }
+    if key == 209 { app.click(.Load); return }
+    if key == 'A' && !app.selection.is_empty() { app.aim(.AttackMove); return }
+    if key == 'X' && app.primary() != 0 && !app.session.game.entities[app.primary()].role.building() {
+        app.order(.Stop)
+        return
+    }
+    if c.shortcut(key) is .Some(action) { app.click(action); return }
+    if !app.keys.contains(key) { app.keys.push(key) }
+}
+
+/// Input packets use logical button IDs and ASCII for letters on both hosts.
+/// 0 motion, 1 down, 2 up, 3 wheel/pinch, 4 press, 5 release, 6 focus lost.
+pub fn Client.input(mut app: Client, c: Canvas, art: Art, kind: u64, x: f64, y: f64, key: u64, mods: u64, amount: f64) {
+    let pos = point(x / c.scale, y / c.scale)
+    if kind < 5 { app.pad.active = false }
+    if kind < 4 { app.pointer.pos = pos }
+    if kind != 0 || !app.pointer.touch || mods & 2 != 0 {
+        app.pointer.shift = mods & 1 != 0
+        app.pointer.control = mods & 2 != 0
+    }
+    if kind == 0 {
+        if app.screen == .Analysis && plot_area(c).has(pos) {
+            let r = plot_area(c)
+            app.inspection = .Some(((pos.x-r.x)/r.w*app.session.game.tick.to_f64()).round().to_u64())
+        } else if app.screen == .Workshop && app.editor.painting { app.brush(c,false) }
+        else { app.motion(c) }
+        return
+    }
+    if kind == 4 { app.key(c, key); return }
+    if kind == 5 {
+        let original = app.profile.options.action(key)
+        app.keys.retain({ code => code != original })
+        return
+    }
+    if kind == 6 {
+        app.editor.painting = false
+        app.keys.clear()
+        app.pointer.button = 0
+        app.pointer.map_drag = false
+        app.pointer.over_ui = false
+        return
+    }
+    if kind == 3 {
+        if app.screen is .Battle | .Photo { app.zoom_at(c, amount) }
+        return
+    }
+    if kind == 1 {
+        if c.surface is .Some(screen) && screen != app.screen { return }
+        app.pointer.start = pos
+        app.pointer.anchor = app.camera.focus
+        app.pointer.button = key
+        app.pointer.touch = mods & 4 != 0
+        app.pointer.double = mods & 8 != 0
+        app.pointer.pressed = app.time
+        app.pointer.map_drag = false
+        app.pointer.over_ui = false
+        if c.hit(pos) is .Some(action) {
+            app.pointer.over_ui = true
+            if key == 1 {
+                if action is .InspectTime(_) && plot_area(c).has(pos) {
+                    let r = plot_area(c)
+                    let t = clamp((pos.x-r.x)/r.w,0.0,1.0)
+                    app.inspect_time((t*app.session.game.tick.to_f64()).round().to_u64())
+                } else if action is .Seek(_) {
+                    let fraction = clamp((pos.x-(c.w*0.5-93.0))/280.0,0.0,1.0)
+                    app.click(.Seek((fraction*app.session.end.to_f64()).round().to_u64()))
+                } else { app.click(action) }
+            }
+        } else if app.screen == .Workshop && (key == 1 || key == 3) { app.brush(c,true) }
+        else if app.screen == .Battle && map_rect(c).inset(-7.0).has(pos) {
+            if key == 3 || app.pending.is_some() { app.target(c, art, true); app.pointer.over_ui = true }
+            else { app.pointer.map_drag = true; app.motion(c) }
+        }
+        return
+    }
+    if kind == 2 {
+        app.editor.painting = false
+        if app.pointer.button == key { app.pointer_up(c, art) }
+        app.pointer.button = 0
+        app.pointer.map_drag = false
+        app.pointer.over_ui = false
+    }
+}

@@ -1,0 +1,297 @@
+namespace ovf
+
+@derive(Copy, Eq, Show)
+pub enum Panel { Production, Workers, Allies, Coach, Markets }
+pub const PANELS: [Panel;5] = [.Production,.Workers,.Allies,.Coach,.Markets]
+pub fn Panel.title(tab: Panel) -> str {
+    match tab { .Production => "Production", .Workers => "Workers", .Allies => "Allies", .Coach => "Coach", .Markets => "Markets" }
+}
+
+pub fn Panel.hotkey(tab: Panel) -> u64 {
+    match tab { .Production => 203, .Workers => 204, .Allies => 206, .Coach | .Markets => 0 }
+}
+
+priv fn Game.worker_task(g: Game, id: u64) -> Option<Resource> {
+    let order = g.entities[id].order
+    if order.task != .Gather || order.target >= g.land.nodes.len() { return .None }
+    .Some(g.land.nodes[order.target].kind)
+}
+
+priv fn Client.reallocate(mut app: Client, kind: Resource, add: bool) {
+    let g = app.session.game
+    let best = 1.0e12
+    let worker: u64 = 0
+    let deposit: u64 = 0
+    for id in g.live {
+        let e = g.entities[id]
+        if e.role != .Worker || !e.controls(app.side) || !(e.order.task is .Gather | .Idle) { continue }
+        let job = g.worker_task(id)
+        if !add {
+            if job == .Some(kind) && e.cargo < best { best = e.cargo; worker = id }
+        } else if job != .Some(kind) {
+            let source = g.nearest_deposit(app.side,e.pos,.Some(kind),140.0)
+            let .Some(index) = source else { continue }
+            if !g.sees(app.side, g.land.nodes[index].pos) { continue }
+            let priority = if e.order.task == .Idle { 0.0 } else { 150.0 }
+            let score = priority + e.cargo*2.0 + e.pos.distance(g.land.nodes[index].pos)
+            if score < best { best = score; worker = id; deposit = index }
+        }
+    }
+    if worker == 0 {
+        app.notice(if add { "Find another worker and scout a deposit." } else { "No workers assigned here." })
+        return
+    }
+    let _ = app.command(Command { action: if add { .Gather } else { .Stop }, ids: [worker], target: deposit })
+}
+
+pub fn Client.manage(mut app: Client, click: Click) {
+    match click {
+        .Manage(tab) => {
+            app.panel = tab
+            app.building_page = 0
+            app.screen = .Management
+            app.back = .Battle
+            app.keys.clear()
+            app.pending = .None
+        }
+        .BuildingPage(n) => app.building_page = n
+        .Inspect(id) => {
+            app.screen = .Battle
+            app.select(id,false)
+            app.focus_unit(id)
+        }
+        .Prioritize(id,index) => { let _ = app.command(single(id,.Prioritize(index))) }
+        .Cancel(id,index) => { let _ = app.command(single(id,.CancelTrain(index))) }
+        .Allocate(kind,add) => app.reallocate(kind,add)
+        .Workers(kind) => {
+            app.clear_selection()
+            for id in app.session.game.live {
+                let e = app.session.game.entities[id]
+                if !e.controls(app.side) || e.role != .Worker { continue }
+                if app.session.game.worker_task(id) == .Some(kind) { app.selection.push(id) }
+            }
+            if !app.selection.is_empty() { app.screen = .Battle; app.focus_unit(app.primary()) }
+            else { app.notice("No workers assigned here.") }
+        }
+        .Give(ally,kind) => {
+            let payment = Cost {}
+            payment.credit(kind, if kind == .Crystal { 10.0 } else { 50.0 })
+            if app.command(Command { action: .Transfer(payment), target: ally }) { app.notice("Sent ${cost_text(payment)}") }
+        }
+        .Guide(ally) => {
+            app.ally = ally
+            app.screen = .Battle
+            app.aim(.Direct)
+        }
+        .Recall(ally) => { let _ = app.command(Command { action: .CancelDirective, target: ally }) }
+        .GoWorker => { app.screen = .Battle; app.idle_worker() }
+        _ => ()
+    }
+}
+
+pub fn draw_panel_bar(app: Client, mut c: Canvas) {
+    let r = selection_rect(c)
+    let width = minf(148.0,(r.w-12.0)/4.0)
+    let y = r.y-37.0
+    for i in 0..4 {
+        let tab = PANELS[i]
+        let key = app.profile.options.physical(tab.hotkey())
+        let label = if key == 0 { tab.title() } else { "${tab.title()}  ${key_name(key)}" }
+        c.button(rect(r.x + (width+4.0)*i.to_f64(), y, width, 31.0), label, .Manage(tab), false)
+    }
+}
+
+priv fn facilities(g: Game, side: u64) -> Vec<u64> {
+    let sites: Vec<u64> = []
+    for id in g.live {
+        let e = g.entities[id]
+        if e.controls(side) && e.role.building() && (e.role is .Hq | .Barracks || !e.finished()) { sites.push(id) }
+    }
+    sites
+}
+
+priv fn draw_lines(app: Client, mut c: Canvas, area: Rect) {
+    let g = app.session.game
+    let list = facilities(g,app.side)
+    let pages = std.num.max(1u64,(list.len()+5)/6)
+    let page = std.num.min(pages-1,app.building_page)
+    let x = area.x
+    let y = area.y
+    let right = area.right()
+    let help = if list.is_empty() { "Your army has no production buildings." }
+               else { "Choose a building to center it. Click a waiting unit to move it up, or × to cancel and refund." }
+    c.f.label(help,x,y+18.0,16.0,MUTED,0,area.w-171.0)
+    if page > 0 { c.button(rect(right-152.0,y,70.0,32.0),"Prev",.BuildingPage(page-1),false) }
+    if page+1 < pages { c.button(rect(right-73.0,y,70.0,32.0),"Next",.BuildingPage(page+1),false) }
+    for index in page*6..std.num.min(list.len(),(page+1)*6) {
+        let id = list[index]
+        let e = g.entities[id]
+        let line = rect(x,y+49.0+(index%6).to_f64()*69.0,area.w,63.0)
+        let hover = c.register(line,.Inspect(id),0)
+        c.f.fill(line, if hover { 0x324235 } else { 0x0f1a1b },1.0)
+        c.f.stroke(line, if hover { GOLD } else { 0x3e5044 },1.0)
+        app.icon(mut c.f,e.side,e.role,rect(x+12.0,line.y+6.0,58.0,50.0))
+        c.f.label(g.unit_name(e.side,e.role),x+84.0,line.y+19.0,21.0,IVORY,2,235.0)
+        let task = if !e.finished() { "Construction    ${(e.progress * 100.0).to_u64()}%" }
+            else if e.study is .Some(t) { "${g.tech_name(e.side,t)}    ${(e.study_time/g.study(e.side,t).seconds*100.0).to_u64()}%" }
+            else if !e.train.is_empty() { "${e.train.len()} in queue" } else { "Idle" }
+        c.f.label(task,x+84.0,line.y+45.0,14.0,GOLD,0,240.0)
+        for j in 0..e.train.len() {
+            let unit = e.train[j]
+            let cell = rect(x+337.0+134.0*j.to_f64(),line.y+5.0,127.0,53.0)
+            let jump: Click = if j < 2 || app.spectator() { .None } else { .Prioritize(id,j) }
+            let hovered = c.register(cell,jump,0)
+            c.f.fill(cell,if hovered && j>=2 { 0x3d5846 } else { 0x25352d },1.0)
+            app.icon(mut c.f,e.side,unit,rect(cell.x+6.0,cell.y+4.0,37.0,44.0))
+            c.f.label(if j == 0 { "Now" } else { "#${j+1}" },cell.x+66.0,cell.center().y,14.0,IVORY,5,41.0)
+            if !app.spectator() { c.button(rect(cell.right()-34.0,cell.y+8.0,29.0,34.0),"×",.Cancel(id,j),false) }
+            if j == 0 { c.f.bar(rect(cell.x,cell.bottom()-4.0,cell.w,4.0),e.train_time/g.unit_stats(e.side,unit).seconds,LIGHT) }
+            if hovered { c.tip = .Some(Tip { title: g.unit_name(e.side,unit), body: if j < 2 { "Already at the front of the queue." } else { "Click to train this unit next." } }) }
+        }
+    }
+}
+
+priv fn draw_staff(app: Client, mut c: Canvas, area: Rect) {
+    let g = app.session.game
+    let side = app.side
+    let total: u64 = 0
+    let idle: u64 = 0
+    let working: u64 = 0
+    for id in g.live {
+        let e = g.entities[id]
+        if e.controls(side) && e.role == .Worker {
+            total += 1
+            if e.order.task == .Idle { idle += 1 }
+            if e.order.task == .Work { working += 1 }
+        }
+    }
+    c.f.label("$total workers      •      $idle idle      •      $working building or repairing",area.x,area.y+30.0,21.0,IVORY,2,700.0)
+    c.button(rect(area.right()-215.0,area.y+9.0,215.0,42.0),"Find idle worker",.GoWorker,false)
+    let kinds: [Resource;3] = [.Wood,.Ore,.Crystal]
+    for i in 0..3 {
+        let k = kinds[i]
+        let n: u64 = 0
+        for id in g.live {
+            let e = g.entities[id]
+            if e.controls(side) && e.role == .Worker && g.worker_task(id) == .Some(k) { n += 1 }
+        }
+        let cell = rect(area.x,area.y+85.0+113.0*i.to_f64(),area.w,98.0)
+        c.f.fill(cell,INK,0.83)
+        c.f.stroke(cell,BORDER,0.8)
+        resource_icon(mut c.f,k,point(cell.x+45.0,cell.center().y))
+        c.f.label(k.name(),cell.x+81.0,cell.center().y,25.0,IVORY,2,128.0)
+        c.f.label("$n workers     •     ${g.armies[side].score.gathered.amount(k).to_u64()} gathered",cell.x+230.0,cell.y+33.0,16.0,MUTED,0,356.0)
+        c.f.bar(rect(cell.x+230.0,cell.y+60.0,339.0,8.0),n.to_f64()/maxf(1.0,total.to_f64()),k.color())
+        if !app.spectator() {
+            c.button(rect(cell.right()-376.0,cell.y+26.0,80.0,46.0),"− 1",.Allocate(k,false),false)
+            c.button(rect(cell.right()-283.0,cell.y+26.0,80.0,46.0),"+ 1",.Allocate(k,true),true)
+        }
+        c.button(rect(cell.right()-180.0,cell.y+26.0,152.0,46.0),"Select group",.Workers(k),false)
+    }
+    c.f.label("Assignments use idle workers first, then the nearest available gatherer. Builders keep their orders.",
+              area.center().x,area.bottom()-37.0,16.0,MUTED,4,area.w)
+}
+
+priv fn draw_allies(app: Client, mut c: Canvas, area: Rect) {
+    let g = app.session.game
+    let side = app.side
+    let n: u64 = 0
+    c.f.label("Send supplies or give a computer ally a 90-second attack-move order. Choose a destination on the map.",
+              area.x,area.y+19.0,16.0,MUTED,0,area.w)
+    for other in 0..g.armies.len() {
+        if other == side || !g.allied(side,other) || g.armies[other].eliminated { continue }
+        let army = g.armies[other]
+        let f = army.seat.faction
+        let line = rect(area.x,area.y + 59.0 + n.to_f64()*60.0,area.w,54.0)
+        c.f.fill(line, INK, 0.88)
+        c.f.image(f.portrait(),rect(line.x+8.0,line.y+4.0,36.0,46.0),1.0)
+        c.f.label("${other+1}   ${f.title()}",line.x+62.0,line.center().y,19.0,app.color(other),1,178.0)
+        let labels: [str;3] = ["50 wood","50 ore","10 crystal"]
+        let kinds: [Resource;3] = [.Wood,.Ore,.Crystal]
+        if !app.spectator() {
+            for i in 0..3 {
+                c.button(rect(line.x+254.0+126.0*i.to_f64(),line.y+8.0,117.0,38.0),labels[i],.Give(other,kinds[i]),false)
+            }
+            if army.seat.control == .Computer {
+                let active = army.strategy.directive.is_some() && army.strategy.until > g.tick
+                c.button(rect(line.right()-351.0,line.y+8.0,186.0,38.0),if active { "Change target" } else { "Direct army" },.Guide(other),true)
+                if active { c.button(rect(line.right()-152.0,line.y+8.0,140.0,38.0),"Recall",.Recall(other),false) }
+            }
+        }
+        n += 1
+    }
+    if n == 0 {
+        c.f.label("No allied armies",area.center().x,area.center().y-24.0,30.0,IVORY,6,670.0)
+        c.f.label("Add an opponent in Match settings and assign it to your team.",area.center().x,area.center().y+24.0,17.0,MUTED,4,777.0)
+    }
+}
+
+priv fn draw_coach(app: Client, mut c: Canvas, area: Rect) {
+    let g = app.session.game
+    let side = app.side
+    let army = g.armies[side]
+    let idle: u64 = 0
+    let men: u64 = 0
+    let threats: u64 = 0
+    for id in g.live {
+        let e = g.entities[id]
+        if e.controls(side) {
+            if e.role == .Worker && e.order.task == .Idle { idle += 1 }
+            if e.role.fighter() { men += 1 }
+        } else if !g.allied(side,e.side) && g.observes(side,id) && e.pos.distance(g.land.starts[side]) < 16.0 { threats += 1 }
+    }
+    let supply = army.population + army.reserved
+    let b = g.first(side,.Barracks)
+    let head = g.first(side,.Hq)
+    let economy = if idle > 0 { "$idle workers are idle. Assign them to wood and ore before expanding." }
+        else if supply + 2 >= army.cap && army.cap < g.setup.limit { "Build a depot now. You are close to the population limit." }
+        else if army.bank.crystal < 40.0 && army.age() >= 2 { "Send a worker to crystal for military upgrades and Citadel Age." }
+        else { "Place drop-off buildings close to resources to shorten the return trip." }
+    let army_hint = if threats > 0 { "$threats enemies are visible near home. Bring your troops back to protect the workers." }
+        else if b == 0 { "Build a barracks with a worker to recruit combat units." }
+        else if men < 6 { "Train a melee screen and keep archers behind it. Use spears to stop cavalry." }
+        else { "Select your army and attack-move toward the enemy. Keep a reserve at home." }
+    let tech = if army.age() == 1 { "Research Town Age at your stronghold. Save 260 wood and 180 ore." }
+        else if army.age() == 2 { "Research Citadel Age to unlock siege weapons. Save 420 wood, 320 ore and 60 crystal." }
+        else { "Use the technology tree to choose between mobile and entrenched troops." }
+    let goal = if g.setup.mission is .Some(m) { m.objectives[0].text.clone() } else { g.setup.mode.goal() }
+    let expedition = if g.setup.mission is .Some(m) { m.fixed } else { false }
+    let resource_advice = if expedition { "This is a fixed army. Protect the commander and keep the group together." } else { economy.clone() }
+    let military_advice = if expedition { g.faction(side).description() } else { army_hint.clone() }
+    let age_advice = if expedition { "Choose a troop and use its special ability. Open Objectives to check the required actions." } else { tech.clone() }
+    let labels: [str;4] = ["Your goal","Economy","Tactics","Technology"]
+    let notes: [str;4] = [goal,resource_advice,military_advice,age_advice]
+    for i in 0..4 {
+        let row = rect(area.x,area.y+9.0+i.to_f64()*114.0,area.w,104.0)
+        c.f.fill(row,INK,0.75)
+        c.f.label(labels[i],row.x+22.0,row.center().y,22.0,GOLD,2,148.0)
+        let _ = c.f.paragraph(notes[i],row.x+182.0,row.y+39.0,603.0,16.0,IVORY)
+        let box = rect(row.right()-183.0,row.y+32.0,161.0,40.0)
+        if i == 0 && g.encounter() { c.button(box,"Objectives",.Briefing,false) }
+        if i == 1 && head > 0 { c.button(box,"Workers",.Manage(.Workers),false) }
+        if i == 2 && b != 0 { c.button(box,"Barracks",.Inspect(b),false) }
+        if i == 3 && !expedition { c.button(box,"Technologies",.Research,false) }
+    }
+}
+
+pub fn draw_management(app: Client, mut c: Canvas) {
+    let r = dialog(mut c, "Army management", 1100.0, 688.0)
+    let x = r.x+40.0
+    c.button(rect(r.right()-149.0,r.y+24.0,110.0,38.0),"Back",.Close,false)
+    for i in 0..5 {
+        let tab = PANELS[i]
+        let key = app.profile.options.physical(tab.hotkey())
+        let text = if key > 0 { "${tab.title()}    ${key_name(key)}" } else { tab.title() }
+        c.button(rect(x+206.0*i.to_f64(),r.y+91.0,196.0,43.0),text,.Manage(tab),app.panel == tab)
+    }
+    let body = rect(x,r.y+153.0,r.w-80.0,477.0)
+    match app.panel {
+        .Production => draw_lines(app,mut c,body)
+        .Workers => draw_staff(app,mut c,body)
+        .Allies => draw_allies(app,mut c,body)
+        .Coach => draw_coach(app,mut c,body)
+        .Markets => draw_markets(app,mut c,body)
+    }
+    let label = if app.link.active { "Live match" } else { "Paused" }
+    c.f.label("$label     •     ${cost_text(app.session.game.armies[app.side].bank)}",r.center().x,r.bottom()-29.0,15.0,MUTED,4,985.0)
+}

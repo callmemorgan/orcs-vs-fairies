@@ -1,0 +1,294 @@
+namespace ovf
+
+@derive(Copy)
+pub struct Camera {
+    focus: Point = Point {}
+    zoom: f64 = 0.95
+}
+pub fn Camera.project(cam: Camera, p: Point, w: f64, h: f64) -> Point {
+    let d = p.minus(cam.focus)
+    point(w * 0.5 + (d.x - d.y) * 32.0 * cam.zoom, h * 0.47 + (d.x + d.y) * 16.0 * cam.zoom)
+}
+pub fn Camera.unproject(cam: Camera, p: Point, w: f64, h: f64) -> Point {
+    let x = (p.x - w * 0.5) / (64.0 * cam.zoom)
+    let y = (p.y - h * 0.47) / (32.0 * cam.zoom)
+    cam.focus.plus(point(y + x, y - x))
+}
+pub fn Camera.bound(mut cam: Camera, width: u64) {
+    let edge = width.to_f64() - 0.5
+    cam.focus.x = clamp(cam.focus.x, 0.5, edge)
+    cam.focus.y = clamp(cam.focus.y, 0.5, edge)
+}
+
+pub struct Pointer {
+    pos: Point = Point {}
+    start: Point = Point {}
+    anchor: Point = Point {}
+    button: u64 = 0
+    map_drag: bool = false
+    over_ui: bool = false
+    touch: bool = false
+    double: bool = false
+    pressed: f64 = 0.0
+    shift: bool = false
+    control: bool = false
+}
+pub fn Pointer.dragging(mouse: Pointer) -> bool { mouse.button != 0 && mouse.start.distance2(mouse.pos) > 25.0 }
+
+@derive(Copy, Eq, Show)
+pub enum Origin { Normal, Editor, Community, Tournament }
+
+pub struct Client {
+    setup: Setup
+    today: str = ""
+    browser: bool = false
+    inspection: Option<u64> = .None
+    link: Link = Link {}
+    editor: Editor
+    community: Community
+    origin: Origin = .Normal
+    cup: Option<Tournament> = .None
+    cup_page: u64 = 0
+    illustrations: Vec<Illustration> = []
+    export_file: str = ""
+    export_name: str = ""
+    choose_file: bool = false
+    drafting: bool = false
+    picks: Vec<Pick> = []
+    previous: Option<Setup> = .None
+    session: Session
+    book: Stories = Stories {}
+    profile: Profile
+    profile_dirty: bool = false
+    chapter: u64 = 0
+    province: u64 = 1
+    confirm_reset: bool = false
+    recorded: bool = false
+    screen: Screen = .Menu
+    back: Screen = .Menu
+    camera: Camera = Camera {}
+    side: u64 = 0
+    pointer: Pointer = Pointer {}
+    pad: Pad = Pad {}
+    capture: bool = false
+    keys: Vec<u64> = []
+    selection: Vec<u64> = []
+    groups: Vec<Vec<u64>> = []
+    group: u64 = 10
+    recalled: f64 = 0.0
+    pending: Option<Action> = .None
+    page: u64 = 0
+    selected_node: Option<u64> = .None
+    time: f64 = 0.0
+    remainder: f64 = 0.0
+    speed: f64 = 1.0
+    seek: Option<u64> = .None
+    frozen: bool = false
+    metric: Metric = .Economy
+    fog: bool = false
+    director: bool = false
+    cut: u64 = 0
+    shot: Point = Point {}
+    editing: bool = false
+    seed_text: str = ""
+    rng: Random
+    message: str = ""
+    until: f64 = 0.0
+    last_order: Point = Point {}
+    ping_until: f64 = 0.0
+    archive: str = ""
+    recording: str = ""
+    write_replay: bool = false
+    write_save: bool = false
+    autosaved: u64 = 0
+    binding: u64 = 0
+    option_page: u64 = 0
+    panel: Panel = .Production
+    building_page: u64 = 0
+    ally: u64 = 0
+    market: u64 = 0
+    sound: u64 = 0
+    quit: bool = false
+}
+
+pub fn Client.new(seed: u32) -> Client {
+    let setup = skirmish(.Orcs, .Fairies)
+    setup.seed = 4127
+    let session = Session.start(setup)
+    let editor = Editor.open(Project.new(setup.seed,.Orcs,.Fairies),8)
+    Client { setup, session, editor, community: Community.new(), profile: Profile.new(), rng: Random { seed } }
+}
+pub fn Client.notice(mut app: Client, move text: str) {
+    app.message = move text
+    app.until = app.time + 3.2
+}
+pub fn Client.play(mut app: Client, move session: Session) {
+    app.session = move session
+    app.illustrations.clear()
+    if app.session.game.setup.addon is .Some(addon) { app.illustrations = addon.sprites() }
+    app.origin = if app.session.game.setup.addon.is_some() { .Community } else { .Normal }
+    app.market = 0
+    app.screen = .Battle
+    app.recorded = false
+    app.link.recent = false
+    app.link.watching = false
+    app.side = 0
+    app.camera = Camera { focus: app.session.game.land.starts[0] }
+    app.selection.clear()
+    if app.session.game.encounter() {
+        let commander = app.session.game.scenario.actor("commander")
+        if commander != 0 {
+            app.selection.push(commander)
+            app.camera.focus = app.session.game.entities[commander].pos
+            app.camera.zoom = 0.83
+        }
+    }
+    app.group = 10
+    app.groups.clear()
+    for _ in 0..10 { app.groups.push([]) }
+    app.pending = .None
+    app.page = 0
+    app.selected_node = .None
+    app.remainder = 0.0
+    app.speed = 1.0
+    app.seek = .None
+    app.frozen = false
+    app.fog = false
+    app.director = false
+    app.cut = 0
+    app.until = 0.0
+    app.ping_until = 0.0
+    app.autosaved = app.session.game.tick
+    app.keys.clear()
+    app.pointer.button = 0
+}
+/// Preserve the launching screen across restarts and replay navigation.
+pub fn Client.repeat(mut app: Client, replay: bool) {
+    let origin = app.origin
+    let side = app.side
+    let session = if replay { app.session.replay() } else { Session.start(app.session.game.setup) }
+    app.play(move session)
+    app.origin = origin
+    if replay {
+        app.side = side
+        if side != 0 { app.camera.focus = app.session.game.land.starts[side] }
+        app.speed = 2.0
+    }
+}
+
+pub fn Client.start(mut app: Client) {
+    if !app.setup.valid() { app.notice("Choose at least two opposing teams."); return }
+    if app.drafting && !app.setup.defense() {
+        app.picks.clear()
+        app.advance_draft()
+        return
+    }
+    let session = Session.start(app.setup)
+    app.play(move session)
+}
+
+pub fn Client.save(mut app: Client) {
+    if app.session.playback || app.link.active { return }
+    app.archive = app.session.save()
+    app.write_save = true
+    app.autosaved = app.session.game.tick
+}
+pub fn Client.suspend(mut app: Client) {
+    if app.spectator() || app.session.done() { return }
+    if app.screen is .Battle | .Pause | .Photo | .Management | .Boons | .Briefing | .Research || (app.screen is .Help | .Controls && app.back != .Menu) {
+        app.save()
+    }
+}
+
+pub fn Client.restore(mut app: Client, replay: bool) {
+    let source = if replay && !app.recording.is_empty() { Session.open(app.recording, true) }
+                 else { Session.open(app.archive, true) }
+    let .Some(session) = move source else { app.notice("This recording could not be loaded."); return }
+    if session.game.setup.custom.is_some() { app.editor.tab = 2 }
+    else if session.game.setup.addon.is_some() { app.drafting = false }
+    else if session.game.setup.mission is .Some(m) {
+        app.setup.seats[0].faction = m.faction
+        if m.province > 0 && m.province < 7 { app.province = m.province }
+    } else if !replay && session.game.setup.daily.is_empty() && session.game.setup.seats[0].control != .External {
+        app.setup = session.game.setup.clone()
+        app.drafting = !app.setup.picks.is_empty()
+        app.setup.picks.clear()
+    }
+    app.play(move session)
+    if !replay { app.restore_ticks() }
+}
+
+/// Process long recordings in batches so the two hosts can keep painting
+/// and accepting cancel events while reconstructing a saved match.
+priv fn Client.restore_ticks(mut app: Client) {
+    for _ in 0..300 {
+        if app.session.done() { break }
+        app.session.step()
+    }
+    if app.session.invalid {
+        app.screen = .Menu
+        app.notice("This save does not match the current game rules.")
+    } else if app.session.done() {
+        app.session.playback = false
+        app.autosaved = app.session.game.tick
+        app.screen = .Battle
+        if app.session.game.encounter() { app.focus_unit(app.session.game.scenario.actor("commander")) }
+    } else { app.screen = .Restoring }
+}
+
+pub fn Client.command(mut app: Client, move order: Command) -> bool {
+    if app.link.watching { return false }
+    if app.link.active { return app.online_order(move order) }
+    let reply = app.session.send(app.side, move order)
+    if reply != .Ok { app.notice(reply.reason()); app.sound = 2; return false }
+    app.sound = 1
+    true
+}
+pub fn Client.spectator(app: Client) -> bool {
+    app.session.playback || app.link.watching || app.session.game.setup.seats[0].control == .Computer
+}
+pub fn Client.project(app: Client, p: Point, c: Canvas) -> Point {
+    app.camera.project(p, c.w, c.h)
+}
+pub fn Client.world(app: Client, p: Point, c: Canvas) -> Point {
+    app.camera.unproject(p, c.w, c.h)
+}
+pub fn Client.next_seed(mut app: Client) {
+    app.setup.seed = (app.rng.roll() * 4294967296.0).to_u32()
+    app.editing = false
+}
+
+pub fn Client.advance(mut app: Client, elapsed: f64) {
+    let seconds = clamp(elapsed, 0.0, 0.25)
+    app.time += seconds
+    if app.screen == .Restoring { app.restore_ticks(); return }
+    app.pan(seconds)
+    if app.director { app.track_action(seconds) }
+    if app.screen != .Battle || app.link.active { return }
+    if app.seek.is_some() { app.seek_frame(); return }
+    if app.frozen { return }
+    app.remainder += seconds * app.speed
+    while app.remainder + 0.0000001 >= DT && !app.session.done() {
+        app.session.step()
+        app.remainder -= DT
+    }
+    app.after_step()
+}
+
+pub fn Client.after_step(mut app: Client) {
+    let g = app.session.game
+    let side = app.side
+    let full = app.all_seeing()
+    app.selection.retain({ id => if full { g.alive(id) } else { g.observes(side, id) } })
+    if app.session.done() {
+        app.screen = .Report
+        if !app.session.playback && !app.recorded {
+            app.award()
+            if !app.link.active { app.record_result() } else { app.recorded = true }
+            app.recording = app.session.save()
+            app.write_replay = true
+        }
+    } else if !app.spectator() && app.side == 0 && !g.goals.offer.is_empty() {
+        app.screen = .Boons
+    } else if !app.spectator() && g.tick >= app.autosaved + HZ * 60 { app.save() }
+}

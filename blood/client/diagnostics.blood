@@ -1,0 +1,35 @@
+namespace ovf
+
+/// Explicit, local bug-report export. No account details, save library,
+/// profile, file paths or connection information belong in this document.
+@derive(std.Json)
+pub struct IncidentReport {
+    format: str
+    platform: str
+    rules: u64
+    view: u64
+    at: Point
+    zoom: f64
+    selection: Vec<u64>
+    report: Report
+    recording: Recording
+}
+pub fn Client.export_diagnostics(mut app: Client) {
+    if app.link.active { return }
+    let host = if app.browser { "wasm" } else { "desktop" }
+    let data = IncidentReport {
+        format: "ovf-blood-diagnostics", platform: host, rules: RULES_VERSION,
+        view: app.side, at: app.camera.focus, zoom: app.camera.zoom,
+        selection: app.selection.clone(), report: app.session.game.report(),
+        recording: app.session.recording()
+    }
+    app.export_file = std.json.encode(data)
+    app.export_name = "elderwood-diagnostics-${data.report.seed}-${data.report.tick}"
+}
+
+pub fn report_button(mut c: Canvas, box: Rect) {
+    c.button(box,"Diagnostics",.Diagnostics,false)
+    if box.has(c.mouse) {
+        c.tip = .Some(Tip { title: "Export a bug report", body: "Save the replay, match statistics and camera position as JSON. You choose who to share it with." })
+    }
+}

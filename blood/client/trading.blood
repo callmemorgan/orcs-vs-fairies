@@ -1,0 +1,102 @@
+namespace ovf
+
+pub fn Client.trade_click(mut app: Client, click: Click) {
+    let market = app.market
+    let g = app.session.game
+    match click {
+        .ShowMarket(i) => {
+            if i >= g.markets.len() { return }
+            app.market = i
+            app.manage(.Manage(.Markets))
+        }
+        .FindMarket => {
+            if market >= g.markets.len() { return }
+            app.camera.focus = g.markets[market].pos
+            app.screen = .Battle
+        }
+        .Exchange(kind, purchase) => {
+            if app.spectator() { return }
+            let cmd = Command { action: .Exchange { kind, buy: purchase }, target: market }
+            if app.command(move cmd) { app.notice("Market order filled.") }
+        }
+        .Contract(kind) => {
+            if app.spectator() { return }
+            let ids: Vec<u64> = []
+            for id in app.selection {
+                if g.entities[id].role == .Caravan && g.entities[id].controls(app.side) { ids.push(id) }
+            }
+            if ids.is_empty() {
+                for id in g.live {
+                    let unit = g.entities[id]
+                    if unit.controls(app.side) && unit.role == .Caravan && unit.order.task == .Idle { ids.push(id) }
+                }
+            }
+            if ids.is_empty() { app.notice("Recruit a caravan or select one first."); return }
+            let cmd = Command { action: .Contract(kind), ids, target: market }
+            if app.command(move cmd) { app.notice("Caravan dispatched.") }
+        }
+        _ => ()
+    }
+}
+
+pub fn draw_markets(app: Client, mut c: Canvas, r: Rect) {
+    let g = app.session.game
+    if g.markets.is_empty() {
+        c.f.label("No markets in this battle.",r.center().x,r.center().y,22.0,MUTED,6,r.w)
+        return
+    }
+    let market = g.markets[app.market]
+    let visible = app.revealed(market.pos)
+    let seen = app.explored(market.pos)
+    for i in 0..g.markets.len() {
+        c.button(rect(r.x+i.to_f64()*210.0,r.y+7.0,201.0,40.0),"Market ${i+1}",.ShowMarket(i),i == app.market)
+    }
+    c.button(rect(r.right()-179.0,r.y+7.0,179.0,40.0),"Show on map",.FindMarket,false)
+    let expiry = 180 * HZ
+    let time = if g.tick >= expiry { "Contracts closed" } else { "Deadline    ${clock_text(expiry - g.tick)}" }
+    let subtitle = if visible { "Prices change with demand" } else { "Scout to trade" }
+    c.f.label(subtitle,r.x,r.y+87.0,17.0,IVORY,1,289.0)
+    c.f.label("Buy 50",r.x+370.0,r.y+87.0,15.0,MUTED,5,159.0)
+    c.f.label("Sell 50",r.x+578.0,r.y+87.0,15.0,MUTED,5,159.0)
+    c.f.label(time,r.x+858.0,r.y+87.0,15.0,GOLD,5,250.0)
+    let goods: [Resource;3] = [.Wood,.Ore,.Crystal]
+    for i in 0..3 {
+        let kind = goods[i]
+        let row = rect(r.x,r.y+111.0+i.to_f64()*85.0,r.w,76.0)
+        c.f.fill(row,INK,0.87)
+        c.f.stroke(row,BORDER,0.7)
+        resource_icon(mut c.f,kind,point(row.x+35.0,row.center().y))
+        c.f.label(kind.name(),r.x+73.0,row.center().y,22.0,IVORY,2,116.0)
+        if visible {
+            c.f.label("${market.stock.amount(kind).to_u64()} left",r.x+168.0,row.center().y,15.0,MUTED,0,90.0)
+            for purchase in [true,false] {
+                let quote = market.quote(kind,50.0,purchase)
+                let x = if purchase { r.x + 277.0 } else { r.x+485.0 }
+                let price = "${(quote*10.0).round().to_u64()/10}.${(quote*10.0).round().to_u64()%10} ${kind.currency().name()}"
+                c.button(rect(x,row.y+17.0,186.0,42.0),price, .Exchange(kind,purchase), false)
+            }
+        } else { c.f.label("Send a scout to see prices.",r.x+472.0,row.center().y,15.0,MUTED,4,355.0) }
+        if seen && g.tick < expiry && !market.filled.contains(kind) {
+            c.button(rect(r.right()-291.0,row.y+17.0,259.0,42.0),"Deliver 60 ${kind.name()}",.Contract(kind),true)
+        } else {
+            let status = if !seen { "Undiscovered" } else if market.filled.contains(kind) { "Contract filled" } else { "Expired" }
+            c.f.label(status,r.x+858.0,row.center().y,15.0,MUTED,5,230.0)
+        }
+    }
+    let _ = c.f.paragraph("Recruit a caravan in the stronghold's Commerce menu. A delivery uses the selected caravan or an idle one. Meet the deadline to earn 35 wood, 25 ore and 10 crystal.", r.x+4.0,r.y+403.0,r.w-8.0,16.0,MUTED)
+}
+
+pub fn draw_market_sites(app: Client, art: Art, mut c: Canvas) {
+    let sites = app.session.game.markets
+    let scale = app.camera.zoom
+    for i in 0..sites.len() {
+        let p = sites[i].pos
+        if p.level != app.camera.focus.level || !app.explored(p) { continue }
+        let at = app.project(p,c)
+        let _ = art.sprite(mut c.f,"market",at,scale*0.9,if app.revealed(p) { 1.0 } else { 0.56 })
+        if app.screen != .Photo {
+            let box = rect(at.x-49.0,at.y-95.0*scale-29.0,98.0,27.0)
+            c.button(box,"Market ${i+1}",.ShowMarket(i),false)
+        }
+    }
+}

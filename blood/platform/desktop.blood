@@ -1,0 +1,269 @@
+namespace ovf
+
+extern service Desktop {
+    fn open(width: i32, height: i32, offscreen: i32) -> i32 = "ovf_open"
+    fn clock(mut size: [f32]) -> f64 = "ovf_clock"
+    fn pad(mut axes: [f32]) -> i32 = "ovf_desktop_pad"
+    fn event(mut packet: [f32]) -> i32 = "ovf_event"
+    fn choose_file() = "ovf_choose_file"
+    fn drop_file(mut path: [u8]) -> i32 = "ovf_drop_file"
+    fn draw(words: [f32], bytes: [u8], scale: f32) = "ovf_draw"
+    fn pref_dir(mut path: [u8]) -> i32 = "ovf_pref_dir"
+    fn local_date(mut day: [u8]) -> i32 = "ovf_local_date"
+    fn seed() -> u32 = "ovf_seed"
+    fn audio_room() -> i32 = "ovf_audio_room"
+    fn audio(samples: [f32]) = "ovf_desktop_audio"
+    fn wait() = "ovf_wait"
+    fn snapshot(file: [u8]) -> i32 = "ovf_snapshot"
+    fn close() = "ovf_close"
+}
+
+priv fn save_folder() -> str needs { Desktop } {
+    let bytes = Vec.zeroed_u8(4096)
+    let n = Desktop.pref_dir(mut bytes)
+    if n <= 0 { return "" }
+    bytes.truncate(n.to_u64())
+    bytes.to_str() ?? ""
+}
+
+priv fn read_design(mut app: Client, path: str) needs { std.sys.Fs } {
+    let stat = try std.sys.Fs.stat(path)
+    let .Ok(info) = stat else { app.notice("Drop a JSON file here to import it."); return }
+    if info.kind != .File || info.len > RECORDING_LIMIT { app.notice("Choose a JSON file up to 8 MiB."); return }
+    app.import_file(std.sys.Fs.read_text(path) ?? "")
+}
+
+priv fn write_export(path: str, contents: str) -> bool needs { std.sys.Fs } {
+    let opened = try std.sys.Fs.open(path, .CreateNew)
+    let .Ok(descriptor) = move opened else { return false }
+    let wrote = try std.sys.Fs.write_all(descriptor, contents)
+    let closed = try std.sys.Fs.close(move descriptor)
+    wrote is .Ok(_) && closed is .Ok(_)
+}
+
+priv fn persist(mut app: Client, folder: str) needs { std.sys.Fs, Desktop } {
+    if app.choose_file { app.choose_file = false; Desktop.choose_file() }
+    if !app.export_file.is_empty() {
+        let name = "${app.export_name}-${Desktop.seed()}.json"
+        if !folder.is_empty() && write_export("$folder$name",app.export_file) { app.notice("Saved $name") }
+        else { app.notice("Could not export this file.") }
+        app.export_file = ""
+    }
+    if app.profile_dirty {
+        app.profile_dirty = false
+        if folder.is_empty() { app.notice("No save folder available."); return }
+        let result = try std.sys.Fs.write_atomic("${folder}profile.json", std.json.encode(app.profile))
+        if result is .Err(_) { app.notice("Could not write the profile.") }
+    }
+    if app.write_replay {
+        app.write_replay = false
+        if folder.is_empty() { app.notice("No save folder available."); return }
+        let result = try std.sys.Fs.write_atomic("${folder}replay.json", app.recording)
+        if result is .Err(_) { app.notice("Could not save this replay.") }
+    }
+    if !app.write_save { return }
+    app.write_save = false
+    if folder.is_empty() { app.notice("No save folder available."); return }
+    let result = try std.sys.Fs.write_atomic("${folder}battle.json", app.archive)
+    if result is .Err(_) { app.notice("Could not write the save file.") }
+}
+
+pub fn desktop(path: str) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if !(std.sys.Fs.exists("public/assets/manifest.json")?) {
+        std.sys.Stdio.eprintln("Run from the project root so the game can load public/assets.")
+        return 1
+    }
+    let art = Art.load()?
+    if Desktop.open(1440, 900, 0) == 0 { return 1 }
+    defer Desktop.close()
+    let app = Client.new(Desktop.seed())
+    let today = Vec.zeroed_u8(11)
+    let refresh: f64 = 0.0
+    let mixer = Mixer {}
+    let _ = mixer.load(std.sys.Fs.read_text("blood/data/score.json")?)
+    let audio = Vec.filled(1024, 0.0f32)
+    let folder = save_folder()
+    app.book = Stories.load()?
+    app.community.load()
+    if !folder.is_empty() {
+        app.archive = std.sys.Fs.read_text("${folder}battle.json") ?? ""
+        app.recording = std.sys.Fs.read_text("${folder}replay.json") ?? ""
+        let profile = std.sys.Fs.read_text("${folder}profile.json") ?? ""
+        if !profile.is_empty() && !app.load_profile(profile) { app.notice("Could not read your campaign progress.") }
+    }
+    if !path.is_empty() { read_design(mut app,path) }
+    let c = Canvas {}
+    let size: [f32; 2] = [0.0, 0.0]
+    let axes: [f32; 5] = [0.0,0.0,0.0,0.0,0.0]
+    let event: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let _ = Desktop.clock(mut size)
+    c.resize(size[0].to_f64(), size[1].to_f64())
+    render(app, art, mut c)
+    while !app.quit {
+        let seconds = Desktop.clock(mut size)
+        if app.time >= refresh && app.screen == .Menu {
+            if Desktop.local_date(mut today) != 0 { app.today = std.text.from_utf8_slice(today[0..10]) ?? "" }
+            refresh = app.time + 1.0
+        }
+        if size[0] > 0.0 && size[1] > 0.0 { c.resize(size[0].to_f64(), size[1].to_f64()) }
+        while true {
+            let status = Desktop.event(mut event)
+            if status < 0 { app.quit = true; break }
+            if status == 0 { break }
+            if status == 2 {
+                let name = Vec.zeroed_u8(4096)
+                name.truncate(Desktop.drop_file(mut name).to_u64())
+                read_design(mut app,name.to_str() ?? "")
+                continue
+            }
+            app.input(c, art, event[0].to_u64(), event[1].to_f64(), event[2].to_f64(),
+                      event[3].to_u64(), event[4].to_u64(), event[5].to_f64())
+        }
+        let pad = Desktop.pad(mut axes)
+        if pad >= 0 || app.pad.active {
+            app.controller(c,art,pad,point(axes[0].to_f64(),axes[1].to_f64()),
+                point(axes[2].to_f64(),axes[3].to_f64()),axes[4].to_f64(),seconds)
+        }
+        app.advance(seconds)
+        persist(mut app, folder)
+        for _ in 0..3 {
+            if Desktop.audio_room() == 0 { break }
+            mixer.fill(mut app, mut audio)
+            Desktop.audio(audio)
+        }
+        render(app, art, mut c)
+        Desktop.draw(c.f.words, c.f.bytes, c.scale.to_f32())
+        if app.capture {
+            app.capture = false
+            let name = "battle-${app.session.game.setup.seed}-${app.session.game.tick}-${Desktop.seed()}.png"
+            if !folder.is_empty() && Desktop.snapshot("$folder$name") != 0 { app.notice("Saved $name") }
+            else { app.notice("Could not save picture.") }
+        }
+        Desktop.wait()
+    }
+    app.suspend()
+    persist(mut app, folder)
+    0
+}
+
+/// Exercise the same drawing path without needing a display server.
+pub fn take_snapshot(path: str, scene: str, width: i32, height: i32) -> u8
+    needs { Desktop, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if width < 320 || width > 4096 || height < 240 || height > 4096 { return 2 }
+    let art = Art.load()?
+    if Desktop.open(width, height, 1) == 0 { return 1 }
+    defer Desktop.close()
+    let c = Canvas {}
+    c.resize(width.to_f64(), height.to_f64())
+    let app = Client.new(4127)
+    app.book = Stories.load()?
+    app.community.load()
+    if scene == "daily" { app.today = "2026-12-27"; app.click(.Stand); app.click(.Daily) }
+    else if scene == "lobby" || scene == "ranked" || scene == "room" {
+        app.link.available = true
+        app.click(.Lobby)
+        if scene == "ranked" { app.click(.Ranked) }
+        if scene == "room" { app.click(.LobbyRules) }
+    }
+    else if scene == "community" || scene == "mod" || scene == "gallery" {
+        app.click(.Community)
+        if scene == "gallery" { app.browse(.Tab(.Maps)) }
+        if scene == "mod" { app.browse(.Play); app.click(.Select(7)) }
+    }
+    else if scene == "honors" || scene == "adorned" {
+        app.profile.honors[0] = Honors { wins: 5, banner: true, seal: true, portrait: true }
+        if scene == "honors" { app.click(.Honors) } else { app.start() }
+    }
+    else if scene == "editor" || scene == "scenario" {
+        app.click(.Workshop)
+        if scene == "scenario" {
+            app.edit(.Tab(1))
+            app.edit(.Goal)
+            app.editor.project.events.push(Incident { pos: point(24.5,27.5), side: 1, role: .Melee, count: 3, seconds: 30 })
+            app.editor.project.troops.push(Placement { pos: point(8.5,10.5), role: .Ranged, side: 0 })
+        }
+    }
+    else if scene == "draft" { app.drafting = true; app.start() }
+    else if scene == "rules" { app.click(.Rules) }
+    else if scene == "controls" { app.click(.Controls) }
+    else if scene == "campaign" { app.click(.Campaign) }
+    else if scene == "caverns" || scene == "winter" {
+        app.setup.biome = if scene == "caverns" { .Forest } else { .Snow }
+        app.setup.seats[0].control = .Computer
+        app.start()
+        if scene == "caverns" { app.camera.focus = app.session.game.cave.shrine; app.camera.zoom = 1.22 }
+        else { app.camera.focus = app.session.game.land.center(); app.camera.zoom = 0.63 }
+    }
+    else if scene == "conquest" { app.click(.Conquest) }
+    else if scene == "mission" || scene == "briefing" || scene == "boss" || scene == "stealth" {
+        app.click(.Campaign)
+        if scene == "boss" { app.click(.Chapter(3)) }
+        if scene == "stealth" { app.click(.Chapter(4)) }
+        app.click(.LaunchChapter)
+        if scene == "briefing" { app.click(.Briefing) }
+        if scene == "boss" || scene == "stealth" {
+            let g = app.session.game
+            let hero = g.scenario.actor("commander")
+            let target = if scene == "boss" { point(26.0, 11.0) } else { point(20.0, 17.0) }
+            app.camera.focus = target
+            app.camera.zoom = 0.77
+            let _ = app.command(Command { action: .Move, ids: [hero], pos: target })
+            for _ in 0..500 {
+                app.session.step()
+                if scene == "boss" && app.session.game.scenario.warning.is_some() { break }
+                if scene == "stealth" && app.session.game.observes(0, 3) { break }
+            }
+        }
+    }
+    else if scene == "roster" { app.screen = .Roster }
+    else if scene == "help" { app.click(.Help) }
+    else if scene == "stand" { app.click(.Stand); app.start() }
+    else if scene == "markets" {
+        app.start()
+        app.session.game.entities[7].pos = app.session.game.markets[0].pos
+        app.session.game.vision()
+        app.click(.Manage(.Markets))
+    }
+    else if scene == "workers" || scene == "production" || scene == "allies" || scene == "coach" {
+        app.click(.Add)
+        app.click(.Cycle(.Teams))
+        app.start()
+        let _ = app.command(Command { action: .Gather, ids: [2,3,4], target: 0 })
+        for _ in 0..4 { let _ = app.command(single(1,.Train(.Worker))) }
+        let tab: Panel = if scene == "workers" { .Workers } else if scene == "production" { .Production }
+                         else if scene == "allies" { .Allies } else { .Coach }
+        app.click(.Manage(tab))
+    }
+    else if scene == "photo" {
+        app.start()
+        app.click(.Photo)
+        app.click(.CapturePhoto)
+    }
+    else if scene == "game" || scene == "tech" || scene == "pause" {
+        app.start()
+        app.selection = [2, 3, 4, 5, 6]
+        if scene == "tech" { app.click(.Research) }
+        if scene == "pause" { app.click(.Pause) }
+    } else if scene == "battle" || scene == "report" || scene == "analysis" || scene == "replay" {
+        app.setup.seats[0].control = .Computer
+        app.setup.width = 36
+        app.start()
+        let limit: u64 = if scene == "report" || scene == "analysis" { 36000 } else { 7000 }
+        while !app.session.done() && app.session.game.tick < limit { app.session.step() }
+        app.camera.focus = app.session.game.land.center()
+        app.camera.zoom = 0.78
+        if scene == "report" || scene == "analysis" { app.screen = .Report }
+        if scene == "analysis" { app.click(.Analysis) }
+        if scene == "replay" {
+            app.click(.Replay)
+            app.click(.Seek(5450))
+            while app.seek.is_some() { app.seek_frame() }
+            app.click(.Director)
+            app.advance(0.1)
+        }
+    } else if scene != "menu" { return 2 }
+    render(app, art, mut c)
+    Desktop.draw(c.f.words, c.f.bytes, c.scale.to_f32())
+    if Desktop.snapshot(path) == 0 { return 1 }
+    0
+}

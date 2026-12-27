@@ -1,0 +1,396 @@
+namespace ovf
+
+/// Decisions use the command gate. The computer may remember starting slots,
+/// but must see deposits to work them and see enemy troops to counter them.
+priv struct Force {
+    workers: Vec<u64> = []
+    troops: Vec<u64> = []
+    halls: Vec<u64> = []
+    barracks: Vec<u64> = []
+    sites: Vec<u64> = []
+    depot: u64 = 0
+    towers: u64 = 0
+    mines: u64 = 0
+    workers_due: u64 = 0
+    planned: Vec<Role> = []
+    threats: Vec<Role> = []
+    defend: Option<Point> = .None
+    target: Option<Point> = .None
+}
+
+priv fn Game.assess(g: Game, side: u64) -> Force {
+    let force = Force {}
+    let home = g.land.starts[side]
+    let near: f64 = 1.0e10
+    let important: f64 = 1.0e10
+    for id in g.live {
+        let e = g.entities[id]
+        if !e.alive() || e.illusion { continue }
+        if e.side != side {
+            if g.allied(side, e.side) || !g.observes(side, id) { continue }
+            if e.role.fighter() { force.threats.push(e.role) }
+            let d = e.pos.distance(home)
+            if e.role.fighter() && d < 15.0 && d < near { near = d; force.defend = .Some(e.pos) }
+            let weight = if e.role == .Hq { 0.0 } else if e.role == .Worker { 100.0 } else { 200.0 }
+            if (e.role == .Hq || (e.role == .Worker && g.armies[side].seat.personality == .Raid))
+                && d + weight < important { important = d + weight; force.target = .Some(e.pos) }
+            continue
+        }
+        if e.role.building() {
+            if e.progress < 1.0 { force.sites.push(id) }
+            for role in e.train {
+                if role == .Worker { force.workers_due += 1 }
+                else { force.planned.push(role) }
+            }
+        }
+        match e.role {
+            .Worker => force.workers.push(id)
+            .Hq => force.halls.push(id)
+            .Barracks => force.barracks.push(id)
+            .Depot => force.depot += 1
+            .Tower => force.towers += 1
+            .Mine => force.mines += 1
+            _ => if e.role.fighter() {
+                force.troops.push(id)
+                force.planned.push(e.role)
+            }
+        }
+    }
+    force
+}
+
+priv fn Seat.interval(seat: Seat) -> u64 {
+    match seat.difficulty { .Easy => 56, .Normal => 20, .Hard => 11, .Brutal => 10 }
+}
+priv fn Seat.workers(seat: Seat, age: u64) -> u64 {
+    if seat.difficulty == .Easy { return 10 }
+    let base: u64 = match seat.difficulty {
+        .Hard => if age == 1 { 14 } else if age == 2 { 20 } else { 26 }
+        .Brutal => if age == 1 { 20 } else if age == 2 { 30 } else { 34 }
+        _ => 13
+    }
+    match seat.personality { .Rush => base - 4, .Expand => base + 4, .Raid => base - 1, _ => base }
+}
+
+priv fn Game.site_at(g: Game, side: u64, role: Role, near: Point) -> Option<Point> {
+    let size = g.unit_stats(side,role).size
+    let dir = g.land.center().minus(near).normal()
+    let forward = if dir.length2() == 0.0 { point(1.0, 0.0) } else { dir }
+    let shift = if role == .Tower { 5.5 } else if role == .Depot { -2.0 } else { 3.5 }
+    let goal = near.plus(forward.scale(shift))
+    let best: f64 = 1.0e10
+    let candidate: Option<Point> = .None
+    for j in 0..19 {
+        for i in 0..19 {
+            let p = snap(goal.plus(point(i.to_f64() - 9.0, j.to_f64() - 9.0)), size)
+            let distance = p.distance2(goal)
+            if distance >= best || g.placement(side, role, p) != .Ok { continue }
+            let penalty: f64 = 0.0
+            // Keep the exit of each production building and the approaches
+            // to the starting deposits clear.
+            for id in g.live {
+                let other = g.entities[id]
+                if !other.role.building() || other.side != side { continue }
+                if other.distance(p) < size.to_f64() * 0.5 + 1.0 { penalty += 14.0 }
+            }
+            for node in g.land.nodes {
+                if node.pos.distance(p) < size.to_f64() * 0.5 + 1.8 { penalty += 10.0 }
+            }
+            if distance + penalty < best {
+                best = distance + penalty
+                candidate = .Some(p)
+            }
+        }
+    }
+    candidate
+}
+
+priv fn Game.builders(g: Game, force: Force, at: Point, count: u64) -> Vec<u64> {
+    let workers: Vec<u64> = []
+    for _ in 0..count {
+        let best: f64 = 1.0e10
+        let chosen: u64 = 0
+        for id in force.workers {
+            let e = g.entities[id]
+            if workers.contains(id) || e.order.task == .Work || e.gather_return { continue }
+            let score = e.pos.distance(at) + (if e.order.task == .Idle { 0.0 } else { 8.0 }) + e.cargo * 0.3
+            if score < best { best = score; chosen = id }
+        }
+        if chosen != 0 { workers.push(chosen) }
+    }
+    workers
+}
+
+priv fn Game.raise_building(mut g: Game, side: u64, force: Force, role: Role, near: Point) -> bool {
+    if g.can_build(side, role) != .Ok { return false }
+    let .Some(p) = g.site_at(side, role, near) else { return false }
+    let ids = g.builders(force, p, if role is .Barracks | .Hq { 3 } else { 2 })
+    if ids.is_empty() { return false }
+    g.issue(side, Command { action: .Build(role), ids, pos: p }) == .Ok
+}
+
+priv fn Game.assign_workers(mut g: Game, side: u64, force: Force) {
+    for site in force.sites {
+        let busy = for id in force.workers {
+            if g.entities[id].order.task == .Work && g.entities[id].order.target == site { break true }
+        } else { false }
+        if !busy {
+            let ids = g.builders(force, g.entities[site].pos, 2)
+            let _ = g.issue(side, Command { action: .Repair, ids, target: site })
+        }
+    }
+    let n = force.workers.len().to_f64()
+    let quotas = cost(n * 0.49, n * 0.39, if n >= 7.0 { n * 0.12 } else { 0.0 })
+    let assigned = Cost {}
+    for id in force.workers {
+        let order = g.entities[id].order
+        if order.task == .Gather { assigned.credit(g.land.nodes[order.target].kind, 1.0) }
+    }
+    for i in 0..force.workers.len() {
+        let id = force.workers[i]
+        let unit = g.entities[id]
+        let adjust = unit.order.task == .Gather && unit.cargo == 0.0 && g.tick % HZ == side
+        if unit.order.task != .Idle && !adjust { continue }
+        if adjust { assigned.credit(g.land.nodes[unit.order.target].kind, -1.0) }
+        let best: f64 = -1.0e10
+        let selected: Option<u64> = .None
+        for kind in [Resource.Wood, .Ore, .Crystal] {
+            let .Some(node) = g.nearest_deposit(side, unit.pos, .Some(kind), 200.0) else { continue }
+            let stock = g.armies[side].bank.amount(kind)
+            let need = quotas.amount(kind) - assigned.amount(kind)
+            let demand = if stock < 60.0 && kind != .Crystal { 0.75 } else if stock > 800.0 { -1.0 } else { 0.0 }
+            let score = need + demand
+            if score > best { best = score; selected = .Some(node) }
+        }
+        if selected is .Some(node) {
+            assigned.credit(g.land.nodes[node].kind, 1.0)
+            let _ = g.issue(side, Command { action: .Gather, target: node, ids: [id] })
+        }
+    }
+}
+
+priv fn Game.construct(mut g: Game, side: u64, force: Force) {
+    let seat = g.armies[side].seat
+    let home = g.land.starts[side]
+    let style = seat.personality
+    let sites: u64 = if seat.difficulty == .Brutal { 3 } else { 1 }
+    if force.sites.len() >= sites || force.workers.is_empty() { return }
+    let room = g.armies[side].cap.to_f64() - g.armies[side].population.to_f64() - g.armies[side].reserved.to_f64()
+    if force.towers == 0 && style == .Fortify && g.armies[side].bank.crystal >= 6.0 {
+        if g.raise_building(side, force, .Tower, home) { return }
+    }
+    if force.depot == 0 && style == .Expand && g.raise_building(side, force, .Depot, home) { return }
+    if force.barracks.is_empty() {
+        let _ = g.raise_building(side, force, .Barracks, home)
+        return
+    }
+    if room <= 2.0 && g.armies[side].cap < g.setup.limit {
+        let _ = g.raise_building(side, force, .Depot, home)
+        return
+    }
+    let target: u64 = if g.setup.defense() { std.num.min(8u64, 2 + g.goals.wave / 2) }
+        else if style == .Fortify { 3 } else if seat.difficulty is .Hard | .Brutal { 2 } else { 1 }
+    if force.towers < target && (g.setup.defense() || g.tick > 180 * HZ || force.defend.is_some())
+        && g.raise_building(side, force, .Tower, home) { return }
+    if style == .Expand && force.halls.len() == 1 && g.armies[side].age() >= 2 && g.armies[side].bank.wood >= 480.0 {
+        let center = home.lerp(g.land.center(), 0.55)
+        if g.raise_building(side, force, .Hq, center) { return }
+    }
+    let halls: u64 = match seat.difficulty { .Easy => 1, .Normal => 4, .Hard => 5, .Brutal => 9 }
+    let demand = force.barracks.len() * 3 + 4
+    if force.barracks.len() < halls && force.workers.len() >= demand && g.armies[side].bank.wood > 220.0 {
+        let _ = g.raise_building(side, force, .Barracks, home)
+    }
+}
+
+priv fn Game.advance_age(mut g: Game, side: u64, force: Force) {
+    let seat = g.armies[side].seat
+    let easy = seat.difficulty == .Easy
+    for id in force.halls {
+        if g.entities[id].study.is_some() || !g.entities[id].finished() { continue }
+        let age = g.armies[side].age()
+        let town: u64 = if easy { 300 } else if seat.personality == .Raid { 50 } else { 100 }
+        let citadel: u64 = if easy { 840 } else { 260 }
+        let technology: Vec<Tech> = []
+        if age == 1 && g.tick >= town * HZ { technology.push(.Town) }
+        if age == 2 && g.tick >= citadel * HZ { technology.push(.Citadel) }
+        if force.workers.len() >= 8 && !easy { technology.push(.Harvest); technology.push(.Courier) }
+        if age >= 2 && force.towers > 0 { technology.push(.Masonry); technology.push(.Crews) }
+        for t in technology {
+            if g.issue(side, single(id, .Research(t))) == .Ok { break }
+        }
+    }
+    if g.armies[side].age() < 2 || force.troops.len() < 5 { return }
+    for id in force.barracks {
+        if g.entities[id].study.is_some() { continue }
+        for tech in [Tech.Weapons, .Bows, .Armor, .Braced, .Veteran, .Barding, .Focus, .Mastery, .Gears] {
+            if g.issue(side, single(id, .Research(tech))) == .Ok { return }
+        }
+    }
+}
+
+priv fn frequency(roles: [Role], role: Role) -> f64 {
+    let total: f64 = 0.0
+    for r in roles { if r == role { total += 1.0 } }
+    total
+}
+
+priv fn Game.recruit_choice(g: Game, side: u64, id: u64, force: Force) -> Option<Role> {
+    let seat = g.armies[side].seat
+    let style = seat.personality
+    let strength = match seat.difficulty { .Easy => 0.0, .Normal => 0.65, _ => 1.25 }
+    let response = strength / maxf(1.0, force.threats.len().to_f64())
+    let choices: [Role; 7] = [.Melee, .Ranged, .Spear, .Special, .Cavalry, .Siege, .Commander]
+    let best: f64 = -1.0e10
+    let choice: Option<Role> = .None
+    for role in choices {
+        if g.can_train(side, id, role) != .Ok { continue }
+        let weight: f64 = match role {
+            .Melee => if style == .Rush { 0.75 } else if seat.faction == .Undead { 0.55 } else { 0.45 }
+            .Ranged => (if style == .Fortify { 0.55 } else { 0.35 })
+                       + response * (frequency(force.threats, .Melee) + frequency(force.threats, .Spear))
+            .Spear => 0.12 + response * frequency(force.threats, .Cavalry)
+            .Cavalry => (if style == .Raid { 0.65 } else { 0.16 })
+                        + response * (frequency(force.threats, .Ranged) + frequency(force.threats, .Siege))
+            .Siege => if g.setup.defense() { 0.06 } else { 0.32 }
+            .Special => 0.2
+            .Commander => 0.12
+            _ => 0.0
+        }
+        let desired = weight * (force.planned.len() + 1).to_f64() / 1.4
+        let score = desired - frequency(force.planned, role)
+        if score > best { best = score; choice = .Some(role) }
+    }
+    choice
+}
+
+priv fn Game.recruit(mut g: Game, side: u64, mut force: Force) {
+    let seat = g.armies[side].seat
+    let workers = seat.workers(g.armies[side].age())
+    let queue: u64 = if seat.difficulty == .Easy { 1 } else { 2 }
+    for id in force.halls {
+        if force.workers.len() + force.workers_due >= workers || g.entities[id].train.len() >= queue { continue }
+        if g.issue(side, single(id, .Train(.Worker))) == .Ok { force.workers_due += 1 }
+    }
+    if seat.difficulty == .Easy && force.planned.len() >= 4 + g.tick / (55 * HZ) { return }
+    for id in force.barracks {
+        if g.entities[id].train.len() >= queue { continue }
+        let .Some(role) = g.recruit_choice(side, id, force) else { continue }
+        if g.issue(side, single(id, .Train(role))) == .Ok { force.planned.push(role) }
+    }
+}
+
+priv fn Game.destination(g: Game, side: u64, force: Force) -> Point {
+    if g.setup.mode == .Hill { return g.goals.hill }
+    if force.target is .Some(p) { return p }
+    let home = g.land.starts[side]
+    let nearest = home
+    let best: f64 = 1.0e10
+    for i in 0..g.armies.len() {
+        if g.armies[i].eliminated || g.allied(side, i) { continue }
+        let at = g.land.starts[i]
+        let distance = home.distance2(at)
+        if distance < best { nearest = at; best = distance }
+    }
+    nearest
+}
+
+priv fn Game.plan_attack(mut g: Game, side: u64, force: Force) {
+    let seat = g.armies[side].seat
+    let home = g.land.starts[side]
+    let style = seat.personality
+    let idle: Vec<u64> = []
+    for id in force.troops {
+        let e = g.entities[id]
+        if e.rank() > e.promotions.len() {
+            let role = e.role
+            for promo in PROMOTIONS {
+                if promo.allowed(role) { let _ = g.issue(side, single(id, .Promote(promo))); break }
+            }
+        }
+        if g.entities[id].order.task is .Idle | .Hold && g.entities[id].focus == 0 { idle.push(id) }
+    }
+    if idle.is_empty() { return }
+    if force.defend is .Some(threat) {
+        let _ = g.issue(side, Command { action: .AttackMove, ids: idle, pos: threat })
+        return
+    }
+    if g.armies[side].strategy.directive is .Some(order) && g.tick < g.armies[side].strategy.until {
+        let _ = g.issue(side, Command { action: .AttackMove, ids: idle, pos: order.pos })
+        return
+    }
+    if g.setup.defense() {
+        for id in g.live {
+            let e = g.entities[id]
+            if g.raider(e.side) && g.observes(side, id) && e.pos.distance2(home) < 400.0 {
+                let pos = e.pos
+                let _ = g.issue(side, Command { action: .AttackMove, ids: idle, pos })
+                return
+            }
+        }
+        return
+    }
+    if g.setup.mode == .Relics {
+        for i in 0..g.goals.relics.len() {
+            let relic = g.goals.relics[i]
+            if relic.carried == 0 && relic.team != g.team(side) {
+                let _ = g.issue(side, Command { action: .Collect, ids: [idle[0]], target: i })
+                idle.drop_front(1)
+                if idle.is_empty() { return }
+            }
+        }
+    }
+    let easy = seat.difficulty == .Easy
+    if easy && g.tick < 330 * HZ { return }
+    let base: u64 = match style { .Rush => 5, .Raid => 4, .Fortify => 11, .Expand => 10, .Balanced => 8 }
+    let count = if easy { 3 + (g.tick - 330 * HZ) / (110 * HZ) } else { base }
+    let minimum: u64 = if easy { count } else if g.setup.mode == .Hill { 2 } else { count + std.num.min(8u64, g.armies[side].strategy.attacks) }
+    let destination = g.destination(side, force)
+    let strategy = g.armies[side].strategy
+    if strategy.attacks == 0 && g.tick > 65 * HZ && strategy.objective.is_none() && idle.len() < minimum && !easy {
+        let _ = g.issue(side, Command { action: .AttackMove, ids: [idle[0]], pos: destination })
+        g.armies[side].strategy.objective = .Some(destination)
+        return
+    }
+    if g.tick < g.armies[side].strategy.launch { return }
+    let last_push = g.tick > 600 * HZ && g.armies[side].bank.wood < 45.0 && g.armies[side].bank.ore < 350.0
+    if idle.len() < minimum && !last_push && force.target.is_none() { return }
+    if easy && idle.len() > minimum { idle.truncate(minimum) }
+    let _ = g.issue(side, Command { action: .AttackMove, ids: idle, pos: destination })
+    g.armies[side].strategy.attacks += 1
+    let wait: u64 = if easy { 100 } else if style is .Raid | .Rush { 22 } else { 38 }
+    g.armies[side].strategy.launch = g.tick + wait * HZ
+}
+
+priv fn Game.think(mut g: Game, side: u64) {
+    let seat = g.armies[side].seat
+    let force = g.assess(side)
+    g.armies[side].strategy.decide = g.tick + seat.interval()
+    // A depleted starting grove should not leave thousands of ore sitting
+    // idle while even a replacement worker is unaffordable.
+    if g.armies[side].bank.wood < 125.0 && g.armies[side].bank.ore >= 350.0 {
+        let _ = g.issue(side, Command { action: .Trade { sell: .Ore, buy: .Wood } })
+    }
+    if g.armies[side].bank.wood < 100.0 && g.armies[side].bank.crystal >= 250.0 {
+        let _ = g.issue(side, Command { action: .Trade { sell: .Crystal, buy: .Wood } })
+    }
+    g.construct(side, force)
+    g.assign_workers(side, force)
+    g.advance_age(side, force)
+    g.recruit(side, mut force)
+    g.plan_attack(side, force)
+}
+
+pub fn Game.computers(mut g: Game) {
+    // Stagger team decisions. Rotate ties so side zero has no recurring advantage.
+    let count = g.armies.len()
+    let start = (g.tick + g.setup.seed.to_u64()) % count
+    for offset in 0..count {
+        let side = (start + offset) % count
+        let army = g.armies[side]
+        if army.seat.control == .Computer && !army.eliminated && !g.raider(side) && army.strategy.decide <= g.tick {
+            g.think(side)
+            break
+        }
+    }
+}

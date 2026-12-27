@@ -1,0 +1,99 @@
+namespace ovf
+
+@derive(std.Json)
+pub struct CampaignProgress {
+    completed: u64 = 0
+    branch: u64 = 0
+    veterans: Vec<Soldier> = []
+}
+@derive(Copy, std.Json)
+pub struct Best {
+    faction: Faction
+    field: Battlefield
+    held: u64
+    tick: u64
+}
+@derive(std.Json)
+pub struct Profile {
+    options: Preferences = Preferences {}
+    version: u64 = 1
+    stories: Vec<CampaignProgress> = []
+    daily: Option<DailyBest> = .None
+    honors: Vec<Honors> = []
+    claims: Vec<u32> = []
+    mods: Vec<Expansion> = []
+    projects: Vec<Project> = []
+    records: Vec<Best> = []
+    realms: Vec<Realm> = []
+}
+
+pub fn Profile.new() -> Profile {
+    let profile = Profile { honors: Vec.filled(6,Honors {}) }
+    for _ in 0..6 { profile.stories.push(CampaignProgress {}) }
+    profile
+}
+pub fn Profile.read(json: str) -> Option<Profile> {
+    if json.len() > RECORDING_LIMIT { return .None }
+    let profile = std.json.decode<Profile>(json) ?? Profile {}
+    if !profile.options.valid() || profile.version != 1 || profile.stories.len() != 6 || profile.realms.len() > 6 || profile.records.len() > 18 { return .None }
+    if profile.honors.is_empty() { profile.honors = Vec.filled(6, Honors {}) }
+    if profile.honors.len() != 6 || profile.claims.len() > 512 { return .None }
+    for h in profile.honors { if h.wins > 10000000 { return .None } }
+    if profile.daily is .Some(best) && (!calendar_day(best.date) || best.tick > 1000000 || best.waves > best.tick) { return .None }
+    if profile.projects.len() > 8 || profile.mods.len() > 6 { return .None }
+    for m in profile.mods { if !m.valid() { return .None } }
+    for project in profile.projects { if !project.valid() { return .None } }
+    for result in profile.stories {
+        if result.completed > 4 || result.branch > 2 || result.veterans.len() > 500 { return .None }
+        for v in result.veterans { if !v.valid() { return .None } }
+    }
+    for realm in profile.realms { if !realm.valid() { return .None } }
+    .Some(profile)
+}
+
+pub fn Stories.chapter(book: Stories, faction: Faction, index: u64) -> u64 {
+    let story = book.campaigns[faction_index(faction)]
+    let name = if index == 4 { story.choice.options[1].chapter3.clone() } else { story.chapters[index].clone() }
+    book.missions.find_index({ m => m.id == name }) ?? 0
+}
+
+pub fn CampaignProgress.current(progress: CampaignProgress) -> u64 {
+    if progress.completed == 2 && progress.branch == 2 { 4 } else { std.num.min(3u64, progress.completed) }
+}
+pub fn CampaignProgress.can_advance(progress: CampaignProgress, index: u64) -> bool {
+    if progress.completed >= 4 { return false }
+    if progress.completed == 2 && progress.branch == 0 { return index == 2 || index == 4 }
+    progress.current() == index
+}
+
+pub fn Profile.record_stand(mut profile: Profile, g: Game) -> bool {
+    let faction = g.faction(0)
+    let field = g.setup.field
+    let held = g.goals.beaten
+    let tick = g.tick
+    for b in mut profile.records {
+        if b.faction == faction && b.field == field {
+            if held < b.held || (held == b.held && tick <= b.tick) { return false }
+            b.held = held
+            b.tick = tick
+            return true
+        }
+    }
+    profile.records.push(Best { faction, field, held, tick })
+    true
+}
+pub fn Profile.advance_story(mut profile: Profile, book: Stories, g: Game) -> bool {
+    if g.winner != g.team(0) || book.missions.is_empty() { return false }
+    let .Some(mission) = g.setup.mission else { return false }
+    if mission.practice || mission.province != 0 { return false }
+    let faction = g.faction(0)
+    let index = faction_index(faction)
+    for slot in 0..5 {
+        if book.missions[book.chapter(faction, slot)].id != mission.id || !profile.stories[index].can_advance(slot) { continue }
+        if slot == 2 || slot == 4 { profile.stories[index].branch = if slot == 4 { 2 } else { 1 } }
+        profile.stories[index].completed += 1
+        profile.stories[index].veterans = g.survivors()
+        return true
+    }
+    false
+}

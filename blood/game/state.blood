@@ -1,0 +1,395 @@
+namespace ovf
+
+pub const HZ: u64 = 20
+pub const DT: f64 = 0.05
+pub const NO_TEAM: u64 = 8
+pub const MAX_ORDERS: u64 = 32
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Mode { Annihilation, Hill, Relics, Survival, Stand }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Difficulty { Easy, Normal, Hard, Brutal }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Personality { Balanced, Rush, Fortify, Expand, Raid }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Controller { Player, Computer, External }
+@derive(Copy, Show, std.Json)
+pub struct Seat {
+    faction: Faction
+    team: u64
+    control: Controller = .Computer
+    difficulty: Difficulty = .Normal
+    personality: Personality = .Balanced
+    starting: u64 = 100
+    income: u64 = 100
+    ceiling: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Setup {
+    mission: Option<Mission> = .None
+    custom: Option<Land> = .None
+    addon: Option<Expansion> = .None
+    ban: Restriction = .Open
+    picks: Vec<Pick> = []
+    daily: str = ""
+    seed: u32 = 1977
+    width: u64 = 48
+    biome: Biome = .Classic
+    mode: Mode = .Annihilation
+    field: Battlefield = .Crossroads
+    seats: Vec<Seat> = []
+    age: u64 = 1
+    resources: Cost = Cost { wood: 420.0, ore: 220.0 }
+    shared_vision: bool = true
+    friendly_fire: bool = true
+    limit: u64 = 100
+    waves: u64 = 5
+    hold_ticks: u64 = 2400
+}
+
+pub fn skirmish(faction: Faction, opponent: Faction) -> Setup {
+    Setup { seats: [Seat { faction, team: 0, control: .Player }, Seat { faction: opponent, team: 1 }] }
+}
+pub fn Setup.defense(setup: Setup) -> bool { setup.mode is .Stand | .Survival }
+pub fn Setup.valid(setup: Setup) -> bool {
+    if setup.seats.len() < 2 || setup.seats.len() > 8 || setup.age < 1 || setup.age > 3
+        || setup.limit < 1 || setup.limit > 500 || setup.waves < 1 || setup.waves > 20
+        || setup.hold_ticks < 1 || setup.hold_ticks > 72000 { return false }
+    if !(setup.width == 36 || setup.width == 48 || setup.width == 64 || setup.width == 88) { return false }
+    for n in [setup.resources.wood, setup.resources.ore, setup.resources.crystal] {
+        if !n.is_finite() || n < 0.0 || n > 1.0e9 { return false }
+    }
+    let enemies = false
+    for seat in setup.seats {
+        if seat.team >= NO_TEAM || seat.starting < 50 || seat.starting > 200
+            || seat.income < 50 || seat.income > 200 || (seat.ceiling != 0 && seat.ceiling < 10) || seat.ceiling > 500 { return false }
+        if seat.team != setup.seats[0].team { enemies = true }
+    }
+    if setup.addon is .Some(addon) && (!addon.valid() || setup.seats[0].faction != addon.base
+        || setup.seats[0].control == .External || setup.mission.is_some() || setup.defense() || !setup.daily.is_empty()) { return false }
+    if setup.custom is .Some(map) {
+        if setup.mode == .Stand || map.width != setup.width || !map.custom_valid(setup.seats.len()) { return false }
+        if setup.mission is .Some(m) && (!m.practice || m.province != 0) { return false }
+    }
+    if !setup.daily.is_empty() {
+        if !calendar_day(setup.daily) || std.json.encode(setup) != std.json.encode(daily_stand(setup.daily)) { return false }
+    }
+    if setup.mode is .Stand {
+        if setup.seats.len() > 3 || setup.seats[1].team == setup.seats[0].team { return false }
+        if setup.seats.len() == 3 && setup.seats[2].team != setup.seats[0].team { return false }
+    }
+    if setup.mission is .Some(m) {
+        if setup.seats.len() != 2 || setup.width != 36 || setup.mode != .Annihilation || !m.valid()
+            || m.faction != setup.seats[0].faction || m.opponent != setup.seats[1].faction { return false }
+    }
+    enemies && setup.valid_draft()
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Task { Idle, Hold, Move, AttackMove, Attack, Gather, Work, Traverse, Relic, Capture, Deliver, Recover, Site, Hunt, Support, Enlist, Ransack, Tunnel, LoadBody, GiveBodies, Route, Raid, Salvage, Contract, BreakSpan, MendSpan }
+@derive(Copy, Eq, Show, std.Json)
+pub struct Order {
+    goods: Resource = .Wood
+    task: Task = .Idle
+    pos: Point = Point {}
+    target: u64 = 0
+}
+@derive(Copy, Eq, Show, std.Json)
+pub enum Formation { Square, Line, Wedge, Loose }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Animation { Idle, Walk, Attack, Death }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Promotion { Vanguard, Bulwark, Skirmisher, Sharpshooter, Pathfinder, Cavalier, SiegeMaster, Engineer, Medic }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Artifact { Blade, Aegis, Charm }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Shell { Normal, Fire, Root, Stone, Corpse, Flood, Beam }
+
+/// Paths run backwards so advancing a waypoint takes a pop, without moving the tail.
+@derive(std.Json)
+pub struct Route {
+    path: Vec<Point> = []
+    goal: Point = Point {}
+    reach: f64 = 0.0
+    revision: u64 = 0
+    retry: u64 = 0
+    blocked: bool = false
+}
+pub fn Route.clear(mut path: Route) {
+    path.path.clear()
+    path.retry = 0
+    path.blocked = false
+    path.revision = 0
+}
+
+@derive(std.Json)
+pub struct Entity {
+    id: u64
+    side: u64
+    faction: Faction
+    role: Role
+    stats: Stats
+    pos: Point
+    hp: f64
+    shield: f64 = 0.0
+    progress: f64 = 1.0
+    facing: u64 = 0
+    animation: Animation = .Idle
+    anim_tick: u64 = 0
+    order: Order = Order {}
+    orders: Vec<Order> = []
+    route: Route = Route {}
+    formation: Formation = .Square
+    focus: u64 = 0
+    gather_return: bool = false
+    cargo: f64 = 0.0
+    carrying: Resource = .Wood
+    train: Vec<Role> = []
+    train_time: f64 = 0.0
+    study: Option<Tech> = .None
+    study_time: f64 = 0.0
+    rally: Option<Point> = .None
+    barred: bool = false
+    linked: bool = false
+    illusion: bool = false
+    raised: bool = false
+    expires: u64 = 0
+    cooldown: u64 = 0
+    ready: u64 = 0
+    damaged: u64 = 0
+    fury: f64 = 0.0
+    chant: Option<Chant> = .None
+    chant_end: u64 = 0
+    swap_ready: u64 = 0
+    fitting: Option<Fitting> = .None
+    emplaced: u64 = 0
+    surge: u64 = 0
+    brace: u64 = 0
+    power: u64 = 0
+    ward: u64 = 0
+    slow: u64 = 0
+    root: u64 = 0
+    burning: u64 = 0
+    burner: u64 = 0
+    ammo: u64 = 0
+    shell: Shell = .Normal
+    crew: f64 = 42.0
+    charge: f64 = 0.0
+    morale: f64 = 100.0
+    retreat: u64 = 0
+    guard: f64 = 0.0
+    hidden: bool = false
+    ambush: bool = false
+    channel: u64 = 0
+    xp: f64 = 0.0
+    promotions: Vec<Promotion> = []
+    gear: Vec<Artifact> = []
+    trophies: u64 = 0
+    storage: Cost = Cost {}
+    bodies: Vec<Corpse> = []
+    destination: u64 = 0
+    depot: u64 = 0
+    profit: f64 = 0.0
+    district: Option<Specialization> = .None
+    wave: u64 = 0
+}
+
+pub fn Entity.new(id: u64, side: u64, faction: Faction, role: Role, pos: Point) -> Entity {
+    let stats = role.stats(faction)
+    if faction == .Automata && role.building() { stats.shield = 80.0 }
+    let shield_wall = role is .Melee && faction is .Automata | .Dwarves | .Tideborn
+    Entity {
+        id, side, faction, role, pos, hp: stats.hp, shield: stats.shield, stats,
+        guard: if shield_wall { 40.0 } else { 0.0 },
+        facing: if side % 2 == 0 { 1 } else { 5 }
+    }
+}
+pub fn Entity.uncrewed(e: Entity) -> bool { e.role == .Siege && e.crew <= 0.0 }
+pub fn Entity.alive(e: Entity) -> bool { e.hp > 0.0 && !e.uncrewed() }
+pub fn Entity.finished(e: Entity) -> bool { e.alive() && e.progress >= 1.0 }
+pub fn Entity.controls(e: Entity, side: u64) -> bool { e.side == side && e.alive() && !e.illusion }
+pub fn Entity.radius(e: Entity) -> f64 { e.stats.size.to_f64() * 0.5 }
+pub fn Entity.distance(e: Entity, p: Point) -> f64 {
+    if e.pos.level != p.level { return 1.0e6 }
+    if !e.role.building() { return p.distance(e.pos) }
+    let d = p.minus(e.pos)
+    let r = e.radius()
+    point(maxf(0.0, d.x.abs() - r), maxf(0.0, d.y.abs() - r)).length()
+}
+pub fn Entity.animate(mut e: Entity, animation: Animation, tick: u64) {
+    if animation != e.animation || animation == .Attack { e.anim_tick = tick }
+    e.animation = animation
+}
+pub fn Entity.assign(mut e: Entity, order: Order) {
+    e.order = order
+    e.focus = 0
+    e.gather_return = false
+    e.route.clear()
+    e.channel = 0
+    e.ambush = false
+    if order.task != .Hold { e.emplaced = 0 }
+}
+pub fn Entity.command(mut e: Entity, order: Order, queued: bool) -> bool {
+    if queued && !(e.order.task is .Idle | .Hold) {
+        if e.orders.len() >= MAX_ORDERS { return false }
+        e.orders.push(order)
+    } else {
+        e.orders.clear()
+        e.assign(order)
+    }
+    true
+}
+pub fn Entity.finish(mut e: Entity) {
+    let next = if e.orders.is_empty() { Order {} } else { e.orders[0] }
+    if !e.orders.is_empty() { e.orders.drop_front(1) }
+    e.assign(next)
+}
+pub fn Entity.rank(e: Entity) -> u64 {
+    if e.xp >= 200.0 { 3 } else if e.xp >= 100.0 { 2 } else if e.xp >= 40.0 { 1 } else { 0 }
+}
+
+@derive(std.Json)
+pub struct Score {
+    trained: u64 = 0
+    built: u64 = 0
+    killed: u64 = 0
+    lost: u64 = 0
+    destroyed: u64 = 0
+    damage: f64 = 0.0
+    gathered: Cost = Cost {}
+}
+@derive(std.Json)
+pub struct Strategy {
+    decide: u64 = 0
+    launch: u64 = 0
+    attacks: u64 = 0
+    objective: Option<Point> = .None
+    directive: Option<Order> = .None
+    until: u64 = 0
+}
+@derive(std.Json)
+pub struct Army {
+    seat: Seat
+    specialized: bool = false
+    fury: f64 = 0.0
+    bank: Cost
+    tech: Vec<Tech> = []
+    cap: u64 = 0
+    population: u64 = 0
+    reserved: u64 = 0
+    eliminated: bool = false
+    commander_ready: u64 = 0
+    score: Score = Score {}
+    strategy: Strategy = Strategy {}
+}
+pub fn Army.knows(a: Army, tech: Tech) -> bool { a.tech.contains(tech) }
+pub fn Army.age(a: Army) -> u64 { if a.knows(.Citadel) { 3 } else if a.knows(.Town) { 2 } else { 1 } }
+
+@derive(Copy, std.Json)
+pub struct Corpse { pos: Point, expires: u64, id: u64 = 0 }
+@derive(Copy, std.Json)
+pub struct Salvage { pos: Point, expires: u64, goods: Cost, id: u64 }
+@derive(Copy, std.Json)
+pub struct Hit { source: u64, target: u64, amount: f64, piercing: bool = false, ranged: bool = false }
+@derive(std.Json)
+pub struct Missile {
+    source: u64
+    from: Point
+    to: Point
+    launched: u64
+    impact: u64
+    amount: f64
+    kind: Shell = .Normal
+    fitting: Option<Fitting> = .None
+}
+@derive(Copy, std.Json)
+pub struct Relic { pos: Point, carried: u64 = 0, team: u64 = NO_TEAM }
+@derive(Copy, std.Json)
+pub struct Item { pos: Point, artifact: Artifact, taken: bool = false }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Boon { Supplies, Guard, Masons, Crews, Medics, Bulwark, Tithe, Levy, Smiths, Armorers, Harvest, LongNight, Oil }
+@derive(std.Json)
+pub struct Objectives {
+    hill: Point = Point {}
+    owner: u64 = NO_TEAM
+    capturing: u64 = NO_TEAM
+    capture: u64 = 0
+    held: u64 = 0
+    contested: bool = false
+    relics: Vec<Relic> = []
+    timers: Vec<u64> = []
+    wave: u64 = 0
+    beaten: u64 = 0
+    next_wave: u64 = 0
+    fighting: bool = false
+    leader: u64 = 0
+    boons: Vec<Boon> = []
+    offer: Vec<Boon> = []
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Effect { Hit, Bolt, Heal, Magic, Build, Trained, Research, Gather, Death, Blast, Warning, Order }
+@derive(std.Json)
+pub struct Event { kind: Effect, tick: u64, at: Point, from: Point, side: u64, id: u64 = 0 }
+pub struct Notice { tick: u64, side: u64, text: str, at: Point }
+
+/// A unit's ID stays stable even when it dies. The live list preserves spawn
+/// order. Pending blows refer to an ID, never a mutable pointer into a vector.
+pub struct Game {
+    env: Environment = Environment {}
+    cave: Caverns = Caverns {}
+    scenario: MissionState = MissionState {}
+    saplings: Vec<Sapling> = []
+    crossings: Vec<Crossing> = []
+    bridges: Vec<Bridge> = []
+    setup: Setup
+    land: Land
+    armies: Vec<Army> = []
+    entities: Vec<Entity> = []
+    live: Vec<u64> = []
+    tick: u64 = 0
+    winner: u64 = NO_TEAM
+    draw: bool = false
+    goals: Objectives = Objectives {}
+    corpses: Vec<Corpse> = []
+    salvage: Vec<Salvage> = []
+    markets: Vec<Market> = []
+    crystal_reserve: f64 = 1200.0
+    items: Vec<Item> = []
+    hits: Vec<Hit> = []
+    missiles: Vec<Missile> = []
+    alerts: Vec<Alert> = []
+    events: Vec<Event> = []
+    notices: Vec<Notice> = []
+    visible: Vec<u8>
+    explored: Vec<u8>
+    nav: Navigation
+}
+
+pub fn Game.over(g: Game) -> bool { g.draw || g.winner != NO_TEAM }
+pub fn Game.alive(g: Game, id: u64) -> bool { id > 0 && id < g.entities.len() && g.entities[id].hp > 0.0 }
+pub fn Game.team(g: Game, side: u64) -> u64 { g.armies[side].seat.team }
+pub fn Game.faction(g: Game, side: u64) -> Faction { g.armies[side].seat.faction }
+pub fn Game.allied(g: Game, a: u64, b: u64) -> bool { g.team(a) == g.team(b) }
+pub fn Game.raider(g: Game, side: u64) -> bool { g.setup.defense() && !g.allied(0, side) }
+pub fn Game.has(g: Game, side: u64, tech: Tech) -> bool { g.armies[side].knows(tech) }
+pub fn Game.first(g: Game, side: u64, role: Role) -> u64 {
+    for id in g.live {
+        let e = g.entities[id]
+        if e.side == side && e.role == role && e.alive() && !e.illusion { return id }
+    }
+    0
+}
+pub fn Game.emit(mut g: Game, kind: Effect, id: u64, to: Point) {
+    g.events.push(Event { kind, tick: g.tick, at: to, from: g.entities[id].pos, side: g.entities[id].side, id })
+}
+pub fn Game.say(mut g: Game, side: u64, at: Point, move text: str) {
+    if g.notices.len() >= 128 { g.notices.drop_front(1) }
+    g.notices.push(Notice { tick: g.tick, side, at, text })
+}
+
+@derive(Copy, std.Json)
+pub struct Sapling { pos: Point, mature: u64 }
+@derive(Copy, std.Json)
+pub struct Bridge { tile: u64, old: Terrain, expires: u64 }

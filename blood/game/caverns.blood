@@ -1,0 +1,280 @@
+namespace ovf
+
+@derive(std.Json)
+pub struct Guardian {
+    pos: Point
+    den: bool
+    hp: f64
+    cooldown: u64 = 0
+    facing: u64 = 0
+    patrol: u64 = 0
+    target: u64 = 0
+    respawn: u64 = 0
+    walk: bool = false
+}
+@derive(std.Json)
+pub struct Caverns {
+    shrine: Point = Point {}
+    village: Point = Point {}
+    den: Point = Point {}
+    owner: u64 = NO_TEAM
+    capturing: u64 = NO_TEAM
+    progress: u64 = 0
+    patron: u64 = NO_TEAM
+    loyalty: Vec<u64> = []
+    rewarded: Vec<bool> = []
+    stock: Cost = Cost { wood: 180.0, ore: 100.0, crystal: 40.0 }
+    cleared: bool = false
+    guardians: Vec<Guardian> = []
+}
+
+pub fn Caverns.new(center: Point, sides: u64) -> Caverns {
+    let shrine = center.center().on(1)
+    let den = shrine.plus(point(-5.0, 0.0))
+    let village = shrine.plus(point(5.0, 0.0))
+    Caverns {
+        shrine, village, den, loyalty: Vec.filled(sides,0u64), rewarded: Vec.filled(sides,false),
+        guardians: [
+            Guardian { pos: den.plus(point(-0.9,0.8)), den: true, hp: 110.0 },
+            Guardian { pos: den.plus(point(0.9,0.8)), den: true, hp: 110.0, patrol: 4 },
+            Guardian { pos: village.plus(point(-0.9,0.8)), den: false, hp: 140.0 }
+        ]
+    }
+}
+pub fn Caverns.patronage(mut cave: Caverns) {
+    let previous = cave.patron
+    let high: u64 = 60
+    cave.patron = NO_TEAM
+    for i in 0..cave.loyalty.len() {
+        let score = cave.loyalty[i]
+        if score > high || (score == high && (i == previous || cave.patron == NO_TEAM)) {
+            high = score
+            cave.patron = i
+        }
+    }
+}
+
+pub fn Game.can_hunt(g: Game, side: u64, index: u64) -> bool {
+    if index >= g.cave.guardians.len() { return false }
+    let guard = g.cave.guardians[index]
+    guard.hp > 0.0 && g.sees(side, guard.pos)
+        && (guard.den || g.cave.patron == NO_TEAM || !g.allied(side,g.cave.patron))
+}
+
+pub fn Game.site_command(mut g: Game, side: u64, ids: [u64], order: Command) -> Reply {
+    if g.cave.guardians.is_empty() { return .Unavailable }
+    let task: Task = match order.action {
+        .Secure => {
+            if !g.sees(side,g.cave.shrine) { return .Fog }
+            if g.cave.owner != NO_TEAM && g.allied(side, g.cave.owner) { return .Duplicate }
+            .Site
+        }
+        .Hunt => {
+            if !g.can_hunt(side,order.target) { return .NoTarget }
+            .Hunt
+        }
+        .Support | .Enlist | .Ransack => {
+            if !g.sees(side, g.cave.village) { return .Fog }
+            if order.action == .Enlist {
+                if g.cave.patron != side { return .Requires }
+                if !g.cave.stock.affords(g.unit_stats(side,.Melee).price) { return .Funds }
+                if g.armies[side].population + g.armies[side].reserved >= g.armies[side].cap { return .Supply }
+                .Enlist
+            } else if order.action == .Support {
+                if g.cave.patron == side && g.cave.rewarded[side] { return .Duplicate }
+                if g.cave.patron != side && !g.armies[side].bank.affords(cost(80.0,20.0,0.0)) { return .Funds }
+                .Support
+            } else {
+                if g.cave.patron != NO_TEAM && g.allied(side, g.cave.patron) { return .NoTarget }
+                .Ransack
+            }
+        }
+        _ => return .Invalid
+    }
+    let issued = false
+    for id in ids {
+        let e = g.entities[id]
+        if e.role.building() || e.pos.level != 1 || (task is .Ransack | .Hunt && e.stats.damage == 0.0) { continue }
+        if g.entities[id].command(Order { task, target: order.target }, order.queued) { issued = true }
+        if issued && task is .Support | .Enlist { break }
+    }
+    if issued { .Ok } else { .SelectUnit }
+}
+
+priv fn Game.hunt(mut g: Game, id: u64, index: u64) {
+    let side = g.entities[id].side
+    if !g.can_hunt(side,index) { g.entities[id].finish(); return }
+    let target = g.cave.guardians[index].pos
+    let origin = g.entities[id].pos
+    let range = g.range(id)
+    if origin.distance(target) > range || !g.land.line_of_sight(origin,target) {
+        let _ = g.approach(id, target, if g.land.line_of_sight(origin,target) { maxf(0.25, range-0.1) } else { 0.7 })
+        return
+    }
+    if g.entities[id].cooldown > g.tick { return }
+    let amount = g.damage(id)
+    let delay = (g.entities[id].stats.cooldown * HZ.to_f64()).round().to_u64()
+    g.entities[id].cooldown = g.tick + delay
+    g.entities[id].facing = facing(target.minus(origin))
+    g.entities[id].animate(.Attack, g.tick)
+    g.emit(if range > 2.2 { .Bolt } else { .Hit }, id, target)
+    let creature = g.cave.guardians[index]
+    let den = creature.den
+    let hp = maxf(0.0, creature.hp - amount)
+    g.cave.guardians[index].hp = hp
+    if hp > 0.0 { return }
+    g.cave.guardians[index].respawn = g.tick + (if den { 90 } else { 45 }) * HZ
+    g.entities[id].xp = minf(300.0,g.entities[id].xp+18.0)
+    if !den {
+        let owner = g.cave.patron
+        if owner != NO_TEAM {
+            g.cave.loyalty[owner] = std.num.max(g.cave.loyalty[owner], 30u64)-30
+            g.cave.patronage()
+        }
+    } else if !g.cave.cleared && g.cave.guardians[0].hp <= 0.0 && g.cave.guardians[1].hp <= 0.0 {
+        g.cave.cleared = true
+        g.armies[side].bank.add(cost(180.0,100.0,40.0))
+        g.say(side, target, "Monster den cleared    +180 wood    +100 ore    +40 crystal")
+        g.items.push(Item { pos: target, artifact: .Aegis })
+    }
+}
+
+priv fn Game.withdraw_village(mut g: Game, side: u64, bundle: Cost) {
+    for resource in [Resource.Wood,.Ore,.Crystal] {
+        let amount = minf(g.cave.stock.amount(resource), bundle.amount(resource))
+        g.cave.stock.credit(resource, -amount)
+        g.armies[side].bank.credit(resource, amount)
+    }
+}
+
+pub fn Game.site_step(mut g: Game, id: u64, order: Order) {
+    let side = g.entities[id].side
+    let at = g.entities[id].pos
+    if at.level != 1 || g.cave.guardians.is_empty() { g.entities[id].finish(); return }
+    if order.task == .Hunt { g.hunt(id, order.target); return }
+    if order.task == .Site {
+        if g.cave.owner != NO_TEAM && g.allied(side, g.cave.owner) { g.entities[id].finish(); return }
+        let shrine = g.cave.shrine
+        let _ = g.approach(id, shrine, 2.1)
+        return
+    }
+    if order.task == .Ransack && g.can_hunt(side,2) { g.hunt(id,2); return }
+    let village = g.cave.village
+    if !g.sees(side,village) { g.entities[id].finish(); return }
+    if g.approach(id, village, 2.1) != .Arrived { return }
+    if order.task == .Support {
+        if g.cave.patron == side {
+            if !g.cave.rewarded[side] {
+                g.withdraw_village(side, cost(40.0,30.0,10.0))
+                g.cave.rewarded[side] = true
+                g.say(side, village, "The villagers sent a supply bundle.")
+            }
+        } else {
+            let request = cost(80.0,20.0,0.0)
+            if g.armies[side].bank.pay(request) {
+                g.cave.stock.add(request)
+                g.cave.loyalty[side] = std.num.min(100u64,g.cave.loyalty[side] + 60)
+                g.cave.patronage()
+                g.say(side, village, "Supplies delivered. Village loyalty increased.")
+            }
+        }
+    } else if order.task == .Enlist && g.cave.patron == side && g.armies[side].population + g.armies[side].reserved < g.armies[side].cap {
+        let price = g.unit_stats(side,.Melee).price
+        if g.open_near(side,village.plus(point(1.7,0.0)),0) is .Some(pos) && g.cave.stock.pay(price) {
+            let recruit = g.spawn(side, .Melee, pos)
+            g.armies[side].population += 1
+            g.emit(.Trained, recruit, pos)
+            g.say(side, village, "A village defender joined your army.")
+        }
+    } else if order.task == .Ransack && g.cave.guardians[2].hp == 0.0
+        && (g.cave.patron == NO_TEAM || !g.allied(side,g.cave.patron)) {
+        g.withdraw_village(side, cost(20.0,15.0,5.0))
+        for i in 0..g.armies.len() {
+            if i == side || i == g.cave.patron { g.cave.loyalty[i] = std.num.max(30u64,g.cave.loyalty[i])-30 }
+        }
+        g.cave.patronage()
+    }
+    g.entities[id].finish()
+}
+
+priv fn Game.shrine_step(mut g: Game) {
+    let shrine = g.cave.shrine
+    let capture = NO_TEAM
+    let teams: u8 = 0
+    for id in g.live {
+        let e = g.entities[id]
+        if e.pos.level != 1 || e.illusion || !e.alive() || e.role.building() || e.pos.distance(shrine) > 2.4
+            || !g.land.line_of_sight(e.pos, shrine) { continue }
+        teams = teams | bit(g.team(e.side))
+        if e.order.task == .Site { capture = std.num.min(capture, e.side) }
+    }
+    if capture == NO_TEAM || teams != bit(g.team(capture)) || (g.cave.owner != NO_TEAM && g.allied(capture,g.cave.owner)) {
+        g.cave.progress = 0
+        g.cave.capturing = NO_TEAM
+        return
+    }
+    if g.cave.capturing == NO_TEAM || !g.allied(capture,g.cave.capturing) { g.cave.capturing = capture; g.cave.progress = 0 }
+    g.cave.progress += 1
+    if g.cave.progress >= 10 * HZ {
+        g.cave.owner = g.cave.capturing
+        g.cave.progress = 0
+        g.cave.capturing = NO_TEAM
+        g.say(capture, shrine, "Relic secured. Nearby allies gain 12% damage.")
+    }
+}
+
+priv fn Game.guardian_step(mut g: Game, i: u64) {
+    let den = g.cave.guardians[i].den
+    let home = if den { g.cave.den } else { g.cave.village }
+    if g.cave.guardians[i].hp <= 0.0 {
+        if g.tick < g.cave.guardians[i].respawn { return }
+        g.cave.guardians[i] = Guardian { den, pos: home.plus(point(0.0,0.8)), hp: if den { 110.0 } else { 140.0 } }
+        return
+    }
+    let beast = g.cave.guardians[i]
+    let at = beast.pos
+    let goal = home.plus(direction(beast.patrol*4).scale(1.6))
+    let target: u64 = 0
+    let nearest = if den { 6.0 } else { 5.0 }
+    let reach = if den { 1.4 } else { 1.5 }
+    for id in g.live {
+        let unit = g.entities[id]
+        if unit.pos.level != 1 || !unit.alive() || unit.illusion || unit.pos.distance(home) > (if den { 8.0 } else { 6.0 }) { continue }
+        let d = at.distance(unit.pos)
+        if d > nearest || !g.land.line_of_sight(at,unit.pos) { continue }
+        if !den {
+            if g.cave.patron != NO_TEAM && g.allied(unit.side,g.cave.patron) { continue }
+            if g.cave.patron == NO_TEAM && unit.order.task != .Ransack && !(unit.order.task == .Hunt && unit.order.target == i) { continue }
+        }
+        target = id
+        goal = unit.pos
+        nearest = d
+    }
+    g.cave.guardians[i].target = target
+    g.cave.guardians[i].walk = false
+    let delta = goal.minus(at)
+    let distance = delta.length()
+    if target > 0 && distance <= reach {
+        if g.cave.guardians[i].cooldown <= g.tick {
+            let amount = if den { 10.0 } else { 12.0 }
+            g.hits.push(Hit { source: target, target, amount: maxf(1.0,amount-g.armor(target)) })
+            g.cave.guardians[i].cooldown = g.tick + (if den { 26 } else { 23 })
+            g.emit(.Hit,target,goal)
+        }
+    } else if distance <= 0.26 { g.cave.guardians[i].patrol = (g.cave.guardians[i].patrol+1)%8 }
+    else {
+        let direction = delta.normal()
+        g.cave.guardians[i].facing = facing(direction)
+        let next = at.plus(direction.scale(1.9 * DT))
+        if g.land.terrain(next).walkable() && g.nav.footprints[next.tile(g.land.width)] == 0 {
+            g.cave.guardians[i].pos = next
+            g.cave.guardians[i].walk = true
+        } else if target == 0 { g.cave.guardians[i].patrol = (g.cave.guardians[i].patrol+1)%8 }
+    }
+}
+
+pub fn Game.neutrals(mut g: Game) {
+    if g.cave.guardians.is_empty() { return }
+    for i in 0..g.cave.guardians.len() { g.guardian_step(i) }
+    g.shrine_step()
+}

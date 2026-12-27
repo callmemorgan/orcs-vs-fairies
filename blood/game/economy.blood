@@ -1,0 +1,203 @@
+namespace ovf
+
+pub fn Game.drop_off(g: Game, side: u64, pos: Point) -> u64 {
+    let best = 1.0e10
+    let selected: u64 = 0
+    for id in g.live {
+        let building = g.entities[id]
+        if building.side != side || building.role == .Warehouse || !building.role.drop_off() || !building.finished() { continue }
+        let d = building.pos.distance2(pos)
+        if d < best { selected = id; best = d }
+    }
+    selected
+}
+
+pub fn Game.work_site(mut g: Game, id: u64, target: u64) {
+    let side = g.entities[id].side
+    let engineer = g.entities[id].role == .Engineer
+    if !g.alive(target) || !g.allied(side, g.entities[target].side)
+        || !(g.entities[target].role.building() || (engineer && g.entities[target].role == .Siege)) {
+        g.entities[id].finish()
+        return
+    }
+    let pos = g.entities[target].pos
+    let radius = g.entities[target].radius()
+    if g.entities[target].distance(g.entities[id].pos) > 1.14 {
+        // Walk to the nearest face of the footprint, including along corners.
+        let delta = g.entities[id].pos.minus(pos)
+        let face = pos.plus(point(clamp(delta.x, -radius, radius), clamp(delta.y, -radius, radius)))
+        let _ = g.approach(id, face, 1.08)
+        return
+    }
+    let center = g.entities[id].pos
+    let max_hp = g.entities[target].stats.hp
+    g.entities[id].facing = facing(pos.minus(center))
+    if g.entities[target].progress < 1.0 {
+        let step = minf(1.0 - g.entities[target].progress, DT / g.entities[target].stats.seconds)
+        g.entities[target].progress += step
+        g.entities[target].hp = minf(max_hp, g.entities[target].hp + step * max_hp * 0.9)
+        if g.entities[target].progress > 1.0 - 1.0e-9 {
+            g.entities[target].progress = 1.0
+            let owner = g.entities[target].side
+            let role = g.entities[target].role
+            g.armies[owner].score.built += 1
+            if role == .Gate { g.rebuild_paths() }
+            if role == .Mine { g.extend_mine(target) }
+            g.census()
+            g.emit(.Build, target, pos)
+            g.say(owner, pos, "${g.unit_name(owner,role)} complete")
+        }
+    } else if g.entities[target].hp < max_hp - 0.0001 && g.armies[side].bank.wood > 0.0 {
+        let amount = minf(minf(max_hp - g.entities[target].hp, DT * (if engineer { 32.0 } else { 18.0 })), g.armies[side].bank.wood * 10.0)
+        g.armies[side].bank.wood = maxf(0.0, g.armies[side].bank.wood - amount * 0.1)
+        g.entities[target].hp += amount
+    } else {
+        g.entities[id].finish()
+        if !engineer && g.entities[id].order.task == .Idle && g.entities[target].role.drop_off() {
+            if g.nearest_deposit(side, pos, .None, 8.0) is .Some(node) {
+                g.entities[id].assign(Order { task: .Gather, target: node })
+            }
+        }
+        return
+    }
+    if g.entities[id].animation != .Attack { g.entities[id].animate(.Attack, g.tick) }
+}
+
+priv fn Game.extend_mine(mut g: Game, id: u64) {
+    let pos = g.entities[id].pos
+    for i in 0..g.land.nodes.len() {
+        let node = g.land.nodes[i]
+        if node.kind == .Ore && node.amount == 0.0 && node.pos.distance(pos) <= 5.0 {
+            g.land.nodes[i].amount = 800.0
+            g.rebuild_paths()
+            return
+        }
+    }
+}
+
+priv fn Game.return_cargo(mut g: Game, id: u64) {
+    let side = g.entities[id].side
+    let pos = g.entities[id].pos
+    let depot = g.entities[id].depot
+    if !g.storage_site(id, depot) || g.entities[depot].storage.total() + g.entities[id].cargo * (g.armies[side].seat.income.to_f64()/100.0) > 900.0 {
+        depot = g.drop_off(side, pos)
+    }
+    if depot == 0 { g.entities[id].finish(); return }
+    let end = g.entities[depot].pos
+    if g.entities[depot].distance(pos) > 1.04 {
+        let r = g.entities[depot].radius()
+        let d = pos.minus(end)
+        let goal = end.plus(point(clamp(d.x, -r, r), clamp(d.y, -r, r)))
+        let _ = g.approach(id, goal, 1.0)
+        return
+    }
+    let kind = g.entities[id].carrying
+    let amount = g.entities[id].cargo * (g.armies[side].seat.income.to_f64()/100.0)
+    if g.entities[depot].role == .Warehouse { g.entities[depot].storage.credit(kind, amount) }
+    else { g.armies[side].bank.credit(kind, amount) }
+    g.armies[side].score.gathered.credit(kind, amount)
+    g.entities[id].cargo = 0.0
+    g.entities[id].gather_return = false
+    g.entities[id].route.clear()
+    g.emit(.Gather, id, end)
+}
+
+pub fn Game.gather(mut g: Game, id: u64, index: u64) {
+    let side = g.entities[id].side
+    let pos = g.entities[id].pos
+    if index >= g.land.nodes.len() || g.land.nodes[index].pos.level != pos.level {
+        g.entities[id].finish()
+        return
+    }
+    let node = g.land.nodes[index]
+    let load = g.entities[id].cargo
+    if load >= 18.0 || (load > 0.0 && (node.amount <= 0.0 || node.kind != g.entities[id].carrying)) {
+        g.entities[id].gather_return = true
+    }
+    if g.entities[id].gather_return { g.return_cargo(id); return }
+    if node.amount <= 0.0 {
+        if g.entities[id].orders.is_empty() {
+            if g.nearest_deposit(side, pos, .Some(node.kind), 200.0) is .Some(next) {
+                g.entities[id].assign(Order { task: .Gather, target: next })
+                return
+            }
+        }
+        g.entities[id].finish()
+        return
+    }
+    if pos.distance(node.pos) > 1.14 {
+        let _ = g.approach(id, node.pos, 1.1)
+        return
+    }
+    let rate: f64 = 2.28
+    if node.kind == .Ore && g.district(side,node.pos) == .Some(.Mining) { rate *= 1.3 }
+    if g.has(side, .Harvest) { rate *= 1.3 }
+    if node.kind == .Crystal {
+        rate *= 0.6
+        for other in g.live {
+            let depot = g.entities[other]
+            if depot.side == side && depot.role == .Extractor && depot.finished() && depot.pos.distance2(node.pos) <= 64.0 {
+                rate *= if depot.power > g.tick { 1.9 } else { 1.15 }
+                break
+            }
+        }
+    }
+    let amount = minf(node.amount, minf(18.0 - load, DT * rate))
+    g.land.nodes[index].amount -= amount
+    g.entities[id].cargo += amount
+    g.entities[id].carrying = node.kind
+    g.entities[id].facing = facing(node.pos.minus(pos))
+    if g.entities[id].animation != .Attack { g.entities[id].animate(.Attack, g.tick) }
+    if g.land.nodes[index].amount <= 0.0 { g.rebuild_paths() }
+}
+
+pub fn Game.learn(mut g: Game, side: u64, tech: Tech) {
+    if !g.has(side, tech) { g.armies[side].tech.push(tech) }
+}
+
+pub fn Game.produce(mut g: Game, id: u64) {
+    if !g.entities[id].finished() { return }
+    let side = g.entities[id].side
+    let origin = g.entities[id].pos
+    if g.entities[id].study is .Some(tech) {
+        let details = g.study(side,tech)
+        let boost = if g.district(side,origin) == .Some(.Research) { 1.35 } else { 1.0 }
+        g.entities[id].study_time += DT * boost
+        if g.entities[id].study_time + 0.000001 >= details.seconds {
+            g.entities[id].study = .None
+            g.entities[id].study_time = 0.0
+            if g.has(side, tech) { g.armies[side].bank.add(details.price) }
+            else {
+                g.learn(side, tech)
+                g.say(side, origin, "${g.tech_name(side,tech)} complete")
+                g.emit(.Research, id, origin)
+            }
+        }
+    }
+    if g.entities[id].train.is_empty() || g.armies[side].population >= g.armies[side].cap { return }
+    let role = g.entities[id].train[0]
+    let duration = g.unit_stats(side,role).seconds
+    let boost = if g.district(side,origin) == .Some(.Military) { 1.3 } else { 1.0 }
+    g.entities[id].train_time += DT * boost
+    if g.entities[id].train_time + 0.000001 < duration { return }
+    let rally = g.entities[id].rally
+    let dir = if rally is .Some(p) { p.minus(origin).normal() } else { point(0.0, if origin.y < g.land.center().y { 1.0 } else { -1.0 }) }
+    let spawn_at = origin.plus(dir.scale(g.entities[id].radius() + 1.0))
+    let .Some(at) = g.open_near(side, spawn_at, 0) else { return }
+    g.entities[id].train.drop_front(1)
+    g.entities[id].train_time = 0.0
+    let unit = g.spawn(side, role, at)
+    g.armies[side].reserved -= 1
+    g.armies[side].population += 1
+    g.armies[side].score.trained += 1
+    if rally is .Some(p) {
+        let order = Order { task: .Move, pos: p }
+        if role == .Worker {
+            if g.nearest_deposit(side, p, .None, 1.3) is .Some(index) {
+                order = Order { task: .Gather, target: index }
+            }
+        }
+        g.entities[unit].assign(order)
+    }
+    g.emit(.Trained, unit, at)
+}

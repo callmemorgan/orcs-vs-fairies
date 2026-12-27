@@ -1,0 +1,196 @@
+namespace ovf
+
+/// Public data for the terminal protocol. Only the controlled army receives
+/// orders, rally destinations, production queues, research and cooldowns.
+pub const ALL_ROLES: [Role; 27] = [
+    .Worker, .Melee, .Ranged, .Special, .Cavalry, .Spear, .Siege, .Commander, .Engineer, .Wagon, .Caravan,
+    .Hq, .Depot, .Barracks, .Tower, .Wall, .Gate, .Beacon, .Barricade, .Warehouse, .Extractor, .Mine,
+    .Standard, .Grove, .Tunnel, .Outpost, .Relay
+]
+pub fn Role.id(r: Role) -> str { std.text.ascii_lower_str("$r".replace("Role.", "")) }
+
+pub fn Tech.id(t: Tech) -> str {
+    match t {
+        .Town => "town-age", .Citadel => "citadel-age", .Weapons => "forged-weapons",
+        .Armor => "tempered-armor", .Veteran => "veteran-arms", .Bows => "core:ranged-arms",
+        .Barding => "core:cavalry-barding", .Gears => "core:siege-gears", .Focus => "core:ranged-focus",
+        .Mobility => "core:ranged-mobility", .Braced => "core:braced-pikes", .Drill => "core:pike-drill",
+        .Masonry => "core:masonry", .Crews => "core:tower-crews", .Harvest => "worker-harvest",
+        .Courier => "worker-speed", .Mastery => "faction-mastery"
+    }
+}
+
+@derive(std.Json)
+pub struct UnitInfo {
+    name: str, cost: Cost, age: u64, size: u64, hp: f64, armor: f64, range: f64, damage: f64,
+    sight: f64, speed: f64, trainTime: f64, ability: Option<str> = .None
+}
+@derive(std.Json)
+pub struct UpgradeInfo {
+    name: str, building: str, cost: Cost, age: u64, researchTime: f64, r#requires: Vec<str> = []
+}
+@derive(std.Json)
+pub struct ArmyInfo {
+    id: str, units: Map<str,UnitInfo> = Map.new(), buildings: Map<str,UnitInfo> = Map.new(),
+    ai: Map<str,u64> = Map.new()
+}
+@derive(std.Json)
+pub struct ContentInfo { faction: ArmyInfo, upgrades: Map<str,UpgradeInfo> = Map.new() }
+
+priv fn info(g: Game,side: u64) -> ContentInfo {
+    let f = g.faction(side)
+    let data = ContentInfo { faction: ArmyInfo { id: f.id() } }
+    data.faction.ai.insert("armySize", 10)
+    for role in ALL_ROLES {
+        if !role.available(f) { continue }
+        let d = g.unit_stats(side,role)
+        let unit = UnitInfo {
+            name: g.unit_name(side,role), cost: d.price, age: d.age, size: d.size, trainTime: d.seconds,
+            hp: d.hp, armor: d.armor, range: d.reach, damage: d.damage, speed: d.speed, sight: d.sight
+        }
+        if role.building() { data.faction.buildings.insert(role.id(), move unit) }
+        else {
+            let name = if g.healing(side,role) > 0.0 { "Healing light" } else { Entity.new(1, 0, f, role, Point {}).ability() }
+            if !name.is_empty() {
+                unit.ability = .Some(if name == "Emplace" { "entrench" } else if name == "War Cry" { "momentum" } else { name.clone() })
+            }
+            data.faction.units.insert(role.id(), move unit)
+        }
+    }
+    for t in TECHNOLOGIES {
+        let d = g.study(side,t)
+        let tech = UpgradeInfo { name: g.tech_name(side,t), cost: d.price, age: d.age, building: d.building.id(), researchTime: d.seconds }
+        if d.previous is .Some(prior) { tech.r#requires.push(prior.id()) }
+        data.upgrades.insert(t.id(), move tech)
+    }
+    data
+}
+
+@derive(std.Json)
+pub struct AgentResult {
+    side: u64, tick: u64, time: f64, finished: bool, draw: bool,
+    winner: Option<u64> = .None, winningTeam: Option<u64> = .None, outcome: Option<str> = .None
+}
+@derive(std.Json)
+pub struct MapView {
+    width: u64, height: u64, size: str, seed: u32, starts: Vec<Point>, terrain: Vec<Option<str>> = []
+}
+@derive(std.Json)
+pub struct OrderView {
+    @std.Json(rename: "type") kind: str, x: f64, y: f64, target: u64
+}
+@derive(std.Json)
+pub struct UnitView {
+    id: u64, side: u64, role: str, kind: str, x: f64, y: f64, level: u64,
+    hp: f64, maxHp: f64, shield: f64, progress: f64, raised: bool,
+    illusion: bool = false, gateBarred: bool = false, order: Option<OrderView> = .None,
+    queue: Vec<str> = [], rally: Option<Point> = .None, research: Option<str> = .None,
+    researchProgress: f64 = 0.0, abilityReadyAt: Option<f64> = .None, entrenchedAt: Option<f64> = .None
+}
+@derive(std.Json)
+pub struct PlayerView {
+    faction: str, side: u64, wood: f64, ore: f64, crystal: f64, population: u64, cap: u64,
+    reserved: u64, upgrades: Vec<str> = []
+}
+@derive(std.Json)
+pub struct ResourceView {
+    id: u64, kind: str, x: f64, y: f64, level: u64, amount: f64, maxAmount: f64, lastSeen: f64, visible: bool
+}
+@derive(std.Json)
+pub struct Opponent { side: u64, faction: str, teamId: u64 }
+@derive(std.Json)
+pub struct Observation {
+    opponent: Opponent
+    version: u64 = 1, tick: u64, time: f64, side: u64, teamId: u64, player: PlayerView,
+    entities: Vec<UnitView> = [], resources: Vec<ResourceView> = [], map: MapView,
+    visible: Vec<u64> = [], explored: Vec<u64> = [], content: ContentInfo, result: AgentResult
+}
+
+pub fn Game.agent_result(g: Game, side: u64) -> AgentResult {
+    let win = g.winner == g.team(side)
+    let result = AgentResult { side, tick: g.tick, time: DT * g.tick.to_f64(), finished: g.over(), draw: g.draw }
+    if g.over() {
+        result.outcome = .Some(if g.draw { "draw" } else if win { "win" } else { "loss" })
+        if !g.draw {
+            result.winningTeam = .Some(g.winner)
+            result.winner = g.armies.find_index({ a => a.seat.team == g.winner })
+        }
+    }
+    result
+}
+
+priv fn Entity.public_view(e: Entity, side: u64) -> UnitView {
+    let own = e.side == side && !e.uncrewed()
+    let disguise = !own && e.illusion
+    let maximum = if disguise { e.role.stats(e.faction).hp } else { e.stats.hp }
+    let v = UnitView {
+        id: e.id, side: e.side, role: e.role.id(), kind: if e.role.building() { "building" } else { "unit" },
+        x: e.pos.x, y: e.pos.y, level: e.pos.level, hp: if disguise { e.hp / e.stats.hp * maximum } else { e.hp },
+        maxHp: maximum, shield: e.shield, progress: e.progress, raised: e.raised, illusion: own && e.illusion
+    }
+    if own {
+        let t = e.order.task
+        let kind = match t {
+            .Work => "build", .AttackMove => "attackMove", _ => std.text.ascii_lower_str("$t".replace("Task.", ""))
+        }
+        v.order = .Some(OrderView { kind, x: e.order.pos.x, y: e.order.pos.y, target: e.order.target })
+        v.gateBarred = e.barred
+        for role in e.train { v.queue.push(role.id()) }
+        v.rally = e.rally
+        v.abilityReadyAt = .Some(e.ready.to_f64() * DT)
+        if e.emplaced != 0 { v.entrenchedAt = .Some(e.emplaced.to_f64() * DT) }
+        if e.study is .Some(t) { v.research = .Some(t.id()); v.researchProgress = e.study_time / t.details().seconds }
+    }
+    v
+}
+
+pub struct ObservationMemory { nodes: Vec<Option<ResourceView>> = [] }
+
+pub fn ObservationMemory.update(mut memory: ObservationMemory, g: Game, side: u64) {
+    while memory.nodes.len() < g.land.nodes.len() { memory.nodes.push(.None) }
+    for i in 0..g.land.nodes.len() {
+        let node = g.land.nodes[i]
+        if g.sees(side, node.pos) {
+            memory.nodes[i] = .Some(ResourceView {
+                id: i, x: node.pos.x, y: node.pos.y, level: node.pos.level,
+                kind: std.text.ascii_lower_str(node.kind.name()), amount: node.amount, maxAmount: node.maximum,
+                lastSeen: g.tick.to_f64() * DT, visible: true
+            })
+        } else if memory.nodes[i] is .Some(old) && old.visible {
+            let hidden = old.clone()
+            hidden.visible = false
+            memory.nodes[i] = .Some(move hidden)
+        }
+    }
+}
+
+pub fn Game.observe(g: Game, side: u64, memory: ObservationMemory) -> Observation {
+    let a = g.armies[side]
+    let f = a.seat.faction
+    let w = g.land.width
+    let size = match w { 36 => "small", 48 => "medium", 64 => "large", _ => "huge" }
+    let map = MapView { width: w, height: w, size, seed: g.setup.seed, starts: g.land.starts.clone() }
+    let player = PlayerView {
+        faction: f.id(), side, wood: a.bank.wood, ore: a.bank.ore, crystal: a.bank.crystal,
+        population: a.population, cap: a.cap, reserved: a.reserved
+    }
+    for upgrade in a.tech { player.upgrades.push(upgrade.id()) }
+    let rival = g.armies.find_index({ army => army.seat.team != a.seat.team }) ?? side
+    let obs = Observation {
+        opponent: Opponent { side: rival, faction:g.faction(rival).id(), teamId:g.team(rival) },
+        tick: g.tick, time: g.tick.to_f64() * DT, side, teamId: a.seat.team,
+        player, map, content: info(g,side), result: g.agent_result(side)
+    }
+    for id in g.live { if g.observes(side, id) { obs.entities.push(g.entities[id].public_view(side)) } }
+    let mask = bit(side)
+    for i in 0..g.land.ground.len() {
+        if g.visible[i] & mask != 0 { obs.visible.push(i) }
+        if g.explored[i] & mask != 0 {
+            obs.explored.push(i)
+            let terrain = g.land.ground[i]
+            obs.map.terrain.push(.Some(std.text.ascii_lower_str("$terrain".replace("Terrain.", ""))))
+        } else { obs.map.terrain.push(.None) }
+    }
+    for entry in memory.nodes { if entry is .Some(node) { obs.resources.push(node.clone()) } }
+    obs
+}

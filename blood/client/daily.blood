@@ -1,0 +1,21 @@
+namespace ovf
+
+pub fn draw_daily(app: Client, mut c: Canvas) {
+    let s = daily_stand(app.today)
+    let r = dialog(mut c, "Daily Last Stand", 749.0, 493.0)
+    let center = r.center().x
+    c.f.label("${app.today}   •   ${s.field.title()}    •    Seed ${s.seed}",center,r.y+98.0,18.0,GOLD,5,r.w-52.0)
+    for i in 0..2 {
+        let f = s.seats[i].faction
+        let x = center + if i == 0 { -157.0 } else { 157.0 }
+        c.f.image(f.portrait(),rect(x-53.0,r.y+132.0,106.0,148.0),1.0)
+        c.f.label(f.title(),x,r.y+308.0,24.0,IVORY,6,245.0)
+    }
+    c.f.label("vs",center,r.y+212.0,34.0,GOLD,6,85.0)
+    let best = if app.profile.daily is .Some(last) && last.date == app.today {
+        "Today's best    ${last.waves} waves    •    ${clock_text(last.tick)}"
+    } else { "The same armies and battlefield for everyone playing today." }
+    c.f.label(best,center,r.y+361.0,16.0,MUTED,4,r.w-52.0)
+    c.button(rect(center-255.0,r.bottom()-83.0,184.0,48.0),"Back",.Close,false)
+    c.button(rect(center-49.0,r.bottom()-83.0,304.0,48.0),"Play today's challenge",.PlayDaily,true)
+}

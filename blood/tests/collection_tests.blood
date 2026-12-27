@@ -1,0 +1,53 @@
+namespace ovf
+
+test "local cosmetics unlock per faction and leave rules and recordings unchanged" {
+    let app = Client.new(1)
+    app.click(.Honors)
+    app.equip(.Portrait)
+    assert !app.profile.honors[0].portrait
+    for n in 1..=5 {
+        app.setup.seed = n.to_u32()
+        app.start()
+        app.session.game.winner = 0
+        app.after_step()
+        assert app.profile.honors[0].wins == n
+        app.award()
+        assert app.profile.honors[0].wins == n
+        let hash = app.session.game.checksum()
+        app.click(.Honors)
+        for slot in INSIGNIA {
+            if slot.required() == n { app.equip(slot) }
+            assert app.appearance(0).equipped(slot) == (slot.required() <= n)
+            assert !app.appearance(1).equipped(slot)
+        }
+        assert hash == app.session.game.checksum()
+    }
+    let viewer = Client.new(2)
+    assert viewer.load_profile(std.json.encode(app.profile))
+    assert viewer.appearance(0).equipped(.Banner)
+    assert viewer.appearance(0).equipped(.Seal)
+    assert viewer.appearance(0).equipped(.Portrait)
+    viewer.setup.seats[0].control = .Computer
+    viewer.start()
+    viewer.session.game.winner = 0
+    viewer.after_step()
+    assert viewer.profile.honors[0].wins == 5
+}
+
+test "settlement alarms are visible to their owner and survive the short hit animation" {
+    let app = Client.new(1)
+    app.start()
+    app.session.game.tick = 60
+    app.session.game.hits.push(Hit { source: 14, target: 1, amount: 10.0 })
+    app.session.game.resolve_hits()
+    assert app.session.game.recent_alert(1).is_none()
+    assert app.session.game.recent_alert(0).is_some()
+    app.session.game.warn(1,.Attack,app.session.game.entities[1].pos)
+    assert app.session.game.alerts.len() == 1
+    for _ in 0..40 { app.session.step() }
+    app.camera.focus = point(17.5,17.5)
+    app.click(.Alert)
+    assert app.camera.focus == app.session.game.entities[1].pos
+    app.session.game.tick += 45*HZ
+    assert app.session.game.recent_alert(0).is_none()
+}

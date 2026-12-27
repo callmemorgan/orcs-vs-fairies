@@ -1,0 +1,318 @@
+namespace ovf
+
+priv struct Choice {
+    title: str
+    hint: str
+    image: str = ""
+    unit: Option<Role> = .None
+    click: Click
+    key: u64 = 0
+    price: Cost = Cost {}
+    seconds: f64 = 0.0
+    disabled: str = ""
+}
+
+priv fn option(title: str, key: u64, click: Click, hint: str) -> Choice {
+    Choice { title: title.clone(), key, click, hint: hint.clone() }
+}
+pub fn Role.hint(role: Role) -> str {
+    match role {
+        .Worker => "Harvest wood, ore and crystal. Construct and repair buildings."
+        .Melee => "Armored front line. Keep fragile troops behind them."
+        .Ranged => "Attack from a distance. Vulnerable to cavalry."
+        .Special => "Use your faction's signature ability with Q."
+        .Cavalry => "Fast raiders. Charge archers and avoid braced pikes."
+        .Spear => "Long pikes deal triple damage to cavalry."
+        .Siege => "Bombard buildings for quadruple damage. Protect the crew."
+        .Commander => "One commander per army. Aim a powerful ability with Q."
+        .Engineer => "Repair siege engines or build temporary bridges and barricades."
+        .Hq => "Train workers, receive cargo and support 12 population."
+        .Depot => "Workers unload nearby. Adds 10 population capacity."
+        .Barracks => "Train your army and research military technology."
+        .Tower => "Fire on enemies in range. Automata towers need a linked power relay or headquarters."
+        .Wall => "Drag a line up to 24 tiles long. Each segment costs the amount shown."
+        .Gate => "Allies can cross a finished gate. Replaces your finished walls."
+        .Beacon => "Extends sight when linked to a headquarters or another beacon within 12 tiles."
+        .Barricade => "Raise a temporary obstacle within five tiles. Lasts one minute."
+        .Grove => "Conceal nearby troops until they attack or are discovered."
+        .Outpost => "Heal raised troops and sustain their lifetimes in the area."
+        .Relay => "Link nearby buildings to the power grid. Extends power eight tiles."
+        .Standard => "Spend two trophies to increase damage and morale nearby."
+        .Tunnel => "Transfer nearby troops to a second tunnel."
+        .Warehouse => "Holds 900 local resources. Right-click here with workers to assign them, then send a caravan."
+        .Extractor => "Gather crystal faster nearby. Overcharge for a riskier boost."
+        .Mine => "Restore 800 ore to a depleted deposit within five tiles."
+        .Wagon => "Carry fallen soldiers to a Gravecaller."
+        .Caravan => "Right-click a warehouse to ship its goods home or a depot for a repeating trade route."
+    }
+}
+
+priv fn recruitment(g: Game, side: u64, id: u64, role: Role, key: u64) -> Choice {
+    let faction = g.faction(side)
+    let d = g.unit_stats(side,role)
+    let building = role.building()
+    let status = if building { g.can_build(side, role) } else { g.can_train(side, id, role) }
+    let action: Action = if role == .Wall { .Wall } else if building { .Build(role) } else { .Train(role) }
+    let reason = if status == .Age { "Requires ${age_name(d.age)}" } else { status.reason() }
+    Choice {
+        unit: .Some(role), title: g.unit_name(side,role), hint: g.unit_hint(side,role), click: .Order(action), key, price: d.price,
+        seconds: d.seconds, image: role.portrait(faction), disabled: reason
+    }
+}
+
+priv fn technology(g: Game, side: u64, id: u64, tech: Tech, key: u64) -> Choice {
+    let d = g.study(side,tech)
+    Choice {
+        title: g.tech_name(side,tech), hint: g.tech_hint(side,tech), click: .Order(.Research(tech)),
+        key, price: d.price, seconds: d.seconds, disabled: g.can_research(side, id, tech).reason()
+    }
+}
+
+priv fn quick_orders() -> Vec<Choice> {
+    [
+        option("Stronghold", 32, .Home, "Center the camera on your headquarters."),
+        option("Idle worker", 46, .Worker, "Select the next available worker."),
+        option("Army", 202, .Army, "Select all fighting units on this level."),
+        option("Last alert", 'E', .Alert, "Return to the last attack on your settlement."),
+        option("Technologies", 'T', .Research, "Review all three ages and research upgrades.")
+    ]
+}
+
+priv fn regular_orders(mut options: Vec<Choice>) {
+    options.push(option("Attack-move", 'A', .Order(.AttackMove), "Choose a point. Fight enemies along the way."))
+    options.push(Choice { image: "/assets/ui-halt.webp", ..option("Halt", 'X', .Order(.Stop), "Clear orders and stop moving.") })
+    options.push(Choice { image: "/assets/ui-hold.webp", ..option("Hold", 'H', .Order(.Hold), "Stay here and attack only enemies in reach.") })
+}
+
+priv fn orders_for(app: Client, id: u64) -> Vec<Choice> {
+    let g = app.session.game
+    let side = app.side
+    if id == 0 || !g.entities[id].controls(side) || app.spectator() { return quick_orders() }
+    let unit = g.entities[id]
+    let role = unit.role
+    let faction = unit.faction
+    let options: Vec<Choice> = []
+    let keys: [u64; 8] = ['Z','C','B','V','N','M','J','K']
+    if role == .Worker {
+        if app.page == 0 {
+            let choices: [Role; 6] = [.Depot, .Barracks, .Tower, .Hq, .Wall, .Gate]
+            for i in 0..6 { options.push(recruitment(g, side, id, choices[i], keys[i])) }
+            options.push(option("Halt", 'X', .Order(.Stop), "Clear the worker's orders."))
+            options.push(option("Hold", 'H', .Order(.Hold), "Stand here and defend."))
+            options.push(option("Gather", 'G', .Order(.Gather), "Choose a resource deposit."))
+            options.push(option("More", 9, .Page(1), "Special buildings, groves and commerce."))
+        } else {
+            let choices: [Role; 4] = [.Beacon, .Extractor, .Mine, .Warehouse]
+            for i in 0..4 { options.push(recruitment(g, side, id, choices[i], keys[i])) }
+            if faction.signature() is .Some(special) && special != .Standard {
+                options.push(recruitment(g, side, id, special, 'N'))
+            }
+            options.push(Choice { price: cost(8.0, 0.0, 0.0), seconds: 64.0, ..option("Plant tree", 'P', .Order(.Plant), "Plant a sapling within five tiles. It matures into 100 wood.") })
+            if g.land.biome != .Classic {
+                options.push(Choice { price: cost(15.0,5.0,0.0), ..option("Ignite", 'I', .Order(.Ignite), "Start a fire in timber within 1.8 tiles. Wind spreads flames.") })
+                options.push(Choice { price: cost(5.0,0.0,0.0), ..option("Firebreak", 'Y', .Order(.Firebreak), "Remove timber and put out a fire within 1.8 tiles.") })
+                options.push(option("Halt", 'X', .Order(.Stop), "Cancel the worker's orders."))
+            } else { regular_orders(mut options) }
+            options.push(option("Back", 9, .Page(0), "Basic buildings."))
+        }
+    } else if role == .Hq && app.page == 0 {
+        options.push(recruitment(g, side, id, .Worker, 'Z'))
+        let age = g.armies[side].age()
+        if age < 3 { options.push(technology(g, side, id, if age == 1 { .Town } else { .Citadel }, 'C')) }
+        options.push(technology(g, side, id, .Harvest, 'B'))
+        options.push(technology(g, side, id, .Courier, 'V'))
+        options.push(option("Tech tree", 'T', .Research, "Review the technologies available for your army."))
+        options.push(option("Rally", 'R', .Order(.Rally), "Choose a destination. Workers start gathering when the rally is on a deposit."))
+        options.push(option("Clear rally", 'X', .Order(.ClearRally), "Leave new workers near this building."))
+        options.push(option("Commerce", 9, .Page(1), "Recruit a caravan or exchange resources."))
+    } else if role == .Hq {
+        options.push(recruitment(g, side, id, .Caravan, 'Z'))
+        options.push(option("Markets", 'R', .Manage(.Markets), "Inspect neutral market prices and accept timed deliveries."))
+        options.push(option("Trade ore", 'C', .Order(.Trade { sell: .Ore, buy: .Wood }), "Sell 50 ore for 48 wood."))
+        options.push(option("Trade wood", 'B', .Order(.Trade { sell: .Wood, buy: .Ore }), "Sell 50 wood for 21 ore."))
+        options.push(option("Buy crystal", 'V', .Order(.Trade { sell: .Ore, buy: .Crystal }), "Sell 50 ore for 16 crystal."))
+        if unit.pos.distance(g.land.starts[side]) >= 8.0 && unit.district.is_none() {
+            let fee = cost(120.0,80.0,30.0)
+            options.push(Choice { price: fee, ..option("Mining",'N',.Order(.Specialize(.Mining)),"Specialize this expansion to gather ore 30% faster within twelve tiles.") })
+            options.push(Choice { price: fee, ..option("Military",'M',.Order(.Specialize(.Military)),"Specialize this expansion to train troops 30% faster nearby.") })
+            options.push(Choice { price: fee, ..option("Scholars",'J',.Order(.Specialize(.Research)),"Specialize this expansion to research technologies 35% faster nearby.") })
+        }
+        options.push(option("Back", 9, .Page(0), "Return to stronghold orders."))
+    } else if role == .Barracks {
+        let choices: [Role; 8] = [.Melee, .Ranged, .Special, .Cavalry, .Spear, .Siege, .Commander, .Engineer]
+        for i in 0..8 { options.push(recruitment(g, side, id, choices[i], keys[i])) }
+        options.push(option("Rally", 'R', .Order(.Rally), "Choose the meeting point for recruits. Right-click also sets it."))
+        if faction == .Undead { options.push(recruitment(g, side, id, .Wagon, 'L')) }
+        else { options.push(option("Tech tree", 'T', .Research, "Research military technology.")) }
+    } else if role == .Caravan {
+        options.push(option("Markets",'C',.Manage(.Markets),"Review prices and timed deliveries."))
+        if unit.storage.total() <= 0.0 {
+            options.push(option("Trade route", 'R', .Order(.Haul), "Choose a warehouse to bring stock home, or a depot to earn crystal by trading with a nearby settlement."))
+        } else {
+            options.push(option("Deliver", 'R', .Order(.Deliver), "Bring your paid cargo to a friendly drop-off point."))
+        }
+        options.push(option("Halt", 'X', .Order(.Stop), "Cancel the route and keep the cargo."))
+    } else if role == .Wagon {
+        options.push(option("Collect", 'C', .Order(.LoadBody), "Pick up a visible fallen soldier. Each wagon carries six bodies."))
+        options.push(option("Deliver", 'R', .Order(.GiveBodies), "Deliver bodies to a nearby Gravecaller before they decay."))
+        options.push(option("Halt", 'X', .Order(.Stop), "Stop here with your load."))
+    } else if role == .Gate {
+        options.push(option(if unit.barred { "Open gate" } else { "Bar gate" }, 'G', .Order(.ToggleGate), "Control passage for allies. Enemies cannot use your gates."))
+    } else if role == .Extractor {
+        options.push(option(if unit.power > g.tick { "Cool down" } else { "Overcharge" }, 'Q', .Order(.Overcharge), "Boost crystal extraction for one minute. Risk damage every 12 seconds."))
+    } else if role.building() { return quick_orders() }
+    else if app.page == 0 {
+        regular_orders(mut options)
+        let skill = g.skill(id)
+        let mixed = false
+        for other in app.selection {
+            let next = g.skill(other)
+            if next != skill && !next.is_empty() { mixed = true; skill = "Use abilities"; break }
+        }
+        if !skill.is_empty() {
+            let cooldown = if !mixed && g.tick < unit.ready { "Ready in ${(unit.ready - g.tick + 19) / HZ} s" } else { "" }
+            let hint = if unit.targeted() { "Choose a visible target near this unit." } else { "Use this unit's special ability." }
+            options.push(Choice { unit: .Some(role), image: role.portrait(faction), disabled: cooldown, ..option(skill, 'Q', .Order(.Ability), hint) })
+        }
+        options.push(option("Formation", 'F', .Page(1), "Choose formation, facing and ambush orders."))
+        if role == .Siege && g.land.biome != .Classic {
+            options.push(Choice { price: cost(15.0,5.0,0.0), ..option("Ignite", 'I', .Order(.Ignite), "Ignite timber within range of this engine.") })
+        }
+        if role == .Engineer {
+            options.push(recruitment(g, side, id, .Barricade, 'Z'))
+            options.push(Choice { price: cost(35.0, 15.0, 0.0), ..option("Bridge", 'B', .Order(.Bridge), "Place a temporary crossing on nearby water.") })
+        }
+        if role == .Special && faction == .Tideborn {
+            options.push(Choice { price: cost(0.0, 0.0, 25.0), ..option("Shape water", 'V', .Order(.ShapeWater), "Turn nearby deep water or mud into shallows. Turn shallows into mud.") })
+        }
+        if faction == .Orcs && role.fighter() {
+            let pool = g.armies[side].fury
+            let need = if pool < 25.0 { "Need 25 Fury. You have ${pool.to_u64()}." } else { "" }
+            options.push(Choice { disabled: need.clone(), ..option("Assault",'C',.Order(.Chant(.Assault)),"Spend 25 Fury for 25% more attack damage for 12 seconds.") })
+            options.push(Choice { disabled: need.clone(), ..option("Bulwark",'B',.Order(.Chant(.Bulwark)),"Spend 25 Fury for 3 extra armor for 12 seconds.") })
+        }
+        if faction == .Fairies && role.fighter() {
+            options.push(Choice { price: cost(0.0,0.0,15.0), ..option("Swap",'C',.Order(.Swap),"Exchange positions with a living illusion within ten tiles.") })
+        }
+        if faction == .Dwarves && role is .Siege | .Special {
+            let price = cost(25.0,20.0,0.0)
+            options.push(Choice { price, ..option("Grapeshot",'C',.Order(.Fit(.Grapeshot)),"Fit selected artillery for 50% more damage to units and a wider siege blast. Price per gun.") })
+            options.push(Choice { price, ..option("Heavy stone",'B',.Order(.Fit(.Stone)),"Fit selected artillery for 25% more damage to buildings. Price per gun.") })
+            options.push(Choice { price, ..option("Reinforce",'V',.Order(.Fit(.Reinforced)),"Give selected artillery 3 extra armor at 15% lower movement speed. Price per gun.") })
+        }
+        if faction == .Orcs && unit.trophies >= 2 { options.push(recruitment(g, side, id, .Standard, 'V')) }
+        if g.goals.relics.find_index({ r => r.carried == id }).is_some() {
+            options.push(option("Drop relic", 'R', .Order(.DropRelic), "Leave the relic here."))
+        }
+        if unit.rank() > unit.promotions.len() {
+            for p in PROMOTIONS {
+                if p.allowed(role) { options.push(option(p.title(), 0, .Order(.Promote(p)), p.description())) }
+            }
+        }
+    } else {
+        options.push(option("Line", 'Z', .Order(.Formation(.Line)), "Spread the next move across a line."))
+        options.push(option("Wedge", 'C', .Order(.Formation(.Wedge)), "Lead the next advance with a point."))
+        options.push(option("Square", 'B', .Order(.Formation(.Square)), "Regroup in a compact block."))
+        options.push(option("Loose", 'V', .Order(.Formation(.Loose)), "Keep distance to reduce splash damage."))
+        options.push(option("Ambush", 'G', .Order(.Ambush), "Hide near trees. Nearby scouts can expose you."))
+        options.push(option("Raid", 'N', .Order(.Raid), "Steal up to 24 cargo from an enemy caravan or warehouse and return home."))
+        if faction == .Dwarves { options.push(option("Tunnel", 'J', .Order(.Tunnel), "Stand within three tiles of your entrance and choose another. Travel takes three seconds.")) }
+        options.push(option("Turn left", 'L', .Order(.Face((unit.facing + 7) % 8)), "Turn the front of the formation."))
+        options.push(option("Turn right", 'R', .Order(.Face((unit.facing + 1) % 8)), "Turn the front of the formation."))
+        options.push(option("Back", 'F', .Page(0), "Return to combat orders."))
+    }
+    options
+}
+
+pub fn Promotion.title(p: Promotion) -> str {
+    match p {
+        .Vanguard => "Vanguard", .Bulwark => "Bulwark", .Skirmisher => "Skirmisher",
+        .Sharpshooter => "Sharpshooter", .Pathfinder => "Pathfinder", .Cavalier => "Cavalier",
+        .SiegeMaster => "Siege Master", .Engineer => "Field Engineer", .Medic => "Battle Medic"
+    }
+}
+pub fn Promotion.description(p: Promotion) -> str {
+    match p {
+        .Vanguard => "Promote to gain 15% attack damage.", .Bulwark => "Promote to gain 3 armor.",
+        .Skirmisher => "Promote to gain 15% speed.", .Sharpshooter => "Promote to gain 1 range.",
+        .Pathfinder => "Promote to gain 20% speed.", .Cavalier | .SiegeMaster => "Promote to gain 20% attack damage.",
+        .Engineer => "Promote to gain 20% speed and 1 armor.", .Medic => "Promote to gain 2 armor."
+    }
+}
+
+pub fn key_name(key: u64) -> str {
+    if key == 0 { return "" }
+    if key == 32 { return "Space" }
+    if key == 9 { return "Tab" }
+    if key == 128 { return "Left" }
+    if key == 129 { return "Right" }
+    if key == 130 { return "Up" }
+    if key == 131 { return "Down" }
+    if key > 200 && key <= 212 { return "F${key-200}" }
+    let text = ""
+    if key < 128 { text.push_byte(key.to_u8()) }
+    text
+}
+
+pub fn draw_commands(app: Client, mut c: Canvas) {
+    let r = commands_rect(c)
+    let _ = c.register(r, .None, 0)
+    c.f.panel(r)
+    let title = if app.spectator() { "OBSERVE" } else if app.primary() == 0 { "QUICK SELECTION" } else { "ORDERS" }
+    c.f.label(title, r.x + 14.0, r.y + 17.0, 12.0, GOLD, 1, 175.0)
+    let hint = if app.pending.is_some() { "Choose a target     •     Esc cancels" } else { "Shift queues orders" }
+    c.f.label(hint, r.right() - 15.0, r.y + 17.0, 12.0, MUTED, 8, 340.0)
+    let options = orders_for(app, app.primary())
+    for i in 0..std.num.min(10u64, options.len()) {
+        let item = options[i]
+        let wide = options.len() <= 5
+        let h = if wide { 115.0 } else { 55.0 }
+        let cell = rect(r.x + 10.0 + (i % 5).to_f64() * 118.0, r.y + 33.0 + (i / 5).to_f64() * 61.0, 114.0, h)
+        let hover = c.register(cell, item.click, item.key)
+        let locked = !item.disabled.is_empty()
+        let active = item.click is .Order(a) && app.pending == .Some(a)
+        let accent = if active || hover { GOLD } else if locked { 0x44504a } else { 0x736a50 }
+        c.f.gradient(cell, if hover || active { 0x43513e } else { 0x27352e }, 0x121d1e, 1.0)
+        c.f.stroke(cell, accent, 1.0)
+        if !item.image.is_empty() {
+            let icon = rect(cell.center().x - 16.0, cell.y + (if wide { 18.0 } else { 1.0 }), 32.0, if wide { 48.0 } else { 34.0 })
+            let modded = false
+            if item.unit is .Some(role) && app.side == 0 { modded = custom_art(mut c.f,app.illustrations,role,icon) }
+            if !modded { c.f.image(item.image, icon, if locked { 0.6 } else { 1.0 }) }
+        }
+        let text_y = if item.image.is_empty() { cell.center().y + 6.0 } else if wide { cell.bottom() - 23.0 } else { cell.bottom() - 11.0 }
+        c.f.label(item.title, cell.center().x, text_y, 14.0, if locked { MUTED } else { IVORY }, 5, cell.w - 9.0)
+        if item.key != 0 { c.f.label(key_name(app.profile.options.physical(item.key)), cell.x + 6.0, cell.y + 10.0, 12.0, GOLD, 1, 40.0) }
+        if hover {
+            c.tip = .Some(Tip { title: item.title.clone(), body: item.hint.clone(), price: item.price,
+                                seconds: item.seconds, warning: item.disabled.clone() })
+        }
+    }
+}
+
+pub fn draw_tip(mut c: Canvas) {
+    let .Some(tip) = c.tip else { return }
+    let r = rect(clamp(c.mouse.x - 200.0, 12.0, c.w - 452.0), minf(c.h - 311.0, maxf(65.0, c.mouse.y - 145.0)), 440.0, 122.0)
+    c.f.panel(r)
+    c.f.label(tip.title, r.x + 14.0, r.y + 20.0, 18.0, GOLD, 1, r.w - 26.0)
+    let price = cost_text(tip.price)
+    let cost_line = if tip.seconds > 0.0 { "$price    ${tip.seconds.to_u64()} s" } else { price }
+    c.f.label(cost_line, r.x + 14.0, r.y + 43.0, 14.0, LIGHT, 1, r.w - 26.0)
+    let lines = wrap(tip.body, 59)
+    for i in 0..std.num.min(lines.len(), 2u64) {
+        c.f.label(lines[i], r.x + 14.0, r.y + 65.0 + i.to_f64() * 17.0, 14.0, IVORY, 0, r.w - 26.0)
+    }
+    c.f.label(tip.warning, r.x + 14.0, r.y + 103.0, 14.0, DANGER, 1, r.w - 26.0)
+}
+
+pub fn wrap(text: str, limit: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        if !line.is_empty() && line.len() + word.len() + 1 > limit { lines.push(move line); line = "" }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}

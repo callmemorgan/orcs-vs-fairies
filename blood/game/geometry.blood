@@ -1,0 +1,78 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Point { x: f64 = 0.0, y: f64 = 0.0, level: u64 = 0 }
+
+pub fn point(x: f64, y: f64) -> Point { Point { x, y } }
+pub fn Point.on(p: Point, level: u64) -> Point { Point { level, ..p } }
+pub fn Point.plus(p: Point, q: Point) -> Point { point(p.x + q.x, p.y + q.y).on(p.level) }
+pub fn Point.minus(p: Point, q: Point) -> Point { point(p.x - q.x, p.y - q.y) }
+pub fn Point.scale(p: Point, n: f64) -> Point { point(p.x * n, p.y * n) }
+pub fn Point.length2(p: Point) -> f64 { p.x * p.x + p.y * p.y }
+pub fn Point.length(p: Point) -> f64 { p.length2().sqrt() }
+pub fn Point.distance2(p: Point, q: Point) -> f64 { if p.level == q.level { p.minus(q).length2() } else { 1.0e12 } }
+pub fn Point.distance(p: Point, q: Point) -> f64 { p.distance2(q).sqrt() }
+pub fn Point.normal(p: Point) -> Point {
+    let n = p.length()
+    if n < 0.000001 { Point {} } else { p.scale(1.0 / n) }
+}
+pub fn Point.lerp(a: Point, b: Point, t: f64) -> Point { a.plus(b.minus(a).scale(t)) }
+pub fn Point.center(p: Point) -> Point { point(p.x.floor() + 0.5, p.y.floor() + 0.5).on(p.level) }
+pub fn Point.in_map(p: Point, width: u64) -> bool {
+    p.x >= 0.0 && p.y >= 0.0 && p.x < width.to_f64() && p.y < width.to_f64()
+}
+pub fn Point.tile(p: Point, width: u64) -> u64 { (p.level * width + p.y.to_u64()) * width + p.x.to_u64() }
+pub fn tile_center(index: u64, width: u64) -> Point {
+    point((index % width).to_f64() + 0.5, (index / width % width).to_f64() + 0.5).on(index / (width * width))
+}
+pub fn minf(a: f64, b: f64) -> f64 { std.f64.min(a, b) }
+pub fn maxf(a: f64, b: f64) -> f64 { std.f64.max(a, b) }
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 { std.f64.clamp(x, lo, hi) }
+pub fn sq(x: f64) -> f64 { x * x }
+
+/// The original eight-way facing, including the half-sector tie rule.
+pub fn facing(v: Point) -> u64 {
+    let ax = v.x.abs()
+    let ay = v.y.abs()
+    let k = 0.41421356237309503
+    if v.y == 0.0 { return if v.x < 0.0 { 4 } else { 0 } }
+    if v.x >= 0.0 && v.y >= 0.0 { return if ay < ax*k { 0 } else if ax <= ay*k { 2 } else { 1 } }
+    if v.x < 0.0 && v.y >= 0.0 { return if ay <= ax*k { 4 } else if ax < ay*k { 2 } else { 3 } }
+    if v.x < 0.0 { return if ay < ax*k { 4 } else if ax <= ay*k { 6 } else { 5 } }
+    if ay <= ax*k { 0 } else if ax < ay*k { 6 } else { 7 }
+}
+
+@derive(Copy)
+pub struct Random { seed: u32 }
+
+/// Mulberry32 uses wrapping arithmetic. Keep the simulation's other arithmetic checked.
+@overflow(wrap)
+pub fn Random.roll(mut random: Random) -> f64 {
+    random.seed += 0x6d2b79f5
+    let v = random.seed
+    v = (v ^ (v >> 15)) * (v | 1)
+    v = v ^ (v + (v ^ (v >> 7)) * (v | 61))
+    (v ^ (v >> 14)).to_f64() / 4294967296.0
+}
+
+pub fn direction(i: u64) -> Point {
+    let directions: [Point; 32] = [
+        point(1.0, 0.0), point(0.9807852804032304, 0.19509032201612825),
+        point(0.9238795325112867, 0.3826834323650898), point(0.8314696123025452, 0.5555702330196022),
+        point(0.7071067811865476, 0.7071067811865476), point(0.5555702330196022, 0.8314696123025452),
+        point(0.3826834323650898, 0.9238795325112867), point(0.19509032201612825, 0.9807852804032304),
+        point(0.0, 1.0), point(-0.19509032201612825, 0.9807852804032304),
+        point(-0.3826834323650898, 0.9238795325112867), point(-0.5555702330196022, 0.8314696123025452),
+        point(-0.7071067811865476, 0.7071067811865476), point(-0.8314696123025452, 0.5555702330196022),
+        point(-0.9238795325112867, 0.3826834323650898), point(-0.9807852804032304, 0.19509032201612825),
+        point(-1.0, 0.0), point(-0.9807852804032304, -0.19509032201612825),
+        point(-0.9238795325112867, -0.3826834323650898), point(-0.8314696123025452, -0.5555702330196022),
+        point(-0.7071067811865476, -0.7071067811865476), point(-0.5555702330196022, -0.8314696123025452),
+        point(-0.3826834323650898, -0.9238795325112867), point(-0.19509032201612825, -0.9807852804032304),
+        point(0.0, -1.0), point(0.19509032201612825, -0.9807852804032304),
+        point(0.3826834323650898, -0.9238795325112867), point(0.5555702330196022, -0.8314696123025452),
+        point(0.7071067811865476, -0.7071067811865476), point(0.8314696123025452, -0.5555702330196022),
+        point(0.9238795325112867, -0.3826834323650898), point(0.9807852804032304, -0.19509032201612825),
+    ]
+    directions[i % 32]
+}

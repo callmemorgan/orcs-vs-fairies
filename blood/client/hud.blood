@@ -1,0 +1,309 @@
+namespace ovf
+
+pub fn cost_text(price: Cost) -> str {
+    let parts: Vec<str> = []
+    if price.wood > 0.0 { parts.push("${price.wood.to_u64()} wood") }
+    if price.ore > 0.0 { parts.push("${price.ore.to_u64()} ore") }
+    if price.crystal > 0.0 { parts.push("${price.crystal.to_u64()} crystal") }
+    std.text.join(parts, "   ")
+}
+
+pub fn Client.primary(app: Client) -> u64 {
+    let g = app.session.game
+    for id in app.selection { if g.alive(id) && g.entities[id].controls(app.side) { return id } }
+    for id in app.selection { if g.alive(id) { return id } }
+    0
+}
+
+pub fn resource_icon(mut f: Frame, kind: Resource, at: Point) {
+    match kind {
+        .Wood => {
+            for delta in [point(-5.0, 5.0), point(5.0, 5.0), point(0.0, -3.0)] {
+                let p = at.plus(delta)
+                f.fill(rect(p.x - 3.0, p.y - 5.0, 10.0, 9.0), 0x865535, 1.0)
+                f.oval(p.plus(point(6.0, -1.0)), 8.5, 9.5, 0x805032, 1.0, false)
+                f.oval(p.plus(point(-3.0, 0.0)), 9.0, 9.0, 0xd9a76d, 1.0, false)
+                f.oval(p.plus(point(-3.0, 0.0)), 5.0, 5.0, 0x854a2c, 1.0, true)
+            }
+        }
+        .Ore => {
+            f.diamond(at, 29.0, 24.0, 0x899397, 1.0, false)
+            f.diamond(at.plus(point(-6.0, 4.0)), 18.0, 14.0, 0x6c777e, 1.0, false)
+            f.diamond(at.plus(point(-4.0, -3.0)), 7.0, 11.0, GOLD, 1.0, false)
+            f.diamond(at.plus(point(5.0, 3.0)), 6.0, 7.0, GOLD, 1.0, false)
+        }
+        .Crystal => {
+            f.diamond(at.plus(point(-8.0, 3.0)), 9.0, 16.0, 0x946bcf, 1.0, false)
+            f.diamond(at.plus(point(7.0, 3.0)), 9.0, 19.0, 0x9473d7, 1.0, false)
+            f.diamond(at, 13.0, 27.0, 0xbe90fe, 1.0, false)
+            f.line(at.plus(point(-1.0, -10.0)), at.plus(point(-1.0, 5.0)), IVORY, 0.95)
+        }
+    }
+}
+
+priv fn draw_status(app: Client, mut c: Canvas) {
+    let g = app.session.game
+    let player = g.armies[app.side]
+    let faction = player.seat.faction
+    let bar = rect(0.0, 0.0, c.w, 58.0)
+    let _ = c.register(bar, .None, 0)
+    c.f.gradient(bar, 0x23332d, 0x0b1515, 1.0)
+    c.f.line(point(0.0, 57.0), point(c.w, 57.0), BORDER, 1.0)
+    let flag = rect(8.0, 2.0, 196.0, 53.0)
+    let action: Click = if app.spectator() { .View } else { .Home }
+    if c.register(flag, action, 0) { c.f.fill(flag, GOLD, 0.1) }
+    if app.appearance(app.side).equipped(.Portrait) { c.f.image(Insignia.Portrait.image(faction),rect(5.0,3.0,51.0,51.0),1.0) }
+    else { c.f.image(faction.portrait(), rect(12.0, 2.0, 37.0, 52.0), 1.0) }
+    c.f.label(if app.spectator() { "VIEW ARMY    >" } else { age_name(player.age()) }, 58.0, 15.0, 12.0, GOLD, 1, 142.0)
+    c.f.label(g.army_name(app.side), 58.0, 37.0, 23.0, IVORY, 2, 140.0)
+    c.f.line(point(207.0, 8.0), point(207.0, 49.0), BORDER, 0.8)
+    let fixed = if g.setup.mission is .Some(m) { m.fixed } else { false }
+    if fixed {
+        let commander = g.scenario.actor("commander")
+        let name = if app.book.campaigns.len() == 6 { app.book.campaigns[faction_index(g.faction(0))].commander.clone() } else { "Commander" }
+        c.f.label("COMMANDER", 230.0, 15.0, 12.0, GOLD, 1, 220.0)
+        c.f.label(name, 230.0, 37.0, 21.0, IVORY, 2, 230.0)
+        if g.alive(commander) {
+            let e = g.entities[commander]
+            c.f.bar(rect(464.0, 26.0, 95.0, 6.0), e.hp / e.stats.hp, LIGHT)
+        }
+        let _ = c.register(rect(210.0, 0.0, 355.0, 56.0), .Home, 32)
+    } else {
+    let resources: [Resource; 3] = [.Wood, .Ore, .Crystal]
+    for i in 0..3 {
+        let x = 239.0 + i.to_f64() * 116.0
+        let k = resources[i]
+        resource_icon(mut c.f, k, point(x, 29.0))
+        c.f.label(k.name(), x + 21.0, 15.0, 13.0, MUTED, 1, 78.0)
+        c.f.label("${player.bank.amount(k).to_u64()}", x + 21.0, 37.0, 21.0, IVORY, 0, 78.0)
+    }
+    }
+    let supply = player.population + player.reserved
+    let tone = if !fixed && supply >= player.cap { DANGER } else { IVORY }
+    c.f.oval(point(585.0, 24.0), 11.0, 11.0, GOLD, 1.0, false)
+    c.f.oval(point(585.0, 36.0), 19.0, 10.0, GOLD, 1.0, false)
+    c.f.label(if fixed { "Troops" } else if player.reserved > 0 { "Supply  +${player.reserved}" } else { "Supply" }, 608.0, 15.0, 13.0, MUTED, 1, 103.0)
+    c.f.label(if fixed { "${player.population}" } else { "${player.population} / ${player.cap}" }, 608.0, 37.0, 21.0, tone, 0, 108.0)
+    let right = c.w - 15.0
+    c.f.label(clock_text(g.tick), right - 513.0, 29.0, 17.0, IVORY, 8, 62.0)
+    if app.link.active { c.f.label("LIVE", right-465.0, 29.0, 15.0, LIGHT, 5, 68.0) }
+    else { c.button(rect(right - 499.0, 12.0, 68.0, 34.0), if app.speed < 1.0 { "½×" } else { "${app.speed.to_u64()}×" }, .Speed, false) }
+    if fixed { c.button(rect(right - 422.0, 12.0, 138.0, 34.0), "Select army", .Army, false) }
+    else { c.button(rect(right - 422.0, 12.0, 138.0, 34.0), "Technologies", .Research, false) }
+    c.button(rect(right - 275.0, 12.0, 86.0, 34.0), if app.profile.options.mute { "Unmute" } else { "Mute" }, .Sound, false)
+    c.button(rect(right - 180.0, 12.0, 78.0, 34.0), "Help", .Help, false)
+    c.button(rect(right - 93.0, 12.0, 93.0, 34.0), if app.link.active { "Menu" } else { "Pause" }, .Pause, false)
+}
+
+priv fn next_attack(g: Game) -> str {
+    let number = g.goals.wave + 1
+    let remaining = if g.goals.next_wave > g.tick { clock_text(g.goals.next_wave - g.tick) } else { "00:00" }
+    if g.setup.mode == .Survival {
+        return if g.goals.fighting { "Wave ${g.goals.wave} of ${g.setup.waves}" } else { "Wave $number arrives in $remaining" }
+    }
+    let plan = stand_wave(g.setup.seed, g.setup.field, number, g.armies.len() == 3)
+    let dirs: [str; 8] = ["SE", "S", "SW", "W", "NW", "N", "NE", "E"]
+    let names: Vec<str> = []
+    for angle in plan.angles { names.push(dirs[angle].clone()) }
+    let roads = std.text.join(names, " + ")
+    let count = plan.units.len() + (if plan.kind == .Warlord { 1 } else { 0 })
+    "Wave $number   ${plan.kind.title()}   $count from $roads    $remaining"
+}
+
+priv fn draw_objective(app: Client, mut c: Canvas) {
+    let g = app.session.game
+    let prefix = if app.link.watching { "Spectating    " } else if app.link.active { "P${app.side+1}    " } else if app.session.playback { "Replay   " } else if app.spectator() { "Spectating   " } else { "" }
+    let text = match g.setup.mode {
+        .Annihilation => "Destroy all enemy strongholds     •     Seed ${g.setup.seed}"
+        .Hill => {
+            let state = if g.goals.contested { "Contested" } else if g.goals.owner == NO_TEAM { "Unclaimed" } else { "Team ${g.goals.owner + 1}" }
+            "King of the Hill     $state     ${clock_text(g.goals.held)} / ${clock_text(g.setup.hold_ticks)}"
+        }
+        .Relics => {
+            let team = g.team(app.side)
+            let count: u64 = 0
+            for relic in g.goals.relics { if relic.team == team { count += 1 } }
+            "Relics     $count / 2     ${clock_text(g.goals.timers[team])} / ${clock_text(g.setup.hold_ticks)}"
+        }
+        .Stand | .Survival => next_attack(g)
+    }
+    if app.link.active && g.setup.mode == .Annihilation { text = "Destroy all strongholds    •    Room ${app.link.code}" }
+    if g.setup.mission is .Some(m) {
+        let remaining = m.limit * HZ - std.num.min(m.limit * HZ, g.tick)
+        text = "${m.title}     •     ${clock_text(remaining)} left"
+        if m.escort is .Some(escort) { text = "$text     •     ${g.scenario.checkpoint} / ${escort.route.len()} stops" }
+        if m.stealth is .Some(stealth) {
+            let alarms = g.scenario.get("stealth.alarms")
+            text = "$text     •     $alarms / ${stealth.alarms} alarms"
+        }
+        if m.boss is .Some(boss) { text = "$text     •     ${boss.phases[g.scenario.phase].name}" }
+    }
+    let width = minf(540.0, (prefix.len() + text.len()).to_f64() * 7.4 + 26.0)
+    let r = rect(14.0, 70.0, width, 32.0)
+    c.f.fill(r, INK, 0.89)
+    c.f.fill(rect(r.x, r.y, 3.0, r.h), GOLD, 0.95)
+    c.f.label("$prefix$text", 28.0, 86.0, 14.0, IVORY, 0, width - 22.0)
+    if g.encounter() { c.button(rect(r.right() + 8.0, 70.0, 135.0, 32.0), "Objectives  [${key_name(app.profile.options.physical('O'))}]", .Briefing, false) }
+    if g.setup.mode == .Stand && app.side == 0 && !g.goals.fighting && g.goals.next_wave > g.tick + 60 && !app.spectator() {
+        c.button(rect(r.right() + 8.0, 70.0, 120.0, 32.0), "Call early", .Order(.CallWave), false)
+    }
+    if !g.land.passages.is_empty() {
+        let text = if app.camera.focus.level == 0 { "View caverns" } else { "View surface" }
+        c.button(rect(c.w - 157.0, 70.0, 142.0, 32.0), text, .Level, false)
+        let box = rect(c.w - 431.0, 70.0, 265.0, 32.0)
+        let light = if app.camera.focus.level == 0 { g.env.sky.description() } else { "Contested caverns" }
+        c.f.fill(box, INK, 0.85)
+        c.f.centered(light, box, 14.0, IVORY, 1)
+        if c.register(box, .None, 0) {
+            let body = if app.camera.focus.level > 0 { "The caverns are sheltered from daylight and weather." }
+                       else if g.env.sky.season == .Winter { "Lakes freeze in winter and thaw at the start of spring. Stranded units can drown." }
+                       else if g.env.sky.weather == .Wind { "Wind changes projectile range and damage, drifts artillery shells and spreads fire." }
+                       else if g.env.sky.weather == .Rain { "Rain reduces speed, sight, projectile range and damage. It puts out fires." }
+                       else { "Night and fog reduce sight. Undead units see well in the dark." }
+            c.tip = .Some(Tip { title: light.clone(), body })
+        }
+    }
+    if g.recent_alert(app.side) is .Some(a) && a.tick + 8*HZ > g.tick && !app.spectator() {
+        let box = rect(13.0,c.h-241.0,237.0,37.0)
+        let hover = c.register(box,.Alert,0)
+        c.f.fill(box,if hover { 0x682620 } else { INK },0.96)
+        c.f.stroke(box,DANGER,0.9)
+        c.f.centered("${a.kind.message()}  [${key_name(app.profile.options.physical('E'))}]",box,15.0,IVORY,1)
+    }
+    if app.until <= app.time {
+        for i in 0..g.notices.len() {
+            let notice = g.notices[g.notices.len() - 1 - i]
+            if notice.tick + 70 < g.tick { break }
+            if notice.side != app.side && !app.all_seeing() { continue }
+            let w = clamp(notice.text.len().to_f64() * 8.5 + 42.0, 340.0, 905.0)
+            let lines = wrap(notice.text, 101)
+            let banner = rect(c.w * 0.5 - w*0.5, 112.0, w, 15.0 + 21.0*lines.len().to_f64())
+            c.f.fill(banner, INK, 0.9)
+            c.f.stroke(banner, BORDER, 1.0)
+            for n in 0..lines.len() {
+                c.f.label(lines[n], banner.center().x, 130.0 + n.to_f64()*21.0, 16.0, GOLD, 5, w-24.0)
+            }
+            break
+        }
+    }
+}
+
+pub fn selection_rect(c: Canvas) -> Rect { rect(210.0, c.h - 175.0, c.w - 840.0, 164.0) }
+pub fn commands_rect(c: Canvas) -> Rect { rect(c.w - 618.0, c.h - 175.0, 607.0, 164.0) }
+
+priv fn draw_selection(app: Client, mut c: Canvas) {
+    let g = app.session.game
+    let id = app.primary()
+    let r = selection_rect(c)
+    let _ = c.register(r, .None, 0)
+    c.f.panel(r)
+    let x = r.x + 14.0
+    let y = r.y
+    if id == 0 {
+        if app.selected_node is .Some(i) && i < g.land.nodes.len() {
+            let node = g.land.nodes[i]
+            resource_icon(mut c.f, node.kind, point(x + 21.0, y + 42.0))
+            c.f.label(node.kind.name(), x + 53.0, y + 41.0, 25.0, IVORY, 2, 200.0)
+            c.f.label("${node.amount.ceil().to_u64()} remaining", x, y + 85.0, 16.0, GOLD, 1, 240.0)
+            c.f.bar(rect(x, y + 105.0, r.w - 28.0, 6.0), node.amount / node.maximum, node.kind.color())
+            c.f.text("Right-click with a worker to gather.", x, y + 136.0, 15.0, MUTED)
+        } else {
+            c.f.label(if app.spectator() { "Battle overview" } else { "Your settlement" }, x, y + 30.0, 24.0, IVORY, 2, 320.0)
+            let line = if app.spectator() { "Click an army banner to change viewpoints." } else { "Select workers to gather resources or build." }
+            c.f.label(line, x, y + 65.0, 15.0, MUTED, 0, r.w - 28.0)
+            c.f.label(if app.spectator() { "Choose Director to follow the action." } else { "Select a barracks to recruit troops." }, x, y + 88.0, 15.0, MUTED, 0, r.w - 28.0)
+            c.f.label("Use the minimap to jump across the battlefield.", x, y + 128.0, 14.0, GOLD, 0, r.w - 28.0)
+        }
+        return
+    }
+    let e = g.entities[id]
+    let role = e.role
+    let box = rect(x, y + 15.0, 76.0, 88.0)
+    c.f.gradient(box, tint(e.faction.banner(), INK, 0.2), INK, 1.0)
+    app.icon(mut c.f,e.side,role,box.inset(3.0))
+    c.f.stroke(box, BORDER, 1.0)
+    let _ = c.register(box, .Focus, 0)
+    let left = x + 90.0
+    let width = r.w - 121.0
+    let name = if app.selection.len() > 1 { "${app.selection.len()} selected" } else { g.unit_name(e.side,role) }
+    if g.setup.mission is .Some(m) && app.selection.len() == 1 {
+        if id == g.scenario.actor("commander") && m.province == 0 && app.book.campaigns.len() == 6 {
+            name = app.book.campaigns[faction_index(e.faction)].commander.clone()
+        }
+        if m.boss is .Some(boss) && id == g.scenario.actor(boss.actor) { name = boss.name.clone() }
+    }
+    c.f.label(name, left, y + 26.0, 23.0, IVORY, 2, width)
+    let hp: f64 = 0.0
+    let total: f64 = 0.0
+    for unit in app.selection {
+        if g.alive(unit) { hp += g.entities[unit].hp; total += g.entities[unit].stats.hp }
+    }
+    c.f.bar(rect(left, y + 48.0, width, 6.0), hp / total, app.color(e.side))
+    let basic = "${hp.ceil().to_u64()} / ${total.to_u64()} HP"
+    let health = if e.stats.shield > 0.0 && app.selection.len() == 1 { "$basic     ${e.shield.to_u64()} shield" } else { basic }
+    c.f.label(health, left, y + 70.0, 14.0, MUTED, 0, width)
+    let inspect = app.side == e.side || app.all_seeing()
+    let info = if !inspect { "${e.faction.title()}     •     Player ${e.side+1}" }
+        else if e.progress < 1.0 { "Construction   ${(e.progress * 100.0).to_u64()}%" }
+        else if role == .Wagon || !e.bodies.is_empty() { "Fresh bodies    ${e.bodies.len()}" }
+        else if role == .Warehouse || role == .Caravan || e.storage.total() > 0.0 { "Stock    ${cost_text(e.storage)}" }
+        else if e.order.task == .Tunnel { "Traveling    ${e.channel*100/(3*HZ)}%" }
+        else if e.uncrewed() { "Abandoned   •   Can be captured" }
+        else if e.study is .Some(t) { "${g.tech_name(e.side,t)}   ${(e.study_time / g.study(e.side,t).seconds * 100.0).to_u64()}%" }
+        else if role == .Worker && e.cargo > 0.0 { "${e.carrying.name()}   ${e.cargo.to_u64()} / 18" }
+        else if role.building() { "${e.faction.title()}     •     ${e.stats.sight.to_u64()} sight" }
+        else { "Rank ${e.rank()}     •     ${e.xp.to_u64()} XP     •     ${e.morale.to_u64()} morale" }
+    if e.faction == .Orcs && e.role.fighter() && e.side == app.side {
+        info = "Rank ${e.rank()}    •    ${e.xp.to_u64()} XP    •    ${g.armies[e.side].fury.to_u64()} Fury    •    ${e.morale.to_u64()} morale"
+    }
+    if inspect && e.fitting is .Some(modification) {
+        let label = match modification { .Stone => "Heavy stone", .Grapeshot => "Grapeshot", .Reinforced => "Reinforced" }
+        info = "Rank ${e.rank()}    •    ${e.xp.to_u64()} XP    •    $label"
+    }
+    c.f.label(info, left, y + 93.0, 14.0, GOLD, 0, width)
+    if app.selection.len() > 1 || (inspect && !e.train.is_empty()) {
+        let queue = app.selection.len() == 1
+        let count = if queue { e.train.len() } else { app.selection.len() }
+        let visible = std.num.min(count, ((r.w - 62.0) / 40.0).to_u64())
+        for i in 0..visible {
+            let icon = rect(x + i.to_f64() * 40.0, y + 113.0, 35.0, 37.0)
+            if queue { app.icon(mut c.f,e.side,e.train[i],icon.inset(1.0)) }
+            else {
+                let member = g.entities[app.selection[i]]
+                app.icon(mut c.f,member.side,member.role,icon.inset(1.0))
+            }
+            let click: Click = if queue && app.spectator() { .None } else if queue { .Order(.CancelTrain(i)) } else { .Select(app.selection[i]) }
+            let hover = c.register(icon, click, 0)
+            c.f.stroke(icon, if hover { IVORY } else { BORDER }, 1.0)
+            if queue && hover {
+                c.tip = .Some(Tip { title: g.unit_name(e.side,e.train[i]), body: if app.spectator() { "Waiting in the production queue." } else { "Click to cancel and recover the cost." } })
+            }
+            let frac = if !queue { g.entities[app.selection[i]].hp / g.entities[app.selection[i]].stats.hp }
+                       else if i == 0 { e.train_time / g.unit_stats(e.side,e.train[i]).seconds } else { 0.0 }
+            c.f.bar(rect(icon.x, icon.bottom() - 2.0, icon.w, 3.0), frac, if queue { GOLD } else { LIGHT })
+        }
+        if count > visible { c.f.text("+${count - visible}", x + visible.to_f64() * 40.0, y + 131.0, 16.0, GOLD) }
+    } else {
+        let footer = if !inspect { "Outside your command" } else if app.spectator() { "Spectator view" } else if role is .Barracks | .Hq { "Right-click to set a rally point." }
+            else if role == .Worker && g.storage_site(id, e.depot) { "Assigned to warehouse. Right-click your stronghold to reset." }
+            else if role == .Worker { "Right-click a deposit or a damaged building." }
+            else if role == .Warehouse { "Right-click here with a worker or caravan to assign it." }
+            else if role == .Tunnel { "Bring troops here and right-click another entrance." }
+            else if role == .Caravan { "Right-click a depot or warehouse to start a trade route." }
+            else if role == .Wagon { "Right-click a body to load, a Gravecaller to deliver." }
+            else if role == .Gate { if e.barred { "Barred to all armies" } else { "Open to allies" } }
+            else if role == .Siege { "Ammunition   ${e.ammo}     •     Crew   ${e.crew.to_u64()} / 42" }
+            else { "Attack ${g.damage(id).to_u64()}     •     Armor ${g.armor(id).to_u64()}     •     Range ${g.range(id).to_u64()}" }
+        c.f.label(footer, x, y + 133.0, 15.0, MUTED, 0, r.w - 28.0)
+    }
+}
+
+pub fn draw_hud(app: Client, mut c: Canvas) {
+    draw_status(app, mut c)
+    draw_objective(app, mut c)
+    draw_minimap(app, mut c)
+    draw_panel_bar(app, mut c)
+    draw_selection(app, mut c)
+    draw_commands(app, mut c)
+    draw_timeline(app,mut c)
+}

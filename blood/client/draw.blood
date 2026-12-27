@@ -1,0 +1,123 @@
+namespace ovf
+
+/// The hosts only paint primitives. Geometry, z order, animation, UI layout
+/// and input hit regions live in Blood, identically on desktop and the web.
+@derive(Copy, Eq, Show)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect { Rect { x, y, w, h } }
+pub fn Rect.inset(r: Rect, margin: f64) -> Rect {
+    rect(r.x + margin, r.y + margin, r.w - 2.0 * margin, r.h - 2.0 * margin)
+}
+pub fn Rect.center(r: Rect) -> Point { point(r.x + r.w * 0.5, r.y + r.h * 0.5) }
+pub fn Rect.has(r: Rect, p: Point) -> bool {
+    p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+}
+pub fn Rect.shift(r: Rect, dx: f64, dy: f64) -> Rect { rect(r.x + dx, r.y + dy, r.w, r.h) }
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.h }
+
+pub const IVORY: u32 = 0xf6edd7
+pub const GOLD: u32 = 0xe9c581
+pub const MUTED: u32 = 0xafbbb2
+pub const INK: u32 = 0x0d1717
+pub const PANEL: u32 = 0x142221
+pub const BORDER: u32 = 0x7c7256
+pub const LIGHT: u32 = 0xa5dba5
+pub const DANGER: u32 = 0xff9674
+pub const FOG: u32 = 0x112429
+
+pub fn tint(a: u32, b: u32, share: f64) -> u32 {
+    let t = (clamp(share, 0.0, 1.0) * 255.0).to_u32()
+    let value: u32 = 0
+    for shift in [0u32, 8, 16] {
+        let x = (a >> shift) & 255
+        let y = (b >> shift) & 255
+        value = value | (((x * (255 - t) + y * t) / 255) << shift)
+    }
+    value
+}
+
+pub struct Frame {
+    words: Vec<f32> = []
+    bytes: Vec<u8> = []
+}
+
+pub fn Frame.clear(mut f: Frame) { f.words.clear(); f.bytes.clear() }
+priv fn Frame.push(mut f: Frame, op: u32, r: Rect, color: u32, alpha: f64, option: f64, aux: Rect) {
+    f.words.push(op.to_f32())
+    f.words.push(r.x.to_f32())
+    f.words.push(r.y.to_f32())
+    f.words.push(r.w.to_f32())
+    f.words.push(r.h.to_f32())
+    f.words.push(color.to_f32())
+    f.words.push(alpha.to_f32())
+    f.words.push(option.to_f32())
+    f.words.push(aux.x.to_f32())
+    f.words.push(aux.y.to_f32())
+    f.words.push(aux.w.to_f32())
+    f.words.push(aux.h.to_f32())
+}
+pub fn zero_rect() -> Rect { rect(0.0, 0.0, 0.0, 0.0) }
+pub fn Frame.fill(mut f: Frame, r: Rect, color: u32, alpha: f64) { f.push(0, r, color, alpha, 0.0, zero_rect()) }
+pub fn Frame.stroke(mut f: Frame, r: Rect, color: u32, alpha: f64) { f.push(1, r, color, alpha, 1.0, zero_rect()) }
+pub fn Frame.line(mut f: Frame, a: Point, b: Point, color: u32, alpha: f64) {
+    f.push(2, rect(a.x, a.y, b.x, b.y), color, alpha, 1.0, zero_rect())
+}
+pub fn Frame.diamond(mut f: Frame, p: Point, w: f64, h: f64, color: u32, alpha: f64, outline: bool) {
+    f.push(3, rect(p.x, p.y, w, h), color, alpha, if outline { 1.0 } else { 0.0 }, zero_rect())
+}
+pub fn Frame.oval(mut f: Frame, p: Point, w: f64, h: f64, color: u32, alpha: f64, outline: bool) {
+    f.push(4, rect(p.x, p.y, w, h), color, alpha, if outline { 1.0 } else { 0.0 }, zero_rect())
+}
+/// Font styles 0-3 are regular, bold, display and display bold. Add 4 for
+/// centered text and 8 for right alignment. The supplied y is the midline.
+pub fn Frame.label(mut f: Frame, text: str, x: f64, y: f64, size: f64, color: u32, style: u64, width: f64) {
+    if text.is_empty() { return }
+    let start = f.bytes.len()
+    f.bytes.push_str(text)
+    f.push(5, rect(x, y, width, size), color, 1.0, style.to_f64(),
+           rect(start.to_f64(), text.len().to_f64(), 0.0, 0.0))
+}
+pub fn Frame.text(mut f: Frame, text: str, x: f64, y: f64, size: f64, color: u32) {
+    f.label(text, x, y, size, color, 0, 0.0)
+}
+pub fn Frame.centered(mut f: Frame, text: str, r: Rect, size: f64, color: u32, style: u64) {
+    let p = r.center()
+    f.label(text, p.x, p.y, size, color, style + 4, maxf(1.0, r.w - 8.0))
+}
+pub fn Frame.crop(mut f: Frame, path: str, dst: Rect, src: Rect, alpha: f64) {
+    let start = f.bytes.len()
+    f.bytes.push_str(path)
+    f.push(6, dst, start.to_u32(), alpha, path.len().to_f64(), src)
+}
+pub fn Frame.image(mut f: Frame, path: str, dst: Rect, alpha: f64) { f.crop(path, dst, zero_rect(), alpha) }
+pub fn Frame.gradient(mut f: Frame, r: Rect, top: u32, bottom: u32, alpha: f64) {
+    f.push(7, r, top, alpha, bottom.to_f64(), zero_rect())
+}
+pub fn Frame.clip(mut f: Frame, r: Rect) { f.push(8, r, 0, 1.0, 0.0, zero_rect()) }
+pub fn Frame.bitmap(mut f: Frame, r: Rect, width: u64, height: u64, data: Vec<u8>, smooth: bool) {
+    let start = f.bytes.len()
+    f.bytes.append_copy(data)
+    f.push(9, r, start.to_u32(), 1.0, if smooth { 1.0 } else { 0.0 },
+        rect(0.0, 0.0, width.to_f64(), height.to_f64()))
+}
+
+pub fn Frame.panel(mut f: Frame, r: Rect) {
+    f.fill(r.shift(0.0, 4.0).inset(-3.0), 0x040909, 0.45)
+    f.gradient(r, 0x23312c, 0x0c1718, 0.98)
+    f.stroke(r, BORDER, 1.0)
+    f.stroke(r.inset(3.0), 0x455044, 0.65)
+}
+pub fn Frame.bar(mut f: Frame, r: Rect, frac: f64, color: u32) {
+    f.fill(r.inset(-1.0), 0x091310, 0.9)
+    f.fill(r, 0x3a3932, 1.0)
+    if frac > 0.0 { f.fill(rect(r.x, r.y, r.w * minf(frac, 1.0), r.h), color, 1.0) }
+}
+
+/// Op 10 uploads the terrain once. Subsequent frames move the same texture.
+pub fn Frame.landscape(mut f: Frame, r: Rect, width: u64, height: u64, pixels: Vec<u8>) {
+    let start = f.bytes.len()
+    f.bytes.append_copy(pixels)
+    f.push(10, r, start.to_u32(), 1.0, if pixels.is_empty() { 0.0 } else { 1.0 },
+           rect(0.0, 0.0, width.to_f64(), height.to_f64()))
+}

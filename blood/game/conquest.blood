@@ -1,0 +1,226 @@
+namespace ovf
+
+@derive(Copy, std.Json)
+pub struct Relation {
+    score: i64 = 0
+    pressure: u64 = 0
+    alliance: bool = false
+    truce: u64 = 0
+    bank: Cost = Cost { wood: 150.0, ore: 100.0, crystal: 20.0 }
+}
+@derive(std.Json)
+pub struct Realm {
+    faction: Faction
+    turn: u64 = 0
+    bank: Cost = Cost { wood: 500.0, ore: 350.0, crystal: 100.0 }
+    owners: Vec<Faction> = []
+    relations: Vec<Relation> = []
+    army: Vec<Soldier> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Treaty { Tribute, Truce, Alliance, Wait }
+
+pub fn Realm.new(book: Stories, faction: Faction) -> Realm {
+    let realm = Realm { faction }
+    for i in 0..book.regions.len() {
+        let original = book.regions[i].owner
+        let owner = if i == 0 { faction } else if original == faction { FACTIONS[(faction_index(faction)+1) % 6] } else { original }
+        realm.owners.push(owner)
+    }
+    for _ in 0..6 { realm.relations.push(Relation {}) }
+    for role in [Role.Commander, .Ranged, .Ranged, .Melee, .Spear, .Worker] {
+        realm.army.push(Soldier { role })
+    }
+    realm
+}
+
+pub fn Realm.valid(realm: Realm) -> bool {
+    if realm.army.len() > 500 || realm.owners.len() != 7 || realm.owners[0] != realm.faction
+        || realm.relations.len() != 6 || realm.turn > 1000 { return false }
+    for soldier in realm.army { if !soldier.valid() { return false } }
+    for r in realm.relations {
+        if r.score < -100 || r.score > 100 || r.pressure > 10 || r.truce > 1008 { return false }
+    }
+    true
+}
+
+pub fn Realm.protected(realm: Realm, owner: Faction) -> bool {
+    let relation = realm.relations[faction_index(owner)]
+    owner == realm.faction || relation.alliance || relation.truce > realm.turn
+}
+
+/// Only a supplied province, ally or truce may extend a route. Adjacent
+/// hostile provinces can be attacked but cannot carry supplies yet.
+pub fn Realm.reachable(realm: Realm, book: Stories) -> Vec<bool> {
+    let reached = Vec.filled(7, false)
+    reached[0] = true
+    let queue: Vec<u64> = [0]
+    let next: u64 = 0
+    while next < queue.len() {
+        let current = queue[next]
+        next += 1
+        for neighbor in book.regions[current].neighbors {
+            let .Some(i) = book.regions.find_index({ item => item.id == neighbor }) else { continue }
+            if reached[i] { continue }
+            reached[i] = true
+            if realm.protected(realm.owners[i]) { queue.push(i) }
+        }
+    }
+    reached
+}
+
+pub fn Realm.supply(realm: Realm, book: Stories) -> Cost {
+    let reached = realm.reachable(book)
+    let income = Cost {}
+    for i in 0..reached.len() {
+        if reached[i] && realm.owners[i] == realm.faction { income.add(book.regions[i].supply) }
+    }
+    income
+}
+pub fn Realm.conquered(realm: Realm) -> bool {
+    for f in realm.owners {
+        if f != realm.faction && !realm.relations[faction_index(f)].alliance { return false }
+    }
+    true
+}
+pub fn Realm.negotiate(mut realm: Realm, book: Stories, index: u64, proposal: Treaty) -> str {
+    if index >= realm.owners.len() || realm.turn >= 1000 { return "This realm cannot advance." }
+    if proposal == .Wait {
+        let resources = realm.supply(book)
+        realm.bank.add(resources)
+        realm.turn += 1
+        return "Supplies collected."
+    }
+    let other = realm.owners[index]
+    if other == realm.faction { return "Choose a foreign province." }
+    let id = faction_index(other)
+    let score = realm.relations[id].score
+    let pressure = realm.relations[id].pressure.to_i64()
+    if realm.relations[id].alliance { return "An alliance is already in force." }
+    if proposal == .Tribute {
+        if !realm.bank.pay(cost(0.0, 100.0, 0.0)) { return "Tribute costs 100 ore." }
+        realm.relations[id].bank.ore += 100.0
+        realm.relations[id].score = std.num.min(100i64, score + 20)
+        return "Tribute accepted. Relations improved."
+    }
+    if proposal == .Truce {
+        let needed = 20 + pressure * 8
+        if score < needed { return "A truce needs $needed relations." }
+        realm.relations[id].truce = realm.turn + 4
+        return "A four-turn truce protects this route."
+    }
+    let threshold = 50 + pressure * 12
+    if score < threshold { return "An alliance needs $threshold relations." }
+    realm.relations[id].alliance = true
+    "Alliance formed. A supplied ally can send troops."
+}
+
+priv fn province_tile(region_data: Province, x: u64, y: u64) -> u8 {
+    if x == 0 || x == 35 || y == 0 || y == 35 { return '#' }
+    if x >= 2 && x <= 14 && y >= 21 && y <= 30 { return '.' }
+    let road = y >= 14 && y <= 18
+    if region_data.objective == "crossing" && x >= 17 && x <= 19 { return if road { '+' } else { 'w' } }
+    if region_data.terrain == "#" && x >= 16 && x <= 19 && !road { return '#' }
+    if road { return '=' }
+    if region_data.terrain == "#" || (region_data.terrain == "f" && y >= 11 && y <= 20) { return '.' }
+    if region_data.terrain.len() != 1 { return '.' }
+    region_data.terrain.byte(0) & 127
+}
+
+pub fn Realm.mission(realm: Realm, book: Stories, index: u64) -> Option<Mission> {
+    if index == 0 || index >= realm.owners.len() || realm.turn >= 1000 || !realm.reachable(book)[index] { return .None }
+    let site = book.regions[index]
+    let owner = realm.owners[index]
+    if owner == realm.faction { return .None }
+    let passage = realm.protected(owner)
+    let ground = ""
+    for y in 0..36 { for x in 0..36 { ground.push_byte(province_tile(site, x, y) & 127) } }
+    let party: Vec<Actor> = []
+    let n: u64 = 0
+    for soldier in realm.army {
+        let hero = soldier.role == .Commander
+        let label = if hero { "commander" } else { "troop-$n" }
+        let pos = if hero { point(8.0,15.0) } else { point(6.0+(n%6).to_f64(), 13.0+(n/6%6).to_f64()) }
+        party.push(Actor { label, side: 0, role: soldier.role, pos })
+        n += 1
+    }
+    party.push(Actor { label: "home", side: 0, role: .Hq, pos: point(5.0, 26.0) })
+    party.push(Actor { label: "hall", side: 0, role: .Barracks, pos: point(10.0, 26.0) })
+    for i in 0..site.garrison {
+        let role: Role = if i % 3 == 0 { .Ranged } else { .Melee }
+        let p = point(24.0 + (i%2).to_f64()*2.0, 13.0 + (i/2).to_f64()*2.0)
+        party.push(Actor { label: "garrison-$i", side: 1, role, pos: p, order: Order { task: .Hold } })
+    }
+    if !passage && site.objective == "siege" {
+        party.push(Actor { label: "fort", side: 1, role: .Tower, pos: point(29.0, 17.0) })
+    }
+    let aid: u64 = 0
+    for i in 0..6 {
+        let relation = realm.relations[i]
+        if !relation.alliance || !relation.bank.affords(Role.Ranged.stats(realm.faction).price) { continue }
+        party.push(Actor { label: "aid-$i", side: 0, role: .Ranged, pos: point(11.0, 14.0 + 2.0 * aid.to_f64()) })
+        aid += 1
+        if aid == 2 { break }
+    }
+    let events: Vec<Trigger> = []
+    if passage {
+        events.push(Trigger { when: [Predicate { op: "time" }], actions: [Change { op: "alliance", value: 1 }] })
+        let r = realm.relations[faction_index(owner)]
+        if !r.alliance {
+            events.push(Trigger {
+                when: [Predicate { op: "time", value: 15 * (r.truce - realm.turn) }],
+                actions: [Change { op: "alliance", value: 0 }, Change { op: "message", text: "The truce has ended." }]
+            })
+        }
+    } else if site.objective == "hold" {
+        events.push(Trigger { when: [Predicate { op: "time", value: 15 }], actions: [Change { op: "attack" }] })
+    }
+    let crossing = passage || site.objective == "crossing"
+    let required = if crossing { Predicate { op: "at", name: "commander", pos: point(29.0, 16.0), radius: 1.0 } }
+                   else { Predicate { op: "cleared", value: 1 } }
+    let goal = if crossing { "Reach the eastern exit with your commander." } else { "Eliminate the garrison. Keep your commander alive." }
+    let title = if passage { "Pass through ${site.name}" } else { "Capture ${site.name}" }
+    let wood = 100.0 + site.supply.wood * 4.0
+    let ore = 100.0 + site.supply.ore * 4.0
+    let mission = Mission {
+        id: "conquest-${realm.faction.id()}-$index-${realm.turn}", province: index, turn: realm.turn, passage,
+        title, briefing: site.briefing.clone(), success: if passage { "The army crossed safely." } else { "${site.name} joins your realm." },
+        failure: "The detachment could not complete its mission.",
+        terrain: ground, faction: realm.faction, opponent: owner, seed: 73100 + index.to_u32(),
+        fixed: false, budget: std.num.min(6u64, 2 + (realm.supply(book).ore / 30.0).to_u64()),
+        resources: realm.bank, limit: 180, army: party, events,
+        objectives: [Goal { text: goal, success: [required], failure: [Predicate { op: "dead", name: "commander" }] }],
+        reserves: realm.army.clone(), deposits: [
+            Deposit { pos: point(10.0, 22.0), kind: .Wood, amount: wood, maximum: wood },
+            Deposit { pos: point(6.0, 22.0), kind: .Ore, amount: ore, maximum: ore }
+        ]
+    }
+    .Some(mission)
+}
+
+pub fn Realm.finish(mut realm: Realm, book: Stories, g: Game) -> bool {
+    let .Some(m) = g.setup.mission else { return false }
+    if m.province == 0 || m.province >= realm.owners.len() || m.turn != realm.turn
+        || realm.faction != m.faction || !g.over() || realm.turn >= 1000 { return false }
+    let won = g.winner == 0
+    let id = faction_index(realm.owners[m.province])
+    if !m.passage {
+        realm.relations[id].pressure = std.num.min(10u64, realm.relations[id].pressure + 1)
+        realm.relations[id].score = std.num.max(-100i64, realm.relations[id].score - 15)
+        if won { realm.owners[m.province] = realm.faction }
+    }
+    if won {
+        realm.bank = g.armies[0].bank
+        let resources = realm.supply(book)
+        realm.bank.add(resources)
+        realm.army = g.survivors()
+    }
+    for i in 0..6 {
+        if g.scenario.actor("aid-$i") != 0 {
+            let _ = realm.relations[i].bank.pay(Role.Ranged.stats(realm.faction).price)
+        }
+    }
+    realm.turn += 1
+    true
+}

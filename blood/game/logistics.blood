@@ -1,0 +1,185 @@
+namespace ovf
+
+pub fn Cost.total(c: Cost) -> f64 { c.wood + c.ore + c.crystal }
+
+pub fn Cost.withdraw(mut c: Cost, capacity: f64) -> Cost {
+    let amount = Cost {}
+    for kind in [Resource.Wood, .Ore, .Crystal] {
+        let count = minf(c.amount(kind), maxf(0.0, capacity - amount.total()))
+        c.credit(kind, -count)
+        amount.credit(kind, count)
+    }
+    amount
+}
+
+pub fn Game.near_tunnel(g: Game, id: u64, target: u64) -> bool {
+    if !g.alive(target) { return false }
+    let e = g.entities[id]
+    let exit = g.entities[target]
+    if e.faction != .Dwarves || e.raised || exit.side != e.side || exit.role != .Tunnel || !exit.finished() { return false }
+    for other in g.live {
+        if other == target { continue }
+        let gate = g.entities[other]
+        if gate.side == e.side && gate.role == .Tunnel && gate.finished() && gate.pos.distance2(e.pos) <= 9.0 { return true }
+    }
+    false
+}
+
+pub fn Game.tunnel_step(mut g: Game, id: u64, target: u64) {
+    let hurt = g.entities[id].damaged
+    if !g.near_tunnel(id, target) || (hurt != 0 && hurt + 4 > g.tick) { g.entities[id].finish(); return }
+    g.entities[id].channel += 1
+    if g.entities[id].channel < 3 * HZ { return }
+    let exit = g.entities[target].pos
+    let side = g.entities[id].side
+    let .Some(pos) = g.open_near(side, exit.plus(point(1.8, 0.0)), 0) else { return }
+    g.entities[id].pos = pos
+    g.entities[id].finish()
+    if g.entities[id].order.task == .Idle { g.entities[id].assign(Order { task: .Hold }) }
+    g.emit(.Magic, id, pos)
+}
+
+pub fn Game.wagon_step(mut g: Game, id: u64, order: Order) {
+    let side = g.entities[id].side
+    let at = g.entities[id].pos
+    let target = order.target
+    let destination = at
+    let index = g.corpses.len()
+    if order.task == .LoadBody {
+        let found = g.corpses.find_index({ body => body.id == target && body.expires > g.tick })
+        let .Some(n) = found else { g.entities[id].finish(); return }
+        index = n
+        destination = g.corpses[n].pos
+        if g.entities[id].bodies.len() >= 6 || !g.sees(side, destination) { g.entities[id].finish(); return }
+    } else {
+        if !g.alive(target) || g.entities[id].bodies.is_empty() || !g.entities[target].controls(side) {
+            g.entities[id].finish()
+            return
+        }
+        destination = g.entities[target].pos
+    }
+    if at.level != destination.level { g.entities[id].finish(); return }
+    if g.approach(id, destination, 1.35) != .Arrived { g.entities[id].channel = 0; return }
+    g.entities[id].channel += 1
+    if g.entities[id].channel < HZ { return }
+    if order.task == .LoadBody {
+        g.entities[id].bodies.push(g.corpses[index])
+        g.corpses[index].expires = 0
+    } else {
+        while !g.entities[id].bodies.is_empty() && g.entities[target].bodies.len() < 12 {
+            let .Ok(body) = try g.entities[id].bodies.pop() else { break }
+            g.entities[target].bodies.push(body)
+        }
+    }
+    g.emit(.Gather, id, destination)
+    g.entities[id].finish()
+}
+
+pub fn Game.storage_site(g: Game, id: u64, target: u64) -> bool {
+    if !g.alive(target) { return false }
+    let site = g.entities[target]
+    site.side == g.entities[id].side && site.finished() && site.role.drop_off() && site.pos.level == g.entities[id].pos.level
+}
+
+/// A warehouse ships its local inventory to the closest common treasury.
+/// Between two common depots the caravan travels out with a paid load. The
+/// market awards crystal only when cargo reaches the designated destination.
+pub fn Game.route_partner(g: Game, id: u64, target: u64) -> Option<u64> {
+    let partner: u64 = 0
+    let distance: f64 = 1.0e10
+    for other in g.live {
+        if other == target || !g.storage_site(id, other) || g.entities[other].role == .Warehouse { continue }
+        let d = g.entities[other].pos.distance2(g.entities[target].pos)
+        if d < distance { distance = d; partner = other }
+    }
+    if partner > 0 { .Some(partner) } else { .None }
+}
+
+pub fn Game.beside_store(mut g: Game, id: u64, store: u64) -> bool {
+    let site = g.entities[store]
+    let pos = g.entities[id].pos
+    if site.distance(pos) <= 1.22 { return true }
+    let r = site.radius()
+    let d = pos.minus(site.pos)
+    let goal = site.pos.plus(point(clamp(d.x,-r,r), clamp(d.y,-r,r)))
+    let _ = g.approach(id, goal, 1.14)
+    false
+}
+
+pub fn Game.haul_step(mut g: Game, id: u64, order: Order) {
+    let side = g.entities[id].side
+    let target = order.target
+    let route = order.task == .Route
+    if !g.storage_site(id, target) { g.entities[id].finish(); return }
+    if route && g.entities[id].storage.total() == 0.0 {
+        let partner = g.route_partner(id, target)
+        let .Some(other) = partner else { g.entities[id].finish(); return }
+        let local = g.entities[target].role == .Warehouse
+        let from = if local { target } else { other }
+        let to = if local { other } else { target }
+        if !g.beside_store(id, from) { return }
+        let load = if local { g.entities[from].storage.withdraw(90.0) } else { g.armies[side].bank.withdraw(90.0) }
+        if load.total() == 0.0 {
+            if !local { g.entities[id].finish() }
+            return
+        }
+        let distance = g.entities[from].pos.distance(g.entities[to].pos)
+        g.entities[id].storage = load
+        g.entities[id].destination = to
+        g.entities[id].profit = load.total() * minf(0.5, distance * 0.015)
+        g.emit(.Gather, id, g.entities[from].pos)
+        return
+    }
+    let to = if route { g.entities[id].destination } else { target }
+    if !g.storage_site(id, to) || g.entities[id].storage.total() == 0.0 { g.entities[id].finish(); return }
+    if !g.beside_store(id, to) { return }
+    let local = g.entities[to].role == .Warehouse
+    let available = if local { 900.0 - g.entities[to].storage.total() } else { 90.0 }
+    let amount = g.entities[id].storage.withdraw(available)
+    if local { g.entities[to].storage.add(amount) }
+    else { g.armies[side].bank.add(amount) }
+    if route {
+        let reward = minf(g.crystal_reserve, g.entities[id].profit)
+        g.crystal_reserve -= reward
+        g.armies[side].bank.crystal += reward
+    }
+    g.entities[id].profit = 0.0
+    g.entities[id].destination = 0
+    g.emit(.Gather, id, g.entities[to].pos)
+    if !route || !g.entities[id].orders.is_empty() { g.entities[id].finish() }
+}
+
+pub fn Game.plunder_step(mut g: Game, id: u64, order: Order) {
+    let side = g.entities[id].side
+    let at = g.entities[id].pos
+    let recipient = g.drop_off(side, at)
+    let target = order.target
+    let raid = order.task == .Raid
+    let index: u64 = 0
+    if recipient == 0 || g.entities[id].storage.total() > 0.0 { g.entities[id].finish(); return }
+    if raid {
+        if !g.observes(side, target) || g.allied(side, g.entities[target].side)
+            || g.entities[target].pos.level != at.level || g.entities[target].storage.total() <= 0.0 {
+            g.entities[id].finish()
+            return
+        }
+        if !g.beside_store(id, target) { g.entities[id].channel = 0; return }
+        if g.entities[id].channel == 0 { g.warn(target,.Raid,g.entities[target].pos) }
+    } else {
+        let found = g.salvage.find_index({ item => item.id == target && item.expires > g.tick })
+        let .Some(i) = found else { g.entities[id].finish(); return }
+        index = i
+        let pos = g.salvage[i].pos
+        if !g.sees(side, pos) || pos.level != at.level { g.entities[id].finish(); return }
+        if g.approach(id, pos, 1.2) != .Arrived { g.entities[id].channel = 0; return }
+    }
+    g.entities[id].channel += 1
+    if g.entities[id].channel < (if raid { 3 } else { 2 }) * HZ { return }
+    if raid {
+        let before = g.entities[target].storage.total()
+        let stolen = g.entities[target].storage.withdraw(24.0)
+        g.entities[id].storage = stolen
+        g.entities[target].profit *= 1.0 - stolen.total()/before
+    } else { g.entities[id].storage = g.salvage[index].goods.withdraw(18.0) }
+    g.entities[id].assign(Order { task: .Deliver, target: recipient })
+}

@@ -1,0 +1,138 @@
+namespace ovf
+
+/// Add-ons are data, embedded in the recording so a replay never depends on
+/// whichever version of a faction is currently installed on this device.
+@derive(std.Json)
+pub struct Variant {
+    role: Role
+    name: str
+    description: str
+    stats: Stats
+    healing: f64 = 0.0
+    art: str = ""
+}
+@derive(std.Json)
+pub struct Arsenal {
+    name: str
+    description: str
+    price: Cost
+    seconds: f64
+    multiplier: f64
+}
+@derive(std.Json)
+pub struct Expansion {
+    format: str
+    version: u64
+    id: str
+    name: str
+    description: str
+    base: Faction
+    variants: Vec<Variant>
+    weapons: Option<Arsenal> = .None
+}
+
+pub const MOD_PIXELS: u64 = 80
+
+priv fn bounded(x: f64, low: f64, high: f64) -> bool { x >= low && x <= high }
+priv fn valid_price(price: Cost) -> bool {
+    bounded(price.wood,0.0,10000.0) && bounded(price.ore,0.0,10000.0) && bounded(price.crystal,0.0,10000.0)
+}
+
+pub fn Expansion.valid(addon: Expansion) -> bool {
+    if addon.format != "ovf-blood-faction" || addon.version != 1 || addon.id.is_empty() || addon.id.len() > 56
+        || addon.name.is_empty() || addon.name.len() > 48 || addon.description.len() > 350
+        || addon.variants.is_empty() || addon.variants.len() > 10 { return false }
+    for i in 0..addon.id.len() {
+        let ch = addon.id.byte(i)
+        if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') { return false }
+    }
+    let seen: Vec<Role> = []
+    let pictures: u64 = 0
+    for unit in addon.variants {
+        let stats = unit.stats
+        let role = unit.role
+        if !(role.fighter() || role is .Worker | .Barracks | .Hq | .Depot | .Tower)
+            || seen.contains(role) || unit.name.is_empty() || unit.name.len() > 48 || unit.description.len() > 200
+            || stats.age < 1 || stats.age > 3 || stats.size != role.stats(addon.base).size
+            || !bounded(stats.hp,1.0,100000.0) || !bounded(stats.seconds,0.1,600.0)
+            || !bounded(stats.cooldown,0.1,60.0) || !bounded(stats.damage,0.0,2500.0)
+            || !bounded(stats.shield,0.0,10000.0) || !bounded(stats.armor,0.0,1000.0)
+            || !bounded(stats.reach,0.0,25.0) || !bounded(stats.sight,1.0,30.0)
+            || !bounded(stats.speed,if role.building() { 0.0 } else { 0.1 },10.0)
+            || !bounded(unit.healing,0.0,500.0) || (unit.healing > 0.0 && !(role is .Melee | .Spear | .Ranged))
+            || !valid_price(stats.price) { return false }
+        seen.push(role)
+        if unit.art.is_empty() { continue }
+        pictures += 1
+        if pictures > 6 || unit.art.len() != std.enc.base64_encoded_len(4*MOD_PIXELS*MOD_PIXELS,.Standard) { return false }
+        let bytes = std.enc.base64_decode_vec(unit.art,.Standard) ?? Vec.new<u8>()
+        if bytes.len() != 4*MOD_PIXELS*MOD_PIXELS { return false }
+    }
+    if addon.weapons is .Some(w) {
+        if w.name.is_empty() || w.name.len() > 48 || w.description.len() > 200 || !valid_price(w.price)
+            || !bounded(w.seconds,0.1,600.0) || !bounded(w.multiplier,0.1,5.0) { return false }
+    }
+    true
+}
+pub fn Game.unit_stats(g: Game, side: u64, role: Role) -> Stats {
+    if side == 0 && g.setup.addon is .Some(addon) {
+        for v in addon.variants { if v.role == role { return v.stats.clone() } }
+    }
+    role.stats(g.faction(side))
+}
+pub fn Game.army_name(g: Game, side: u64) -> str {
+    if side == 0 && g.setup.addon is .Some(addon) { return addon.name.clone() }
+    g.faction(side).title()
+}
+pub fn Game.unit_name(g: Game, side: u64, role: Role) -> str {
+    if side == 0 && g.setup.addon is .Some(addon) {
+        for v in addon.variants { if v.role == role { return v.name.clone() } }
+    }
+    role.title(g.faction(side))
+}
+pub fn Game.unit_hint(g: Game, side: u64, role: Role) -> str {
+    if side == 0 && g.setup.addon is .Some(addon) {
+        for v in addon.variants { if v.role == role { return v.description.clone() } }
+    }
+    role.hint()
+}
+pub fn Game.study(g: Game, side: u64, t: Tech) -> Research {
+    if t == .Weapons && side == 0 && g.setup.addon is .Some(addon) && addon.weapons is .Some(w) {
+        return Research { price: w.price, seconds: w.seconds, building: .Barracks }
+    }
+    t.details()
+}
+pub fn Game.tech_name(g: Game, side: u64, t: Tech) -> str {
+    if t == .Weapons && side == 0 && g.setup.addon is .Some(addon) && addon.weapons is .Some(w) { return w.name.clone() }
+    t.title(g.faction(side))
+}
+pub fn Game.tech_hint(g: Game, side: u64, t: Tech) -> str {
+    if t == .Weapons && side == 0 && g.setup.addon is .Some(addon) && addon.weapons is .Some(w) { return w.description.clone() }
+    t.description(g.faction(side))
+}
+pub fn Game.healing(g: Game, side: u64, role: Role) -> f64 {
+    if side == 0 && g.setup.addon is .Some(addon) {
+        for v in addon.variants { if v.role == role { return v.healing } }
+    }
+    0.0
+}
+pub fn Game.skill(g: Game, id: u64) -> str {
+    let unit = g.entities[id]
+    if g.healing(unit.side,unit.role) > 0.0 { return "Healing light" }
+    unit.ability()
+}
+pub fn Game.healing_light(mut g: Game, id: u64, amount: f64) -> Reply {
+    let side = g.entities[id].side
+    let pos = g.entities[id].pos
+    let helped = false
+    for i in 0..g.live.len() {
+        let other = g.live[i]
+        let unit = g.entities[other]
+        if !unit.alive() || unit.role.building() || !g.allied(side,unit.side)
+            || unit.pos.distance2(pos) > 16.0 || unit.hp >= unit.stats.hp { continue }
+        g.entities[other].heal(amount)
+        g.emit(.Heal,other,g.entities[other].pos)
+        helped = true
+    }
+    if helped { .Ok } else { .NoTarget }
+}

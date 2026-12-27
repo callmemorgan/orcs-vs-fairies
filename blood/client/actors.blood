@@ -1,0 +1,228 @@
+namespace ovf
+
+@derive(Copy)
+priv enum Object { Unit(u64), Deposit(u64), Fall(u64) }
+@derive(Copy)
+priv struct Layer { depth: i64, item: Object, at: Point }
+
+priv fn Game.gate_open(g: Game, e: Entity) -> bool {
+    if e.barred || !e.finished() { return false }
+    for id in g.live {
+        let unit = g.entities[id]
+        if !unit.role.building() && g.allied(e.side, unit.side) && unit.pos.distance2(e.pos) < 5.76 { return true }
+    }
+    false
+}
+
+pub fn Game.sprite_frame(g: Game, id: u64, key: str) -> str {
+    let e = g.entities[id]
+    let age = g.tick - e.anim_tick
+    if e.role.building() {
+        if e.animation == .Death { return "$key/death/0/0" }
+        if e.progress < 1.0 { return "$key/construction/0/${(e.progress * 3.0).to_u64()}" }
+        if e.role == .Gate && g.gate_open(e) { return "$key/open/0/0" }
+        return "$key/idle/0/0"
+    }
+    let face = e.facing
+    match e.animation {
+        .Death => "$key/death/$face/${std.num.min(5u64, age / 4)}"
+        .Walk => "$key/walk/$face/${(age / 2 + id) % 8}"
+        .Attack => "$key/attack/$face/${(age / 2) % 6}"
+        .Idle => "$key/idle/$face/${(age / 4 + id) % 4}"
+    }
+}
+
+pub fn Art.visual_height(art: Art, key: str) -> f64 {
+    let .Some(a) = art.assets.get_view_str(key) else { return 68.0 }
+    if a.anchor.len() < 2 { return 68.0 }
+    (a.anchor[1] - a.top).to_f64()
+}
+
+pub fn Client.pick(app: Client, art: Art, c: Canvas, mouse: Point) -> u64 {
+    let g = app.session.game
+    let z = app.camera.zoom
+    let found: u64 = 0
+    let best: f64 = 1.0e10
+    for id in g.live {
+        if !app.shown(id) { continue }
+        let e = g.entities[id]
+        let at = app.project(e.pos, c)
+        let local = mouse.minus(at).scale(1.0 / z)
+        let building = e.role.building()
+        let radius = if building { 32.0 * maxf(1.0, e.stats.size.to_f64()) } else if e.role is .Siege | .Cavalry { 39.0 } else { 26.0 }
+        if local.x.abs() > radius || local.y > (if building { radius * 0.52 } else { 13.0 }) { continue }
+        let key = e.role.art_id(e.faction)
+        let height = art.visual_height(key)
+        if local.y < -height - 4.0 { continue }
+        let score = sq(local.x / radius) + sq((local.y + 0.35 * height) / height) + (if building { 1.0 } else { 0.0 })
+        if score < best { found = id; best = score }
+    }
+    found
+}
+
+pub fn Client.pick_node(app: Client, c: Canvas, mouse: Point) -> Option<u64> {
+    let g = app.session.game
+    let best: f64 = 1.25
+    let index: Option<u64> = .None
+    for i in 0..g.land.nodes.len() {
+        let node = g.land.nodes[i]
+        if node.pos.level != app.camera.focus.level || node.amount <= 0.0 || !app.explored(node.pos) { continue }
+        let relative = mouse.minus(app.project(node.pos, c)).scale(1.0 / app.camera.zoom)
+        let wood = node.kind == .Wood
+        let height = if wood { 120.0 } else { 54.0 }
+        let d = sq(relative.x / (if wood { 46.0 } else { 40.0 })) + sq((relative.y + height * 0.4) / (height * 0.6))
+        if d < best { best = d; index = .Some(i) }
+    }
+    index
+}
+
+priv fn ground_mark(app: Client, mut c: Canvas, id: u64, p: Point, hover: bool) {
+    let g = app.session.game
+    let unit = g.entities[id]
+    let z = app.camera.zoom
+    let chosen = app.selection.contains(id)
+    let color = if unit.uncrewed() { MUTED } else { app.color(unit.side) }
+    let ring = if chosen { IVORY } else if hover { GOLD } else { color }
+    if unit.role.building() {
+        let w = unit.stats.size.to_f64() * 64.0 * z
+        c.f.diamond(p, w + 3.0, w * 0.5 + 2.0, 0x091010, 0.38, false)
+        c.f.diamond(p, w + 6.0, w * 0.5 + 3.0, ring, if chosen || hover { 1.0 } else { 0.55 }, true)
+        if chosen { c.f.diamond(p, w + 10.0, w * 0.5 + 5.0, color, 1.0, true) }
+    } else {
+        let w = z * (if unit.role is .Siege | .Cavalry | .Commander { 57.0 } else { 41.0 })
+        c.f.oval(p, w, w * 0.52, 0x040d0b, 0.42, false)
+        if chosen || hover {
+            c.f.oval(p, w * 1.16, w * 0.61, color, 0.45, false)
+            c.f.oval(p, w * 1.16, w * 0.61, ring, 1.0, true)
+        }
+        c.f.oval(p, w, w * 0.52, ring, 0.85, true)
+    }
+}
+
+priv fn actor_badge(app: Client, art: Art, mut c: Canvas, id: u64, at: Point, hover: bool) {
+    let g = app.session.game
+    let e = g.entities[id]
+    let z = app.camera.zoom
+    let color = app.color(e.side)
+    let chosen = app.selection.contains(id)
+    let building = e.role.building()
+    let badge = point(at.x, at.y + (if building { e.stats.size.to_f64() * 16.0 } else { 12.0 }) * z)
+    c.f.diamond(badge, 10.0, 10.0, INK, 0.95, false)
+    c.f.diamond(badge, 7.0, 7.0, color, 1.0, false)
+    if g.goals.leader == id || e.role == .Commander { c.f.diamond(badge, 13.0, 13.0, GOLD, 1.0, true) }
+    let inspect = app.all_seeing() || e.side == app.side
+    if !app.profile.options.always_health && !chosen && !hover && e.hp == e.stats.hp && e.shield == e.stats.shield && (!inspect || (e.train.is_empty() && e.study.is_none())) { return }
+    let key = e.role.art_id(e.faction)
+    let height = art.visual_height(key) * z * (if e.progress < 1.0 { 0.6 } else { 1.0 })
+    let w = if building { 85.0 } else { maxf(24.0, 35.0 * z) }
+    let x = at.x - w * 0.5
+    let y = at.y - height - 8.0
+    let hp = e.hp / e.stats.hp
+    c.f.bar(rect(x, y, w, 3.0), hp, if hp < 0.28 { DANGER } else { color })
+    if e.stats.shield > 0.0 { c.f.bar(rect(x, y + 4.0, w, 2.0), e.shield / e.stats.shield, 0x81e0f6) }
+    if e.progress < 1.0 { c.f.bar(rect(x, y - 5.0, w, 3.0), e.progress, GOLD) }
+    if inspect && !e.train.is_empty() { c.f.bar(rect(x, y - 5.0, w, 3.0), e.train_time / g.unit_stats(e.side,e.train[0]).seconds, GOLD) }
+    if inspect && e.study is .Some(t) { c.f.bar(rect(x, y - 10.0, w, 3.0), e.study_time / g.study(e.side,t).seconds, 0x83b3ef) }
+    if e.rank() > e.promotions.len() { c.f.diamond(point(x + w + 5.0, y + 1.0), 7.0, 9.0, GOLD, 1.0, false) }
+}
+
+priv fn draw_actor(app: Client, art: Art, mut c: Canvas, id: u64, at: Point, faded: bool) {
+    let g = app.session.game
+    let unit = g.entities[id]
+    let key = unit.role.art_id(unit.faction)
+    let frame = g.sprite_frame(id, key)
+    let z = app.camera.zoom
+    let alpha = if unit.animation == .Death { clamp(1.2 - (g.tick - unit.anim_tick).to_f64() / 20.0, 0.0, 1.0) }
+                else if unit.illusion || unit.ambush || faded { 0.58 } else { 1.0 }
+    let custom = false
+    if unit.side == 0 && !app.illustrations.is_empty() && unit.finished() {
+        let width = if unit.role.building() { 130.0 } else { 94.0 }
+        let position = rect(at.x-z*width*0.5,at.y-z*width*0.86,z*width,z*width)
+        custom = custom_art(mut c.f,app.illustrations,unit.role,position)
+    }
+    if !custom && !art.actor(mut c.f, key, frame, at, z, alpha) {
+        let _ = art.actor(mut c.f, key, "$key/idle/0/0", at, z, alpha)
+    }
+    if unit.role.building() && unit.finished() && !(unit.role is .Wall | .Gate) {
+        let honors = app.appearance(unit.side)
+        let offset = if unit.role == .Hq { 83.0 } else if unit.role == .Tower { 82.0 } else { 57.0 }
+        if honors.equipped(.Seal) {
+            let _ = art.sprite(mut c.f,Insignia.Seal.key(unit.faction),at.plus(point(0.0,-offset*0.52).scale(z)),0.65*z,alpha)
+        }
+        if unit.role == .Hq && honors.equipped(.Banner) {
+            let time = if app.profile.options.reduced_motion { 0.0 } else { app.time }
+            let _ = art.animated(mut c.f,Insignia.Banner.key(unit.faction),at.plus(point(48.0,-15.0).scale(z)),z,alpha,time)
+        }
+    }
+    if unit.burning > g.tick || (unit.role.building() && unit.hp < unit.stats.hp * 0.3 && unit.progress == 1.0 && unit.hp > 0.0) {
+        let fire = at.plus(point(9.0, -25.0).scale(z))
+        let _ = art.animated(mut c.f, "world-fire", fire, z*1.1, 0.9, g.tick.to_f64()*DT)
+    }
+    if unit.cargo > 0.0 && unit.gather_return {
+        c.f.diamond(at.plus(point(9.0, -41.0).scale(z)), 9.0 * z, 13.0 * z, unit.carrying.color(), 1.0, false)
+    }
+}
+
+pub fn draw_actors(app: Client, art: Art, mut c: Canvas) {
+    let g = app.session.game
+    let level = app.camera.focus.level
+    let z = app.camera.zoom
+    let hover = if c.hit(app.pointer.pos).is_none() { app.pick(art, c, app.pointer.pos) } else { 0 }
+    let layers: Vec<Layer> = []
+    for i in 0..g.land.nodes.len() {
+        let node = g.land.nodes[i]
+        if node.pos.level != level || !app.explored(node.pos) || (node.amount <= 0.0 && node.kind == .Crystal) { continue }
+        let at = app.project(node.pos, c)
+        if !on_screen(at, c.w, c.h, 180.0 * z) { continue }
+        if app.screen != .Photo && app.selected_node == .Some(i) { c.f.oval(at, 85.0 * z, 42.0 * z, GOLD, 1.0, true) }
+        layers.push(Layer { depth: (at.y * 1000.0).to_i64(), item: .Deposit(i), at })
+    }
+    for cargo in g.salvage {
+        if cargo.pos.level == level && app.revealed(cargo.pos) {
+            let _ = art.sprite(mut c.f, "salvage", app.project(cargo.pos, c), z, 1.0)
+        }
+    }
+    for corpse in g.corpses {
+        if corpse.pos.level == level && app.revealed(corpse.pos) {
+            let _ = art.sprite(mut c.f, "remains", app.project(corpse.pos, c), z * 0.65, 0.85)
+        }
+    }
+    for event in g.events {
+        if event.kind == .Death && event.at.level == level && event.tick + 24 > g.tick && app.revealed(event.at) {
+            let at = app.project(event.at, c)
+            layers.push(Layer { depth: (at.y * 1000.0).to_i64(), item: .Fall(event.id), at })
+        }
+    }
+    for id in g.live {
+        if !app.shown(id) { continue }
+        let at = app.project(g.entities[id].pos, c)
+        if !on_screen(at, c.w, c.h, 240.0 * z) { continue }
+        if app.screen != .Photo { ground_mark(app, mut c, id, at, id == hover) }
+        layers.push(Layer { depth: (at.y * 1000.0).to_i64(), item: .Unit(id), at })
+    }
+    layers.sort_by_key({ layer => layer.depth })
+    for layer in layers {
+        let p = layer.at
+        match layer.item {
+            .Deposit(i) => {
+                let node = g.land.nodes[i]
+                let key = deposit_image(g.land, i)
+                let scale = if node.kind == .Wood { 0.82 + (i % 3).to_f64() * 0.06 } else { 1.05 }
+                let alpha = if !app.revealed(node.pos) { 0.4 } else if p.distance2(app.pointer.pos) < 600.0 { 0.68 } else { 1.0 }
+                let _ = art.sprite(mut c.f, key, p, z * scale, alpha)
+            }
+            .Unit(id) => {
+                let building = g.entities[id].role.building()
+                let faded = building && hover > 0 && hover != id && app.pointer.pos.distance2(p) < 11000.0 * z * z
+                draw_actor(app, art, mut c, id, p, faded)
+                if !building && (g.entities[id].storage.total() > 0.0 || !g.entities[id].bodies.is_empty()) {
+                    let _ = art.sprite(mut c.f, "cargo", p.plus(point(17.0*z, -6.0*z)), z*0.8, 1.0)
+                }
+            }
+            .Fall(id) => draw_actor(app, art, mut c, id, p, false)
+        }
+    }
+    for layer in layers {
+        if app.screen != .Photo && layer.item is .Unit(id) { actor_badge(app, art, mut c, id, layer.at, id == hover) }
+    }
+}

@@ -6,6 +6,29 @@ A real-time strategy game that runs in the browser. Pick one of six factions, bu
 
 ![An Ironclad settlement under attack](docs/battlefield.webp)
 
+## Play the Blood edition
+
+**[Play it in the browser](https://orcs-v-fairies-blood.morganafaye.dev)**, including online rooms and ranked duels.
+
+This checkout also runs the game in [Blood](docs/BLOOD.md). The same Blood program drives the Linux desktop game, the browser build and the multiplayer simulation. It uses the existing sprites, maps, campaign scripts and music.
+
+For desktop play, install Blood 0.0.24 and the [native dependencies](docs/BLOOD.md#linux-desktop), then run from the repository root.
+
+```sh
+blood run
+```
+
+For browser play, use Blood 0.0.24 with a WebAssembly linker, Node.js 24 and npm.
+
+```sh
+npm ci
+npm run dev:blood
+```
+
+Open [127.0.0.1:4180](http://127.0.0.1:4180). The [Blood guide](docs/BLOOD.md) covers rooms, saves, replay analysis, the editor, community content, agents and verification. Blood keeps its own profiles and recordings. The [original site](https://orcs-v-fairies.morganafaye.dev) and the existing `npm run dev` command still run the TypeScript edition, with separate accounts and rankings.
+
+## Factions
+
 | Faction | What sets it apart |
 | --- | --- |
 | Ironclad (Orcs) | Armored troops build Fury through sustained attacks. |

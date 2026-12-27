@@ -1,0 +1,287 @@
+namespace ovf
+
+/// Each tile holds a team bitset. Gates can admit several players without
+/// rebuilding a private navigation grid for every unit.
+pub struct Navigation {
+    allowed: Vec<u8>
+    footprints: Vec<u64>
+    revision: u64 = 1
+    search: Search
+    heads: Vec<u64>
+    next: Vec<u64> = []
+}
+
+pub struct Search {
+    frontier: std.BinaryHeap<u64>
+    cost: Vec<u64>
+    parent: Vec<u64>
+    visited: Vec<u64>
+    stamp: u64 = 0
+}
+
+pub fn Navigation.new(area: u64) -> Navigation {
+    Navigation {
+        allowed: Vec.filled(area, 0u8), footprints: Vec.filled(area, 0u64),
+        heads: Vec.filled(area, 0u64),
+        search: Search {
+            frontier: std.BinaryHeap.new(), cost: Vec.filled(area, 0u64),
+            parent: Vec.filled(area, 0u64), visited: Vec.filled(area, 0u64)
+        }
+    }
+}
+
+pub fn bit(index: u64) -> u8 { 1u8 << index.to_u8() }
+pub fn snap(p: Point, size: u64) -> Point {
+    if size % 2 == 1 { p.center() } else { point(p.x.round(), p.y.round()).on(p.level) }
+}
+
+pub fn Game.rebuild_paths(mut g: Game) {
+    let w = g.land.width
+    g.nav.revision += 1
+    for i in 0..g.land.ground.len() {
+        g.nav.allowed[i] = if g.land.ground[i].walkable() { 255 } else { 0 }
+        g.nav.footprints[i] = 0
+    }
+    for node in g.land.nodes {
+        if node.amount > 0.0 { g.nav.allowed[node.pos.tile(w)] = 0 }
+    }
+    for id in g.live {
+        let e = g.entities[id]
+        if !e.role.building() || e.hp <= 0.0 { continue }
+        let mask = if e.role == .Gate && e.progress >= 1.0 && !e.barred { bit(g.team(e.side)) } else { 0u8 }
+        let x = (e.pos.x - e.radius()).round().to_u64()
+        let y = (e.pos.y - e.radius()).round().to_u64()
+        for dy in 0..e.stats.size {
+            for dx in 0..e.stats.size {
+                let index = (e.pos.level * w + y + dy) * w + x + dx
+                g.nav.allowed[index] = mask
+                g.nav.footprints[index] = id
+            }
+        }
+    }
+}
+
+pub fn Game.index_units(mut g: Game) {
+    for head in mut g.nav.heads { head = 0 }
+    while g.nav.next.len() < g.entities.len() { g.nav.next.push(0) }
+    for id in g.live {
+        let e = g.entities[id]
+        let tile = e.pos.tile(g.land.width)
+        g.nav.next[id] = g.nav.heads[tile]
+        g.nav.heads[tile] = id
+    }
+}
+
+pub fn Game.open(g: Game, side: u64, p: Point) -> bool {
+    g.land.inside(p) && (g.nav.allowed[p.tile(g.land.width)] & bit(g.team(side))) != 0
+}
+
+pub fn Game.open_near(g: Game, side: u64, desired: Point, skip: u64) -> Option<Point> {
+    if skip == 0 && g.open(side, desired) { return .Some(desired) }
+    let remaining = skip
+    let center = desired.center()
+    for ring in 0..12 {
+        for y in 0..=ring * 2 {
+            for x in 0..=ring * 2 {
+                if x > 0 && y > 0 && x < ring * 2 && y < ring * 2 { continue }
+                let p = center.plus(point(x.to_f64() - ring.to_f64(), y.to_f64() - ring.to_f64()))
+                if !g.open(side, p) { continue }
+                if remaining == 0 { return .Some(p) }
+                remaining -= 1
+            }
+        }
+    }
+    .None
+}
+
+/// In particular, a diagonal cannot slip through two walls that meet at a corner.
+priv fn can_step(allowed: [u8], mask: u8, a: u64, b: u64, width: u64) -> bool {
+    if allowed[b] & mask == 0 { return false }
+    if a / width == b / width || a % width == b % width { return true }
+    (allowed[a / width * width + b % width] & mask) != 0 && (allowed[b / width * width + a % width] & mask) != 0
+}
+
+priv fn straight(allowed: [u8], mask: u8, width: u64, a: Point, b: Point) -> bool {
+    if a.level != b.level || !b.in_map(width) { return false }
+    // Traverse the actual grid crossings. Fixed-interval sampling can skip
+    // the thin corner of an obstacle between two successive samples.
+    let delta = b.minus(a)
+    let step_x = if delta.x < 0.0 { -1i64 } else { 1i64 }
+    let step_y = if delta.y < 0.0 { -width.to_i64() } else { width.to_i64() }
+    let dx = if delta.x == 0.0 { 1.0e12 } else { 1.0 / delta.x.abs() }
+    let dy = if delta.y == 0.0 { 1.0e12 } else { 1.0 / delta.y.abs() }
+    let tx = (if delta.x < 0.0 { a.x.fract() } else { 1.0 - a.x.fract() }) * dx
+    let ty = (if delta.y < 0.0 { a.y.fract() } else { 1.0 - a.y.fract() }) * dy
+    let last = a.tile(width)
+    let goal = b.tile(width)
+    while last != goal {
+        let next = last.to_i64()
+        if last % width == goal % width || (last / width != goal / width && ty < tx - 1.0e-9) {
+            next += step_y
+            ty += dy
+        } else if last / width == goal / width || tx < ty - 1.0e-9 {
+            next += step_x
+            tx += dx
+        } else {
+            next += step_x + step_y
+            tx += dx
+            ty += dy
+        }
+        if !can_step(allowed, mask, last, next.to_u64(), width) { return false }
+        last = next.to_u64()
+    }
+    true
+}
+
+priv fn priority(index: u64, distance: u64, estimate: f64) -> u64 {
+    // BinaryHeap is a max heap. Lower cost wins, then the stable tile index.
+    std.u64.MAX - ((distance + (estimate * 86.0).to_u64()) * 65536 + index)
+}
+
+priv fn Search.find(mut search: Search, land: Land, allowed: [u8], mask: u8, tide: bool,
+                    from: Point, dest: Point, reach: f64, mut route: Route) {
+    let w = land.width
+    let start = from.tile(w)
+    let goal = dest.tile(w)
+    let start_distance = from.distance(dest)
+    let direct = from.lerp(dest, maxf(0.0, 1.0 - reach * 0.95 / start_distance))
+    if straight(allowed, mask, w, from, direct) {
+        route.path.push(direct)
+        return
+    }
+    search.stamp += 2
+    search.frontier.clear()
+    search.cost[start] = 0
+    search.visited[start] = search.stamp
+    search.frontier.push(priority(start, 0, start_distance))
+    let best = start
+    let best_d = start_distance
+    let found = false
+    while !search.frontier.is_empty() {
+        let key = search.frontier.pop() ?? 0
+        let index = (std.u64.MAX - key) % 65536
+        if search.visited[index] > search.stamp { continue }
+        search.visited[index] = search.stamp + 1
+        let d = tile_center(index, w).distance(dest)
+        if index == goal || d <= reach {
+            best = index
+            found = true
+            break
+        }
+        if d < best_d { best_d = d; best = index }
+        // All maps have an impassable border on both levels.
+        for row in [index - w, index, index + w] {
+            for j in row-1..=row+1 {
+                if search.visited[j] > search.stamp || !can_step(allowed, mask, index, j, w) { continue }
+                let length = if row == index || row == j { 100.0 } else { 141.0 }
+                let cost = search.cost[index] + (length / land.ground[j].speed(tide)).round().to_u64()
+                if search.visited[j] == search.stamp && cost >= search.cost[j] { continue }
+                search.cost[j] = cost
+                search.visited[j] = search.stamp
+                search.parent[j] = index
+                search.frontier.push(priority(j, cost, tile_center(j, w).distance(dest)))
+            }
+        }
+    }
+    route.blocked = !found
+    if best == goal && allowed[best] & mask != 0 { route.path.push(dest) }
+    let cursor = best
+    while cursor != start {
+        let q = tile_center(cursor, w)
+        if route.path.is_empty() || route.path[route.path.len() - 1].distance2(q) > 0.001 {
+            route.path.push(q)
+        }
+        cursor = search.parent[cursor]
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Travel { Arrived, Moving, Blocked }
+
+pub fn Game.approach(mut g: Game, id: u64, dest: Point, reach: f64) -> Travel {
+    let from = g.entities[id].pos
+    if !g.land.inside(dest) || from.level != dest.level { return .Blocked }
+    if from.distance2(dest) <= sq(reach + 0.001) { return .Arrived }
+    if g.entities[id].root > g.tick { return .Moving }
+    let side = g.entities[id].side
+    let mask = bit(g.team(side))
+    let tide = g.entities[id].faction == .Tideborn
+    let revision = g.nav.revision
+    let w = g.land.width
+    let path = g.entities[id].route
+    let recalculate = path.revision != revision || path.goal.distance2(dest) > 0.49 || (path.reach - reach).abs() > 0.1
+        || (path.path.is_empty() && (!path.blocked || g.tick >= path.retry))
+    if recalculate {
+        let next = Route { goal: dest, reach, revision, retry: g.tick + 24 }
+        g.nav.search.find(g.land, g.nav.allowed, mask, tide, from, dest, reach, mut next)
+        g.entities[id].route = move next
+    }
+    let len = g.entities[id].route.path.len()
+    if len == 0 { return .Blocked }
+    // A short look-ahead smooths corners without allowing corner cutting.
+    let last = len - 1
+    let skip = std.num.min(last, 5u64)
+    while skip > 0 {
+        let far = g.entities[id].route.path[last - skip]
+        if straight(g.nav.allowed, mask, w, from, far) { break }
+        skip -= 1
+    }
+    let goal = g.entities[id].route.path[last - skip]
+    if skip > 0 { g.entities[id].route.path.truncate(len - skip) }
+    let delta = goal.minus(from)
+    let distance = delta.length()
+    let step = g.movement_speed(id) * DT * g.land.terrain(from).speed(tide)
+    let next = if distance <= step { goal } else { from.plus(delta.scale(step / distance)) }
+    if !g.open(side, next) || !straight(g.nav.allowed, mask, w, from, next) {
+        g.entities[id].route.clear()
+        return .Blocked
+    }
+    if distance <= step { g.entities[id].route.path.truncate(last - skip) }
+    if distance > 0.00001 {
+        let angle = facing(delta)
+        if g.entities[id].role == .Cavalry {
+            if g.entities[id].facing != angle { g.entities[id].charge *= 0.75 }
+            g.entities[id].charge += minf(distance, step)
+        }
+        g.entities[id].facing = angle
+        g.entities[id].pos = next
+        g.entities[id].emplaced = 0
+        g.entities[id].animate(.Walk, g.tick)
+    }
+    if next.distance2(dest) <= sq(reach + 0.001) { .Arrived } else { .Moving }
+}
+
+/// Soft collision response after all movement. Resolve each pair once. Skip
+/// blocked tiles so separation never pushes a unit into water or a building.
+pub fn Game.separate(mut g: Game) {
+    let width = g.land.width
+    for n in 0..g.live.len() {
+        let id = g.live[n]
+        if g.entities[id].role.building() || !g.entities[id].alive() { continue }
+        let p = g.entities[id].pos
+        let tile = p.tile(width)
+        for row in [tile - width, tile, tile + width] {
+            for index in row-1..=row+1 {
+                let other = g.nav.heads[index]
+                while other > id {
+                    if !g.entities[other].role.building() && g.entities[other].alive() {
+                        let q = g.entities[other].pos
+                        let d2 = p.distance2(q)
+                        let gap = if g.entities[id].role == .Siege || g.entities[other].role == .Siege { 0.82 } else { 0.58 }
+                        if d2 < gap * gap {
+                            let distance = d2.sqrt()
+                            let axis = if distance < 0.0001 { direction((id + other) % 32) }
+                                       else { p.minus(q).scale(1.0 / distance) }
+                            let shift = axis.scale(minf(0.055, (gap - distance) * 0.3))
+                            let a = g.entities[id].pos.plus(shift)
+                            let b = q.minus(shift).on(q.level)
+                            if g.open(g.entities[id].side, a) && straight(g.nav.allowed, bit(g.team(g.entities[id].side)), width, g.entities[id].pos, a) { g.entities[id].pos = a }
+                            if g.open(g.entities[other].side, b) && straight(g.nav.allowed, bit(g.team(g.entities[other].side)), width, q, b) { g.entities[other].pos = b }
+                        }
+                    }
+                    other = g.nav.next[other]
+                }
+            }
+        }
+    }
+}

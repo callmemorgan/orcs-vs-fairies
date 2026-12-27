@@ -1,0 +1,93 @@
+namespace ovf
+
+priv fn site_label(mut c: Canvas, p: Point, label: str, color: u32) {
+    let box = rect(p.x-65.0,p.y-12.0,130.0,24.0)
+    c.f.fill(box, INK, 0.92)
+    c.f.stroke(box, color, 0.74)
+    c.f.centered(label, box, 13.0, color, 1)
+}
+pub fn draw_caverns(app: Client, art: Art, mut c: Canvas) {
+    let g = app.session.game
+    let sites = g.cave
+    if app.camera.focus.level != 1 || sites.guardians.is_empty() { return }
+    let z = app.camera.zoom
+    if app.explored(sites.shrine) {
+        let p = app.project(sites.shrine,c)
+        let owner = if sites.owner == NO_TEAM { GOLD } else { app.color(sites.owner) }
+        c.f.oval(p, 217.2*z, 108.6*z, owner, 0.1, false)
+        c.f.oval(p, 217.2*z, 108.6*z, owner, 0.9, true)
+        let _ = art.sprite(mut c.f, "ruin-ring", p, 0.83*z, 0.9)
+        let _ = art.animated(mut c.f, "objective-relic", p, z*1.4, 1.0, app.time)
+        if app.screen != .Photo { site_label(mut c, p.plus(point(0.0,-107.0*z)), "Ancient relic", owner) }
+        if app.screen != .Photo && sites.progress > 0 && app.revealed(sites.shrine) {
+            c.f.bar(rect(p.x-55.0,p.y-107.0*z+16.0,110.0,5.0),sites.progress.to_f64()/(10.0*HZ.to_f64()),app.color(sites.capturing))
+        }
+    }
+    if app.explored(sites.village) {
+        let p = app.project(sites.village,c)
+        let color = if sites.patron == NO_TEAM { IVORY } else { app.color(sites.patron) }
+        let _ = art.sprite(mut c.f, "village", p, z*1.19, 1.0)
+        if app.screen != .Photo { site_label(mut c,p.plus(point(0.0,-136.0*z)), "Village", color) }
+    }
+    if app.explored(sites.den) {
+        let p = app.project(sites.den,c)
+        let _ = art.sprite(mut c.f, "monster-den", p, z, 1.0)
+        if app.screen != .Photo { site_label(mut c,p.plus(point(0.0,-107.0*z)), if sites.cleared { "Cleared den" } else { "Monster den" }, DANGER) }
+    }
+    for guard in sites.guardians {
+        if !app.revealed(guard.pos) || guard.hp <= 0.0 { continue }
+        let pos = app.project(guard.pos,c)
+        let key = if guard.den { "world-monster" } else { "world-guardian" }
+        let frame = if guard.cooldown > g.tick + 12 { "$key/attack/${guard.facing}/${g.tick / 2 % 6}" }
+                    else if guard.walk { "$key/walk/${guard.facing}/${g.tick / 2 % 8}" }
+                    else { "$key/idle/${guard.facing}/${g.tick / 4 % 4}" }
+        c.f.oval(pos,46.0*z,23.0*z, INK, 0.5, false)
+        let _ = art.actor(mut c.f,key,frame,pos,z,1.0)
+        if app.screen == .Photo { continue }
+        let full = if guard.den { 110.0 } else { 140.0 }
+        c.f.bar(rect(pos.x-20.0*z,pos.y-art.visual_height(key)*z-9.0,40.0*z,4.0),guard.hp/full, if guard.den { DANGER } else { GOLD })
+    }
+}
+
+pub fn Client.cave_action(app: Client, pos: Point, hostile: bool) -> Option<Command> {
+    let g = app.session.game
+    let sites = g.cave
+    if pos.level != 1 || sites.guardians.is_empty() { return .None }
+    let command = Command { action: .Secure, ids: app.selection.clone(), pos, queued: app.pointer.shift }
+    if sites.shrine.distance(pos) <= 1.35 && app.revealed(sites.shrine) { return .Some(command) }
+    if sites.village.distance(pos) <= 1.7 && app.revealed(sites.village) {
+        command.action = if hostile { .Ransack } else if sites.patron == app.side && sites.rewarded[app.side] { .Enlist } else { .Support }
+        return .Some(command)
+    }
+    let nearest = if sites.den.distance(pos) < 1.8 { 9.0 } else { 1.8 }
+    let target = sites.guardians.len()
+    for i in 0..sites.guardians.len() {
+        let unit = sites.guardians[i]
+        if !g.can_hunt(app.side,i) || (!unit.den && !hostile && unit.target == 0) { continue }
+        let distance = unit.pos.distance(pos)
+        if distance < nearest { target = i; nearest = distance }
+    }
+    if target == sites.guardians.len() { return .None }
+    command.action = .Hunt
+    command.target = target
+    .Some(command)
+}
+
+pub fn cave_tip(app: Client, mut c: Canvas) {
+    let cave = app.session.game.cave
+    if app.camera.focus.level != 1 || cave.guardians.is_empty() || c.hit(c.mouse).is_some() { return }
+    let p = app.world(c.mouse,c)
+    if p.distance(cave.shrine) < 1.5 && app.revealed(cave.shrine) {
+        c.tip = .Some(Tip { title: "Ancient relic", body: "Right-click with a unit and stay uncontested for ten seconds. Allied troops within eight tiles gain 12% damage." })
+    } else if p.distance(cave.village) < 2.0 && app.revealed(cave.village) {
+        if cave.patron != app.side {
+            c.tip = .Some(Tip { title: "Village", body: "Right-click to supply the village and gain loyalty. Use attack-move here to raid it.", price: cost(80.0,20.0,0.0) })
+        } else {
+            let label = if !cave.rewarded[app.side] { "Right-click to collect a supply bundle." }
+                        else { "Right-click to recruit a defender from the village stock." }
+            c.tip = .Some(Tip { title: "Village   •   ${cave.loyalty[app.side]} loyalty", body: "$label   ${cost_text(cave.stock)}" })
+        }
+    } else if p.distance(cave.den) < 2.2 && app.revealed(cave.den) {
+        c.tip = .Some(Tip { title: "Monster den", body: "Right-click to attack. Defeat both creatures for treasure. They return after 90 seconds." })
+    }
+}

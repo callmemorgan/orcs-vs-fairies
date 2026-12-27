@@ -1,0 +1,56 @@
+namespace ovf
+
+priv fn Terminal.loop_lines(mut terminal: Terminal) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.with_capacity(8192)
+    let limit = RECORDING_LIMIT + 65536
+    let line: Vec<u8> = []
+    let oversized = false
+    while true {
+        input.clear()
+        let count = std.sys.Stdio.read_in(mut input)?
+        for i in 0..std.num.max(count, 1u64) {
+            if count != 0 && input.byte(i) != 10 {
+                if line.len() < limit { line.push(input.byte(i)) } else { oversized = true }
+                continue
+            }
+            if count == 0 && !oversized && line.is_empty() { return }
+            let reply = if oversized { "{\"ok\":false,\"error\":\"Request too long.\"}" }
+                        else { terminal.handle(std.text.from_utf8_slice(line) ?? "") }
+            std.sys.Stdio.write_out(reply)?
+            std.sys.Stdio.write_out("\n")?
+            oversized = false
+            line.clear()
+        }
+        if count == 0 { return }
+    }
+}
+
+/// A log is a normal Blood recording. The terminal acquires an exclusive
+/// file before stepping, so a second run cannot overwrite earlier evidence.
+pub fn terminal_game(path: str, referee: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let terminal = Terminal.new()
+    terminal.referee = referee
+    if path.is_empty() { terminal.loop_lines()?; return 0 }
+    let opened = try std.sys.Fs.open(path, .CreateNew)
+    let .Ok(descriptor) = move opened else {
+        std.sys.Stdio.eprintln("Choose a new recording file in an existing directory.")
+        return 2
+    }
+    let result = try terminal.loop_lines()
+    let saved = if terminal.active { terminal.session.save() } else { "" }
+    let wrote = try std.sys.Fs.write_all(descriptor, saved)
+    std.sys.Fs.close(move descriptor)?
+    if result is .Err(_) || wrote is .Err(_) { return 1 }
+    0
+}
+
+pub fn verify_game(path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let loaded = Session.open(std.sys.Fs.read_text(path)?, false)
+    if loaded is .Some(s) {
+        std.sys.Stdio.write_out(std.json.encode(s.game.report()))?
+        std.sys.Stdio.write_out("\n")?
+        return 0
+    }
+    std.sys.Stdio.eprintln("Invalid or incompatible battle recording.")
+    1
+}

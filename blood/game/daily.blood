@@ -1,0 +1,52 @@
+namespace ovf
+
+/// The local calendar date is supplied by the host. The same day gives the
+/// same factions, wave directions and battlefield in all three runtimes.
+pub fn calendar_day(day: str) -> bool {
+    if day.len() != 10 || day.byte(4) != '-' || day.byte(7) != '-' { return false }
+    for i in 0..10 {
+        if i != 4 && i != 7 && (day.byte(i) < '0' || day.byte(i) > '9') { return false }
+    }
+    let y = std.num.parse_u64(day[0..4]) ?? 0
+    let m = std.num.parse_u64(day[5..7]) ?? 0
+    let d = std.num.parse_u64(day[8..10]) ?? 0
+    let leap = y%4 == 0 && (y%100 != 0 || y%400 == 0)
+    let months: [u64;12] = [31,if leap { 29 } else { 28 },31,30,31,30,31,31,30,31,30,31]
+    y > 0 && m > 0 && m <= 12 && d > 0 && d <= months[m-1]
+}
+
+@overflow(wrap)
+pub fn daily_stand(day: str) -> Setup {
+    let hash: u32 = 2166136261
+    for i in 0..day.len() { hash = (hash ^ day.byte(i).to_u32())*16777619 }
+    let rng = Random { seed: hash }
+    let first = rng.index(6)
+    let next = rng.index(5)
+    let rival = if next >= first { next+1 } else { next }
+    let fields: [Battlefield;3] = [.Crossroads,.Ford,.Pass]
+    let s = skirmish(FACTIONS[first], FACTIONS[rival])
+    s.daily = day.clone()
+    s.mode = .Stand
+    s.field = fields[rng.index(3)]
+    s.seed = rng.index(1000000).to_u32()
+    s.age = 2
+    s.width = 64
+    s.resources = cost(450.0,280.0,40.0)
+    s.biome = match s.field { .Crossroads => .Temperate, .Ford => .Marsh, .Pass => .Snow }
+    s.friendly_fire = false
+    s
+}
+
+@derive(std.Json)
+pub struct DailyBest { date: str, waves: u64, tick: u64 }
+
+pub fn Profile.daily_result(mut profile: Profile, g: Game) -> bool {
+    let day = g.setup.daily
+    if !calendar_day(day) || g.setup.mode != .Stand || !g.over() { return false }
+    let best = DailyBest { date: day.clone(), waves: g.goals.beaten, tick: g.tick }
+    if profile.daily is .Some(old) && old.date == day {
+        if old.waves > best.waves || (old.waves == best.waves && old.tick >= best.tick) { return false }
+    }
+    profile.daily = .Some(best)
+    true
+}

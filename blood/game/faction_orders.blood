@@ -1,0 +1,63 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Chant { Assault, Bulwark }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Fitting { Grapeshot, Stone, Reinforced }
+
+/// The army's spendable Fury is distinct from an individual soldier's
+/// momentum. A group chant is one purchase regardless of selection size.
+pub fn Game.chant(mut g: Game, side: u64, ids: [u64], chant: Chant) -> Reply {
+    if g.faction(side) != .Orcs { return .Unavailable }
+    if g.armies[side].fury < 25.0 { return .Fury }
+    let active = false
+    for id in ids {
+        if !g.entities[id].role.fighter() { continue }
+        active = true
+        g.entities[id].chant = .Some(chant)
+        g.entities[id].chant_end = g.tick + 12*HZ
+        g.emit(.Magic,id,g.entities[id].pos)
+    }
+    if !active { return .SelectUnit }
+    g.armies[side].fury -= 25.0
+    .Ok
+}
+
+pub fn Game.swap_illusion(mut g: Game, side: u64, ids: [u64], target: u64) -> Reply {
+    if g.faction(side) != .Fairies { return .Unavailable }
+    if !g.alive(target) || g.entities[target].side != side || !g.entities[target].illusion { return .NoTarget }
+    let pos = g.entities[target].pos
+    let id = for i in ids {
+        let e = g.entities[i]
+        if e.role.fighter() && e.pos.distance2(pos) <= 100.0 && e.swap_ready <= g.tick { break i }
+    } else { 0u64 }
+    if id == 0 { return .Range }
+    let from = g.entities[id].pos
+    if !g.open(side,pos) || !g.open(side,from) { return .Obstructed }
+    if !g.armies[side].bank.pay(cost(0.0,0.0,15.0)) { return .Funds }
+    g.entities[id].pos = pos
+    g.entities[target].pos = from
+    for unit in [id,target] {
+        let _ = g.entities[unit].command(Order { task: .Hold },false)
+        g.emit(.Magic,unit,g.entities[unit].pos)
+    }
+    g.entities[id].swap_ready = g.tick + 10*HZ
+    .Ok
+}
+
+pub fn Game.fit(mut g: Game, side: u64, ids: [u64], fitting: Fitting) -> Reply {
+    if g.faction(side) != .Dwarves { return .Unavailable }
+    let eligible: Vec<u64> = []
+    for id in ids {
+        let e = g.entities[id]
+        if e.role is .Special | .Siege && e.fitting != .Some(fitting) { eligible.push(id) }
+    }
+    if eligible.is_empty() { return .Ineligible }
+    let price = cost(25.0,20.0,0.0).scale(eligible.len().to_f64())
+    if !g.armies[side].bank.pay(price) { return .Funds }
+    for id in eligible {
+        g.entities[id].fitting = .Some(fitting)
+        g.emit(.Build,id,g.entities[id].pos)
+    }
+    .Ok
+}

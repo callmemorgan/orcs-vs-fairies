@@ -1,0 +1,138 @@
+namespace ovf
+
+priv fn Shelf.title(tab: Shelf) -> str {
+    match tab { .Factions => "Custom factions", .Maps => "Maps", .Missions => "Scenarios", .Installed => "Installed" }
+}
+priv fn Client.caption(app: Client, item: Content) -> str {
+    let saved = app.community.tab == .Installed
+    match item {
+        .Mod(i) => if saved { app.profile.mods[i].name.clone() } else { app.community.addons[i].name.clone() }
+        .Design(i) => if saved { app.profile.projects[i].title.clone() } else { app.community.maps[i].title.clone() }
+    }
+}
+priv fn design_card(app: Client, mut c: Canvas, design: Project, r: Rect) {
+    let map = design.land
+    let area = rect(r.x,r.y+16.0,324.0,324.0)
+    c.f.panel(area.inset(-5.0))
+    let data = Vec.with_capacity<u8>(5184)
+    for tile in map.ground {
+        let color = tile.color()
+        data.push((color>>16).to_u8())
+        data.push((color>>8).to_u8())
+        data.push(color.to_u8())
+        data.push(255)
+    }
+    c.f.bitmap(area,36,36,data,false)
+    for node in map.nodes {
+        let p = minimap_at(area,node.pos,36)
+        c.f.diamond(p,11.0,11.0,INK,1.0,false)
+        c.f.diamond(p,8.0,8.0,node.kind.color(),1.0,false)
+    }
+    for i in 0..2 {
+        let p = minimap_at(area,map.starts[i],36)
+        c.f.oval(p,23.0,23.0,app.color(i),1.0,false)
+        c.f.label("${i+1}",p.x,p.y,14.0,INK,5,18.0)
+    }
+    if design.goal == .Reach {
+        let flag = minimap_at(area,design.destination,36)
+        c.f.diamond(flag,14.0,18.0,GOLD,1.0,false)
+        c.f.diamond(flag,8.0,12.0,INK,1.0,false)
+    }
+    let x = r.x+355.0
+    let y = r.y+30.0
+    let w = r.w-360.0
+    c.f.label(design.goal.title(),x,y,21.0,GOLD,2,w)
+    c.f.label("36 × 36     •     ${map.nodes.len()} deposits",x,y+34.0,15.0,MUTED,0,w)
+    for i in 0..2 {
+        let f = if i == 0 { design.faction } else { design.rival }
+        let h = y+64.0+78.0*i.to_f64()
+        c.f.image(f.portrait(),rect(x,h,48.0,67.0),1.0)
+        c.f.label(f.title(),x+62.0,h+34.0,21.0,app.color(i),2,w-62.0)
+    }
+    if design.goal != .Skirmish {
+        c.f.label("${clock_text(design.duration*HZ)}    •    ${design.events.len()} timed events",x,y+260.0,16.0,IVORY,0,w)
+    } else { c.f.label("Standard starting armies",x,y+260.0,16.0,IVORY,0,w) }
+}
+priv fn addon_card(app: Client, mut c: Canvas, addon: Expansion, r: Rect) {
+    c.f.label("Based on ${addon.base.title()}    •    ${addon.variants.len()} custom units and buildings",r.x,r.y+16.0,15.0,GOLD,1,r.w)
+    let y = c.f.paragraph(addon.description,r.x,r.y+52.0,r.w,16.0,IVORY)
+    for i in 0..std.num.min(3u64,addon.variants.len()) {
+        let v = addon.variants[i]
+        let w = (r.w-24.0)/3.0
+        let box = rect(r.x+(w+12.0)*i.to_f64(),maxf(y+8.0,r.y+119.0),w,163.0)
+        c.f.gradient(box,tint(addon.base.banner(),INK,0.52),INK,1.0)
+        c.f.stroke(box,BORDER,0.84)
+        let p = box.center()
+        let square = rect(p.x-49.0,box.y+1.0,98.0,98.0)
+        if !custom_art(mut c.f,app.community.preview,v.role,square) {
+            c.f.image(v.role.portrait(addon.base),rect(p.x-34.0,box.y+4.0,68.0,94.0),1.0)
+        }
+        c.f.label(v.name,p.x,box.y+114.0,18.0,IVORY,6,w-14.0)
+        c.f.label("${v.stats.hp.to_u64()} HP    •    ${v.stats.seconds.to_u64()} s",p.x,box.y+141.0,14.0,MUTED,4,w-18.0)
+        if box.has(c.mouse) { c.tip = .Some(Tip {title: v.name.clone(),body: v.description.clone(),price:v.stats.price,seconds:v.stats.seconds}) }
+    }
+    if addon.weapons is .Some(tech) {
+        c.f.label("${tech.name}    •    ${tech.description}",r.x,r.y+334.0,15.0,GOLD,0,r.w)
+    }
+}
+pub fn draw_community(app: Client, art: Art, mut c: Canvas) {
+    backdrop(app,art,mut c)
+    let r = rect(c.w*0.5-566.0,c.h*0.5-350.0,1132.0,700.0)
+    c.f.label("Community library",r.center().x,r.y+25.0,40.0,IVORY,6,702.0)
+    c.button(rect(r.x,r.y+6.0,158.0,41.0),"Main menu",.Menu,false)
+    c.button(rect(r.right()-158.0,r.y+6.0,158.0,41.0),"Open file",.Browse(.Import),false)
+    let tabs = [Shelf.Factions,.Maps,.Missions,.Installed]
+    let current = app.community
+    for i in 0..4 {
+        let tab = tabs[i]
+        c.button(rect(r.x+i.to_f64()*287.0,r.y+79.0,271.0,44.0),tab.title(),.Browse(.Tab(tab)),current.tab == tab)
+    }
+    let menu = rect(r.x,r.y+148.0,340.0,496.0)
+    let details = rect(menu.right()+21.0,menu.y,771.0,496.0)
+    c.f.panel(menu)
+    c.f.panel(details)
+    let items = app.available()
+    let selected = current.selected
+    let page = selected/6
+    let saved = current.tab == .Installed
+    c.header(if saved { "ON THIS DEVICE" } else { "AVAILABLE" },rect(menu.x+21.0,menu.y+15.0,298.0,31.0))
+    for i in page*6..std.num.min(page*6+6,items.len()) {
+        let p = rect(menu.x+17.0,menu.y+64.0+61.0*(i%6).to_f64(),306.0,52.0)
+        c.button(p,app.caption(items[i]),.Browse(.Select(i)),i == selected)
+    }
+    if page > 0 { c.button(rect(menu.x+17.0,menu.bottom()-56.0,105.0,37.0),"Prev",.Browse(.Select(page*6-1)),false) }
+    if (page+1)*6 < items.len() { c.button(rect(menu.right()-122.0,menu.bottom()-56.0,105.0,37.0),"Next",.Browse(.Select((page+1)*6)),false) }
+    if items.len() > 6 { c.f.label("${page+1} / ${(items.len()+5)/6}",menu.center().x,menu.bottom()-38.0,15.0,IVORY,4,67.0) }
+    let b = details.inset(32.0)
+    if selected >= items.len() {
+        c.f.label(if saved { "Your library is empty" } else { "No items here yet" },details.center().x,details.y+205.0,28.0,IVORY,6,b.w)
+        c.f.label("Browse the other tabs or open a Blood data file to get started.",details.center().x,details.y+252.0,17.0,MUTED,4,b.w)
+    } else {
+        let item = items[selected]
+        c.f.label(app.caption(item),b.x,b.y+4.0,29.0,IVORY,2,b.w)
+        let area = rect(b.x,b.y+36.0,b.w,b.h-94.0)
+        let y = b.bottom()-43.0
+        match item {
+            .Mod(i) => {
+                let addon = if saved { app.profile.mods[i] } else { current.addons[i] }
+                addon_card(app,mut c,addon,area)
+                if saved { c.button(rect(b.x,y,153.0,44.0),"Remove",.Browse(.Remove),false) }
+            }
+            .Design(i) => {
+                let design = if saved { app.profile.projects[i] } else { current.maps[i] }
+                design_card(app,mut c,design,area)
+                c.button(rect(b.x,y,153.0,44.0),"Edit",.Browse(.Edit),false)
+            }
+        }
+        c.button(rect(b.x+167.0,y,154.0,44.0),"Export",.Browse(.Export),false)
+        if !saved { c.button(rect(b.x+335.0,y,157.0,44.0),if app.installed(item) { "Show installed" } else { "Install" },.Browse(.Save),false) }
+        c.button(rect(b.x+507.0,y,200.0,44.0),if item is .Mod(_) { "Play skirmish" } else { "Play" },.Browse(.Play),true)
+    }
+    c.f.label("Browse this host’s collection or open a map, faction or replay file. Installed items stay on this device.",r.center().x,r.bottom()-13.0,16.0,MUTED,4,1100.0)
+    if current.removing {
+        let panel = dialog(mut c,"Remove this faction?",614.0,224.0)
+        c.f.label("Your saved replays will still play.",panel.center().x,panel.y+104.0,17.0,IVORY,4,540.0)
+        c.button(rect(panel.x+67.0,panel.bottom()-74.0,227.0,44.0),"Remove",.Browse(.Confirm),false)
+        c.button(rect(panel.x+320.0,panel.bottom()-74.0,227.0,44.0),"Keep",.Browse(.Cancel),true)
+    }
+}

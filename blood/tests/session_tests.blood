@@ -1,0 +1,107 @@
+namespace ovf
+
+test "a save resumes exactly, including a command issued at the last tick" {
+    let s = Session.start(skirmish(.Automata, .Dwarves))
+    assert s.send(0, Command { action: .Gather, ids: [2,3], target: 0 }) == .Ok
+    assert s.send(0, Command { action: .Train(.Worker), ids: [1] }) == .Ok
+    assert s.send(0, Command { action: .Train(.Worker), ids: [8] }) != .Ok
+    for _ in 0..720 { s.step() }
+    assert s.send(0, Command { action: .Move, ids: [7], pos: point(22.5, 25.0) }) == .Ok
+    let save = s.save()
+    assert Session.open(save.replace("22.5", "23.5"), false).is_none()
+    let .Some(resumed) = Session.open(save, false) else { assert false; return }
+    assert s.turns.len() == 3
+    assert resumed.game.checksum() == s.game.checksum()
+    assert resumed.game.entities[7].order == s.game.entities[7].order
+    let .Some(replay) = Session.open(save, true) else { assert false; return }
+    assert replay.game.tick == 0
+    assert replay.send(0, single(1, .Train(.Worker))) == .Finished
+    while !replay.done() { replay.step() }
+    assert replay.game.checksum() == s.game.checksum() && !replay.invalid
+    for _ in 0..500 { resumed.step(); s.step() }
+    assert resumed.game.checksum() == s.game.checksum()
+    assert resumed.save() == s.save()
+    assert Session.open("{}", false).is_none()
+    assert Session.open(save.replace("1977", "1987"), false).is_none()
+}
+
+test "replay seeking can cross command ticks in either direction and preserves the final checksum" {
+    let app = Client.new(22)
+    app.start()
+    assert app.command(single(1,.Train(.Worker)))
+    for _ in 0..70 { app.advance(0.25) }
+    let middle = app.session.game.checksum()
+    for _ in 0..60 { app.advance(0.25) }
+    assert app.command(Command { action: .Move, ids: [7], pos: point(18.0,19.0) })
+    for _ in 0..100 { app.advance(0.25) }
+    let end = app.session.game.tick
+    let result = app.session.game.checksum()
+    app.click(.Replay)
+    app.click(.PlayPause)
+    app.advance(0.25)
+    assert app.session.game.tick == 0
+    app.click(.Seek(950))
+    while app.seek.is_some() { app.advance(DT) }
+    assert app.session.game.tick == 950
+    app.click(.Seek(350))
+    while app.seek.is_some() { app.advance(DT) }
+    assert app.session.game.checksum() == middle
+    app.click(.Seek(end))
+    while app.seek.is_some() { app.advance(DT) }
+    assert app.screen == .Report && !app.session.invalid && app.session.game.checksum() == result
+}
+
+test "postgame charts, fog, director and the diagnostic export preserve the last recorded orders" {
+    let app = Client.new(2026)
+    app.start()
+    assert app.command(Command { action: .Gather, ids: [2,3,4], target: 0 })
+    assert app.command(single(1,.Train(.Worker)))
+    for _ in 0..190 { app.advance(0.25) }
+    app.click(.Concede)
+    app.advance(0.1)
+    let expected = app.session.game.checksum()
+    let end = app.session.game.tick
+    assert app.screen == .Report && app.session.history.samples.len() >= 12
+    let n = app.session.history.samples.len()
+    assert app.session.history.samples[n-1].tick == end
+    assert app.session.history.samples[n-1].sides[0].gathered > 0
+    app.click(.Diagnostics)
+    let .Some(restored) = Session.open(app.export_file,false) else { assert false; return }
+    assert restored.game.checksum() == expected
+    assert restored.history.samples.len() == n
+    app.click(.Analysis)
+    app.click(.Metric(.Forces))
+    app.click(.InspectTime(350))
+    while app.seek.is_some() { app.advance(DT) }
+    assert app.screen == .Battle && app.frozen && app.session.game.tick == 350
+    assert app.all_seeing()
+    app.click(.Fog)
+    assert !app.revealed(app.session.game.land.starts[1])
+    app.click(.View)
+    assert app.side == 1 && app.revealed(app.session.game.land.starts[1])
+    app.click(.Director)
+    app.click(.PlayPause)
+    app.advance(0.2)
+    assert app.director && app.cut > 350
+    app.keys.push(128)
+    app.advance(DT)
+    assert !app.director
+    app.keys.clear()
+    app.click(.Seek(end))
+    while app.seek.is_some() { app.advance(DT) }
+    assert !app.session.invalid && app.session.game.checksum() == expected
+}
+
+test "long matches retain a bounded number of chart samples" {
+    let session = Session.start(skirmish(.Orcs,.Fairies))
+    for i in 1..=12000 {
+        session.game.tick = i*80
+        session.history.update(session.game,false)
+    }
+    session.history.update(session.game,true)
+    assert session.history.samples.len() <= 512
+    assert session.history.samples[0].tick == 0
+    let last = session.history.samples.len()-1
+    assert session.history.samples[last].tick == 960000
+    assert session.history.nearest(960000) == last
+}

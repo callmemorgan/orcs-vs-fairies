@@ -1,0 +1,173 @@
+namespace ovf
+
+@derive(Copy, Eq, Show)
+pub enum Shelf { Factions, Maps, Missions, Installed }
+@derive(Copy, Eq, Show)
+pub enum Content { Mod(u64), Design(u64) }
+@derive(Copy, Eq, Show)
+pub enum Browse { Tab(Shelf), Select(u64), Save, Edit, Play, Export, Import, Remove, Confirm, Cancel }
+pub struct Community {
+    addons: Vec<Expansion> = []
+    maps: Vec<Project> = []
+    tab: Shelf = .Factions
+    selected: u64 = 0
+    removing: bool = false
+    preview: Vec<Illustration> = []
+}
+
+pub fn Community.new() -> Community {
+    let gallery = Community {}
+    let map = Project.new(4127,.Dwarves,.Tideborn)
+    map.title = "Twin Crossings"
+    for y in 1..35 {
+        for x in 17..19 {
+            let i = y*36+x
+            map.land.ground[i] = if y == 12 || y == 13 || y == 22 || y == 23 { .Bridge } else { .Water }
+        }
+    }
+    // Complete the approaches on each bank, including the old river bed.
+    for row in [12u64,13,22,23] {
+        for col in 7..29 {
+            let i = row*36+col
+            let water = map.land.ground[i] is .Water | .Shallows | .Bridge
+            map.land.ground[i] = if water { .Bridge } else { .Road }
+        }
+    }
+    map.land.nodes.retain({ n => (n.pos.x < 17.0 || n.pos.x >= 19.0) && map.land.ground[n.pos.tile(36)] != .Bridge })
+    gallery.maps.push(move map)
+    let encounter = Project.new(1977,.Automata,.Undead)
+    encounter.title = "First Light"
+    encounter.goal = .Reach
+    encounter.duration = 90
+    encounter.destination = point(25.5,26.5)
+    encounter.troops = [
+        Placement { pos: point(7.5,9.5), role: .Melee, side: 0 },
+        Placement { pos: point(6.5,9.5), role: .Ranged, side: 0 },
+        Placement { pos: point(8.5,9.5), role: .Ranged, side: 0 }
+    ]
+    for unit in encounter.troops { encounter.land.ground[unit.pos.tile(36)] = .Grass }
+    encounter.land.ground[encounter.destination.tile(36)] = .Road
+    encounter.events = [Incident { pos: point(27.5,27.5), side: 1, role: .Melee, seconds: 10, count: 2 }]
+    gallery.maps.push(move encounter)
+    gallery
+}
+
+/// The optional host catalog and manually imported files share validation.
+pub fn Community.include(mut library: Community, json: str) -> bool {
+    if json.len() > 524288 || library.addons.len() + library.maps.len() >= 48 { return false }
+    let loaded = try std.json.decode<Expansion>(json)
+    if move loaded is .Ok(addon) {
+        if !addon.valid() { return false }
+        library.addons.push(move addon)
+        return true
+    }
+    let read = try std.json.decode<Project>(json)
+    if move read is .Ok(design) {
+        if !design.valid() { return false }
+        library.maps.push(move design)
+        return true
+    }
+    false
+}
+
+pub fn Community.load(mut library: Community) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list("blood/community") ?? Vec.new<std.sys.DirEntry>()
+    for entry in entries {
+        if entry.kind != .File || !entry.name.ends_with(".json") { continue }
+        let path = "blood/community/${entry.name}"
+        let stat = try std.sys.Fs.stat(path)
+        if stat is .Ok(info) && info.len <= 524288 { let _ = library.include(std.sys.Fs.read_text(path) ?? "") }
+    }
+}
+
+pub fn Client.available(app: Client) -> Vec<Content> {
+    let catalog = app.community
+    let list: Vec<Content> = []
+    if catalog.tab == .Installed {
+        for i in 0..app.profile.mods.len() { list.push(.Mod(i)) }
+        for i in 0..app.profile.projects.len() { list.push(.Design(i)) }
+    } else if catalog.tab == .Factions {
+        for i in 0..catalog.addons.len() { list.push(.Mod(i)) }
+    } else {
+        for i in 0..catalog.maps.len() {
+            if (catalog.maps[i].goal == .Skirmish) == (catalog.tab == .Maps) { list.push(.Design(i)) }
+        }
+    }
+    list
+}
+pub fn Client.installed(app: Client, item: Content) -> bool {
+    if app.community.tab == .Installed { return true }
+    match item {
+        .Mod(n) => app.profile.mods.find_index({ v => v.id == app.community.addons[n].id }).is_some()
+        .Design(n) => app.profile.projects.find_index({ v => v.title == app.community.maps[n].title && v.seed == app.community.maps[n].seed }).is_some()
+    }
+}
+pub fn Client.browse(mut app: Client, action: Browse) {
+    let library = app.community.tab == .Installed
+    if action is .Tab(tab) { app.community.tab = tab; app.browse(.Select(0)); return }
+    let items = app.available()
+    if action is .Select(n) {
+        app.community.removing = false
+        app.community.selected = n
+        app.community.preview.clear()
+        if n < items.len() && items[n] is .Mod(index) {
+            let addon = if library { app.profile.mods[index] } else { app.community.addons[index] }
+            app.community.preview = addon.sprites()
+        }
+        return
+    }
+    if action == .Import { app.choose_file = true; return }
+    if action == .Cancel { app.community.removing = false; return }
+    if app.community.selected >= items.len() { return }
+    let item = items[app.community.selected]
+    if action == .Save && app.installed(item) { app.browse(.Tab(.Installed)); return }
+    match item {
+        .Mod(index) => {
+            let addon = if library { app.profile.mods[index] } else { app.community.addons[index] }
+            if action == .Save {
+                if app.profile.mods.len() >= 6 { app.notice("Remove a faction before installing another."); return }
+                app.profile.mods.push(addon.clone())
+            } else if action == .Remove && library { app.community.removing = true; return }
+            else if action == .Confirm && library && app.community.removing {
+                let i: u64 = 0
+                app.profile.mods.retain({ _ => i += 1; i != index+1 })
+                app.profile_dirty = true
+                app.browse(.Select(0))
+                return
+            } else if action == .Export {
+                app.export_name = "elderwood-${addon.id}"
+                app.export_file = std.json.encode(addon)
+            } else if action == .Play {
+                let setup = app.setup.clone()
+                if setup.defense() { setup = skirmish(addon.base,app.setup.seats[1].faction); setup.seed = app.setup.seed }
+                setup.seats[0].control = .Player
+                setup.seats[0].faction = addon.base
+                setup.addon = .Some(addon.clone())
+                if !setup.valid() { app.notice("Choose at least two opposing teams in match settings."); return }
+                app.play(Session.start(setup))
+            }
+        }
+        .Design(index) => {
+            let design = if library { app.profile.projects[index] } else { app.community.maps[index] }
+            if action == .Save {
+                if app.profile.projects.len() >= 8 { app.notice("The map library is full."); return }
+                app.profile.projects.push(design.clone())
+            } else if action == .Edit {
+                if library { app.screen = .Workshop; app.edit(.Load(index)) }
+                else { app.import_file(std.json.encode(design)) }
+                return
+            } else if action == .Export {
+                app.export_name = "elderwood-map-${design.seed}"
+                app.export_file = std.json.encode(design)
+            } else if action == .Play {
+                let issue = design.issue()
+                if !issue.is_empty() { app.notice(move issue); return }
+                let setup = design.setup()
+                if !setup.valid() { app.notice("Check the starting conditions first."); return }
+                app.play(Session.start(setup))
+                app.origin = .Community
+            }
+        }
+    }
+    if action == .Save { app.profile_dirty = true; app.notice("Installed on this device.") }
+}

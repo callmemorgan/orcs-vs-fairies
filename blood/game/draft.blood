@@ -1,0 +1,78 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Pick { Troop(Role), Upgrade(Tech) }
+
+/// One ban per army, followed by three rounds of picks. Workers, special
+/// logistics, construction and age advances remain available to everyone.
+pub const DRAFT_POOL: [Pick; 16] = [
+    .Troop(.Melee), .Troop(.Ranged), .Troop(.Spear), .Troop(.Cavalry),
+    .Troop(.Special), .Troop(.Siege), .Troop(.Commander), .Upgrade(.Harvest),
+    .Upgrade(.Courier), .Upgrade(.Masonry), .Upgrade(.Weapons), .Upgrade(.Armor),
+    .Upgrade(.Bows), .Upgrade(.Barding), .Upgrade(.Gears), .Upgrade(.Braced)
+]
+
+priv fn in_pool(choice: Pick) -> bool {
+    for item in DRAFT_POOL { if item == choice { return true } }
+    false
+}
+
+pub fn drafting_side(turn: u64, count: u64) -> u64 {
+    let current = turn%count
+    if turn/count == 2 { count-1-current } else { current }
+}
+pub fn picked(history: [Pick], count: u64, side: u64, choice: Pick) -> bool {
+    for i in count..history.len() {
+        if drafting_side(i,count) == side && history[i] == choice { return true }
+    }
+    false
+}
+
+pub fn legal_pick(history: [Pick], count: u64, choice: Pick) -> bool {
+    if count < 2 || count > 8 || history.len() >= count*4 || !in_pool(choice) { return false }
+    let side = drafting_side(history.len(),count)
+    for i in 0..history.len() {
+        if history[i] == choice && (i < count || drafting_side(i,count) == side) { return false }
+    }
+    let basic = choice == .Troop(.Melee) || choice == .Troop(.Ranged)
+    if history.len() < count && basic {
+        for other in history { if other == .Troop(.Melee) || other == .Troop(.Ranged) { return false } }
+    }
+    if history.len() >= count && history.len() < count*2 && !basic { return false }
+    true
+}
+
+pub fn Setup.valid_draft(s: Setup) -> bool {
+    if s.picks.is_empty() { return true }
+    if s.defense() || s.mission.is_some() || s.picks.len() != 4*s.seats.len() { return false }
+    for i in 0..s.picks.len() {
+        if !legal_pick(s.picks[0..i],s.seats.len(),s.picks[i]) { return false }
+    }
+    true
+}
+
+pub fn Setup.allows(s: Setup, side: u64, choice: Pick) -> bool {
+    s.picks.is_empty() || !in_pool(choice) || picked(s.picks,s.seats.len(),side,choice)
+}
+
+pub fn next_computer_pick(history: [Pick], setup: Setup) -> Pick {
+    let n = setup.seats.len()
+    let side = drafting_side(history.len(),n)
+    let round = history.len()/n
+    let rng = stream(setup.seed,history.len(),0x3a5b192f)
+    let start = rng.index(DRAFT_POOL.len())
+    if round == 1 {
+        let basic: Pick = if setup.seats[side].personality == .Fortify { .Troop(.Ranged) } else { .Troop(.Melee) }
+        if legal_pick(history,n,basic) { return basic }
+    }
+    if round >= 2 {
+        for choice in [Pick.Troop(.Siege),.Troop(.Special),.Troop(.Ranged),.Troop(.Cavalry)] {
+            if legal_pick(history,n,choice) { return choice }
+        }
+    }
+    for offset in 0..DRAFT_POOL.len() {
+        let choice = DRAFT_POOL[(start+offset)%DRAFT_POOL.len()]
+        if legal_pick(history,n,choice) { return choice }
+    }
+    .Troop(.Melee)
+}

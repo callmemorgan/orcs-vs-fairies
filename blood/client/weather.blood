@@ -1,0 +1,42 @@
+namespace ovf
+
+/// Use game time for the weather so pausing also suspends the rain and snow.
+pub fn draw_weather(app: Client, art: Art, mut c: Canvas) {
+    let g = app.session.game
+    if g.land.biome == .Classic { return }
+    let sky = g.env.sky
+    let z = app.camera.zoom
+    let time = g.tick.to_f64()*DT
+    for fire in g.env.fires {
+        if fire.pos.level != app.camera.focus.level || !app.revealed(fire.pos) { continue }
+        let at = app.project(fire.pos,c)
+        c.f.oval(at, 69.0*z, 35.0*z, 0xff7438, fire.heat*0.32, false)
+        let _ = art.animated(mut c.f, "world-fire", at, z*(0.5+fire.heat), 0.99, time+fire.pos.x*0.17)
+    }
+    if app.camera.focus.level != 0 { return }
+    let screen = rect(0.0, 0.0, c.w, c.h)
+    match sky.light {
+        .Night => c.f.fill(screen, 0x111f49, 0.33)
+        .Dusk => c.f.gradient(screen, 0x531e29, 0x974226, 0.17)
+        .Dawn => c.f.gradient(screen, 0x9c5460, 0xffcd80, 0.12)
+        .Day => ()
+    }
+    if sky.weather == .Fog { c.f.gradient(screen, 0xc9d6ce, 0x8caba3, 0.2) }
+    if app.profile.options.reduced_motion || sky.weather == .Clear { return }
+    let snow = sky.season == .Winter && sky.weather == .Rain
+    let rain = sky.weather == .Rain && !snow
+    let rng = Random { seed: g.setup.seed }
+    let count: u64 = if rain { 245 } else if snow { 154 } else { 49 }
+    for i in 0..count {
+        let t = time * (0.7 + rng.roll() * 0.6)
+        let dx = if rain { -114.0 } else if snow { 23.0 } else if sky.weather == .Wind { sky.wind.x * 170.0 - sky.wind.y * 170.0 } else { 8.0 }
+        let dy = if rain { 646.0 } else if snow { 51.0 } else if sky.weather == .Wind { sky.wind.x*85.0 + sky.wind.y*85.0 } else { 5.0 }
+        let u = rng.roll() + (dx*t - app.camera.focus.x*22.0)/c.w
+        let v = rng.roll() + (dy*t - app.camera.focus.y*15.0)/c.h
+        let p = point((u-u.floor())*c.w, (v-v.floor())*c.h)
+        if rain { c.f.line(p, p.plus(point(-2.5, 14.0)), 0xc1e5ef, 0.34) }
+        else if snow { c.f.oval(p.plus(point((t+i.to_f64()).sin()*24.0, 0.0)), 3.5,3.5,IVORY,0.7,false) }
+        else if sky.weather == .Wind { c.f.line(p, p.plus(point(dx,dy).scale(0.092)), IVORY, 0.22) }
+        else { c.f.oval(p, 155.0, 49.0, IVORY, 0.026, false) }
+    }
+}

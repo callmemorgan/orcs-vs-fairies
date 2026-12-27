@@ -1,0 +1,269 @@
+namespace ovf
+
+pub fn Game.meets(g: Game, conditions: [Predicate]) -> bool {
+    if conditions.len() == 0 || conditions.len() > 128 { return false }
+    let stack: Vec<bool> = []
+    for rule in conditions {
+        let value = match rule.op {
+            "time" => g.tick / HZ >= rule.value
+            "value" => g.scenario.get(rule.name) >= rule.value
+            "alive" => g.alive(g.scenario.actor(rule.name))
+            "dead" => g.scenario.actor(rule.name) != 0 && !g.alive(g.scenario.actor(rule.name))
+            "at" => {
+                let id = g.scenario.actor(rule.name)
+                g.alive(id) && g.entities[id].pos.distance2(rule.pos) <= rule.radius * rule.radius
+            }
+            "cleared" => {
+                for id in g.live {
+                    let e = g.entities[id]
+                    if e.side == rule.value && !e.illusion && e.alive() { break false }
+                } else { true }
+            }
+            "all" | "any" => {
+                if rule.value == 0 || rule.value > stack.len() { return false }
+                let all = rule.op == "all"
+                let answer = all
+                for _ in 0..rule.value {
+                    let yes = stack.pop() ?? false
+                    if yes != all { answer = !all }
+                }
+                answer
+            }
+            _ => return false
+        }
+        stack.push(value)
+    }
+    stack.len() == 1 && stack[0]
+}
+
+pub fn Game.actor_order(mut g: Game, id: u64, task: Task, to: Point) {
+    let order = Order { task, pos: to }
+    if g.entities[id].order != order { g.entities[id].assign(order) }
+}
+
+priv fn Game.escort_step(mut g: Game, data: Escort) {
+    let id = g.scenario.actor(data.actor)
+    if !g.alive(id) || g.scenario.checkpoint >= data.route.len() { return }
+    let at = g.entities[id].pos
+    if at.distance(data.route[g.scenario.checkpoint]) <= data.radius {
+        g.scenario.moving = false
+        g.scenario.checkpoint += 1
+        g.scenario.set("escort.checkpoints", g.scenario.checkpoint)
+        g.say(0, at, "Checkpoint ${g.scenario.checkpoint} of ${data.route.len()}")
+        if g.scenario.checkpoint >= data.route.len() { return }
+    }
+    let guard = for other in g.live {
+        let e = g.entities[other]
+        if e.side == 0 && e.role.fighter() && !e.illusion && e.pos.distance(at) <= data.protection { break true }
+    } else { false }
+    if guard && !g.scenario.moving {
+        g.actor_order(id, .Move, data.route[g.scenario.checkpoint])
+        g.scenario.moving = true
+    } else if !guard && g.scenario.moving {
+        g.actor_order(id, .Idle, Point {})
+        g.scenario.moving = false
+    }
+    if g.entities[id].order.task == .Idle { g.scenario.moving = false }
+}
+
+priv fn Game.detects(g: Game, guard: u64, target: u64, data: Stealth) -> bool {
+    if !g.alive(guard) || !g.alive(target) { return false }
+    let a = g.entities[guard]
+    let b = g.entities[target]
+    let delta = b.pos.minus(a.pos)
+    let distance = delta.length()
+    if distance > data.radius || !g.sees(a.side, b.pos) { return false }
+    let n = (distance * 3.0).ceil().to_u64()
+    for i in 1..n {
+        if g.land.terrain(a.pos.lerp(b.pos, i.to_f64() / n.to_f64())) == .Rock { return false }
+    }
+    let d = direction(a.facing * 4)
+    delta.x * d.x + delta.y * d.y >= distance * (data.degrees * std.f64.PI / 360.0).cos()
+}
+
+priv fn Game.stealth_step(mut g: Game, data: Stealth) {
+    for i in 0..data.guards.len() {
+        let id = g.scenario.actor(data.guards[i])
+        if !g.alive(id) { continue }
+        for other in g.live {
+            if g.entities[other].illusion && g.entities[other].side == 0 && g.detects(id, other, data) {
+                g.entities[id].assign(Order { task: .Attack, target: other })
+                g.scenario.distracted[i] = g.tick + HZ
+                break
+            }
+        }
+        if g.scenario.distracted[i] > g.tick || g.scenario.spotted.contains(true) { continue }
+        for j in 0..data.patrols.len() {
+            let patrol = data.patrols[j]
+            if patrol.actor != data.guards[i] { continue }
+            let next = g.scenario.patrol[j]
+            if g.entities[id].pos.distance(patrol.route[next]) <= 0.65 {
+                g.scenario.patrol[j] = (next + 1) % patrol.route.len()
+            }
+            g.actor_order(id, .Move, patrol.route[g.scenario.patrol[j]])
+        }
+    }
+    for i in 0..data.infiltrators.len() {
+        let id = g.scenario.actor(data.infiltrators[i])
+        if !g.alive(id) { continue }
+        let seen = for j in 0..data.guards.len() {
+            let guard = g.scenario.actor(data.guards[j])
+            if g.scenario.distracted[j] <= g.tick && g.detects(guard, id, data) { break true }
+        } else { false }
+        let exposure = clamp(g.scenario.exposure[i] + (if seen { DT } else { -2.0 * DT }), 0.0, data.seconds)
+        g.scenario.exposure[i] = exposure
+        if !seen && exposure == 0.0 { g.scenario.spotted[i] = false }
+        if !seen || exposure < data.seconds || g.scenario.spotted[i] { continue }
+        g.scenario.spotted[i] = true
+        let alarms = g.scenario.get("stealth.alarms") + 1
+        g.scenario.set("stealth.alarms", alarms)
+        let at = g.entities[id].pos
+        g.say(0, at, "Alarm $alarms   •   Break the patrol's line of sight")
+        for label in data.guards {
+            let guard = g.scenario.actor(label)
+            if g.alive(guard) { g.actor_order(guard, .AttackMove, at) }
+        }
+        if alarms >= data.alarms { g.winner = 1; g.scenario.reason = "The patrol raised the alarm." }
+    }
+}
+
+priv fn Game.boss_step(mut g: Game, boss: Boss) {
+    let id = g.scenario.actor(boss.actor)
+    if !g.alive(id) {
+        if g.scenario.warning is .Some(w) && !w.stopped && w.hp >= boss.phases[w.phase].interrupt {
+            g.scenario.set("boss.interrupts", 1)
+        }
+        g.scenario.set("boss.defeated", 1)
+        g.scenario.warning = .None
+        return
+    }
+    let hp = g.entities[id].hp
+    let pos = g.entities[id].pos
+    let fraction = hp / boss.health
+    while g.scenario.phase + 1 < boss.phases.len() && fraction <= boss.phases[g.scenario.phase + 1].below {
+        g.scenario.phase += 1
+        let phase = boss.phases[g.scenario.phase]
+        g.say(0, pos, "${boss.name}   •   ${phase.name}")
+        g.spawn_actors(phase.adds)
+    }
+    g.scenario.set("boss.phases", g.scenario.phase + 1)
+    let phase = boss.phases[g.scenario.phase]
+    if g.scenario.warning is .Some(warning) {
+        let w = warning
+        if !w.stopped && w.hp - hp >= boss.phases[w.phase].interrupt {
+            w.stopped = true
+            g.scenario.warning = .Some(w)
+            g.scenario.set("boss.interrupts", g.scenario.get("boss.interrupts") + 1)
+            g.say(0, pos, "Attack interrupted")
+        }
+        if g.tick < w.resolves { return }
+        if !w.stopped {
+            let hit = false
+            for other in g.live {
+                let e = g.entities[other]
+                if e.side != 0 || e.role.building() || !e.alive() || e.pos.distance(w.pos) > w.radius { continue }
+                if !e.illusion { hit = true }
+                g.hits.push(Hit { source: id, target: other, amount: boss.phases[w.phase].damage, piercing: true })
+            }
+            g.emit(.Blast, id, w.pos)
+            if !hit { g.scenario.set("boss.dodged", g.scenario.get("boss.dodged") + 1) }
+            g.resolve_hits()
+            g.remove_fallen()
+        }
+        g.scenario.warning = .None
+        g.scenario.next_attack = g.tick + phase.cooldown * HZ
+        return
+    }
+    if g.tick < g.scenario.next_attack { return }
+    let closest: f64 = 1.0e10
+    let target: u64 = 0
+    for other in g.live {
+        let e = g.entities[other]
+        if e.side != 0 || e.illusion || e.role.building() || !g.sees(1, e.pos) { continue }
+        let d = e.pos.distance2(pos)
+        if d < closest { target = other; closest = d }
+    }
+    if target == 0 { g.scenario.next_attack = g.tick + HZ; return }
+    let mark = g.entities[target].pos
+    g.scenario.warning = .Some(Telegraph {
+        pos: mark, phase: g.scenario.phase, hp, resolves: g.tick + phase.warning * HZ, radius: phase.radius
+    })
+    g.say(0, mark, "Leave the circle or deal ${phase.interrupt.to_u64()} damage")
+}
+
+priv fn Game.trigger(mut g: Game, a: Change) {
+    match a.op {
+        "spawn" => g.spawn_actors(a.actors)
+        "message" => {
+            let msg = if a.speaker.is_empty() { a.text.clone() } else { "${a.speaker}   •   ${a.text}" }
+            g.say(0, g.land.starts[0], move msg)
+        }
+        "set" => g.scenario.set(a.name, a.value)
+        "attack" => {
+            for i in 0..g.live.len() {
+                let id = g.live[i]
+                if g.entities[id].side == 1 && !g.entities[id].role.building() {
+                    g.actor_order(id, .AttackMove, point(8.0, 16.0))
+                }
+            }
+        }
+        "alliance" => g.armies[1].seat.team = if a.value == 1 { 0 } else { 1 }
+        _ => ()
+    }
+}
+
+priv fn Game.run_mission(mut g: Game, m: Mission) {
+    if m.escort is .Some(data) { g.escort_step(data) }
+    if m.stealth is .Some(data) { g.stealth_step(data) }
+    if m.boss is .Some(data) { g.boss_step(data) }
+    if g.over() { return }
+    let commander = g.scenario.actor("commander")
+    if commander != 0 { g.scenario.set("equipment.commander", g.entities[commander].gear.len()) }
+    for i in 0..m.events.len() {
+        if g.scenario.fired[i] || !g.meets(m.events[i].when) { continue }
+        g.scenario.fired[i] = true
+        for change in m.events[i].actions { g.trigger(change) }
+    }
+    let complete = true
+    for i in 0..m.objectives.len() {
+        let objective = m.objectives[i]
+        if g.meets(objective.failure) {
+            g.winner = 1
+            g.scenario.reason = objective.text.clone()
+            return
+        }
+        if !g.scenario.completed[i] && g.meets(objective.success) { g.scenario.completed[i] = true }
+        if !g.scenario.completed[i] { complete = false }
+    }
+    if !m.required.is_empty() && g.scenario.get("action.ability.${m.required}") == 0 { complete = false }
+    if complete { g.winner = g.team(0); g.scenario.reason = m.success.clone() }
+    else if g.tick >= m.limit * HZ { g.winner = 1; g.scenario.reason = "Time ran out." }
+}
+
+pub fn Game.mission_step(mut g: Game) {
+    // Move out the immutable script while its actions mutate the match.
+    let script = std.mem.replace(mut g.setup.mission, Option<Mission>.None)
+    if move script is .Some(m) {
+        g.run_mission(m)
+        g.setup.mission = .Some(move m)
+    }
+}
+
+pub fn Game.record_ability(mut g: Game, id: u64) {
+    if !g.encounter() || g.entities[id].side != 0 { return }
+    let e = g.entities[id]
+    if e.role != .Special && !(e.role is .Ranged | .Melee && e.faction is .Orcs | .Dwarves) { return }
+    let key = match e.faction {
+        .Orcs => "momentum", .Fairies => "illusion", .Dwarves => "entrench",
+        .Undead => "raise", .Tideborn => "surge", .Automata => "ward"
+    }
+    let variable = "action.ability.$key"
+    g.scenario.set(variable, g.scenario.get(variable) + 1)
+}
+
+pub fn Game.mission_allows(g: Game, side: u64, action: Action) -> bool {
+    let .Some(m) = g.setup.mission else { return true }
+    if side != 0 { return false }
+    if action is .Train(_) { return !m.fixed && g.scenario.budget > 0 }
+    !m.fixed || !(action is .Build(_) | .Wall | .Research(_) | .Plant | .Bridge)
+}

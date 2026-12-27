@@ -1,0 +1,52 @@
+namespace ovf
+
+pub fn Client.export_project(mut app: Client) {
+    if !app.editor.project.valid() { app.notice("Check your project settings first."); return }
+    app.export_name = "elderwood-map-${app.editor.project.seed}"
+    app.export_file = std.json.encode(app.editor.project)
+}
+
+pub fn Client.export_replay(mut app: Client) {
+    if app.link.active || app.session.invalid { return }
+    let session = app.session
+    app.export_name = "elderwood-replay-${session.game.setup.seed}"
+    app.export_file = session.save()
+}
+
+/// Open only data files. A recording always starts in read-only playback.
+/// Keep the current autosave and the local library untouched during import.
+pub fn Client.import_file(mut app: Client, data: str) {
+    app.choose_file = false
+    if !(app.screen is .Menu | .Workshop | .Community | .Tournament) || app.link.active {
+        app.notice("Open maps and replays from the menu or editor.")
+        return
+    }
+    if data.is_empty() || data.len() > RECORDING_LIMIT { app.notice("Choose a JSON file up to 8 MiB."); return }
+    let result = try std.json.decode<Project>(data)
+    if move result is .Ok(design) {
+        if !design.valid() { app.notice("That map has invalid settings or terrain."); return }
+        app.screen = .Workshop
+        if app.editor.dirty {
+            app.editor.pending = .Some(move design)
+            app.editor.confirm = .Some(.ApplyFile)
+        } else { app.editor = Editor.open(move design,8) }
+        return
+    }
+    if data.len() <= 524288 && app.community.include(data) {
+        app.screen = .Community
+        app.community.tab = .Factions
+        app.browse(.Select(app.community.addons.len()-1))
+        return
+    }
+    let matches = try std.json.decode<Tournament>(data)
+    if move matches is .Ok(cup) {
+        if !cup.valid() { app.notice("That tournament has invalid games."); return }
+        app.cup = .Some(move cup)
+        app.cup_page = 0
+        app.screen = .Tournament
+        return
+    }
+    let read = Session.open(data,true)
+    if move read is .Some(replay) { app.play(move replay); return }
+    app.notice("Choose a Blood map, faction, tournament or replay.")
+}

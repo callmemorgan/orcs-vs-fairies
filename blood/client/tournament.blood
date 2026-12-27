@@ -1,0 +1,60 @@
+namespace ovf
+
+pub fn draw_tournament(app: Client, art: Art, mut c: Canvas) {
+    let .Some(t) = app.cup else { return }
+    backdrop(app,art,mut c)
+    let r = rect(c.w*0.5-566.0,c.h*0.5-348.0,1132.0,696.0)
+    c.button(rect(r.x,r.y,154.0,41.0),"Main menu",.Menu,false)
+    c.button(rect(r.right()-154.0,r.y,154.0,41.0),"Open file",.Edit(.Import),false)
+    c.f.label(t.name,r.center().x,r.y+21.0,35.0,IVORY,6,772.0)
+    c.f.label("Agent tournament    •    ${t.participants.len()} players    •    ${t.games.len()} games",r.center().x,r.y+73.0,18.0,GOLD,5,r.w)
+    let left = rect(r.x,r.y+110.0,418.0,532.0)
+    let right = rect(r.x+438.0,r.y+110.0,694.0,532.0)
+    c.f.panel(left)
+    c.f.panel(right)
+    c.header("STANDINGS",rect(left.x+22.0,left.y+18.0,left.w-44.0,24.0))
+    c.header("MATCHES",rect(right.x+22.0,right.y+18.0,right.w-44.0,24.0))
+    let rows = t.standings()
+    let titles = ["W","D","L","PTS"]
+    for i in 0..4 { c.f.label(titles[i],left.x+243.0+i.to_f64()*46.0,left.y+68.0,13.0,MUTED,5,45.0) }
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let player = t.participants[row.entrant]
+        let h = if rows.len() <= 8 { 49.0 } else { 25.0 }
+        let y = left.y+99.0+i.to_f64()*h
+        if i == 0 { c.f.fill(rect(left.x+11.0,y-h*0.5,left.w-22.0,h),GOLD,0.09) }
+        let color = if i == 0 { GOLD } else { IVORY }
+        let s = h*0.7
+        c.f.image(player.faction.portrait(),rect(left.x+23.0,y-s*0.5,s*0.71,s),1.0)
+        c.f.label(player.name,left.x+62.0,y,16.0,color,1,153.0)
+        let values = [row.wins,row.draws,row.losses,row.points]
+        for j in 0..4 { c.f.label("${values[j]}",left.x+243.0+j.to_f64()*46.0,y,16.0,color,5,46.0) }
+    }
+    c.f.label("Three points per win, one per draw.",left.center().x,left.bottom()-27.0,15.0,MUTED,4,385.0)
+    let page = app.cup_page
+    for i in page*5..std.num.min(t.games.len(),(page+1)*5) {
+        let game = t.games[i]
+        let a = t.participants[game.seats[0]]
+        let b = t.participants[game.seats[1]]
+        let winner = if game.winner is .Some(w) { "${t.participants[game.seats[w]].name} won" } else { game.state.clone() }
+        let row = rect(right.x+24.0,right.y+67.0+(i%5).to_f64()*78.0,right.w-48.0,70.0)
+        c.f.fill(row,INK,0.93)
+        c.f.stroke(row,BORDER,0.47)
+        let x = row.x+16.0
+        c.f.label("${i+1}.    ${a.name}  vs  ${b.name}",x,row.y+20.0,19.0,IVORY,2,331.0)
+        c.f.label(winner,row.right()-140.0,row.y+20.0,16.0,GOLD,9,170.0)
+        c.f.label("Seed ${game.recording.setup.seed}    •    ${clock_text(game.recording.through)}    •    Accepted orders    ${game.stats[0].accepted} / ${game.stats[1].accepted}",x,row.y+48.0,15.0,MUTED,0,480.0)
+        let box = rect(row.right()-118.0,row.y+13.0,105.0,44.0)
+        c.button(box,"Replay",.Fixture(i),false)
+        if row.has(c.mouse) {
+            let body = if !game.stats[0].fault.is_empty() { game.stats[0].fault.clone() }
+                else if !game.stats[1].fault.is_empty() { game.stats[1].fault.clone() }
+                else { "Rejected orders    ${game.stats[0].rejected} / ${game.stats[1].rejected}" }
+            c.tip = .Some(Tip { title: game.state.clone(), body })
+        }
+    }
+    if page > 0 { c.button(rect(right.x+24.0,right.bottom()-57.0,119.0,38.0),"Prev",.CupPage(page-1),false) }
+    if (page+1)*5 < t.games.len() { c.button(rect(right.right()-143.0,right.bottom()-57.0,119.0,38.0),"Next",.CupPage(page+1),false) }
+    c.f.label("Page ${page+1} of ${(t.games.len()+4)/5}",right.center().x,right.bottom()-39.0,16.0,MUTED,4,242.0)
+    c.f.label("Choose Replay to follow a match. Click the timeline to inspect a moment or use the army banner to change sides.",r.center().x,r.bottom()-13.0,16.0,MUTED,4,r.w)
+}

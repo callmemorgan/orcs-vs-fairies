@@ -1,0 +1,241 @@
+namespace ovf
+
+pub fn Entity.set_up(e: Entity, tick: u64) -> bool { e.emplaced != 0 && tick >= e.emplaced }
+pub fn Entity.flank(e: Entity, source: Point) -> f64 {
+    if e.role.building() || source.distance2(e.pos) < 0.000001 { return 1.0 }
+    let d = source.minus(e.pos).normal()
+    let front = direction(e.facing * 4)
+    let dot = front.x * d.x + front.y * d.y
+    if dot >= 0.5 { 1.0 } else if dot <= -0.5 { 1.4 } else { 1.2 }
+}
+pub fn Entity.momentum(e: Entity) -> bool {
+    e.faction == .Orcs && e.role is .Melee | .Ranged | .Special
+}
+
+pub fn Game.range(g: Game, id: u64) -> f64 {
+    let e = g.entities[id]
+    let reach = e.stats.reach
+    if e.role == .Special && e.set_up(g.tick) { reach += 3.0 }
+    for promotion in e.promotions { if promotion == .Sharpshooter { reach += 1.0 } }
+    if reach > 2.0 { reach += g.land.elevation(e.pos) * 0.5 }
+    reach
+}
+
+pub fn Game.armor(g: Game, id: u64) -> f64 {
+    let e = g.entities[id]
+    let army = g.armies[e.side]
+    let value = e.stats.armor
+    if e.role.building() { value += if army.knows(.Masonry) { 6.0 } else { 3.0 } }
+    if e.role == .Melee && army.knows(.Armor) { value += 2.0 }
+    if e.role == .Cavalry && army.knows(.Barding) { value += 2.0 }
+    if e.role == .Spear && army.knows(.Braced) { value += 3.0 }
+    if e.set_up(g.tick) { value += 2.0 }
+    if e.chant == .Some(.Bulwark) && e.chant_end > g.tick { value += 3.0 }
+    if e.fitting == .Some(.Reinforced) { value += 3.0 }
+    if e.ward > g.tick { value += 4.0 }
+    if e.brace > g.tick { value += 5.0 }
+    if e.gear.contains(.Aegis) { value += 4.0 }
+    for promotion in e.promotions {
+        value += match promotion { .Medic => 2.0, .Engineer => 1.0, .Bulwark => 3.0, _ => 0.0 }
+    }
+    value
+}
+
+pub fn Game.damage(g: Game, id: u64) -> f64 {
+    let e = g.entities[id]
+    let army = g.armies[e.side]
+    let amount = e.stats.damage
+    if e.role is .Melee | .Spear && army.knows(.Weapons) {
+        if e.side == 0 && g.setup.addon is .Some(addon) && addon.weapons is .Some(w) { amount *= w.multiplier }
+        else if e.role == .Melee { amount *= 1.2 }
+    }
+    if e.role == .Melee {
+        if army.knows(.Veteran) { amount *= 1.25 }
+    }
+    if e.role == .Ranged {
+        if army.knows(.Bows) { amount *= 1.2 }
+        if army.knows(.Focus) { amount *= 1.25 }
+    }
+    if e.role == .Spear && army.knows(.Drill) { amount *= 1.3 }
+    if e.role == .Tower {
+        if army.knows(.Crews) { amount *= 1.4 }
+        if e.faction == .Automata && e.linked { amount *= 1.25 }
+    }
+    if e.chant == .Some(.Assault) && e.chant_end > g.tick { amount *= 1.25 }
+    if e.momentum() { amount *= 1.0 + e.fury * 0.25 }
+    if e.set_up(g.tick) && e.role != .Siege { amount *= 1.15 }
+    if e.illusion { amount *= 0.25 }
+    if e.gear.contains(.Blade) { amount *= 1.25 }
+    if e.power > g.tick {
+        amount *= if e.role == .Cavalry { if e.faction == .Orcs { 1.35 } else { 1.2 } } else { 1.25 }
+    }
+    for promo in e.promotions {
+        if promo is .Cavalier | .SiegeMaster { amount *= 1.2 }
+        if promo == .Vanguard { amount *= 1.15 }
+    }
+    if e.pos.level == 1 && g.cave.owner != NO_TEAM && g.allied(e.side,g.cave.owner)
+        && e.pos.distance2(g.cave.shrine) <= 64.0 { amount *= 1.12 }
+    if e.wave > 8 { amount *= 1.0 + 0.04 * (e.wave - 8).to_f64() }
+    if e.wave > 0 && g.alive(g.goals.leader) && g.entities[g.goals.leader].pos.distance2(e.pos) < 36.0 { amount *= 1.2 }
+    if e.faction == .Orcs && !e.role.building() {
+        for ally in g.live {
+            let banner = g.entities[ally]
+            if banner.role == .Standard && g.allied(e.side, banner.side) && e.pos.distance2(banner.pos) < 36.0 {
+                amount *= 1.1
+                break
+            }
+        }
+    }
+    amount
+}
+
+pub fn Game.engageable(g: Game, id: u64, target: u64) -> bool {
+    if !g.alive(target) || g.entities[target].uncrewed() { return false }
+    let e = g.entities[id]
+    let other = g.entities[target]
+    e.pos.level == other.pos.level && !g.allied(e.side, other.side) && g.observes(e.side, target)
+}
+
+pub fn Game.enemy(g: Game, id: u64, reach: f64) -> u64 {
+    let e = g.entities[id]
+    let best: f64 = 1.0e10
+    let chosen: u64 = 0
+    for other in g.live {
+        let unit = g.entities[other]
+        if !unit.alive() || g.allied(e.side, unit.side) || unit.pos.level != e.pos.level { continue }
+        if (unit.pos.x - e.pos.x).abs() > reach + 2.0 || (unit.pos.y - e.pos.y).abs() > reach + 2.0 { continue }
+        let d = unit.distance(e.pos)
+        if d > reach { continue }
+        let score = d + (if unit.role.building() { 2.0 } else { 0.0 })
+        if score < best && g.observes(e.side, other) && g.land.line_of_sight(e.pos, unit.pos) {
+            best = score
+            chosen = other
+        }
+    }
+    chosen
+}
+
+priv fn Game.cover(g: Game, source: Point, target: Point) -> f64 {
+    let line = target.minus(source)
+    let length = line.length2()
+    if length < 0.01 { return 1.0 }
+    for node in g.land.nodes {
+        if node.kind != .Wood || node.amount <= 0.0 || node.pos.distance2(target) > 5.0 { continue }
+        let v = node.pos.minus(source)
+        let t = (v.x * line.x + v.y * line.y) / length
+        if t > 0.0 && t < 1.0 && source.lerp(target, t).distance2(node.pos) <= 0.64 { return 0.65 }
+    }
+    1.0
+}
+
+priv fn Game.strike(mut g: Game, source: u64, target: u64, origin: Point, base: f64, ranged: bool, pierce: bool) {
+    let enemy = g.entities[target]
+    let amount = base * enemy.flank(origin)
+    if ranged {
+        let height = maxf(0.0, g.land.elevation(origin) - g.land.elevation(enemy.pos))
+        amount *= (1.0 + 0.12 * height) * g.cover(origin, enemy.pos)
+    }
+    if !pierce { amount -= g.armor(target) }
+    g.hits.push(Hit { source, target, amount: maxf(1.0, amount), ranged, piercing: pierce })
+    g.emit(if ranged { .Bolt } else { .Hit }, source, enemy.pos)
+}
+
+pub fn Game.fire(mut g: Game, id: u64, target: u64) {
+    let role = g.entities[id].role
+    let faction = g.entities[id].faction
+    let side = g.entities[id].side
+    let origin = g.entities[id].pos
+    let point = g.entities[target].pos
+    let victim = g.entities[target].role
+    let amount = g.damage(id)
+    let effects = g.env.sky.ballistics(origin, point)
+    if g.entities[id].stats.reach > 2.2 { amount *= effects.1 }
+    if role == .Tower && faction == .Automata && !g.entities[id].linked { return }
+    if role == .Siege {
+        let e = g.entities[id]
+        if faction == .Dwarves && (e.ammo == 0 || !e.set_up(g.tick)) { return }
+        if faction == .Automata && e.ammo == 0 { return }
+        let flight = ((0.25 + origin.distance(point) / 12.0) * HZ.to_f64()).ceil().to_u64()
+        g.missiles.push(Missile { source: id, from: origin, to: point.plus(effects.2), launched: g.tick,
+                                  impact: g.tick + flight, amount, kind: e.shell, fitting: e.fitting })
+        if g.entities[id].ammo > 0 {
+            g.entities[id].ammo -= 1
+            if g.entities[id].ammo == 0 { g.entities[id].shell = .Normal }
+        }
+    } else {
+        if g.entities[id].fitting == .Some(.Grapeshot) && !victim.building() { amount *= 1.5 }
+        if g.entities[id].fitting == .Some(.Stone) && victim.building() { amount *= 1.25 }
+        if role == .Spear && victim == .Cavalry { amount *= 3.0 }
+        if role == .Special && faction == .Dwarves && victim.building() { amount *= 1.8 }
+        if role == .Cavalry {
+            if victim == .Ranged { amount *= 1.7 }
+            let charge = minf(5.0, g.entities[id].charge)
+            if victim == .Spear && charge >= 1.5 && g.entities[target].flank(origin) == 1.0 {
+                g.hits.push(Hit { source: target, target: id, amount: 4.0 * charge })
+            } else { amount *= 1.0 + 0.16 * charge }
+            g.entities[id].charge = 0.0
+        }
+        g.strike(id, target, origin, amount, g.entities[id].stats.reach > 2.2, false)
+    }
+    let cooldown = g.entities[id].stats.cooldown
+    if g.entities[id].momentum() {
+        cooldown /= 1.0 + 0.1 * g.entities[id].fury
+        let gain = if role == .Special && g.has(side, .Mastery) { 0.28 } else { 0.14 }
+        g.entities[id].fury = minf(1.0, g.entities[id].fury + gain)
+    }
+    if role == .Tower && g.goals.boons.contains(.Crews) { cooldown /= 1.5 }
+    g.entities[id].cooldown = g.tick + (cooldown * HZ.to_f64()).round().to_u64()
+    g.entities[id].animate(.Attack, g.tick)
+    g.entities[id].ambush = false
+}
+
+pub fn Game.resolve_missiles(mut g: Game) {
+    if g.missiles.is_empty() { return }
+    let pending: Vec<Missile> = []
+    for n in 0..g.missiles.len() {
+        let shot = g.missiles[n]
+        if g.tick < shot.impact { pending.push(shot); continue }
+        let side = g.entities[shot.source].side
+        let radius = if shot.kind == .Corpse || shot.fitting == .Some(.Grapeshot) { 2.5 } else { 1.75 }
+        for i in 0..g.live.len() {
+            let target = g.live[i]
+            let victim = g.entities[target]
+            if !victim.alive() || (!g.setup.friendly_fire && g.allied(side, victim.side)) { continue }
+            let distance = victim.distance(shot.to)
+            if distance > radius { continue }
+            let multiplier: f64 = if victim.role.building() { 4.0 } else { 1.0 }
+            if victim.role.building() && shot.fitting == .Some(.Stone) { multiplier *= 1.25 }
+            if !victim.role.building() && shot.fitting == .Some(.Grapeshot) { multiplier *= 1.5 }
+            let amount = shot.amount * multiplier * (1.0 - 0.4 * distance / radius)
+            if shot.kind == .Root { g.entities[target].root = g.tick + 4 * HZ }
+            if shot.kind == .Flood { g.entities[target].slow = g.tick + 6 * HZ }
+            if shot.kind == .Fire {
+                g.entities[target].burning = g.tick + 6 * HZ
+                g.entities[target].burner = shot.source
+            }
+            g.strike(shot.source, target, shot.from, amount, true, shot.kind == .Beam)
+        }
+        if shot.kind == .Fire { let _ = g.ignite(shot.to) }
+        g.emit(.Blast, shot.source, shot.to)
+    }
+    g.missiles = move pending
+}
+
+pub fn Game.fight(mut g: Game, id: u64, target: u64) {
+    let origin = g.entities[id].pos
+    let dest = g.entities[target].pos
+    let reach = g.range(id)
+    if reach > 2.2 { reach *= g.env.sky.ballistics(origin,dest).0 }
+    let distance = g.entities[target].distance(origin)
+    let hold = g.entities[id].order.task == .Hold || g.entities[id].role.building()
+    if distance <= reach && g.land.line_of_sight(origin, dest) {
+        if !hold { g.entities[id].facing = facing(dest.minus(origin)) }
+        if g.tick >= g.entities[id].cooldown { g.fire(id, target) }
+    } else if !hold {
+        let radius = g.entities[target].radius()
+        let v = origin.minus(dest)
+        let face = dest.plus(point(clamp(v.x, -radius, radius), clamp(v.y, -radius, radius)))
+        let range = if distance <= reach { maxf(0.3, distance - 1.0) } else { reach - 0.1 }
+        let _ = g.approach(id, face, range)
+    }
+}

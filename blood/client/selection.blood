@@ -1,0 +1,110 @@
+namespace ovf
+
+pub fn Client.clear_selection(mut app: Client) {
+    app.selection.clear()
+    app.selected_node = .None
+    app.page = 0
+    app.pending = .None
+}
+pub fn Client.select(mut app: Client, id: u64, additive: bool) {
+    if !additive { app.clear_selection() }
+    if id == 0 || !app.session.game.alive(id) { return }
+    if app.selection.contains(id) {
+        if additive { app.selection.retain({ other => other != id }) }
+    } else { app.selection.push(id) }
+}
+pub fn Client.focus_unit(mut app: Client, id: u64) {
+    if id > 0 && app.session.game.alive(id) { app.director = false; app.camera.focus = app.session.game.entities[id].pos }
+}
+pub fn Client.army(mut app: Client) {
+    app.clear_selection()
+    for id in app.session.game.live {
+        let e = app.session.game.entities[id]
+        if e.controls(app.side) && e.role.fighter() && e.pos.level == app.camera.focus.level { app.selection.push(id) }
+    }
+    if app.selection.is_empty() { app.notice("No soldiers on this level.") }
+}
+pub fn Client.idle_worker(mut app: Client) {
+    let first = app.primary()
+    let g = app.session.game
+    let worker: u64 = 0
+    for id in g.live {
+        let e = g.entities[id]
+        if e.controls(app.side) && e.role == .Worker && e.order.task == .Idle {
+            if worker == 0 { worker = id }
+            if id > first { worker = id; break }
+        }
+    }
+    if worker == 0 { app.notice("All workers are busy."); return }
+    app.select(worker, false)
+    app.focus_unit(worker)
+}
+pub fn Client.group_key(mut app: Client, number: u64) {
+    if app.pointer.control {
+        let group: Vec<u64> = []
+        for id in app.selection { if app.session.game.entities[id].controls(app.side) { group.push(id) } }
+        app.groups[number] = move group
+        app.notice("Group $number saved")
+        return
+    }
+    let center = app.group == number && app.time - app.recalled < 0.42
+    app.group = number
+    app.recalled = app.time
+    if !app.pointer.shift { app.clear_selection() }
+    for id in app.groups[number] {
+        if app.session.game.entities[id].controls(app.side) && !app.selection.contains(id) { app.selection.push(id) }
+    }
+    if center { app.focus_unit(app.primary()) }
+}
+
+pub fn selection_box(pointer: Pointer) -> Rect {
+    let a = pointer.start
+    let b = pointer.pos
+    rect(minf(a.x, b.x), minf(a.y, b.y), (a.x - b.x).abs(), (a.y - b.y).abs())
+}
+
+pub fn Client.select_box(mut app: Client, c: Canvas) {
+    let r = selection_box(app.pointer)
+    if !app.pointer.shift { app.clear_selection() }
+    for id in app.session.game.live {
+        let e = app.session.game.entities[id]
+        if !e.controls(app.side) || e.role.building() || e.pos.level != app.camera.focus.level { continue }
+        let foot = app.project(e.pos, c)
+        let middle = foot.plus(point(0.0, -30.0 * app.camera.zoom))
+        if (r.has(foot) || r.has(middle)) && !app.selection.contains(id) { app.selection.push(id) }
+    }
+}
+
+pub fn Client.select_type(mut app: Client, id: u64, c: Canvas) {
+    let role = app.session.game.entities[id].role
+    if !app.pointer.shift { app.clear_selection() }
+    for other in app.session.game.live {
+        let unit = app.session.game.entities[other]
+        if unit.role != role || !unit.controls(app.side) || unit.pos.level != app.camera.focus.level { continue }
+        let p = app.project(unit.pos, c)
+        if on_screen(p, c.w, c.h, 0.0) && !app.selection.contains(other) { app.selection.push(other) }
+    }
+}
+
+pub fn Client.pan(mut app: Client, seconds: f64) {
+    if !(app.screen is .Battle | .Photo) { return }
+    let dx: f64 = 0.0
+    let dy: f64 = 0.0
+    if app.keys.contains(128) || app.keys.contains('A') { dx -= 1.0 }
+    if app.keys.contains(129) || app.keys.contains('D') { dx += 1.0 }
+    if app.keys.contains(130) || app.keys.contains('W') { dy -= 1.0 }
+    if app.keys.contains(131) || app.keys.contains('S') { dy += 1.0 }
+    if dx != 0.0 || dy != 0.0 { app.director = false }
+    let speed = seconds * 11.0 * app.profile.options.pan.to_f64() / (100.0 * app.camera.zoom)
+    app.camera.focus = app.camera.focus.plus(point(dx + 2.0 * dy, 2.0 * dy - dx).scale(speed))
+    app.camera.bound(app.session.game.land.width)
+}
+
+pub fn Client.zoom_at(mut app: Client, c: Canvas, delta: f64) {
+    app.director = false
+    let at = app.world(app.pointer.pos, c)
+    app.camera.zoom = clamp(app.camera.zoom * (1.0 + clamp(delta*app.profile.options.zoom.to_f64()/100.0, -0.8, 2.0)), 0.44, 2.2)
+    let after = app.world(app.pointer.pos, c)
+    app.camera.focus = app.camera.focus.plus(at.minus(after))
+    app.camera.bound(app.session.game.land.width)
+}

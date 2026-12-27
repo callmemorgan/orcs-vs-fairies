@@ -1,0 +1,13 @@
+Package {
+    name: "ovf"
+    entry: "ovf.main"
+    src: "blood"
+    toolchain: "0.0.24"
+    ffi: Ffi {
+        symbols: ["ovf_*"]
+        linux: Link {
+            c_sources: ["blood/platform/sdl.c"]
+            libs: ["SDL3", "SDL3_ttf", "avif", "webp", "m"]
+        }
+    }
+}

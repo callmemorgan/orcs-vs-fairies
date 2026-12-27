@@ -1,0 +1,52 @@
+namespace ovf
+
+test "map symmetry, opening resources and the half-tile center of a cave" {
+    let map = generate_map(4127, 36, 2, .Classic)
+    assert map.starts[0] == point(7.5, 7.5)
+    assert map.nodes[0].pos == point(3.5, 11.5)
+    assert map.nodes[1].pos == point(32.5, 24.5)
+    for i in 0..map.ground.len() { assert map.ground[i] == map.ground[map.ground.len() - 1 - i] }
+    let world = generate_map(1977, 36, 4, .Forest)
+    assert world.width == 64
+    assert world.starts.len() == 4
+    assert world.passages.len() == 4
+    assert world.nodes.len() == 39
+    assert world.nodes[36].pos == point(32.5, 27.5).on(1)
+    for p in world.passages { assert world.terrain(p) == .Road && world.terrain(p.on(1)) == .Road }
+}
+
+test "classic opening and shared vision" {
+    let setup = skirmish(.Orcs, .Fairies)
+    let g = new_game(setup)
+    assert g.armies[0].bank == cost(420.0, 220.0, 0.0)
+    assert g.armies[1].population == 6 && g.armies[0].cap == 12
+    assert g.live.len() == 14
+    assert g.observes(0, 1) && !g.observes(1, 1) && !g.observes(0, 8)
+    assert g.sees(0, g.land.nodes[0].pos)
+    setup.seats.push(Seat { faction: .Undead, team: 0 })
+    let allies = new_game(setup)
+    assert allies.observes(0, 15)
+    setup.shared_vision = false
+    let isolated = new_game(setup)
+    assert !isolated.observes(0, 15)
+}
+
+test "a unit follows the road network and cannot cross a closed corner" {
+    let setup = skirmish(.Dwarves, .Automata)
+    let g = new_game(setup)
+    let dest = g.entities[14].pos
+    for _ in 0..2000 {
+        g.tick += 1
+        let travel = g.approach(7, dest, 0.15)
+        if travel == .Arrived { break }
+        assert travel == .Moving
+        assert g.open(0, g.entities[7].pos)
+    }
+    assert g.entities[7].pos.distance(dest) < 0.16
+    let p = point(6.5, 6.5)
+    g.entities[7].pos = p
+    for d in [point(1.0, 0.0), point(-1.0, 0.0), point(0.0, 1.0), point(0.0, -1.0)] {
+        let _ = g.spawn(0, .Wall, p.plus(d))
+    }
+    assert g.approach(7, point(5.5, 5.5), 0.1) == .Blocked
+}

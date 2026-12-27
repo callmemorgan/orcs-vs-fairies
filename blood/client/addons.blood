@@ -1,0 +1,28 @@
+namespace ovf
+
+pub struct Illustration { role: Role, pixels: Vec<u8> }
+pub fn Expansion.sprites(addon: Expansion) -> Vec<Illustration> {
+    let results: Vec<Illustration> = []
+    for v in addon.variants {
+        if v.art.is_empty() { continue }
+        let data = std.enc.base64_decode_vec(v.art,.Standard) ?? Vec.new<u8>()
+        if data.len() == MOD_PIXELS*MOD_PIXELS*4 { results.push(Illustration {role: v.role, pixels: data}) }
+    }
+    results
+}
+
+pub fn custom_art(mut f: Frame, illustrations: [Illustration], role: Role, box: Rect) -> bool {
+    for img in illustrations {
+        if img.role == role {
+            let w = minf(box.w,box.h)
+            let p = box.center()
+            f.bitmap(rect(p.x-w*0.5,p.y-w*0.5,w,w),MOD_PIXELS,MOD_PIXELS,img.pixels,true)
+            return true
+        }
+    }
+    false
+}
+pub fn Client.icon(app: Client, mut f: Frame, side: u64, role: Role, box: Rect) {
+    if side == 0 && custom_art(mut f,app.illustrations,role,box) { return }
+    f.image(role.portrait(app.session.game.faction(side)),box,1.0)
+}

@@ -1,0 +1,99 @@
+namespace ovf
+
+@derive(Copy, Eq, Show)
+pub enum Insignia { Banner, Seal, Portrait }
+pub const INSIGNIA: [Insignia;3] = [.Banner,.Seal,.Portrait]
+
+@derive(Copy, std.Json)
+pub struct Honors {
+    wins: u64 = 0
+    banner: bool = false
+    seal: bool = false
+    portrait: bool = false
+}
+pub fn Insignia.required(slot: Insignia) -> u64 {
+    match slot { .Banner => 1, .Seal => 3, .Portrait => 5 }
+}
+pub fn Insignia.title(slot: Insignia) -> str {
+    match slot { .Banner => "Victory banner", .Seal => "Honor seal", .Portrait => "Commander portrait" }
+}
+pub fn Insignia.key(slot: Insignia, faction: Faction) -> str {
+    let name = match slot { .Banner => "victory-banner", .Seal => "honor-seal", .Portrait => "commander" }
+    "${faction.id()}-$name"
+}
+pub fn Insignia.image(slot: Insignia, faction: Faction) -> str {
+    "/assets/cosmetic-${slot.key(faction)}.webp"
+}
+pub fn Honors.equipped(h: Honors, slot: Insignia) -> bool {
+    if h.wins < slot.required() { return false }
+    match slot { .Banner => h.banner, .Seal => h.seal, .Portrait => h.portrait }
+}
+
+pub fn Client.equip(mut app: Client, slot: Insignia) {
+    if app.screen != .Honors { return }
+    let i = faction_index(app.setup.seats[0].faction)
+    let current = app.profile.honors[i]
+    if current.wins < slot.required() { app.notice("Win more battles with this faction to unlock it."); return }
+    match slot {
+        .Banner => app.profile.honors[i].banner = !current.banner
+        .Seal => app.profile.honors[i].seal = !current.seal
+        .Portrait => app.profile.honors[i].portrait = !current.portrait
+    }
+    app.profile_dirty = true
+}
+
+/// This is a device-local collection. It does not modify the match, and a
+/// second viewing of the same input log cannot credit the same result twice.
+pub fn Client.award(mut app: Client) {
+    let g = app.session.game
+    if app.spectator() || !g.over() || g.draw || app.session.invalid || g.winner != g.team(app.side)
+        || g.setup.custom.is_some() || g.setup.addon.is_some() || g.setup.mode == .Stand { return }
+    if g.setup.mission is .Some(m) && m.practice { return }
+    let hash = g.checksum()
+    if app.profile.claims.contains(hash) { return }
+    if app.profile.claims.len() == 512 { app.profile.claims.drop_front(1) }
+    app.profile.claims.push(hash)
+    let i = faction_index(g.faction(app.side))
+    let wins = app.profile.honors[i].wins + 1
+    app.profile.honors[i].wins = wins
+    app.profile_dirty = true
+    for slot in INSIGNIA {
+        if wins == slot.required() { app.notice("${slot.title()} unlocked. Equip it in Cosmetics.") }
+    }
+}
+
+pub fn Client.appearance(app: Client, side: u64) -> Honors {
+    if app.spectator() || side != app.side { return Honors {} }
+    app.profile.honors[faction_index(app.session.game.faction(side))]
+}
+
+pub fn draw_honors(app: Client, art: Art, mut c: Canvas) {
+    let r = story_frame(app,art,mut c,"Cosmetics")
+    let f = app.setup.seats[0].faction
+    let h = app.profile.honors[faction_index(f)]
+    let score = if h.wins == 1 { "1 victory" } else { "${h.wins} victories" }
+    c.header("${f.title()}    •    $score",rect(r.x,r.y+154.0,r.w,38.0))
+    for i in 0..3 {
+        let slot = INSIGNIA[i]
+        let box = rect(r.x + 388.0 * i.to_f64(),r.y+213.0,364.0,365.0)
+        let enabled = h.equipped(slot)
+        let locked = h.wins < slot.required()
+        c.f.panel(box)
+        if enabled { c.f.corners(box,29.0,GOLD) }
+        let p = box.center()
+        c.f.oval(point(p.x,box.y+107.0),172.0,172.0,f.banner(),0.59,false)
+        c.f.image(slot.image(f),rect(p.x-80.0,box.y+27.0,160.0,160.0),if locked { 0.47 } else { 1.0 })
+        c.f.label(slot.title(),p.x,box.y+219.0,26.0,IVORY,6,325.0)
+        let note = match slot { .Banner => "Flies beside your stronghold", .Seal => "Decorates your buildings", .Portrait => "Appears above your army" }
+        c.f.label(note,p.x,box.y+254.0,16.0,MUTED,4,316.0)
+        let b = rect(p.x-130.0,box.y+292.0,260.0,46.0)
+        if !locked { c.button(b,if enabled { "Equipped    •    Remove" } else { "Equip" },.Equip(slot),enabled) }
+        else {
+            let needed = if slot == .Banner { "Win one battle" } else { "Win ${slot.required()} battles" }
+            c.f.label(needed,p.x,b.y+13.0,16.0,GOLD,5,254.0)
+            c.f.bar(rect(b.x,b.y+36.0,b.w,4.0),h.wins.to_f64()/slot.required().to_f64(),GOLD)
+        }
+    }
+    c.f.label("Win skirmishes, missions, conquest battles or multiplayer matches to earn items for each faction.",r.center().x,r.y+622.0,17.0,IVORY,4,1060.0)
+    c.f.label("Your collection and appearance stay on this device. Practice, replays and editor games do not earn rewards.",r.center().x,r.y+655.0,16.0,MUTED,4,1090.0)
+}

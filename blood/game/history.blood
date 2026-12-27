@@ -1,0 +1,84 @@
+namespace ovf
+
+/// Reconstruct this information from a session on each host, including when
+/// seeking. It has no effect on subsequent simulation steps or the save format.
+@derive(Copy, Eq, Show)
+pub enum Metric { Economy, Forces, Losses, Technology }
+pub const METRICS: [Metric;4] = [.Economy,.Forces,.Losses,.Technology]
+@derive(Copy)
+pub struct Reading { gathered: u64, strength: u64, lost: u64, tech: u64 }
+pub struct Moment { tick: u64, sides: Vec<Reading>, at: Point }
+@derive(Copy)
+pub struct Discovery { side: u64, tick: u64, tech: Tech }
+pub struct History {
+    samples: Vec<Moment> = []
+    discoveries: Vec<Discovery> = []
+    known: Vec<u64> = []
+    interval: u64 = 80
+}
+
+pub fn Reading.metric(row: Reading, metric: Metric) -> u64 {
+    match metric {
+        .Economy => row.gathered, .Forces => row.strength,
+        .Losses => row.lost, .Technology => row.tech
+    }
+}
+
+pub fn Game.focal_point(g: Game) -> Point {
+    let best: u64 = 0
+    let at = g.land.center()
+    for e in g.events {
+        let score: u64 = match e.kind {
+            .Warning => 8, .Death => 7, .Blast => 6, .Hit | .Bolt => 5, .Magic => 4,
+            .Build | .Trained | .Research => 3, .Order => 2, _ => 0
+        }
+        if score > 0 && score >= best { at = e.at; best = score }
+    }
+    if best > 0 { return at }
+    let distance = -1.0
+    for id in g.live {
+        let unit = g.entities[id]
+        if !unit.alive() || !unit.role.fighter() || unit.illusion { continue }
+        let d = unit.pos.distance2(g.land.starts[unit.side].on(unit.pos.level))
+        if d > distance { distance = d; at = unit.pos }
+    }
+    at
+}
+
+pub fn History.update(mut history: History, game: Game, finish: bool) {
+    if history.known.is_empty() { history.known = Vec.filled(game.armies.len(),0u64) }
+    for side in 0..game.armies.len() {
+        let technologies = game.armies[side].tech
+        for i in history.known[side]..technologies.len() {
+            history.discoveries.push(Discovery { tick: game.tick, side, tech: technologies[i] })
+        }
+        history.known[side] = technologies.len()
+    }
+    if !finish && game.tick % history.interval != 0 { return }
+    if !history.samples.is_empty() && history.samples[history.samples.len()-1].tick == game.tick { return }
+    if history.samples.len() >= 512 {
+        history.interval *= 2
+        let interval = history.interval
+        history.samples.retain({ sample => sample.tick % interval == 0 })
+    }
+    let rows: Vec<Reading> = []
+    for a in game.armies {
+        rows.push(Reading { gathered: a.score.gathered.total().to_u64(), strength: 0, lost: a.score.lost, tech: a.tech.len() })
+    }
+    for id in game.live {
+        let e = game.entities[id]
+        if e.alive() && !e.illusion && e.role.fighter() && !e.uncrewed() { rows[e.side].strength += e.hp.ceil().to_u64() }
+    }
+    history.samples.push(Moment { tick: game.tick, sides: rows, at: game.focal_point() })
+}
+
+pub fn History.nearest(history: History, tick: u64) -> u64 {
+    let selected: u64 = 0
+    let distance = std.u64.MAX
+    for i in 0..history.samples.len() {
+        let time = history.samples[i].tick
+        let delta = if time > tick { time-tick } else { tick-time }
+        if delta < distance { selected = i; distance = delta }
+    }
+    selected
+}

@@ -1,0 +1,233 @@
+namespace ovf
+
+priv fn click_at(mut app: Client, c: Canvas, art: Art, pos: Point, button: u64) {
+    let x = pos.x * c.scale
+    let y = pos.y * c.scale
+    app.input(c, art, 1, x, y, button, 0, 0.0)
+    app.input(c, art, 2, x, y, button, 0, 0.0)
+}
+priv fn ui_button(c: Canvas, click: Click) -> Point {
+    for b in c.buttons { if b.click == click { return b.area.center() } }
+    point(-1.0, -1.0)
+}
+
+test "desktop input plays an opening at a scaled window size" {
+    provide { std.sys.Host } {
+        let app = Client.new(1)
+        let art = Art.load()?
+        let c = Canvas {}
+        c.resize(1600.0, 900.0)
+        render(app, art, mut c)
+        click_at(mut app, c, art, ui_button(c, .Start), 1)
+        assert app.screen == .Battle
+        render(app, art, mut c)
+        assert app.selection.is_empty()
+        let worker = app.project(app.session.game.entities[2].pos, c)
+        click_at(mut app, c, art, worker, 1)
+        assert app.primary() == 2
+        render(app, art, mut c)
+        let deposit = app.project(app.session.game.land.nodes[0].pos, c)
+        click_at(mut app, c, art, deposit, 3)
+        assert app.session.game.entities[2].order.task == .Gather
+        app.input(c, art, 4, 0.0, 0.0, '1', 2, 0.0)
+        app.key(c, '.')
+        assert app.primary() == 3
+        app.input(c, art, 4, 0.0, 0.0, '1', 0, 0.0)
+        assert app.primary() == 2
+        app.key(c, '.')
+        assert app.primary() == 3
+        render(app, art, mut c)
+        click_at(mut app, c, art, ui_button(c, .Order(.Build(.Barracks))), 1)
+        assert app.pending == .Some(.Build(.Barracks))
+        assert app.session.game.first(0, .Barracks) == 0
+        click_at(mut app, c, art, app.project(point(8.5, 4.5), c), 1)
+        assert app.session.game.first(0, .Barracks) > 0
+        assert app.session.game.entities[3].order.task == .Work
+        app.key(c, 32)
+        render(app, art, mut c)
+        app.key(c, 'Z')
+        assert app.session.game.entities[1].train.len() == 1
+        assert app.primary() == 1
+        app.key(c, 27)
+        render(app, art, mut c)
+        assert app.screen == .Pause
+        app.advance(0.25)
+        assert app.session.game.tick == 0
+        click_at(mut app, c, art, ui_button(c, .Save), 1)
+        assert !app.archive.is_empty()
+        click_at(mut app, c, art, ui_button(c, .Resume), 1)
+        app.advance(0.25)
+        assert app.session.game.tick == 5
+        app.key(c, 209)
+        assert app.session.game.tick == 0 && app.session.game.entities[1].train.len() == 1
+    }
+}
+
+test "two persistent shortcut profiles swap conflicts and update real unit selection" {
+    let app = Client.new(33)
+    let c = Canvas {}
+    app.click(.Controls)
+    app.click(.Bind(6))
+    app.key(c,'F')
+    assert app.binding == 0 && app.profile_dirty && app.profile.options.valid()
+    assert app.profile.options.physical(202) == 'F' && app.profile.options.physical('F') == 202
+    app.click(.Adjust(.Scheme))
+    assert app.profile.options.physical(202) == 202
+    app.click(.Adjust(.Scheme))
+    app.click(.Adjust(.Palette))
+    app.click(.Adjust(.Pan))
+    app.click(.Adjust(.Music))
+    app.click(.Adjust(.Health))
+    app.click(.Close)
+    let restored = Client.new(34)
+    assert restored.load_profile(std.json.encode(app.profile))
+    assert restored.profile.options.palette == 1 && restored.profile.options.music == 0
+    assert restored.profile.options.pan == 125 && restored.profile.options.always_health
+    restored.start()
+    restored.key(c,'F')
+    assert restored.primary() == 7
+    restored.key(c,208)
+    assert restored.screen == .Photo
+    restored.advance(0.25)
+    assert restored.session.game.tick == 0
+    restored.key(c,13)
+    assert restored.capture
+    render(restored, Art {}, mut c)
+    assert c.buttons.is_empty()
+    restored.key(c,27)
+    assert restored.screen == .Battle
+}
+
+test "management reallocates only available workers, changes production and sends allied orders" {
+    let app = Client.new(1)
+    app.click(.Add)
+    app.click(.Cycle(.Teams))
+    app.start()
+    let c = Canvas {}
+    let art = Art {}
+    app.key(c,204)
+    assert app.panel == .Workers && app.screen == .Management
+    app.click(.Allocate(.Wood,true))
+    app.click(.Allocate(.Wood,true))
+    app.click(.Allocate(.Wood,false))
+    app.click(.Workers(.Wood))
+    assert app.screen == .Battle && app.selection.len() == 1
+    app.key(c,203)
+    for r in [Role.Worker,.Worker,.Caravan] { assert app.command(single(1,.Train(r))) }
+    app.click(.Prioritize(1,2))
+    assert app.session.game.entities[1].train == [Role.Worker,.Caravan,.Worker]
+    app.click(.Cancel(1,1))
+    assert app.session.game.entities[1].train.len() == 2 && app.session.game.armies[0].reserved == 2
+    app.key(c,206)
+    let funds = app.session.game.armies[2].bank.ore
+    app.click(.Give(2,.Ore))
+    assert app.session.game.armies[2].bank.ore == funds + 50.0
+    app.clear_selection()
+    app.click(.Guide(2))
+    render(app,art,mut c)
+    click_at(mut app,c,art,point(584.0,277.0),1)
+    assert app.session.game.armies[2].strategy.directive.is_some()
+    app.click(.Recall(2))
+    assert app.session.game.armies[2].strategy.directive.is_none()
+}
+
+test "the gamepad virtual cursor uses the same clicks and camera controls" {
+    let app = Client.new(78)
+    let c = Canvas {}
+    let art = Art {}
+    render(app,art,mut c)
+    let origin = Point {}
+    for _ in 0..3 { app.controller(c,art,0,point(0.0,1.0),origin,0.0,0.088) }
+    app.controller(c,art,1,origin,origin,0.0,0.01)
+    assert app.screen == .Battle
+    render(app,art,mut c)
+    app.controller(c,art,0,origin,origin,0.0,0.01)
+    app.controller(c,art,32,origin,origin,0.0,0.01)
+    assert app.primary() == 7
+    let focus = app.camera.focus
+    let scale = app.camera.zoom
+    app.controller(c,art,0,origin,point(1.0,0.0),1.0,0.05)
+    assert app.camera.focus != focus && app.camera.zoom > scale
+    app.controller(c,art,128,origin,origin,0.0,0.01)
+    assert app.screen == .Pause
+}
+
+test "autosave loads in cancellable batches and a completed replay keeps the saved battle" {
+    let app = Client.new(82)
+    app.start()
+    for _ in 0..250 { app.advance(0.25) }
+    assert app.autosaved == 1200 && app.write_save
+    let saved = app.archive.clone()
+    app.click(.Concede)
+    app.advance(0.1)
+    assert app.screen == .Report && app.write_replay && app.archive == saved && !app.recording.is_empty()
+    app.click(.Load)
+    assert app.screen == .Restoring
+    app.key(Canvas {},27)
+    assert app.screen == .Menu
+    app.click(.Load)
+    while app.screen == .Restoring { app.advance(DT) }
+    assert app.screen == .Battle && app.session.game.tick == 1200 && !app.session.playback
+    app.click(.WatchSave)
+    assert app.session.playback && app.session.game.tick == 0
+}
+
+test "restarts and analysis preserve the launching dashboard and ignore stale buttons" {
+    let app = Client.new(400)
+    let c = Canvas {}
+    let art = Art {}
+    render(app,art,mut c)
+    let start = ui_button(c,.Start)
+    app.click(.Workshop)
+    click_at(mut app,c,art,start,1)
+    assert app.screen == .Workshop
+    app.edit(.Play)
+    assert app.screen == .Battle && app.origin == .Editor
+    app.click(.Pause)
+    app.click(.Restart)
+    assert app.origin == .Editor
+    app.click(.Concede)
+    app.advance(0.25)
+    assert app.screen == .Report
+    app.click(.Analysis)
+    app.click(.InspectTime(0))
+    app.advance(0.1)
+    assert app.session.playback && app.origin == .Editor
+    app.click(.Pause)
+    render(app,art,mut c)
+    click_at(mut app,c,art,ui_button(c,.Workshop),1)
+    assert app.screen == .Workshop
+}
+
+test "referee decisions see separate fog, restrict ownership and yield a viewable tournament" {
+    let setup = skirmish(.Orcs,.Fairies)
+    for seat in mut setup.seats { seat.control = .External }
+    let host = Terminal.new()
+    host.referee = true
+    let options = std.json.encode(setup)
+    assert host.handle("{\"op\":\"begin\",\"config\":$options}").contains("\"ok\":true")
+    assert host.handle("{\"op\":\"view\",\"side\":0}").contains("\"opponent\":{\"side\":1")
+    assert host.handle("{\"op\":\"view\",\"side\":1}").contains("\"opponent\":{\"side\":0")
+    assert host.handle("{\"op\":\"order\",\"side\":1,\"command\":{\"type\":\"train\",\"id\":1,\"role\":\"worker\"}}").contains("\"result\":false")
+    assert host.handle("{\"op\":\"order\",\"side\":0,\"command\":{\"type\":\"surrender\"}}").contains("\"result\":true")
+    assert host.handle("{\"op\":\"step\",\"ticks\":40}").contains("\"winner\":1")
+    let stats = AgentStats { accepted: 0, rejected: 0, fault: "" }
+    let fixture = Fixture {seats:[0,1],state:"battle",winner:.Some(1),stats:[stats.clone(),stats],recording:host.session.recording()}
+    let cup = Tournament {
+        format: "ovf-blood-tournament", version: 1, name: "First cup",
+        participants: [Entrant {name:"A",faction:.Orcs}, Entrant {name:"B",faction:.Fairies}], games:[fixture]
+    }
+    assert cup.valid() && cup.standings()[0].entrant == 1
+    let app = Client.new(132)
+    app.import_file(std.json.encode(cup))
+    assert app.screen == .Tournament
+    app.click(.Fixture(0))
+    assert app.session.playback && app.origin == .Tournament
+    app.advance(0.25)
+    assert app.screen == .Report && !app.session.invalid
+    app.click(.Replay)
+    app.advance(0.25)
+    assert app.origin == .Tournament
+    cup.games[0].seats[1] = 123
+    assert !cup.valid()
+}

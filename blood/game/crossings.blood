@@ -1,0 +1,155 @@
+namespace ovf
+
+/// A road may cross several adjacent water tiles. Damage and paid repairs
+/// apply to the entire span. Temporary engineer bridges expire independently.
+@derive(std.Json)
+pub struct Crossing {
+    tiles: Vec<u64>
+    pos: Point
+    health: f64
+    maximum: f64
+    team: u64 = NO_TEAM
+    work: u64 = 0
+}
+pub fn Crossing.price(span: Crossing) -> Cost { cost(60.0+2.0*span.tiles.len().to_f64(),20.0,0.0) }
+
+pub fn Land.crossings(map: Land) -> Vec<Crossing> {
+    let result: Vec<Crossing> = []
+    if map.biome == .Classic { return result }
+    let used = Vec.filled(map.ground.len(),false)
+    for i in 0..map.ground.len() {
+        if used[i] || map.ground[i] != .Bridge { continue }
+        let tiles: Vec<u64> = [i]
+        used[i] = true
+        let k: u64 = 0
+        while k < tiles.len() {
+            let p = tile_center(tiles[k],map.width)
+            k += 1
+            for j in 0..4 {
+                let q = p.plus(direction(j*8))
+                if !map.inside(q) { continue }
+                let index = q.tile(map.width)
+                if !used[index] && map.ground[index] == .Bridge {
+                    used[index] = true
+                    tiles.push(index)
+                }
+            }
+        }
+        let pos = tile_center(tiles[tiles.len()/2],map.width)
+        let hp = maxf(160.0,25.0*tiles.len().to_f64())
+        result.push(Crossing { tiles, pos, health: hp, maximum: hp })
+    }
+    result
+}
+
+pub fn Game.crossing_at(g: Game, side: u64, pos: Point) -> Option<u64> {
+    if !g.known(side,pos) || g.crossings.is_empty() { return .None }
+    let tile = pos.tile(g.land.width)
+    g.crossings.find_index({ span => span.tiles.contains(tile) })
+}
+
+priv fn Game.change_bridge(mut g: Game, index: u64, intact: bool) {
+    for tile in g.crossings[index].tiles {
+        g.land.ground[tile] = if intact { .Bridge } else { .Water }
+    }
+    g.crossings[index].team = NO_TEAM
+    g.crossings[index].work = 0
+    g.rebuild_paths()
+    if intact { return }
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        let e = g.entities[id]
+        if e.role.building() || !e.alive() || !g.crossings[index].tiles.contains(e.pos.tile(g.land.width)) { continue }
+        let pos = e.pos
+        if g.open_near(e.side,pos,0) is .Some(q) && q.distance(pos) <= 11.4 {
+            g.entities[id].pos = q
+            let _ = g.entities[id].command(Order {},false)
+        } else { g.fall(id,0) }
+    }
+}
+
+pub fn Game.bridge_command(mut g: Game, side: u64, ids: [u64], c: Command) -> Reply {
+    let .Some(index) = g.crossing_at(side,c.pos) else { return .NoTarget }
+    let repair = c.action == .MendSpan
+    let span = g.crossings[index]
+    if repair && span.health == span.maximum || !repair && span.health == 0.0 { return .NoTarget }
+    if repair && span.team != NO_TEAM && span.team != g.team(side) { return .Busy }
+    let eligible: Vec<u64> = []
+    for id in ids {
+        let e = g.entities[id]
+        if e.role.building() || e.pos.level != span.pos.level { continue }
+        if repair && e.role != .Worker { continue }
+        if !repair && e.stats.damage <= 0.0 { continue }
+        eligible.push(id)
+    }
+    if eligible.is_empty() { return if repair { .SelectWorker } else { .SelectUnit } }
+    if repair && span.health == 0.0 && span.team == NO_TEAM {
+        if !g.armies[side].bank.pay(span.price()) { return .Funds }
+        g.crossings[index].team = g.team(side)
+    }
+    for id in eligible {
+        let _ = g.entities[id].command(Order { task: if repair { .MendSpan } else { .BreakSpan }, target: index },false)
+    }
+    .Ok
+}
+
+pub fn Game.work_bridge(mut g: Game, id: u64, order: Order) {
+    let index = order.target
+    let span = g.crossings[index]
+    let unit = g.entities[id]
+    let side = unit.side
+    let at = unit.pos
+    let repair = order.task == .MendSpan
+    if span.pos.level != at.level || (repair && span.health == span.maximum) || (!repair && span.health <= 0.0) {
+        g.entities[id].finish()
+        return
+    }
+    let nearest = span.pos
+    let d = nearest.distance2(at)
+    for tile in span.tiles {
+        let target = tile_center(tile,g.land.width)
+        if target.distance2(at) < d { nearest = target; d = target.distance2(at) }
+    }
+    let reach = if repair { 1.4 } else { g.range(id) }
+    if g.approach(id,nearest,reach) != .Arrived { return }
+    let hp = g.crossings[index].health
+    let max_hp = g.crossings[index].maximum
+    if repair {
+        if hp == 0.0 {
+            if g.crossings[index].team != g.team(side) { g.entities[id].finish(); return }
+            g.crossings[index].work += 1
+            if g.crossings[index].work >= 12*HZ {
+                g.crossings[index].health = max_hp
+                g.change_bridge(index,true)
+                g.say(side,nearest,"Bridge rebuilt")
+            }
+        } else {
+            let amount = minf(max_hp-hp,minf(20.0*DT,g.armies[side].bank.wood*10.0))
+            g.armies[side].bank.wood = maxf(0.0,g.armies[side].bank.wood - amount*0.1)
+            g.crossings[index].health += amount
+        }
+    } else if g.entities[id].cooldown <= g.tick {
+        let power = g.damage(id) * (if g.entities[id].role == .Siege { 4.0 } else { 1.0 })
+        g.entities[id].cooldown = g.tick + (g.entities[id].stats.cooldown*HZ.to_f64()).ceil().to_u64()
+        g.crossings[index].health = maxf(0.0,hp-power)
+        g.emit(if reach > 2.2 { .Bolt } else { .Hit },id,nearest)
+        if g.crossings[index].health == 0.0 {
+            g.change_bridge(index,false)
+            g.say(side,nearest,"Bridge destroyed")
+        }
+    } else { return }
+    g.entities[id].facing = facing(nearest.minus(at))
+    g.entities[id].animate(.Attack,g.tick)
+}
+
+pub fn Game.abandoned_crossings(mut g: Game) {
+    for i in 0..g.crossings.len() {
+        let team = g.crossings[i].team
+        if team == NO_TEAM { continue }
+        let claimed = for id in g.live {
+            let e = g.entities[id]
+            if e.order.task == .MendSpan && e.order.target == i && e.alive() && g.team(e.side) == team { break true }
+        } else { false }
+        if !claimed { g.crossings[i].team = NO_TEAM; g.crossings[i].work = 0 }
+    }
+}

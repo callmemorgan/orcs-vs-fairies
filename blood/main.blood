@@ -1,0 +1,96 @@
+namespace ovf
+
+priv fn map_command(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() != 5 { return 2 }
+    let seed = std.num.parse_u64(args[1]) ?? std.u64.MAX
+    let size = std.num.parse_u64(args[2]) ?? 0
+    let count = std.num.parse_u64(args[3]) ?? 0
+    if seed > 4294967295 || count == 0 || count > 8 || !(size == 36 || size == 48 || size == 64 || size == 88) { return 2 }
+    let name = args[4]
+    let map = if name == "crossroads" || name == "ford" || name == "pass" {
+        if count != 2 && count != 3 { return 2 }
+        let field: Battlefield = if name == "crossroads" { .Crossroads } else if name == "ford" { .Ford } else { .Pass }
+        stand_map(seed.to_u32(), field, count == 3)
+    } else {
+        let biome: Biome = match name {
+            "classic" => .Classic, "temperate" => .Temperate, "desert" => .Desert,
+            "snow" => .Snow, "marsh" => .Marsh, "forest" => .Forest,
+            _ => return 2
+        }
+        generate_map(seed.to_u32(), size, count, biome)
+    }
+    std.sys.Stdio.write_out(std.json.encode(map))?
+    std.sys.Stdio.write_out("\n")?
+    0
+}
+
+priv fn simulation_command(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() < 2 || args.len() > 3 { return 2 }
+    let ticks = std.num.parse_u64(args[1]) ?? std.u64.MAX
+    if ticks > 1000000 { return 2 }
+    let setup = skirmish(.Orcs, .Fairies)
+    setup.seats[0].control = .Computer
+    if args.len() == 3 {
+        setup = std.json.decode<Setup>(args[2]) ?? Setup {}
+        if !setup.valid() { std.sys.Stdio.eprintln("Invalid match setup."); return 2 }
+    }
+    let g = new_game(setup)
+    while g.tick < ticks && !g.over() { g.step() }
+    std.sys.Stdio.write_out(std.json.encode(g.report()))?
+    std.sys.Stdio.write_out("\n")?
+    0
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, Desktop } {
+        let args = std.os.args()
+        if args.is_empty() { return desktop("")? }
+        if args.len() == 2 && args[0] == "--play" { return desktop(args[1])? }
+        if args.len() == 2 && args[0] == "--daily" {
+            if !calendar_day(args[1]) { return 2 }
+            std.sys.Stdio.write_out(std.json.encode(daily_stand(args[1])))?
+            std.sys.Stdio.write_out("\n")?
+            return 0
+        }
+        if args.len() == 1 && (args[0] == "--agent" || args[0] == "--referee") { return terminal_game("",args[0] == "--referee")? }
+        if args.len() == 2 && args[0] == "--log" { return terminal_game(args[1],false)? }
+        if args.len() == 2 && args[0] == "--replay" { return verify_game(args[1])? }
+        if (args.len() == 3 || args.len() == 5) && args[0] == "--snapshot" {
+            let w = if args.len() == 5 { (std.num.parse_u64(args[3]) ?? 0).to_i32() } else { 1440i32 }
+            let h = if args.len() == 5 { (std.num.parse_u64(args[4]) ?? 0).to_i32() } else { 900i32 }
+            return take_snapshot(args[2], args[1], w, h)?
+        }
+        if args.len() > 0 && args[0] == "--simulate" { return simulation_command(args)? }
+        if args.len() == 2 && args[0] == "--waves" {
+            let seed = std.num.parse_u64(args[1]) ?? std.u64.MAX
+            if seed > 4294967295 { return 2 }
+            for field in [Battlefield.Crossroads, .Ford, .Pass] {
+                for ally in [false, true] {
+                    for i in 1..=32 {
+                        let wave = stand_wave(seed.to_u32(), field, i, ally)
+                        std.sys.Stdio.write_out(std.json.encode(wave))?
+                        std.sys.Stdio.write_out("\n")?
+                    }
+                }
+            }
+            return 0
+        }
+        if args.len() > 0 && args[0] == "--map" {
+            let result = map_command(args)?
+            if result == 0 { return 0 }
+        }
+        std.sys.Stdio.write_out("Orcs vs Fairies   •   Run from the project root\n\n")?
+        std.sys.Stdio.write_out("  blood run                                 Launch the desktop game\n")?
+        std.sys.Stdio.write_out("  blood run -- --simulate TICKS [JSON]      Run a match and print the report\n")?
+        std.sys.Stdio.write_out("  blood run -- --agent                      Read terminal commands from stdin\n")?
+        std.sys.Stdio.write_out("  blood run -- --referee                   Run a two-player terminal competition\n")?
+        std.sys.Stdio.write_out("  blood run -- --log NEW_FILE               Play terminal commands and record the battle\n")?
+        std.sys.Stdio.write_out("  blood run -- --play FILE                  Open a map in the editor or watch a replay\n")?
+        std.sys.Stdio.write_out("  blood run -- --replay FILE                Verify a recording and print the report\n")?
+        std.sys.Stdio.write_out("  blood run -- --snapshot SCENE PNG [W H]   Render offscreen\n")?
+        std.sys.Stdio.write_out("  blood run -- --map SEED SIZE SIDES LAND   Print the generated map\n")?
+        std.sys.Stdio.write_out("  blood run -- --daily YYYY-MM-DD            Print the daily Last Stand configuration\n")?
+        std.sys.Stdio.write_out("  blood run -- --waves SEED                 Print Last Stand wave plans\n")?
+        if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { 0 } else { 2 }
+    }
+}

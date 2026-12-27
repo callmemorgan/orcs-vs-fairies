@@ -1,0 +1,208 @@
+namespace ovf
+
+priv fn Terrain.label(t: Terrain) -> str {
+    match t { .Rock => "Rock", .Grass => "Grass", .Water => "Water", .Shallows => "Shallows",
+              .Road => "Road", .Mud => "Mud", .Snow => "Snow", .Forest => "Forest", .Bridge => "Bridge",
+              .Ice => "Ice", .Sand => "Sand" }
+}
+
+priv fn Tool.title(t: Tool) -> str {
+    match t {
+        .Ground(tile) => tile.label(), .Node(k) => k.name(), .Start(side) => "Start ${side+1}",
+        .Troop => "Unit", .Wave => "Timed wave", .Destination => "Flag", .Erase => "Eraser"
+    }
+}
+
+priv fn edit_grid(app: Client, mut c: Canvas) {
+    let ed = app.editor
+    let project = ed.project
+    let map = project.land
+    let area = editor_area(c)
+    c.f.panel(area.inset(-7.0))
+    let data = Vec.with_capacity<u8>(5184)
+    for tile in map.ground {
+        let color = tile.color()
+        data.push((color>>16).to_u8())
+        data.push((color>>8).to_u8())
+        data.push(color.to_u8())
+        data.push(255)
+    }
+    c.f.bitmap(area,36,36,data,false)
+    for i in 0..=36 {
+        let offset = i.to_f64()*16.0
+        let opacity = if i%6 == 0 { 0.49 } else { 0.16 }
+        c.f.line(point(area.x+offset,area.y),point(area.x+offset,area.bottom()),INK,opacity)
+        c.f.line(point(area.x,area.y+offset),point(area.right(),area.y+offset),INK,opacity)
+    }
+    for node in map.nodes {
+        let p = minimap_at(area,node.pos.center(),36)
+        c.f.diamond(p,17.0,17.0,INK,1.0,false)
+        c.f.diamond(p,13.0,13.0,node.kind.color(),1.0,false)
+        c.f.diamond(p,6.0,6.0,IVORY,0.66,false)
+    }
+    for i in 0..2 {
+        let p = minimap_at(area,map.starts[i],36)
+        let box = rect(p.x-21.0,p.y-21.0,42.0,42.0)
+        c.f.fill(box,INK,0.84)
+        c.f.stroke(box,app.color(i),1.0)
+        let f = if i == 0 { project.faction } else { project.rival }
+        c.f.image(if project.goal == .Skirmish { Role.Hq.portrait(f) } else { f.portrait() },box.inset(2.0),1.0)
+        c.f.oval(point(p.x-18.0,p.y-18.0),19.0,19.0,app.color(i),1.0,false)
+        c.f.label("${i+1}",p.x-18.0,p.y-18.0,13.0,INK,5,16.0)
+    }
+    if project.goal != .Skirmish {
+        for troop in project.troops {
+            let p = minimap_at(area,troop.pos,36)
+            let f = if troop.side == 0 { project.faction } else { project.rival }
+            c.f.oval(p,19.0,19.0,INK,1.0,false)
+            c.f.oval(p,19.0,19.0,app.color(troop.side),1.0,true)
+            c.f.image(troop.role.portrait(f),rect(p.x-9.0,p.y-10.0,18.0,20.0),1.0)
+        }
+        for event in project.events {
+            let p = minimap_at(area,event.pos,36)
+            let box = rect(p.x-25.0,p.y-12.0,50.0,24.0)
+            c.f.fill(box,INK,0.97)
+            c.f.stroke(box,app.color(event.side),1.0)
+            c.f.centered("${event.seconds}s",box,13.0,app.color(event.side),1)
+        }
+        if project.goal == .Reach {
+            let p = minimap_at(area,project.destination,36)
+            c.f.diamond(p,21.0,25.0,INK,1.0,false)
+            c.f.diamond(p,16.0,20.0,GOLD,1.0,false)
+            c.f.line(p,p.plus(point(0.0,-26.0)),INK,1.0)
+            c.f.diamond(p.plus(point(8.0,-22.0)),16.0,10.0,IVORY,1.0,false)
+        }
+    }
+    if area.has(c.mouse) && ed.confirm.is_none() {
+        let p = minimap_world(area,c.mouse,36,0).center()
+        let radius = if ed.tool is .Ground(_) | .Erase { ed.radius.to_f64() } else { 0.0 }
+        for i in 0..2 {
+            if i == 1 && (!ed.mirrored || !(ed.tool is .Ground(_) | .Node(_) | .Erase)) { break }
+            let pos = if i == 0 { p } else { point(36.0-p.x,36.0-p.y) }
+            let at = minimap_at(area,pos,36)
+            let s = (radius*2.0+1.0)*16.0
+            let box = rect(at.x-s*0.5,at.y-s*0.5,s,s)
+            c.f.fill(box,GOLD,0.22)
+            c.f.stroke(box,IVORY,1.0)
+        }
+    }
+}
+
+priv fn swatch(mut c: Canvas, box: Rect, tool: Tool, color: u32, chosen: Tool) {
+    let hover = c.register(box,.Edit(.Brush(tool)),0)
+    let active = tool == chosen
+    c.f.fill(box,if active { 0x4d5138 } else if hover { 0x314339 } else { INK },0.97)
+    c.f.stroke(box,if active { GOLD } else if hover { IVORY } else { BORDER },1.0)
+    let at = point(box.x+24.0,box.center().y)
+    if tool is .Node(k) { resource_icon(mut c.f,k,at) }
+    else {
+        c.f.fill(rect(at.x-10.0,at.y-10.0,20.0,20.0),color,1.0)
+        c.f.stroke(rect(at.x-10.0,at.y-10.0,20.0,20.0),IVORY,0.42)
+    }
+    c.f.label(tool.title(),box.x+46.0,box.center().y,15.0,if active { GOLD } else { IVORY },1,box.w-53.0)
+}
+
+priv fn terrain_tab(app: Client, mut c: Canvas, r: Rect) {
+    let ed = app.editor
+    let tiles: [Terrain;10] = [.Grass,.Road,.Rock,.Forest,.Water,.Shallows,.Bridge,.Mud,.Sand,.Snow]
+    for i in 0..10 {
+        let t = tiles[i]
+        swatch(mut c,rect(r.x+173.0*(i%3).to_f64(),r.y+52.0*(i/3).to_f64(),163.0,44.0),.Ground(t),t.color(),ed.tool)
+    }
+    c.button(rect(r.x+173.0,r.y+156.0,163.0,44.0),"Erase",.Edit(.Brush(.Erase)),ed.tool == .Erase)
+    c.button(rect(r.x+346.0,r.y+156.0,163.0,44.0),"Brush    ${1+ed.radius*2} × ${1+ed.radius*2}",.Edit(.Radius),false)
+    c.header("RESOURCES AND STARTS",rect(r.x,r.y+218.0,r.w,23.0))
+    let kinds: [Resource;3] = [.Wood,.Ore,.Crystal]
+    for i in 0..3 {
+        let k = kinds[i]
+        swatch(mut c,rect(r.x+173.0*i.to_f64(),r.y+257.0,163.0,44.0),.Node(k),k.color(),ed.tool)
+    }
+    for i in 0..2 { swatch(mut c,rect(r.x+173.0*i.to_f64(),r.y+311.0,163.0,44.0),.Start(i),app.color(i),ed.tool) }
+    c.button(rect(r.x+346.0,r.y+311.0,163.0,44.0),if ed.mirrored { "Mirror on" } else { "Mirror off" },.Edit(.Symmetry),ed.mirrored)
+    let _ = c.f.paragraph("Drag to paint. Right-click to erase. Mirror repeats your terrain and resource strokes on the opposite side.", r.x,r.y+388.0,r.w,16.0,MUTED)
+}
+
+priv fn scenario_tab(app: Client, mut c: Canvas, r: Rect) {
+    let ed = app.editor
+    let s = ed.project
+    let x = r.x
+    let y = r.y
+    c.readout(rect(x,y+21.0,303.0,38.0),"VICTORY",s.goal.title(),.Edit(.Goal))
+    if s.goal != .Skirmish { c.readout(rect(x+316.0,y+21.0,193.0,38.0),"TIME LIMIT",clock_text(s.duration*HZ),.Edit(.Duration)) }
+    c.readout(rect(x,y+101.0,247.0,38.0),"YOUR ARMY",s.faction.title(),.Edit(.Faction(0)))
+    c.readout(rect(x+262.0,y+101.0,247.0,38.0),"RIVAL",s.rival.title(),.Edit(.Faction(1)))
+    if s.goal == .Skirmish {
+        c.header("SKIRMISH",rect(x,y+181.0,r.w,22.0))
+        let _ = c.f.paragraph("Each side starts with workers, a stronghold and a guard. Choose a mission objective above to place units and schedule reinforcements instead.",x,y+241.0,r.w,17.0,IVORY)
+        return
+    }
+    let team = if ed.side == 0 { s.faction } else { s.rival }
+    c.header("TROOPS AND EVENTS",rect(x,y+154.0,r.w,24.0))
+    c.readout(rect(x,y+213.0,177.0,38.0),"TROOP",ed.role.title(team),.Edit(.Role))
+    c.readout(rect(x+187.0,y+213.0,116.0,38.0),"SIDE",if ed.side == 0 { "Yours" } else { "Rival" },.Edit(.Side))
+    c.readout(rect(x+313.0,y+213.0,91.0,38.0),"AT","${ed.seconds}s",.Edit(.Time))
+    c.readout(rect(x+414.0,y+213.0,95.0,38.0),"COUNT","${ed.count}",.Edit(.Count))
+    c.button(rect(x,y+273.0,159.0,43.0),"Place unit",.Edit(.Brush(.Troop)),ed.tool == .Troop)
+    c.button(rect(x+174.0,y+273.0,161.0,43.0),"Place wave",.Edit(.Brush(.Wave)),ed.tool == .Wave)
+    if s.goal == .Reach { c.button(rect(x+350.0,y+273.0,159.0,43.0),"Place flag",.Edit(.Brush(.Destination)),ed.tool == .Destination) }
+    c.f.label("${s.troops.len()} starting units     •     ${s.events.len()} timed events",x,y+352.0,16.0,GOLD,1,r.w)
+    let _ = c.f.paragraph("Each start places a commander. A timed wave spawns at its marker and attacks the opposing start. Erase a marker to remove its event.",x,y+390.0,r.w,15.0,MUTED)
+}
+
+priv fn library_tab(app: Client, mut c: Canvas, r: Rect) {
+    c.button(rect(r.x,r.y,152.0,42.0),"New map",.Edit(.New),false)
+    c.button(rect(r.x+163.0,r.y,160.0,42.0),"Import JSON",.Edit(.Import),false)
+    c.button(rect(r.x+334.0,r.y,174.0,42.0),"Export JSON",.Edit(.Export),false)
+    c.header("LOCAL LIBRARY",rect(r.x,r.y+65.0,r.w,21.0))
+    for i in 0..app.profile.projects.len() {
+        let design = app.profile.projects[i]
+        let selected = if i == app.editor.shelf { "    •    Editing" } else { "" }
+        c.button(rect(r.x,r.y+102.0+43.0*i.to_f64(),r.w-86.0,37.0),"${i+1}    ${design.title}$selected",.Edit(.Load(i)),false)
+        c.button(rect(r.right()-77.0,r.y+102.0+43.0*i.to_f64(),77.0,37.0),"Delete",.Edit(.Delete(i)),false)
+    }
+    c.f.label("Import a Blood map or replay. Export saves the active map.",r.x,r.bottom()-8.0,15.0,MUTED,0,r.w)
+    if app.profile.projects.is_empty() {
+        let _ = c.f.paragraph("Save a design to keep it here. Export the current map to share it with another Blood player.",r.x,r.y+132.0,r.w,17.0,MUTED)
+    }
+}
+
+pub fn draw_workshop(app: Client, art: Art, mut c: Canvas) {
+    backdrop(app,art,mut c)
+    let map = editor_area(c)
+    let ed = app.editor
+    let s = ed.project
+    let x = map.x-7.0
+    let y = map.y-84.0
+    c.button(rect(x,y,124.0,41.0),"Main menu",.Menu,false)
+    let name = if ed.naming { "${ed.name}|" } else if ed.dirty { "${s.title}   *" } else { s.title.clone() }
+    let box = rect(x+150.0,y-1.0,429.0,46.0)
+    if c.register(box,.Edit(.Rename),0) || ed.naming { c.f.stroke(box,BORDER,1.0) }
+    c.f.label(name,box.x+6.0,box.center().y,29.0,IVORY,2,box.w-12.0)
+    let panel = rect(map.right()+30.0,map.y-7.0,553.0,590.0)
+    let right = panel.x
+    c.button(rect(right,y,105.0,41.0),"Undo",.Edit(.Undo),false)
+    c.button(rect(right+117.0,y,105.0,41.0),"Redo",.Edit(.Redo),false)
+    c.button(rect(right+238.0,y,136.0,41.0),"Save map",.Edit(.Save),false)
+    c.button(rect(right+389.0,y-2.0,164.0,45.0),"Playtest",.Edit(.Play),true)
+    edit_grid(app,mut c)
+    c.f.panel(panel)
+    let b = panel.inset(22.0)
+    let titles: [str;3] = ["Terrain","Scenario","Library"]
+    for i in 0..3 {
+        c.button(rect(b.x+173.0*i.to_f64(),b.y,163.0,41.0),titles[i],.Edit(.Tab(i)),ed.tab == i)
+    }
+    let body = rect(b.x,b.y+68.0,b.w,b.h-68.0)
+    if ed.tab == 0 { terrain_tab(app,mut c,body) }
+    else if ed.tab == 1 { scenario_tab(app,mut c,body) }
+    else { library_tab(app,mut c,body) }
+    let note = if ed.naming { "Type a title and press Enter" } else { "36 × 36    •    ${s.land.nodes.len()} deposits    •    ${ed.tool.title()} selected" }
+    c.f.label(note,x+2.0,map.bottom()+32.0,14.0,IVORY,0,552.0)
+    c.f.label("Click the title to rename    •    Ctrl + Z to undo",panel.center().x,map.bottom()+32.0,14.0,MUTED,4,503.0)
+    if ed.confirm.is_some() {
+        let deleting = ed.confirm is .Some(.Delete(_))
+        let r = dialog(mut c,if deleting { "Delete this saved design?" } else { "Discard unsaved changes?" },637.0,220.0)
+        c.f.label(if deleting { "This removes the saved copy from this device." } else { "You can keep editing and save this design first." },r.center().x,r.y+98.0,17.0,IVORY,4,570.0)
+        c.button(rect(r.x+67.0,r.bottom()-76.0,236.0,43.0),if deleting { "Delete" } else { "Discard changes" },.Edit(.Confirm),false)
+        c.button(rect(r.x+328.0,r.bottom()-76.0,236.0,43.0),"Keep editing",.Edit(.Cancel),true)
+    }
+}

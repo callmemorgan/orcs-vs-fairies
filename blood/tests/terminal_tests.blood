@@ -1,0 +1,49 @@
+namespace ovf
+
+test "terminal commands reject invalid fields and ownership without changing the match" {
+    let server = Terminal.new()
+    assert server.handle("bad").contains("\"ok\":false")
+    assert server.handle("{\"op\":\"result\"}").contains("\"ok\":false")
+    let start = server.handle("{\"op\":\"start\",\"mapSize\":\"small\",\"faction\":\"automata\"}")
+    assert start.contains("\"side\":1") && start.contains("\"role\":\"hq\"")
+    assert server.active && server.session.game.armies[1].seat.control == .External
+    let expected = server.session.game.checksum()
+    let wrong = server.handle("{\"op\":\"command\",\"command\":{\"type\":\"move\",\"ids\":[2],\"x\":23,\"y\":21}}")
+    assert wrong.contains("\"accepted\":false")
+    assert server.handle("{\"op\":\"command\",\"command\":{\"type\":\"hold\",\"ids\":[14],\"owner\":0}}").contains("\"ok\":false")
+    assert server.handle("{\"op\":\"advance\",\"ticks\":1201}").contains("\"ok\":false")
+    assert server.handle("{\"op\":\"command\",\"command\":{\"type\":\"train\",\"id\":8,\"role\":\"cannon\"}}").contains("\"ok\":false")
+    assert server.session.game.checksum() == expected
+    assert server.handle("{\"op\":\"command\",\"command\":{\"type\":\"train\",\"id\":8,\"role\":\"worker\"}}").contains("\"accepted\":true")
+    assert server.handle("{\"op\":\"advance\",\"ticks\":100}").contains("\"advanced\":100")
+    let resumed = Terminal.new()
+    let save = server.session.save()
+    let answer = resumed.handle("{\"op\":\"load\",\"save\":$save,\"side\":1}")
+    assert answer.contains("\"ok\":true")
+    assert resumed.session.game.checksum() == server.session.game.checksum()
+}
+
+test "an agent sees remembered deposits but never hidden updates, enemy queues or orders" {
+    let g = new_game(skirmish(.Orcs, .Fairies))
+    let memory = ObservationMemory {}
+    memory.update(g, 0)
+    let initial = g.observe(0, memory)
+    assert initial.entities.len() == 7 && !initial.resources.is_empty()
+    let last = initial.resources[0]
+    let hidden = g.land.nodes[last.id].pos.tile(g.land.width)
+    assert initial.map.terrain[g.land.starts[1].tile(g.land.width)].is_none()
+    g.entities[8].train.push(.Worker)
+    g.entities[8].rally = .Some(g.land.starts[0])
+    let center = g.land.starts[1].tile(g.land.width)
+    g.visible[center] = 3
+    g.visible[hidden] = 0
+    g.land.nodes[last.id].amount = 0.0
+    g.tick = 50
+    memory.update(g, 0)
+    let after = g.observe(0, memory)
+    assert after.resources[0].amount == last.amount && !after.resources[0].visible
+    assert after.resources[0].lastSeen == 0.0
+    let .Some(i) = after.entities.find_index({ e => e.id == 8 }) else { assert false; return }
+    assert after.entities[i].rally.is_none() && after.entities[i].order.is_none() && after.entities[i].queue.is_empty()
+    assert g.observe(1, ObservationMemory {}).entities[0].queue == ["worker"]
+}

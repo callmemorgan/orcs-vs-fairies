@@ -1,0 +1,381 @@
+namespace ovf
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Faction { Orcs, Fairies, Dwarves, Undead, Tideborn, Automata }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Role {
+    Worker, Melee, Ranged, Special, Cavalry, Spear, Siege, Commander, Engineer, Wagon, Caravan,
+    Hq, Depot, Barracks, Tower, Wall, Gate, Beacon, Barricade, Warehouse, Extractor, Mine,
+    Standard, Grove, Tunnel, Outpost, Relay
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Cost { wood: f64 = 0.0, ore: f64 = 0.0, crystal: f64 = 0.0 }
+
+pub fn cost(wood: f64, ore: f64, crystal: f64) -> Cost { Cost { wood, ore, crystal } }
+pub fn Cost.scale(c: Cost, factor: f64) -> Cost { cost(c.wood * factor, c.ore * factor, c.crystal * factor) }
+pub fn Cost.affords(c: Cost, price: Cost) -> bool {
+    c.wood >= price.wood && c.ore >= price.ore && c.crystal >= price.crystal
+}
+pub fn Cost.add(mut c: Cost, income: Cost) {
+    c.wood += income.wood
+    c.ore += income.ore
+    c.crystal += income.crystal
+}
+pub fn Cost.pay(mut c: Cost, price: Cost) -> bool {
+    if !c.affords(price) { return false }
+    c.add(price.scale(-1.0))
+    true
+}
+pub fn Cost.amount(c: Cost, resource: Resource) -> f64 {
+    match resource { .Wood => c.wood, .Ore => c.ore, .Crystal => c.crystal }
+}
+pub fn Cost.credit(mut c: Cost, resource: Resource, amount: f64) {
+    match resource { .Wood => c.wood += amount, .Ore => c.ore += amount, .Crystal => c.crystal += amount }
+}
+
+@derive(Show, std.Json)
+pub struct Stats {
+    price: Cost
+    hp: f64
+    seconds: f64
+    age: u64 = 1
+    damage: f64 = 0.0
+    armor: f64 = 0.0
+    reach: f64 = 0.0
+    speed: f64 = 0.0
+    cooldown: f64 = 1.4
+    shield: f64 = 0.0
+    sight: f64 = 7.0
+    size: u64 = 0
+}
+
+pub fn Role.building(role: Role) -> bool {
+    role is .Hq | .Depot | .Barracks | .Tower | .Wall | .Gate | .Beacon | .Barricade
+        | .Warehouse | .Extractor | .Mine | .Standard | .Grove | .Tunnel | .Outpost | .Relay
+}
+pub fn Role.fighter(role: Role) -> bool { role is .Melee | .Ranged | .Special | .Cavalry | .Spear | .Siege | .Commander }
+pub fn Role.drop_off(role: Role) -> bool { role is .Hq | .Depot | .Warehouse | .Extractor | .Mine }
+pub fn Role.capacity(role: Role) -> u64 {
+    match role {
+        .Hq => 12
+        .Depot | .Warehouse | .Extractor | .Mine | .Grove | .Tunnel | .Outpost | .Relay => 10
+        _ => 0
+    }
+}
+
+priv fn troop(price: Cost, hp: f64, damage: f64, armor: f64, reach: f64, speed: f64,
+              cooldown: f64, seconds: f64, age: u64, sight: f64, shield: f64) -> Stats {
+    Stats { price, hp, damage, armor, reach, speed, cooldown, seconds, age, sight, shield }
+}
+
+priv fn structure(price: Cost, hp: f64, size: u64, seconds: f64, age: u64, sight: f64) -> Stats {
+    Stats { price, hp, size, seconds, age, sight }
+}
+
+pub const FACTIONS: [Faction; 6] = [.Orcs, .Fairies, .Dwarves, .Undead, .Tideborn, .Automata]
+
+pub fn Faction.signature(f: Faction) -> Option<Role> {
+    match f {
+        .Orcs => .Some(.Standard), .Fairies => .Some(.Grove), .Dwarves => .Some(.Tunnel),
+        .Undead => .Some(.Outpost), .Automata => .Some(.Relay), .Tideborn => .None
+    }
+}
+pub fn Role.available(role: Role, faction: Faction) -> bool {
+    match role {
+        .Wagon => faction == .Undead
+        .Standard | .Grove | .Tunnel | .Outpost | .Relay => faction.signature() == .Some(role)
+        _ => true
+    }
+}
+
+pub fn Faction.id(faction: Faction) -> str {
+    match faction {
+        .Orcs => "orcs"
+        .Fairies => "fairies"
+        .Dwarves => "dwarves"
+        .Undead => "undead"
+        .Tideborn => "tideborn"
+        .Automata => "automata"
+    }
+}
+
+pub fn Faction.title(faction: Faction) -> str {
+    match faction {
+        .Orcs => "Ironclad"
+        .Fairies => "Wild Court"
+        .Dwarves => "Deepforge"
+        .Undead => "Ashen Host"
+        .Tideborn => "Tideborn"
+        .Automata => "Automata"
+    }
+}
+
+pub fn Faction.people(faction: Faction) -> str {
+    match faction {
+        .Orcs => "Orcs"
+        .Fairies => "Fairies"
+        .Dwarves => "Dwarves"
+        .Undead => "Undead"
+        .Tideborn => "Tideborn"
+        .Automata => "Automata"
+    }
+}
+
+pub fn Faction.description(faction: Faction) -> str {
+    match faction {
+        .Orcs => "Armored warbands gather fury as they fight. Hold the line, build momentum, and break the enemy stronghold."
+        .Fairies => "Swift woodland defenders weave deceptive doubles and recover beneath healing groves. Strike, vanish, and return."
+        .Dwarves => "Engineers prepare firing positions. Emplace your troops for protection and cannon range, then pack up to advance."
+        .Undead => "Expendable ranks screen the Gravecaller, who consumes nearby corpses to raise temporary warriors. Protect your casters to sustain the attack."
+        .Tideborn => "Amphibious defenders cross mud and shallows at full speed. Tidecallers heal their formation and send it forward in a surge."
+        .Automata => "Ceramic machines carry shields that recharge after six seconds without damage. Ward Engines restore shields to sustain the formation."
+    }
+}
+
+pub fn Faction.prefix(faction: Faction) -> str {
+    match faction {
+        .Orcs => "orc"
+        .Fairies => "fairy"
+        .Dwarves => "dwarf"
+        .Undead => "undead"
+        .Tideborn => "tideborn"
+        .Automata => "automata"
+    }
+}
+
+pub fn Faction.accent(faction: Faction) -> u32 {
+    match faction {
+        .Orcs => 0xd07745
+        .Fairies => 0x70d8bd
+        .Dwarves => 0xe7b551
+        .Undead => 0xa899d9
+        .Tideborn => 0x57a7a3
+        .Automata => 0xb69ae9
+    }
+}
+
+pub fn Role.stats(role: Role, faction: Faction) -> Stats {
+    match role {
+        .Worker => match faction {
+            .Orcs => troop(cost(50.0, 0.0, 0.0), 85.0, 5.0, 1.0, 1.3, 2.1, 1.4, 12.0, 1, 7.0, 0.0)
+            .Fairies => troop(cost(50.0, 0.0, 0.0), 65.0, 4.0, 0.0, 1.3, 2.5, 1.3, 12.0, 1, 7.0, 0.0)
+            .Dwarves => troop(cost(50.0, 0.0, 0.0), 80.0, 5.0, 1.0, 1.3, 2.1, 1.4, 12.0, 1, 7.0, 0.0)
+            .Undead => troop(cost(50.0, 0.0, 0.0), 60.0, 4.0, 0.0, 1.3, 2.3, 1.3, 12.0, 1, 7.0, 0.0)
+            .Tideborn => troop(cost(50.0, 0.0, 0.0), 70.0, 4.0, 0.0, 1.3, 2.3, 1.3, 12.0, 1, 7.0, 0.0)
+            .Automata => troop(cost(50.0, 0.0, 0.0), 55.0, 4.0, 0.0, 1.3, 2.15, 1.4, 12.0, 1, 7.0, 12.0)
+        }
+        .Melee => match faction {
+            .Orcs => troop(cost(70.0, 25.0, 0.0), 175.0, 15.0, 3.0, 1.4, 1.8, 1.15, 36.0, 1, 7.0, 0.0)
+            .Fairies => troop(cost(65.0, 25.0, 0.0), 140.0, 17.0, 2.0, 1.5, 2.75, 1.0, 34.0, 1, 7.0, 0.0)
+            .Dwarves => troop(cost(70.0, 30.0, 0.0), 170.0, 15.0, 3.0, 1.4, 1.9, 1.15, 35.0, 1, 7.0, 0.0)
+            .Undead => troop(cost(45.0, 15.0, 0.0), 115.0, 14.0, 1.0, 1.4, 2.35, 1.0, 24.0, 1, 7.0, 0.0)
+            .Tideborn => troop(cost(70.0, 25.0, 0.0), 170.0, 16.0, 3.0, 1.4, 2.15, 1.15, 35.0, 1, 7.0, 0.0)
+            .Automata => troop(cost(70.0, 25.0, 0.0), 135.0, 15.0, 2.0, 1.4, 1.95, 1.2, 35.0, 1, 7.0, 45.0)
+        }
+        .Ranged => match faction {
+            .Orcs => troop(cost(85.0, 35.0, 0.0), 100.0, 15.0, 1.0, 6.5, 2.0, 1.5, 40.0, 1, 9.0, 0.0)
+            .Fairies => troop(cost(80.0, 40.0, 0.0), 85.0, 18.0, 0.0, 7.0, 2.6, 1.4, 40.0, 1, 9.0, 0.0)
+            .Dwarves => troop(cost(85.0, 40.0, 0.0), 95.0, 20.0, 1.0, 6.5, 2.0, 1.45, 40.0, 1, 9.0, 0.0)
+            .Undead => troop(cost(65.0, 30.0, 0.0), 80.0, 17.0, 0.0, 6.5, 2.25, 1.4, 32.0, 1, 9.0, 0.0)
+            .Tideborn => troop(cost(80.0, 35.0, 0.0), 90.0, 19.0, 0.0, 6.5, 2.3, 1.5, 38.0, 1, 9.0, 0.0)
+            .Automata => troop(cost(85.0, 40.0, 0.0), 75.0, 19.0, 0.0, 7.0, 2.1, 1.5, 42.0, 1, 9.0, 35.0)
+        }
+        .Special => match faction {
+            .Orcs => troop(cost(120.0, 70.0, 12.0), 190.0, 21.0, 3.0, 1.6, 1.65, 1.65, 56.0, 2, 7.0, 0.0)
+            .Fairies => troop(cost(110.0, 75.0, 12.0), 105.0, 13.0, 1.0, 5.0, 2.5, 1.5, 56.0, 2, 7.0, 0.0)
+            .Dwarves => troop(cost(130.0, 85.0, 12.0), 145.0, 32.0, 2.0, 6.0, 1.45, 2.6, 58.0, 2, 11.0, 0.0)
+            .Undead => troop(cost(110.0, 80.0, 12.0), 95.0, 12.0, 0.0, 5.5, 2.1, 1.6, 48.0, 2, 7.0, 0.0)
+            .Tideborn => troop(cost(110.0, 75.0, 12.0), 115.0, 11.0, 1.0, 5.5, 2.2, 1.6, 54.0, 2, 7.0, 0.0)
+            .Automata => troop(cost(120.0, 80.0, 12.0), 135.0, 12.0, 2.0, 5.0, 1.8, 1.7, 56.0, 2, 7.0, 45.0)
+        }
+        .Cavalry => match faction {
+            .Orcs => troop(cost(100.0, 65.0, 0.0), 210.0, 18.0, 2.0, 1.5, 3.5, 1.3, 42.0, 2, 7.0, 0.0)
+            .Fairies => troop(cost(100.0, 65.0, 0.0), 210.0, 18.0, 2.0, 1.5, 3.5, 1.3, 42.0, 2, 7.0, 0.0)
+            .Dwarves => troop(cost(100.0, 65.0, 0.0), 210.0, 18.0, 2.0, 1.5, 3.5, 1.3, 42.0, 2, 7.0, 0.0)
+            .Undead => troop(cost(100.0, 65.0, 0.0), 210.0, 18.0, 2.0, 1.5, 3.5, 1.3, 42.0, 2, 7.0, 0.0)
+            .Tideborn => troop(cost(100.0, 65.0, 0.0), 210.0, 18.0, 2.0, 1.5, 3.5, 1.3, 42.0, 2, 7.0, 0.0)
+            .Automata => troop(cost(100.0, 65.0, 0.0), 210.0, 18.0, 2.0, 1.5, 3.5, 1.3, 42.0, 2, 7.0, 60.0)
+        }
+        .Spear => troop(cost(55.0, 25.0, 0.0), 125.0, 11.0, 1.0, 1.9, 2.1, 1.25, 28.0, 1, 7.0, 0.0)
+        .Siege => troop(cost(180.0, 140.0, 25.0), 185.0, 28.0, 2.0, 8.5, 1.05, 3.8, 65.0, 3, 11.0, 0.0)
+        .Hq => match faction {
+            .Orcs => structure(cost(240.0, 120.0, 0.0), 1800.0, 3, 55.0, 2, 9.0)
+            .Fairies => structure(cost(240.0, 120.0, 0.0), 1650.0, 3, 55.0, 2, 9.0)
+            .Dwarves => structure(cost(240.0, 120.0, 0.0), 1800.0, 3, 55.0, 2, 9.0)
+            .Undead => structure(cost(240.0, 120.0, 0.0), 1650.0, 3, 55.0, 2, 9.0)
+            .Tideborn => structure(cost(240.0, 120.0, 0.0), 1700.0, 3, 55.0, 2, 9.0)
+            .Automata => structure(cost(240.0, 120.0, 0.0), 1750.0, 3, 55.0, 2, 9.0)
+        }
+        .Depot => match faction {
+            .Orcs => structure(cost(100.0, 0.0, 0.0), 600.0, 2, 22.0, 1, 9.0)
+            .Fairies => structure(cost(100.0, 0.0, 0.0), 520.0, 2, 22.0, 1, 9.0)
+            .Dwarves => structure(cost(100.0, 0.0, 0.0), 620.0, 2, 22.0, 1, 9.0)
+            .Undead => structure(cost(100.0, 0.0, 0.0), 500.0, 2, 22.0, 1, 9.0)
+            .Tideborn => structure(cost(100.0, 0.0, 0.0), 560.0, 2, 22.0, 1, 9.0)
+            .Automata => structure(cost(100.0, 0.0, 0.0), 580.0, 2, 22.0, 1, 9.0)
+        }
+        .Barracks => match faction {
+            .Orcs => structure(cost(160.0, 50.0, 0.0), 950.0, 3, 35.0, 1, 9.0)
+            .Fairies => structure(cost(160.0, 50.0, 0.0), 800.0, 3, 35.0, 1, 9.0)
+            .Dwarves => structure(cost(160.0, 50.0, 0.0), 950.0, 3, 35.0, 1, 9.0)
+            .Undead => structure(cost(160.0, 50.0, 0.0), 800.0, 3, 35.0, 1, 9.0)
+            .Tideborn => structure(cost(160.0, 50.0, 0.0), 860.0, 3, 35.0, 1, 9.0)
+            .Automata => structure(cost(160.0, 50.0, 0.0), 900.0, 3, 35.0, 1, 9.0)
+        }
+        .Tower => match faction {
+            .Orcs => Stats { damage: 19.0, reach: 7.0, ..structure(cost(120.0, 80.0, 6.0), 750.0, 2, 30.0, 1, 11.0) }
+            .Fairies => Stats { damage: 19.0, reach: 7.0, ..structure(cost(120.0, 80.0, 6.0), 650.0, 2, 30.0, 1, 11.0) }
+            .Dwarves => Stats { damage: 19.0, reach: 7.0, ..structure(cost(120.0, 80.0, 6.0), 800.0, 2, 30.0, 1, 11.0) }
+            .Undead => Stats { damage: 19.0, reach: 7.0, ..structure(cost(120.0, 80.0, 6.0), 650.0, 2, 30.0, 1, 11.0) }
+            .Tideborn => Stats { damage: 19.0, reach: 7.0, ..structure(cost(120.0, 80.0, 6.0), 700.0, 2, 30.0, 1, 11.0) }
+            .Automata => Stats { damage: 19.0, reach: 7.0, ..structure(cost(120.0, 80.0, 6.0), 740.0, 2, 30.0, 1, 11.0) }
+        }
+        .Wall => structure(cost(30.0, 25.0, 0.0), 1100.0, 1, 15.0, 2, 9.0)
+        .Gate => structure(cost(90.0, 65.0, 0.0), 1400.0, 2, 28.0, 2, 9.0)
+        .Commander => match faction {
+            .Orcs => troop(cost(150.0, 110.0, 25.0), 280.0, 23.0, 3.0, 4.5, 2.2, 1.65, 25.0, 2, 7.0, 0.0)
+            .Fairies => troop(cost(150.0, 110.0, 25.0), 280.0, 23.0, 1.0, 4.5, 2.2, 1.5, 25.0, 2, 7.0, 0.0)
+            .Dwarves => troop(cost(150.0, 110.0, 25.0), 280.0, 23.0, 2.0, 4.5, 2.2, 2.6, 25.0, 2, 11.0, 0.0)
+            .Undead => troop(cost(150.0, 110.0, 25.0), 280.0, 23.0, 0.0, 4.5, 2.2, 1.6, 25.0, 2, 7.0, 0.0)
+            .Tideborn => troop(cost(150.0, 110.0, 25.0), 280.0, 23.0, 1.0, 4.5, 2.2, 1.6, 25.0, 2, 7.0, 0.0)
+            .Automata => troop(cost(150.0, 110.0, 25.0), 280.0, 23.0, 2.0, 4.5, 2.2, 1.7, 25.0, 2, 7.0, 45.0)
+        }
+        .Engineer => match faction {
+            .Orcs => troop(cost(75.0, 40.0, 0.0), 110.0, 6.0, 1.0, 1.3, 2.2, 1.4, 18.0, 2, 8.0, 0.0)
+            .Fairies => troop(cost(75.0, 40.0, 0.0), 110.0, 6.0, 1.0, 1.3, 2.2, 1.3, 18.0, 2, 8.0, 0.0)
+            .Dwarves => troop(cost(75.0, 40.0, 0.0), 110.0, 6.0, 1.0, 1.3, 2.2, 1.4, 18.0, 2, 8.0, 0.0)
+            .Undead => troop(cost(75.0, 40.0, 0.0), 110.0, 6.0, 1.0, 1.3, 2.2, 1.3, 18.0, 2, 8.0, 0.0)
+            .Tideborn => troop(cost(75.0, 40.0, 0.0), 110.0, 6.0, 1.0, 1.3, 2.2, 1.3, 18.0, 2, 8.0, 0.0)
+            .Automata => troop(cost(75.0, 40.0, 0.0), 110.0, 6.0, 1.0, 1.3, 2.2, 1.4, 18.0, 2, 8.0, 12.0)
+        }
+        .Beacon => structure(cost(80.0, 35.0, 10.0), 400.0, 1, 16.0, 2, 15.0)
+        .Barricade => structure(cost(35.0, 15.0, 0.0), 350.0, 1, 0.0, 2, 2.0)
+        .Warehouse => structure(cost(130.0, 35.0, 0.0), 720.0, 2, 26.0, 1, 7.0)
+        .Extractor => structure(cost(100.0, 90.0, 15.0), 650.0, 2, 30.0, 1, 7.0)
+        .Mine => structure(cost(180.0, 200.0, 20.0), 800.0, 2, 38.0, 1, 7.0)
+        .Wagon => troop(cost(100.0, 45.0, 0.0), 160.0, 0.0, 1.0, 1.0, 1.8, 1.0, 24.0, 2, 7.0, 0.0)
+        .Caravan => troop(cost(90.0, 35.0, 0.0), 150.0, 0.0, 1.0, 0.0, 1.8, 2.0, 18.0, 1, 6.0, 0.0)
+        .Standard => structure(cost(0.0, 0.0, 0.0), 160.0, 1, 1.0, 1, 4.0)
+        .Grove => structure(cost(100.0, 20.0, 15.0), 450.0, 2, 24.0, 1, 9.0)
+        .Tunnel => structure(cost(150.0, 80.0, 0.0), 650.0, 2, 30.0, 1, 9.0)
+        .Outpost => structure(cost(120.0, 50.0, 25.0), 550.0, 2, 28.0, 1, 9.0)
+        .Relay => structure(cost(70.0, 30.0, 10.0), 350.0, 2, 18.0, 1, 9.0)
+    }
+}
+
+pub fn Role.title(role: Role, faction: Faction) -> str {
+    match role {
+        .Worker => match faction {
+            .Orcs => "Scrapper"
+            .Fairies => "Tender"
+            .Dwarves => "Mason"
+            .Undead => "Gravedigger"
+            .Tideborn => "Reef Tender"
+            .Automata => "Assembler"
+        }
+        .Melee => match faction {
+            .Orcs => "Ironjaw"
+            .Fairies => "Thornblade"
+            .Dwarves => "Shieldguard"
+            .Undead => "Boneguard"
+            .Tideborn => "Shellguard"
+            .Automata => "Sentinel"
+        }
+        .Ranged => match faction {
+            .Orcs => "Boltspitter"
+            .Fairies => "Mothbow"
+            .Dwarves => "Thunderlock"
+            .Undead => "Gravebow"
+            .Tideborn => "Harpooner"
+            .Automata => "Prism Archer"
+        }
+        .Special => match faction {
+            .Orcs => "Wardrum"
+            .Fairies => "Veilweaver"
+            .Dwarves => "Siege Cannon"
+            .Undead => "Gravecaller"
+            .Tideborn => "Tidecaller"
+            .Automata => "Ward Engine"
+        }
+        .Cavalry => match faction {
+            .Orcs => "Boar Rider"
+            .Fairies => "Stag Rider"
+            .Dwarves => "Mountain Rider"
+            .Undead => "Dread Rider"
+            .Tideborn => "Shell Rider"
+            .Automata => "Strider"
+        }
+        .Spear => match faction {
+            .Orcs => "Pikejaw"
+            .Fairies => "Briar Pike"
+            .Dwarves => "Deep Pike"
+            .Undead => "Bone Pike"
+            .Tideborn => "Reef Pike"
+            .Automata => "Lance Sentinel"
+        }
+        .Siege => match faction {
+            .Orcs => "Iron Catapult"
+            .Fairies => "Thorn Trebuchet"
+            .Dwarves => "Stone Thrower"
+            .Undead => "Grave Catapult"
+            .Tideborn => "Coral Mangonel"
+            .Automata => "Siege Engine"
+        }
+        .Hq => match faction {
+            .Orcs => "Iron Hall"
+            .Fairies => "Elderheart"
+            .Dwarves => "Mountain Keep"
+            .Undead => "Necropolis"
+            .Tideborn => "Coral Hold"
+            .Automata => "Core Foundry"
+        }
+        .Depot => match faction {
+            .Orcs => "Timber Yard"
+            .Fairies => "Moonwell"
+            .Dwarves => "Supply Vault"
+            .Undead => "Ossuary"
+            .Tideborn => "Tidal Basin"
+            .Automata => "Crystal Depot"
+        }
+        .Barracks => match faction {
+            .Orcs => "War Foundry"
+            .Fairies => "Bloomspire"
+            .Dwarves => "Gunsmith Hall"
+            .Undead => "Crypt"
+            .Tideborn => "Reef Lodge"
+            .Automata => "Assembly Hall"
+        }
+        .Tower => match faction {
+            .Orcs => "Watchtower"
+            .Fairies => "Thornwatch"
+            .Dwarves => "Gun Bastion"
+            .Undead => "Soul Spire"
+            .Tideborn => "Conch Spire"
+            .Automata => "Prism Tower"
+        }
+        .Wall => "Stone Wall"
+        .Gate => "Town Gate"
+        .Commander => match faction {
+            .Orcs => "Gorak Ironvoice"
+            .Fairies => "Queen Lyra"
+            .Dwarves => "Thane Bera"
+            .Undead => "Morwen Ashseer"
+            .Tideborn => "Admiral Neri"
+            .Automata => "Prime Artificer"
+        }
+        .Engineer => "Engineer"
+        .Beacon => "Signal Beacon"
+        .Barricade => "Field Barricade"
+        .Warehouse => "Regional warehouse"
+        .Extractor => "Crystal extractor"
+        .Mine => "Deep mine"
+        .Wagon => "Corpse Wagon"
+        .Caravan => "Trade caravan"
+        .Standard => "Trophy Standard"
+        .Grove => "Enchanted Grove"
+        .Tunnel => "Tunnel Entrance"
+        .Outpost => "Necropolis Outpost"
+        .Relay => "Power Relay"
+    }
+}

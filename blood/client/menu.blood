@@ -1,0 +1,192 @@
+namespace ovf
+
+pub fn Faction.banner(f: Faction) -> u32 {
+    match f {
+        .Orcs => 0x455b3b, .Fairies => 0x275758, .Dwarves => 0x664827,
+        .Undead => 0x4e3b60, .Tideborn => 0x235565, .Automata => 0x593f49
+    }
+}
+priv fn Faction.traits(f: Faction) -> str {
+    match f {
+        .Orcs => "Armor and Fury", .Fairies => "Illusions and healing", .Dwarves => "Emplaced cannons",
+        .Undead => "Raise fallen troops", .Tideborn => "Amphibious troops", .Automata => "Recharging shields"
+    }
+}
+priv fn Faction.banner_name(f: Faction) -> str {
+    match f {
+        .Orcs => "O R C S", .Fairies => "F A I R I E S", .Dwarves => "D W A R V E S",
+        .Undead => "U N D E A D", .Tideborn => "T I D E B O R N", .Automata => "A U T O M A T A"
+    }
+}
+
+pub fn Frame.corners(mut f: Frame, r: Rect, length: f64, color: u32) {
+    for sx in [-1.0f64, 1.0] {
+        for sy in [-1.0f64, 1.0] {
+            let a = r.center().plus(point(r.w * sx * 0.5, r.h * sy * 0.5))
+            f.line(a, a.plus(point(-sx * length, 0.0)), color, 1.0)
+            f.line(a, a.plus(point(0.0, -sy * length)), color, 1.0)
+            f.diamond(a.plus(point(-sx * 4.0, -sy * 4.0)), 4.0, 4.0, color, 1.0, false)
+        }
+    }
+}
+
+pub fn backdrop(app: Client, art: Art, mut canvas: Canvas) {
+    let w = canvas.w
+    let h = canvas.h
+    canvas.f.gradient(rect(0.0, 0.0, w, h), 0x101d20, 0x294239, 1.0)
+    let rng = Random { seed: 1066 }
+    // Nested stands of the existing forest art at the edges of the clearing.
+    for layer in 0..3 {
+        let scale = 1.3 + layer.to_f64() * 0.78
+        for i in 0..16 {
+            let t = i.to_f64() / 15.0
+            let x = t * w + rng.roll() * 30.0
+            let y = h * (0.65 + 0.26 * layer.to_f64() - 0.62 * sq(t * 2.0 - 1.0) + rng.roll() * 0.13)
+            let tree = if rng.roll() < 0.6 { "forest-spruce" } else { "forest-cedar" }
+            let _ = art.sprite(mut canvas.f, tree, point(x, y), scale * (0.95 + 0.3 * rng.roll()), 0.25)
+        }
+    }
+    canvas.f.gradient(rect(0.0, 0.0, w, h), 0x142222, 0x060f12, 0.62)
+    for _ in 0..85 {
+        let x = rng.roll() * w
+        let y = rng.roll() * h
+        let t = (if app.profile.options.reduced_motion { 0.0 } else { app.time }) * (0.2 + rng.roll() * 0.3) + x * 0.1
+        let size = rng.roll() * 2.0 + 1.0
+        let at = point(x + t.sin() * 5.0, y + t.cos() * 9.0)
+        canvas.f.diamond(at, size, size, GOLD, 0.25 + t.sin() * 0.2, false)
+    }
+    let rim = rect(15.0, 15.0, w - 30.0, h - 30.0)
+    canvas.f.stroke(rim, 0x7a7654, 0.52)
+    canvas.f.stroke(rim.inset(4.0), 0x586251, 0.36)
+    canvas.f.corners(rim, 37.0, 0xbc9f68)
+}
+
+priv fn faction_card(mut c: Canvas, faction: Faction, r: Rect, selected: bool, now: f64) {
+    let hover = c.register(r, .Pick(faction), 0)
+    let accent = faction.accent()
+    let p = r.center()
+    let shade = faction.banner()
+    let top = if selected { tint(shade, GOLD, 0.16) } else if hover { tint(shade, IVORY, 0.12) } else { shade }
+    c.f.fill(r.shift(0.0, 6.0).inset(-2.0), 0x020704, 0.45)
+    c.f.gradient(r, top, 0x0c1618, 1.0)
+    c.f.stroke(r, if selected { GOLD } else if hover { accent } else { tint(shade, IVORY, 0.23) }, 1.0)
+    c.f.stroke(r.inset(4.0), if selected { GOLD } else { accent }, if selected { 0.58 } else { 0.15 })
+    if selected || hover { c.f.corners(r, 23.0, if selected { GOLD } else { IVORY }) }
+    let lift = if selected { (now * 1.6).sin() * 2.0 } else if hover { -3.0 } else { 0.0 }
+    c.f.oval(point(p.x, r.y + 158.0), 93.0, 17.0, 0x091112, 0.52, false)
+    c.f.image(faction.portrait(), rect(p.x - 55.0, r.y + 9.0 + lift, 110.0, 154.0), 1.0)
+    c.f.label(faction.banner_name(), p.x, r.y + 182.0, 12.0, tint(accent, IVORY, 0.32), 5, r.w - 12.0)
+    c.f.label(faction.title(), p.x, r.y + 209.0, 25.0, IVORY, 6, r.w - 14.0)
+    c.f.label(faction.traits(), p.x, r.y + 241.0, 14.0, 0xc6cec4, 4, r.w - 10.0)
+    if selected {
+        c.f.diamond(point(r.right() - 19.0, r.y + 20.0), 18.0, 22.0, GOLD, 1.0, false)
+        c.f.diamond(point(r.right() - 19.0, r.y + 20.0), 9.0, 13.0, INK, 1.0, false)
+    }
+}
+
+pub fn draw_menu(app: Client, art: Art, mut c: Canvas) {
+    backdrop(app, art, mut c)
+    let center = c.w * 0.5
+    let left = center - 567.0
+    let y = (c.h - 768.0) * 0.5
+    let setup = app.setup
+    let stand = setup.mode == .Stand
+    let faction = setup.seats[0].faction
+    let rival = setup.seats[1]
+    c.header("T H E   B A T T L E   F O R   T H E   E L D E R W O O D", rect(center - 290.0, y + 27.0, 580.0, 24.0))
+    c.f.label("Orcs", center - 31.0, y + 83.0, 59.0, IVORY, 11, 210.0)
+    c.f.label("vs", center, y + 92.0, 34.0, GOLD, 6, 55.0)
+    c.f.label("Fairies", center + 32.0, y + 83.0, 59.0, IVORY, 3, 260.0)
+    c.f.label(if stand { "L A S T   S T A N D" } else { "C H O O S E   Y O U R   B A N N E R" },
+              center, y + 136.0, 13.0, 0xc2c9b6, 5, 520.0)
+    c.button(rect(left, y + 53.0, 139.0, 36.0), "How to play", .Help, false)
+    c.button(rect(left + 150.0, y + 53.0, 139.0, 36.0), "Controls", .Controls, false)
+    c.button(rect(left + 150.0, y + 97.0, 139.0, 36.0), "Map editor", .Workshop, false)
+    c.button(rect(left, y + 97.0, 139.0, 36.0), "Campaigns", .Campaign, false)
+    c.button(rect(left + 845.0, y + 97.0, 139.0, 36.0), "Conquest", .Conquest, false)
+    if app.link.available { c.button(rect(left + 845.0, y + 53.0, 139.0, 36.0), "Multiplayer", .Lobby, false) }
+    if !app.archive.is_empty() {
+        c.button(rect(left + 995.0, y + 53.0, 139.0, 36.0), "Load save", .Load, false)
+    }
+    if !app.recording.is_empty() || !app.archive.is_empty() {
+        c.button(rect(left + 995.0, y + 97.0, 139.0, 36.0), "Watch replay", .WatchSave, false)
+    }
+    for i in 0..6 {
+        let banner = FACTIONS[i]
+        let r = rect(left + i.to_f64() * 191.0, y + 162.0, 179.0, 267.0)
+        faction_card(mut c, banner, r, faction == banner, if app.profile.options.reduced_motion { 0.0 } else { app.time })
+    }
+    c.f.label(faction.description(), center, y + 460.0, 16.0, IVORY, 4, 1115.0)
+    c.header(if stand { "DEFEND THE STRONGHOLD" } else { "SET THE FIELD" }, rect(left, y + 479.0, 1134.0, 20.0))
+    let row = y + 535.0
+    c.readout(rect(left, row, 218.0, 40.0), if stand { "RAIDERS" } else { "OPPONENT" },
+              rival.faction.title(), .Cycle(.Rival))
+    if stand {
+        c.readout(rect(left + 234.0, row, 188.0, 40.0), "BATTLEFIELD", setup.field.title(), .Cycle(.Field))
+        let partner = if setup.seats.len() == 3 { setup.seats[2].faction.title() } else { "None" }
+        c.readout(rect(left + 438.0, row, 214.0, 40.0), "COMPUTER ALLY", partner, .Cycle(.Ally))
+        c.readout(rect(left + 668.0, row, 198.0, 40.0), "COMMAND", if setup.seats[0].control == .Player { "Play" } else { "Watch" }, .Cycle(.Watch))
+    } else {
+        c.readout(rect(left + 234.0, row, 188.0, 40.0), "DIFFICULTY", rival.difficulty.title(), .Cycle(.Difficulty))
+        let size = if setup.seats.len() > 4 { 88 } else if setup.seats.len() > 2 { std.num.max(64u64, setup.width) } else { setup.width }
+        c.readout(rect(left + 438.0, row, 214.0, 40.0), "MAP SIZE", size_title(size), .Cycle(.Size))
+        c.readout(rect(left + 668.0, row, 198.0, 40.0), "LAND", setup.biome.title(), .Cycle(.Land))
+    }
+    let seed = if app.editing { "${app.seed_text}|" } else { "${setup.seed}" }
+    c.readout(rect(left + 882.0, row, 150.0, 40.0), "SEED", seed, .Seed)
+    c.button(rect(left + 1044.0, row, 90.0, 40.0), "Shuffle", .Shuffle, false)
+    let objective = setup.mode.goal()
+    if stand {
+        for best in app.profile.records {
+            if best.faction == faction && best.field == setup.field {
+                objective = "$objective     •     Best    ${best.held} waves in ${clock_text(best.tick)}"
+            }
+        }
+    }
+    c.f.label(objective, center, y + 605.0, 16.0, MUTED, 4, 1130.0)
+    let buttons = y + 633.0
+    c.button(rect(left,buttons+5.0,174.0,46.0),"Cosmetics",.Honors,false)
+    c.button(rect(left+960.0,buttons+5.0,174.0,46.0),"Community",.Community,false)
+    c.button(rect(center - 371.0, buttons + 5.0, 193.0, 46.0),
+        if stand { "Back to skirmish" } else { "Last Stand" }, .Stand, false)
+    let launch = if app.drafting && !setup.defense() { "Begin army draft" } else if setup.seats[0].control == .Computer { "Watch battle" } else if stand { "Begin Last Stand" } else { "Begin skirmish" }
+    c.button(rect(center - 156.0, buttons, 312.0, 56.0), launch, .Start, true)
+    if stand { c.button(rect(center + 178.0, buttons + 5.0, 193.0, 46.0), "Daily challenge", .Daily, false) }
+    else { c.button(rect(center + 178.0, buttons + 5.0, 193.0, 46.0), "Match settings", .Roster, false) }
+    c.f.label("Drag to select     •     Right-click to give orders     •     ${key_name(app.profile.options.physical('A'))} to attack-move     •     Middle-drag to pan",
+        center, y + 720.0, 14.0, 0xa3afa3, 4, 1120.0)
+}
+
+pub fn draw_roster(app: Client, art: Art, mut c: Canvas) {
+    backdrop(app, art, mut c)
+    let s = app.setup
+    let x = c.w * 0.5 - 430.0
+    let y = (c.h - 705.0) * 0.5
+    c.f.panel(rect(x - 40.0, y, 940.0, 705.0))
+    c.f.label("Match settings", x, y + 46.0, 34.0, IVORY, 2, 740.0)
+    c.button(rect(x + 494.0, y + 26.0, 232.0,38.0),"Handicaps and draft",.Rules,false)
+    c.button(rect(x + 742.0, y + 26.0, 118.0, 38.0), "Done", .Menu, true)
+    c.readout(rect(x, y + 108.0, 240.0, 38.0), "VICTORY", s.mode.title(), .Cycle(.Objective))
+    c.readout(rect(x + 255.0, y + 108.0, 203.0, 38.0), "STARTING AGE", age_name(s.age), .Cycle(.Age))
+    c.readout(rect(x + 473.0, y + 108.0, 181.0, 38.0), "AI STRATEGY", s.seats[1].personality.title(), .Cycle(.Personality))
+    c.readout(rect(x + 669.0, y + 108.0, 191.0, 38.0), "COMMAND", if s.seats[0].control == .Player { "Play" } else { "Watch" }, .Cycle(.Watch))
+    c.header("ARMIES", rect(x, y + 161.0, 860.0, 22.0))
+    for i in 0..s.seats.len() {
+        let seat = s.seats[i]
+        let at = y + 197.0 + i.to_f64() * 46.0
+        let name = if seat.control == .Player { "You" } else { "Computer ${i + 1}" }
+        c.f.diamond(point(x + 7.0, at + 17.0), 12.0, 16.0, app.color(i), 1.0, false)
+        c.f.label(name, x + 26.0, at + 17.0, 16.0, IVORY, 0, 135.0)
+        c.f.image(seat.faction.portrait(), rect(x + 170.0, at - 4.0, 31.0, 43.0), 1.0)
+        c.button(rect(x + 214.0, at, 224.0, 34.0), seat.faction.title(), .SeatFaction(i), false)
+        c.button(rect(x + 454.0, at, 181.0, 34.0), "Team ${seat.team + 1}", .SeatTeam(i), false)
+        if seat.control == .Computer { c.button(rect(x + 651.0, at, 209.0, 34.0), seat.difficulty.title(), .SeatDifficulty(i), false) }
+    }
+    if s.seats.len() < 8 { c.button(rect(x, y + 570.0, 170.0, 35.0), "Add opponent", .Add, false) }
+    if s.seats.len() > 2 { c.button(rect(x + 184.0, y + 570.0, 170.0, 35.0), "Remove last", .Remove, false) }
+    c.button(rect(x + 370.0, y + 570.0, 147.0, 35.0), "Split teams", .Cycle(.Teams), false)
+    c.button(rect(x + 530.0, y + 570.0, 161.0, 35.0), if s.shared_vision { "Vision shared" } else { "Vision separate" }, .Cycle(.Shared), false)
+    c.button(rect(x + 705.0, y + 570.0, 155.0, 35.0), if s.friendly_fire { "Friendly fire on" } else { "Friendly fire off" }, .Cycle(.Fire), false)
+    c.f.label(s.mode.goal(), x, y + 651.0, 16.0, MUTED, 0, 610.0)
+    c.button(rect(x + 664.0, y + 626.0, 196.0, 48.0), if app.drafting && !s.defense() { "Begin draft" } else { "Start match" }, .Start, true)
+}

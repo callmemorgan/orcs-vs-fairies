@@ -1,0 +1,176 @@
+namespace ovf
+
+/// A shield bearer between shooter and victim can intercept a ranged strike.
+/// Directional guards and rechargeable Automata shields have separate reserves.
+priv fn Game.intercept(mut g: Game, hit: Hit) -> f64 {
+    if !hit.ranged || hit.piercing { return hit.amount }
+    let team = g.team(g.entities[hit.target].side)
+    let at = g.entities[hit.target].pos
+    let from = g.entities[hit.source].pos
+    let v = from.minus(at).normal()
+    for i in 0..g.live.len() {
+        let id = g.live[i]
+        let guard = g.entities[id]
+        if guard.guard <= 0.0 || !guard.alive() || g.team(guard.side) != team
+            || guard.pos.distance2(at) > 12.25 || guard.flank(from) != 1.0 { continue }
+        let d = guard.pos.minus(at)
+        if d.x * v.x + d.y * v.y < 0.0 || (d.x * v.y - d.y * v.x).abs() > 1.4 { continue }
+        let taken = minf(guard.guard, hit.amount * 0.6)
+        g.entities[id].guard -= taken
+        g.entities[id].damaged = g.tick
+        return hit.amount - taken
+    }
+    hit.amount
+}
+
+priv fn Game.absorb(mut g: Game, id: u64, amount: f64) -> f64 {
+    let side = g.entities[id].side
+    let own = minf(amount, g.entities[id].shield)
+    g.entities[id].shield -= own
+    let left = amount - own
+    if left <= 0.0 || !g.entities[id].linked || g.entities[id].faction != .Automata { return left }
+    for i in 0..g.live.len() {
+        let other = g.live[i]
+        let e = g.entities[other]
+        if !e.linked || !e.finished() || e.side != side || e.shield <= 0.0 { continue }
+        let paid = minf(e.shield, left)
+        g.entities[other].shield -= paid
+        g.entities[other].damaged = g.tick
+        left -= paid
+        if left <= 0.0 { break }
+    }
+    left
+}
+
+pub fn Game.fall(mut g: Game, id: u64, killer: u64) {
+    if g.entities[id].animation == .Death { return }
+    let role = g.entities[id].role
+    let pos = g.entities[id].pos
+    let side = g.entities[id].side
+    let mortal = !g.entities[id].raised && !g.entities[id].illusion
+    g.entities[id].hp = 0.0
+    g.entities[id].animate(.Death, g.tick)
+    g.emit(.Death, id, pos)
+    if g.entities[id].storage.total() > 0.0 {
+        g.salvage.push(Salvage { pos, id, expires: g.tick + 120 * HZ, goods: g.entities[id].storage })
+        g.entities[id].storage = Cost {}
+    }
+    for body in g.entities[id].bodies {
+        if body.expires > g.tick { g.corpses.push(Corpse { pos, ..body }) }
+    }
+    g.entities[id].bodies.clear()
+    if role == .Commander {
+        g.armies[side].commander_ready = g.tick + 30 * HZ
+        if g.entities[id].gear.is_empty() && side != 0 { g.items.push(Item { pos, artifact: .Aegis }) }
+    }
+    if mortal && !role.building() {
+        g.corpses.push(Corpse { id, pos, expires: g.tick + 45 * HZ })
+        for gear in g.entities[id].gear { g.items.push(Item { pos, artifact: gear }) }
+        for i in 0..g.live.len() {
+            let other = g.live[i]
+            let e = g.entities[other]
+            if g.allied(side, e.side) && e.alive() && e.role.fighter() && pos.distance2(e.pos) < 36.0 {
+                g.entities[other].morale = maxf(0.0, g.entities[other].morale - 12.0)
+            }
+        }
+    }
+    if killer != 0 && !g.allied(g.entities[killer].side, side) && !g.entities[id].illusion {
+        let victor = g.entities[killer].side
+        if role.building() { g.armies[victor].score.destroyed += 1 }
+        else {
+            g.armies[victor].score.killed += 1
+            g.armies[side].score.lost += 1
+            if mortal && g.entities[killer].faction == .Orcs { g.entities[killer].trophies += 1 }
+        }
+    }
+    if role == .Hq { g.say(side, pos, "Stronghold destroyed") }
+    g.entities[id].orders.clear()
+    g.entities[id].route.clear()
+    g.entities[id].train.clear()
+}
+
+/// All attacks for this 50 ms tick were chosen against the same living units.
+/// Resolve them now, even if their source died to an earlier hit in the batch.
+pub fn Game.resolve_hits(mut g: Game) {
+    for i in 0..g.hits.len() {
+        let hit = g.hits[i]
+        let source = hit.source
+        let id = hit.target
+        if !g.alive(id) { continue }
+        let side = g.entities[id].side
+        let attacker = g.entities[source].side
+        let hostile = !g.allied(side, attacker)
+        let building = g.entities[id].role.building()
+        let amount = g.intercept(hit)
+        let damage = g.absorb(id, amount)
+        if hostile && (building || g.entities[id].role is .Worker | .Caravan) {
+            g.warn(id, if building { .Attack } else { .Raid }, g.entities[id].pos)
+        }
+        g.entities[id].damaged = g.tick
+        g.entities[id].ambush = false
+        if hostile && g.entities[id].order.task is .AttackMove | .Idle && g.entities[id].role.fighter()
+            && g.entities[id].focus == 0 && g.observes(side, source) { g.entities[id].focus = source }
+        if damage <= 0.0 { continue }
+        if g.entities[id].role == .Siege && !hit.ranged && !g.entities[id].uncrewed() {
+            g.entities[id].crew -= damage
+            if g.entities[id].uncrewed() {
+                let _ = g.entities[id].command(Order {}, false)
+                g.say(side, g.entities[id].pos, "Siege crew lost")
+                g.census()
+            }
+            continue
+        }
+        let paid = minf(damage, g.entities[id].hp)
+        g.entities[id].hp -= paid
+        if !building { g.entities[id].morale = maxf(0.0, g.entities[id].morale - paid * 65.0 / g.entities[id].stats.hp) }
+        if hostile {
+            g.armies[attacker].score.damage += paid
+            if g.entities[source].faction == .Orcs && !g.entities[source].illusion && !g.entities[source].role.building() {
+                g.armies[attacker].fury = minf(100.0,g.armies[attacker].fury + paid * 0.035)
+            }
+            if !g.entities[id].illusion && !g.entities[id].raised && !g.entities[source].illusion
+                && !g.entities[source].raised && !g.entities[source].role.building() {
+                let xp = minf(30.0, paid * 0.3)
+                if !g.alive(id) { xp += if building { 25.0 } else if g.entities[id].role == .Worker { 8.0 } else { 18.0 } }
+                g.entities[source].xp = minf(300.0, g.entities[source].xp + xp)
+            }
+        }
+        if !g.alive(id) { g.fall(id, source) }
+    }
+    g.hits.clear()
+}
+
+pub fn Game.remove_fallen(mut g: Game) {
+    let before = g.live.len()
+    let count: u64 = 0
+    let invalidate = false
+    for i in 0..before {
+        let id = g.live[i]
+        if g.entities[id].hp > 0.0 {
+            g.live[count] = id
+            count += 1
+        } else if g.entities[id].role.building() { invalidate = true }
+    }
+    if count != before {
+        g.live.truncate(count)
+        if invalidate { g.rebuild_paths() }
+        g.census()
+    }
+}
+
+pub fn Promotion.allowed(p: Promotion, role: Role) -> bool {
+    match p {
+        .Vanguard => role is .Melee | .Spear
+        .Bulwark => role is .Melee | .Spear | .Cavalry | .Special | .Commander
+        .Skirmisher => role is .Melee | .Spear | .Special | .Engineer
+        .Sharpshooter => role is .Ranged | .Special | .Commander
+        .Pathfinder => role is .Ranged | .Cavalry
+        .Cavalier => role == .Cavalry
+        .SiegeMaster => role == .Siege
+        .Engineer => role is .Worker | .Siege | .Engineer
+        .Medic => role is .Worker | .Special | .Engineer | .Commander
+    }
+}
+pub const PROMOTIONS: [Promotion; 9] = [
+    .Vanguard, .Bulwark, .Skirmisher, .Sharpshooter, .Pathfinder, .Cavalier, .SiegeMaster, .Engineer, .Medic
+]

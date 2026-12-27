@@ -1,0 +1,65 @@
+namespace ovf
+
+/// The WebSocket host owns no gameplay state. A room handle is private to the
+/// server, while each browser has a separate copy of the public turn log.
+@export("ovf_room_new")
+pub fn room_new(code: u32) -> u64 { std.hot.box_new(Room { code: code.to_u64() }) }
+
+@export("ovf_room_free")
+pub fn room_free(handle: u64) { std.hot.box_drop<Room>(handle) }
+
+@export("ovf_room_input")
+pub fn room_input(handle: u64, connection: u32, bytes: [u8]) -> i32 {
+    let json = std.text.from_utf8_slice(bytes) ?? ""
+    let room = std.hot.box_take<Room>(handle)
+    let ok = room.message(connection.to_u64(), json)
+    std.hot.box_put(handle, move room)
+    if ok { 1 } else { 0 }
+}
+
+@export("ovf_room_tick")
+pub fn room_tick(handle: u64) -> i32 {
+    let room = std.hot.box_take<Room>(handle)
+    room.advance()
+    let active = !room.closed
+    std.hot.box_put(handle, move room)
+    if active { 1 } else { 0 }
+}
+
+@export("ovf_room_depart")
+pub fn room_depart(handle: u64, connection: u32) {
+    let room = std.hot.box_take<Room>(handle)
+    room.depart(connection.to_u64())
+    std.hot.box_put(handle, move room)
+}
+
+@export("ovf_room_output")
+pub fn room_output(handle: u64, mut bytes: [u8]) -> u32 {
+    let room = std.hot.box_take<Room>(handle)
+    let n: u64 = 0
+    if !room.output.is_empty() {
+        let text = std.json.encode(room.output)
+        n = text.len()
+        if bytes.len() >= n {
+            let _ = std.slice.copy_bytes(mut bytes, text)
+            room.output.clear()
+        }
+    }
+    std.hot.box_put(handle, move room)
+    n.to_u32()
+}
+
+/// A spectator joins at a well-defined tick. Their subsequent stream contains
+/// only packets following this recording, exactly as with a local replay.
+@export("ovf_room_recording")
+pub fn room_recording(handle: u64, mut bytes: [u8]) -> u32 {
+    let room = std.hot.box_take<Room>(handle)
+    let n: u64 = 0
+    if room.run is .Some(session) {
+        let data = session.save()
+        n = data.len()
+        if bytes.len() >= n { let _ = std.slice.copy_bytes(mut bytes,data) }
+    }
+    std.hot.box_put(handle,move room)
+    n.to_u32()
+}

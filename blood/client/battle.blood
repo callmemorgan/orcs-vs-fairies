@@ -1,0 +1,173 @@
+namespace ovf
+
+priv fn effects(app: Client, mut c: Canvas) {
+    let g = app.session.game
+    let z = app.camera.zoom
+    for shot in g.missiles {
+        if shot.from.level != app.camera.focus.level { continue }
+        let t = (g.tick - shot.launched).to_f64() / (shot.impact - shot.launched).to_f64()
+        if !app.revealed(shot.from.lerp(shot.to, t)) { continue }
+        let a = app.project(shot.from, c)
+        let b = app.project(shot.to, c)
+        let p = a.lerp(b, t).plus(point(0.0, -z * (30.0 + 290.0 * t * (1.0 - t))))
+        let color = if shot.kind == .Fire { 0xff9845 } else { GOLD }
+        c.f.oval(a.lerp(b, t), z * 12.0, z * 5.0, INK, 0.5, false)
+        c.f.oval(p, 12.0 * z, 12.0 * z, color, 0.95, false)
+        c.f.oval(p, 7.5 * z, 7.5 * z, INK, 1.0, false)
+    }
+    for event in g.events {
+        if event.at.level != app.camera.focus.level || !app.revealed(event.at) { continue }
+        let age = (g.tick - event.tick).to_f64()
+        let p = app.project(event.at, c)
+        let a = app.project(event.from, c)
+        let t = age / 12.0
+        if event.kind == .Bolt && age < 7.0 && app.revealed(event.from) {
+            let start = a.plus(point(0.0, -48.0*z))
+            let end = p.plus(point(0.0, -32.0*z))
+            let k = age / 6.0
+            c.f.line(start.lerp(end, maxf(0.0, k - 0.35)), start.lerp(end, k), 0xffdb91, 1.0)
+        }
+        if event.kind is .Heal | .Magic | .Research | .Trained && age < 19.0 {
+            let color = if event.kind == .Heal { LIGHT } else if event.kind == .Magic { 0x96dff4 } else { GOLD }
+            let spread = z * (38.0 + t * 42.0)
+            c.f.oval(p, spread, spread * 0.48, color, 1.0 - age / 19.0, true)
+            for i in 0..6 {
+                let spark = direction(i * 5 + event.id % 32).scale(21.0 * z)
+                let pos = p.plus(point(spark.x, spark.y * 0.45 - 52.0 * z * t))
+                c.f.diamond(pos, 5.0, 9.0, color, 1.0 - age / 19.0, false)
+            }
+        }
+        if event.kind is .Hit | .Blast && t < 1.0 {
+            let blast = event.kind == .Blast
+            let radius = if blast { 65.0 } else { 23.0 }
+            let height = if blast { 9.0 } else { 34.0 }
+            if blast { c.f.oval(p, z * t * 149.0, z * t * 77.0, 0xffbc70, 1.0-t, true) }
+            for i in 0..(if blast { 12u64 } else { 5u64 }) {
+                let d = direction(i * 13 + event.id % 32).scale(radius * z)
+                let delta = point(t*d.x, -height * z + t * d.y * 0.5 - 30.0*t*(1.0-t))
+                c.f.line(p.plus(delta), p.plus(delta.scale(1.13)), if i % 2 == 0 { IVORY } else { GOLD }, 1.0-t)
+            }
+        }
+    }
+    if app.ping_until > app.time && app.last_order.level == app.camera.focus.level {
+        let p = app.project(app.last_order, c)
+        let alpha = (app.ping_until - app.time) / 0.64
+        let size = 14.0 + 42.0 * alpha
+        c.f.oval(p, size, size * 0.5, LIGHT, alpha, true)
+        c.f.diamond(p, 8.0, 9.0, IVORY, alpha, false)
+    }
+}
+
+priv fn preview_site(app: Client, art: Art, mut c: Canvas, role: Role, at: Point) {
+    let g = app.session.game
+    let f = g.faction(app.side)
+    let key = role.art_id(f)
+    let stats = g.unit_stats(app.side,role)
+    let p = snap(at, stats.size)
+    let dest = app.project(p, c)
+    let scale = app.camera.zoom
+    let valid = g.placement(app.side, role, p) == .Ok
+    let color = if valid { LIGHT } else { DANGER }
+    let w = stats.size.to_f64() * 64.0 * scale
+    c.f.diamond(dest, w, w*0.5, color, 0.4, false)
+    c.f.diamond(dest, w, w*0.5, color, 1.0, true)
+    let _ = art.actor(mut c.f, key, "$key/idle/0/0", dest, scale, if valid { 0.62 } else { 0.38 })
+}
+
+priv fn guidance(app: Client, art: Art, mut c: Canvas) {
+    let mouse = app.pointer
+    let g = app.session.game
+    let selection = app.primary()
+    if selection != 0 && (app.all_seeing() || app.side == g.entities[selection].side) && g.entities[selection].rally is .Some(at) {
+        let a = app.project(g.entities[selection].pos, c)
+        let b = app.project(at, c)
+        c.f.line(a, b, GOLD, 0.7)
+        c.f.line(b, b.plus(point(0.0, -36.0)), IVORY, 1.0)
+        c.f.diamond(b.plus(point(9.0, -30.0)), 18.0, 12.0, GOLD, 1.0, false)
+    }
+    if app.screen != .Battle || mouse.over_ui || mouse.map_drag { return }
+    if app.pending is .Some(action) {
+        let p = app.world(mouse.pos, c)
+        let text = match action {
+            .Wall => {
+                let a = if mouse.button == 1 { app.world(mouse.start, c) } else { p }
+                let cells = wall_cells(a, p)
+                let count: u64 = 0
+                if a.in_map(g.land.width) && p.in_map(g.land.width) {
+                    for cell in cells {
+                        preview_site(app, art, mut c, .Wall, cell)
+                        if g.placement(app.side, .Wall, cell) == .Ok { count += 1 }
+                    }
+                }
+                if cells.len() > 24 { "Wall too long" } else { "Drag wall    ${count * 30} wood   ${count * 25} ore" }
+            }
+            .Build(role) => { preview_site(app, art, mut c, role, p); "Place ${g.unit_name(app.side,role)}" }
+            .Direct => "Direct allied army"
+            .AttackMove => "Attack-move"
+            .Ability => "Aim ability"
+            .Gather => "Choose a resource"
+            .Tunnel => "Choose an exit tunnel"
+            .Haul | .Deliver => "Choose a friendly store"
+            .LoadBody => "Choose a fallen soldier"
+            .GiveBodies => "Choose a Gravecaller"
+            .Raid => "Choose an enemy store"
+            .Bridge => "Place a bridge"
+            .ShapeWater => "Shape water"
+            .Plant => "Plant a tree"
+            .Swap => "Choose one of your illusions"
+            .Ignite => "Choose timber to ignite"
+            .Firebreak => "Clear a firebreak"
+            _ => "Set rally point"
+        }
+        let box = rect(clamp(mouse.pos.x + 20.0, 8.0, c.w - 270.0), clamp(mouse.pos.y - 45.0, 65.0, c.h - 42.0), 260.0, 30.0)
+        c.f.fill(box, INK, 0.95)
+        c.f.stroke(box, GOLD, 1.0)
+        c.f.centered(text, box, 14.0, GOLD, 1)
+        c.f.oval(mouse.pos, 26.0, 15.0, GOLD, 1.0, true)
+    } else if mouse.button == 1 && mouse.dragging() && (!mouse.touch || mouse.control) {
+        let r = selection_box(mouse)
+        c.f.fill(r, LIGHT, 0.15)
+        c.f.stroke(r, LIGHT, 1.0)
+    }
+}
+
+pub fn render(app: Client, art: Art, mut c: Canvas) {
+    c.reset(app.pointer.pos)
+    c.surface = .Some(app.screen)
+    if app.screen is .Menu | .Daily || (app.screen is .Help | .Controls && app.back == .Menu) { draw_menu(app, art, mut c) }
+    else if app.screen == .Tournament { draw_tournament(app,art,mut c) }
+    else if app.screen == .Standings { draw_standings(app,art,mut c) }
+    else if app.screen == .Community { draw_community(app,art,mut c) }
+    else if app.screen == .Analysis { draw_analysis(app,art,mut c) }
+    else if app.screen == .Honors { draw_honors(app,art,mut c) }
+    else if app.screen == .Workshop { draw_workshop(app,art,mut c) }
+    else if app.screen == .Draft { draw_draft(app,art,mut c) }
+    else if app.screen == .Rules { draw_rules(app,art,mut c) }
+    else if app.screen == .Lobby { draw_lobby(app, art, mut c) }
+    else if app.screen == .Restoring { backdrop(app, art, mut c) }
+    else if app.screen == .Campaign { draw_campaign(app, art, mut c) }
+    else if app.screen == .Conquest { draw_conquest(app, art, mut c) }
+    else if app.screen == .Roster { draw_roster(app, art, mut c) }
+    else {
+        draw_land(app, art, mut c)
+        if app.screen != .Photo { draw_mission(app, art, mut c) }
+        draw_caverns(app, art, mut c)
+        draw_market_sites(app,art,mut c)
+        draw_actors(app, art, mut c)
+        effects(app, mut c)
+        draw_weather(app, art, mut c)
+        if app.screen == .Photo {
+            if !app.capture {
+                draw_photo(mut c)
+                draw_overlay(app,mut c)
+                draw_cursor(app,mut c)
+            }
+            return
+        }
+        guidance(app, art, mut c)
+        draw_hud(app, mut c)
+        cave_tip(app, mut c)
+    }
+    draw_overlay(app, mut c)
+    draw_cursor(app,mut c)
+}
